@@ -35,6 +35,8 @@ export interface EnemyAI {
   /** Last x, z where the enemy stood clear of every solid (NaN until it has). */
   safeX: number;
   safeZ: number;
+  /** Seconds this enemy has been in contact with the player without a break (contact wind-up). */
+  contactS: number;
 }
 
 /**

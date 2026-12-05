@@ -38,7 +38,9 @@ npm run typecheck
 npm run build
 ```
 
-`tests/game/fullrun.test.ts` plays whole runs with three guns through the real game loop and checks that each reaches room 3, that no gun clears the boss room without taking a hit, and that shots and enemy orbs stay under their caps.
+`tests/game/fullrun.test.ts` plays whole runs through the real game loop with a simple bot, three guns over five seeds each. For every gun it checks that each run reaches room 3 and ends in death rather than stalling, that at least four of the five reach room 4 and at least one reaches room 6, and that no run clears the boss room (room 8) without losing a pip. It also checks that player shots stay at or under 400 and enemy orbs at or under 96 on every step.
+
+The three test files with wall-clock limits (calibration, a runaway sim step, the matcher) run after all the others, one at a time, so a busy machine is less likely to fail them.
 
 ### Balance script
 

@@ -3,7 +3,7 @@ import { STARTER, normalize, type Recipe } from '../../src/recipe/schema';
 import { DT, EYE_HEIGHT, Sim, type SimConfig } from '../../src/sim/sim';
 import { fireTrigger } from '../../src/sim/effects';
 import {
-  BOSS_BURST, CHARM_DPS, ENEMY_STATS, MAX_ORBS, MIN_GAP, ORB_RADIUS, ORB_SPEED, PLAYER_RADIUS, SWARM_GROUP, hitPlayer, spawnEnemy,
+  BOSS_BURST, CHARM_DPS, CONTACT_WINDUP_S, ENEMY_STATS, HP_PER_ROOM, MAX_ORBS, MIN_GAP, ORB_RADIUS, ORB_SPEED, PLAYER_RADIUS, SWARM_GROUP, hitPlayer, spawnEnemy,
 } from '../../src/sim/enemies';
 import type { AABB, FireInput, SimEvent, Target, Vec3 } from '../../src/sim/types';
 
@@ -50,17 +50,19 @@ function aimAt(s: Sim, p: Vec3): void {
 }
 
 describe('enemies: spawning', () => {
-  it('uses the table values, and hp scales by 1 + 0.15 × (room − 1)', () => {
+  it('uses the table values, and hp scales by 1 + 0.1 × (room − 1)', () => {
     const s = sim();
     const c1 = byId(s, spawnEnemy(s, 'chaser', [0, 0, -10], 1));
     expect(c1.hp).toBe(40);
     expect(c1.maxHp).toBe(40);
     const c3 = byId(s, spawnEnemy(s, 'chaser', [5, 0, -10], 3));
-    expect(c3.hp).toBeCloseTo(52, 9);
+    expect(HP_PER_ROOM).toBe(0.1);
+    expect(c3.hp).toBeCloseTo(48, 9);
     expect(byId(s, spawnEnemy(s, 'shooter', [0, 0, -20], 1)).hp).toBe(30);
     expect(byId(s, spawnEnemy(s, 'shield', [-5, 0, -20], 1)).hp).toBe(60);
-    expect(byId(s, spawnEnemy(s, 'boss', [10, 0, 10], 5)).hp).toBeCloseTo(1200 * 1.6, 9);
+    expect(byId(s, spawnEnemy(s, 'boss', [10, 0, 10], 5)).hp).toBeCloseTo(1200 * 1.4, 9);
     expect(ENEMY_STATS.boss.speed).toBe(2);
+    expect(ENEMY_STATS.swarm.speed).toBe(4.5); // slower than the player's 7 m/s walk, so a swarm can be outrun
   });
 
   it('a swarm spawns as a group of 8 of radius 0.25 and hp 8', () => {
@@ -165,6 +167,41 @@ describe('enemies: chaser and the player', () => {
       for (let i = 0; i < 600 && !hurt; i++) hurt = count(s.step(IDLE), 'playerHurt') > 0;
       expect(hurt, kind).toBe(true);
     }
+  });
+
+  it('swarm and shield contact winds up before it lands; chasers hit at once', () => {
+    expect(CONTACT_WINDUP_S).toEqual({ chaser: 0, shooter: 0, shield: 0.3, swarm: 0.4, boss: 0 });
+    for (const kind of ['chaser', 'shield'] as const) {
+      const s = sim();
+      const id = spawnEnemy(s, kind, [0, 0, -1], 1);
+      const t = byId(s, id);
+      const gap = PLAYER_RADIUS + t.radius + MIN_GAP;
+      // Held at touching distance from the first step: the hit lands after the wind-up.
+      let hitAt = -1;
+      for (let i = 0; i < 120 && hitAt < 0; i++) {
+        t.pos[0] = 0; t.pos[2] = -gap; t.vel[0] = 0; t.vel[2] = 0;
+        if (count(s.step(IDLE), 'playerHurt') > 0) hitAt = i;
+      }
+      expect(hitAt, kind).toBe(Math.max(0, Math.ceil(CONTACT_WINDUP_S[kind] / DT - 1e-9) - 1));
+    }
+  });
+
+  it('breaking contact resets the wind-up: a swarm robot that touches for under 0.4 s at a time never hits', () => {
+    const s = sim();
+    const sw = byId(s, spawnEnemy(s, 'swarm', [20, 0, 20], 1));
+    for (const t of s.targets) if (t !== sw) t.alive = false; // one robot of the group
+    const gap = PLAYER_RADIUS + sw.radius + MIN_GAP;
+    let hurts = 0;
+    for (let i = 0; i < 600; i++) {
+      // 0.3 s touching, then 0.2 s away.
+      const touching = i % 30 < 18;
+      sw.pos[0] = 0; sw.pos[2] = touching ? -gap : -5; sw.vel[0] = 0; sw.vel[2] = 0;
+      hurts += count(s.step(IDLE), 'playerHurt');
+    }
+    expect(hurts).toBe(0);
+    // Held for the full wind-up, it does hit.
+    for (let i = 0; i < 30; i++) { sw.pos[0] = 0; sw.pos[2] = -gap; sw.vel[0] = 0; sw.vel[2] = 0; hurts += count(s.step(IDLE), 'playerHurt'); }
+    expect(hurts).toBe(1);
   });
 
   it('no enemy ends a step closer than player radius + its radius + MIN_GAP', () => {

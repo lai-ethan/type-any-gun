@@ -2,16 +2,20 @@
 // the real interpret path with no model (the matcher alone) and the real
 // calibration, with the player moved by stepPlayer exactly as main.ts does it.
 //
-// The bot aims at the nearest living enemy (no lead), circles away from it,
-// holds the trigger (a charge gun is released when full), reloads when the gun
-// is empty and not already reloading, dashes whenever an enemy is within
-// DASH_NEAR m, and answers each cleared room with the next change from its list
-// (blank once the list runs out). Deterministic for a seed: no clock, no
-// Math.random. Each run stops at a sim-time cap so a test can never hang.
+// The bot aims at the nearest enemy in sight (no lead; a shield whose plate
+// faces it comes last), circles the nearest enemy at a distance and backs
+// straight off from anything about to touch it, circles close behind a facing
+// shield to get round its plate, walks round cover (a grid route) when nothing
+// is in sight, and circles the other way when it is stuck. It holds the
+// trigger (a charge gun is released when full), reloads when the gun is empty
+// and not already reloading, dashes whenever an enemy is within DASH_NEAR m,
+// and answers each cleared room with the next change from its list (blank once
+// the list runs out). Deterministic for a seed: no clock, no Math.random. Each
+// run stops at a sim-time cap so a test can never hang.
 
 import { Run } from '../../src/game/run';
 import { stepPlayer, PLAYER, type MoveInput } from '../../src/game/player';
-import { ARENA_BOUNDS, BOSS_ROOM } from '../../src/game/rooms';
+import { ARENA_BOUNDS } from '../../src/game/rooms';
 import { DT, EYE_HEIGHT } from '../../src/sim/sim';
 import type { AABB, FireInput, PlayerState, Target, Vec3 } from '../../src/sim/types';
 import { fakeHud, makeSim } from '../game/fakes';
@@ -22,6 +26,12 @@ export const BOT_CHANGES: readonly string[] = ['it also bounces', 'bigger bullet
 export const DASH_NEAR = 3;
 /** Distance the bot likes to keep from the nearest enemy (xz, metres). */
 const KEEP = 9;
+/** Distance it circles a shield that faces it, to get round the plate (shields turn at 2 rad/s). */
+const FLANK = 3.5;
+/** Metres added to a facing shield's distance when choosing what to shoot. */
+const SHIELD_PENALTY = 12;
+/** Closer than this (centre to centre, xz) the bot backs straight away from the nearest enemy. */
+const BACK_OFF = 2.6;
 /** Stay this far from the arena's walls when circling. */
 const WALL_MARGIN = 3;
 
@@ -56,8 +66,6 @@ export interface BotResult {
 export interface BotOptions {
   /** Sim seconds across the whole run at most (default 20 minutes). */
   maxSimS?: number;
-  /** Stop once this room is cleared (default: never, until death or the cap). */
-  stopAfterRoom?: number;
   changes?: readonly string[];
 }
 
@@ -78,7 +86,7 @@ export async function playRun(gun: string, seed: number, opts: BotOptions = {}):
   let fireWasDown = false;
   let yaw = 0;
   let pitch = 0;
-  const memo: Memo = { goal: null, age: 0 };
+  const memo: Memo = { goal: null, age: 0, dir: 1, anchor: [0, 0, 0], hp: 0, check: STUCK_EVERY };
 
   /** The player moves into the room's new sim (main.ts enterSim). */
   const enter = () => {
@@ -103,7 +111,6 @@ export async function playRun(gun: string, seed: number, opts: BotOptions = {}):
       if (st.phase === 'cleared') {
         log.cleared = true;
         res.roomCleared = st.room;
-        if (opts.stopAfterRoom !== undefined && st.room >= opts.stopAfterRoom) break;
         await run.answer(changes[changeIndex++] ?? '');
         enter();
         log = { room: run.state.room, pipsLost: 0, seconds: 0, cleared: false };
@@ -149,6 +156,15 @@ export async function playRun(gun: string, seed: number, opts: BotOptions = {}):
 }
 
 interface Decision { move: MoveInput; fire: FireInput; aimYaw: number; aimPitch: number }
+
+/** Is `t` a shield whose plate faces the bot (shots from here would be blocked)? */
+function shieldFacing(t: Target, me: PlayerState): boolean {
+  if (t.kind !== 'shield') return false;
+  const dx = me.pos[0] - t.pos[0];
+  const dz = me.pos[2] - t.pos[2];
+  const l = Math.hypot(dx, dz) || 1;
+  return (t.facing[0] * dx + t.facing[2] * dz) / l >= 0.5;
+}
 
 /** Does the segment a→b pass through box `s` (slab test)? */
 function segmentHits(a: Vec3, b: Vec3, s: AABB): boolean {
@@ -266,14 +282,23 @@ function routeToward(from: Vec3, to: Vec3, solids: readonly AABB[]): Vec3 | null
   return nodes[next]!;
 }
 
+/** The route goal, recomputed every ROUTE_EVERY steps while no enemy is in sight. */
+interface Memo {
+  goal: Vec3 | null; age: number;
+  /** Which way it circles (+1 / −1); flipped when it is stuck. */
+  dir: number;
+  /** Where it was, and the enemies' total hp, at the last stuck check; steps until the next. */
+  anchor: Vec3; hp: number; check: number;
+}
+/** Every STUCK_EVERY steps: if it moved less than STUCK_M and did no damage, it circles the other way. */
+const STUCK_EVERY = 120;
+const STUCK_M = 1.5;
+const ROUTE_EVERY = 15;
+
 /**
  * One step's input: aim at the nearest enemy in sight (or walk toward the
  * nearest one round whatever hides it), circle away from it, fire, reload, dash.
  */
-/** The route goal, recomputed every ROUTE_EVERY steps while no enemy is in sight. */
-interface Memo { goal: Vec3 | null; age: number }
-const ROUTE_EVERY = 15;
-
 function decide(targets: readonly Target[], me: PlayerState, sim: Run['sim'], solids: readonly AABB[], yaw: number, fireWasDown: boolean, memo: Memo): Decision {
   const enemies = living(targets);
   const eye: Vec3 = [me.pos[0], me.pos[1] + EYE_HEIGHT, me.pos[2]];
@@ -284,7 +309,9 @@ function decide(targets: readonly Target[], me: PlayerState, sim: Run['sim'], so
   for (const t of enemies) {
     const d = Math.hypot(t.pos[0] - me.pos[0], t.pos[2] - me.pos[2]);
     if (d < nearD) { nearD = d; near = t; }
-    if (d < seenD && clear(eye, [t.pos[0], EYE_HEIGHT, t.pos[2]], solids)) { seenD = d; seen = t; }
+    // A shield facing the bot would block its shots: anything else in sight comes first.
+    const score = d + (shieldFacing(t, me) ? SHIELD_PENALTY : 0);
+    if (score < seenD && clear(eye, [t.pos[0], EYE_HEIGHT, t.pos[2]], solids)) { seenD = score; seen = t; }
   }
   let aimYaw = yaw;
   let aimPitch = 0;
@@ -301,14 +328,40 @@ function decide(targets: readonly Target[], me: PlayerState, sim: Run['sim'], so
     aimPitch = Math.atan2(dy, Math.hypot(dx, dz));
   }
   if (seen) memo.age = 0;
+  if (--memo.check <= 0) {
+    let hp = 0;
+    for (const t of enemies) hp += t.hp;
+    const moved = Math.hypot(me.pos[0] - memo.anchor[0], me.pos[2] - memo.anchor[2]);
+    if (moved < STUCK_M && hp >= memo.hp - 1e-9) memo.dir = -memo.dir;
+    memo.anchor = [me.pos[0], me.pos[1], me.pos[2]];
+    memo.hp = hp;
+    memo.check = STUCK_EVERY;
+  }
   if (seen && near) {
-    // Circle the nearest enemy (tangent), leaning away when closer than KEEP and in when further.
-    const l = Math.max(1e-9, nearD);
-    const ux = (me.pos[0] - near.pos[0]) / l;
-    const uz = (me.pos[2] - near.pos[2]) / l;
-    const away = Math.max(-0.5, Math.min(1.5, (KEEP - nearD) / 3));
-    wx = -uz + ux * away;
-    wz = ux + uz * away;
+    // Circle the nearest enemy (tangent), leaning away when closer than KEEP and in when
+    // further; a facing shield is circled close (FLANK), where the bot turns faster than it.
+    const flank = seen.kind === 'shield' && shieldFacing(seen, me) && near.kind !== 'swarm';
+    const c = flank ? seen : near;
+    const l = Math.max(1e-9, Math.hypot(me.pos[0] - c.pos[0], me.pos[2] - c.pos[2]));
+    const ux = (me.pos[0] - c.pos[0]) / l;
+    const uz = (me.pos[2] - c.pos[2]) / l;
+    const away = Math.max(-0.5, Math.min(1.5, ((flank ? FLANK : KEEP) - l) / 3));
+    wx = -uz * memo.dir + ux * away;
+    wz = ux * memo.dir + uz * away;
+    if (flank) {
+      // Head for a point FLANK metres behind its plate, on the side it is circling.
+      const bx = c.pos[0] - c.facing[0] * FLANK - me.pos[0];
+      const bz = c.pos[2] - c.facing[2] * FLANK - me.pos[2];
+      const bl = Math.max(1e-9, Math.hypot(bx, bz));
+      wx += bx / bl;
+      wz += bz / bl;
+    }
+    // Anything about to touch: back straight off from it first.
+    if (nearD < BACK_OFF) {
+      const k = 3 * (BACK_OFF - nearD);
+      wx += ((me.pos[0] - near.pos[0]) / Math.max(1e-9, nearD)) * k;
+      wz += ((me.pos[2] - near.pos[2]) / Math.max(1e-9, nearD)) * k;
+    }
   } else if (near) {
     // Nothing in sight: walk round the cover toward the nearest enemy.
     if (memo.goal === null || memo.age <= 0) {
@@ -352,5 +405,3 @@ export function describeResult(r: BotResult): string {
   const rooms = r.rooms.map((l) => `${l.room}:${l.cleared ? '' : 'x'}-${l.pipsLost}p/${l.seconds.toFixed(0)}s`).join(' ');
   return `${r.gun} | seed ${r.seed} | reached ${r.roomReached} | cleared ${r.roomCleared} | ${r.died ? 'died' : 'alive'} | kills ${r.kills} | maxLive ${r.maxLiveShots} | maxOrbs ${r.maxOrbs} | ${r.simSeconds.toFixed(0)} s | ${rooms}${r.error ? ` | ERROR ${String(r.error)}` : ''}`;
 }
-
-export { BOSS_ROOM };

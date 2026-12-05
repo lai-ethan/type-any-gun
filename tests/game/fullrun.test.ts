@@ -1,5 +1,10 @@
 // Full seeded runs played by a headless bot (tests/helpers/bot.ts) with the
 // real Run, Sim, matcher and calibration: difficulty checked by numbers.
+//
+// For each of three guns over five seeds: every run reaches room 3, at least
+// four reach room 4, at least one reaches room 6, and no run clears the boss
+// room (8) without losing a pip on the way. Every step stays inside the shot
+// and orb caps and keeps the first prompt first.
 
 import { describe, expect, it } from 'vitest';
 import { LIMITS } from '../../src/recipe/schema';
@@ -8,32 +13,32 @@ import { BOSS_ROOM } from '../../src/game/rooms';
 import { describeResult, playRun, type BotResult } from '../helpers/bot';
 
 const GUNS = ['shotgun that fires smaller shotguns', 'freezing bouncy minigun', 'sniper that swaps places with what it hits'];
-const SEEDS = [1, 2, 3];
+const SEEDS = [1, 2, 3, 4, 5];
 /** 20 simulated minutes per run at most. */
 const MAX_SIM_S = 20 * 60;
 
-describe('full runs (bot)', () => {
-  const results: BotResult[] = [];
+const pipsThroughBoss = (r: BotResult) => r.rooms.filter((l) => l.room <= BOSS_ROOM).reduce((n, l) => n + l.pipsLost, 0);
 
+describe('full runs (bot)', () => {
   for (const gun of GUNS) {
-    it(`"${gun}" survives to room 3, never trivialises room 8, and stays inside the caps`, async () => {
-      for (const seed of SEEDS) {
-        const r = await playRun(gun, seed, { maxSimS: MAX_SIM_S });
-        results.push(r);
-        console.log(describeResult(r));
-        expect(r.error, describeResult(r)).toBeNull();
-        expect(r.roomReached, describeResult(r)).toBeGreaterThanOrEqual(3);
-        const throughBoss = r.rooms.filter((l) => l.room <= BOSS_ROOM);
-        if (r.roomCleared >= BOSS_ROOM) {
-          expect(throughBoss.reduce((n, l) => n + l.pipsLost, 0), describeResult(r)).toBeGreaterThan(0);
-        }
-        expect(r.maxLiveShots).toBeLessThanOrEqual(LIMITS.maxLive);
-        expect(r.maxLiveShots).toBeLessThanOrEqual(400);
-        expect(r.maxOrbs).toBeLessThanOrEqual(MAX_ORBS);
-        expect(r.maxOrbs).toBeLessThanOrEqual(96);
-        expect(r.promptsKeepFirst).toBe(true);
-        expect(r.simSeconds).toBeLessThanOrEqual(MAX_SIM_S + 1e-6);
+    it(`"${gun}": room 3 on every seed, room 4 on 4 of 5, room 6 on one, never a clean boss room, inside the caps`, async () => {
+      const results: BotResult[] = [];
+      for (const seed of SEEDS) results.push(await playRun(gun, seed, { maxSimS: MAX_SIM_S }));
+      const all = results.map(describeResult).join('\n');
+      for (const r of results) {
+        const msg = describeResult(r);
+        expect(r.error, msg).toBeNull();
+        expect(r.died, `${msg}\n(the run should end in death, not the sim-time cap)`).toBe(true);
+        expect(r.roomReached, msg).toBeGreaterThanOrEqual(3);
+        if (r.roomCleared >= BOSS_ROOM) expect(pipsThroughBoss(r), msg).toBeGreaterThan(0);
+        expect(r.maxLiveShots, msg).toBeLessThanOrEqual(LIMITS.maxLive);
+        expect(r.maxLiveShots, msg).toBeLessThanOrEqual(400);
+        expect(r.maxOrbs, msg).toBeLessThanOrEqual(MAX_ORBS);
+        expect(r.maxOrbs, msg).toBeLessThanOrEqual(96);
+        expect(r.promptsKeepFirst, msg).toBe(true);
       }
+      expect(results.filter((r) => r.roomReached >= 4).length, all).toBeGreaterThanOrEqual(4);
+      expect(results.filter((r) => r.roomReached >= 6).length, all).toBeGreaterThanOrEqual(1);
     }, 20_000);
   }
 

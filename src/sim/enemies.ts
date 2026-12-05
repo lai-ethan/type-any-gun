@@ -38,7 +38,9 @@
 // Personal space: an enemy's centre never ends a step closer to the player
 // horizontally than PLAYER_RADIUS + its radius + MIN_GAP (it is pushed out), so
 // it never sits inside the camera. Contact is horizontal: within that distance
-// + CONTACT_SLACK, with its body overlapping the player's height. A contact hit
+// + CONTACT_SLACK, with its body overlapping the player's height. The hit lands
+// once the enemy has stayed in contact for its CONTACT_WINDUP_S (0 for chasers,
+// so swarm and shield bodies can be shaken off by moving away). A contact hit
 // that lands (or is absorbed) knocks the enemy back KNOCKBACK_SPEED along the
 // line from the player, through `vel`, and it stops chasing for KNOCKBACK_S, so
 // it slides about KNOCKBACK_SPEED / STEER_RATE = 2.5 m (less against a solid).
@@ -57,12 +59,12 @@ export const ENEMY_STATS: Record<EnemyKind, { hp: number; speed: number; radius:
   shooter: { hp: 30, speed: 2, radius: 0.45, height: 1.6 },
   shield: { hp: 60, speed: 2.5, radius: 0.7, height: 1.1 },
   // A swarm unit is small: 1.4 puts its top just above the eye line.
-  swarm: { hp: 8, speed: 6, radius: 0.25, height: 1.4 },
+  swarm: { hp: 8, speed: 4.5, radius: 0.25, height: 1.4 },
   boss: { hp: 1200, speed: 2, radius: 1.5, height: 1.8 },
 };
 
 /** hp × (1 + HP_PER_ROOM × (room − 1)). */
-export const HP_PER_ROOM = 0.15;
+export const HP_PER_ROOM = 0.1;
 /** spawnEnemy('swarm') makes this many, in a ring of SWARM_RING metres. */
 export const SWARM_GROUP = 8;
 export const SWARM_RING = 1.2;
@@ -97,6 +99,12 @@ export const STEER_RATE = 6;
 export const MAX_ENEMY_SPEED = 20;
 /** Contact reaches this far past the closest an enemy may stand. */
 export const CONTACT_SLACK = 0.1;
+/**
+ * Seconds an enemy must stay in contact, without a break, before its hit lands
+ * (enemy time), by kind. Swarm and shield wind up (Task 15 tuning: a 16-robot
+ * swarm otherwise took a pip a second from anyone it reached).
+ */
+export const CONTACT_WINDUP_S: Record<EnemyKind, number> = { chaser: 0, shooter: 0, shield: 0.3, swarm: 0.4, boss: 0 };
 /**
  * Horizontal clearance kept between an enemy's body and the player's. With
  * PLAYER_RADIUS this keeps an enemy's nearest surface 1.0 m from the player's
@@ -149,7 +157,7 @@ function spawnOne(sim: Sim, kind: EnemyKind, x: number, floor: number, z: number
 }
 
 function newAI(sim: Sim, kind: EnemyKind, room: number): EnemyAI {
-  const ai: EnemyAI = { room, fireS: 0, spawnS: 0, strafe: 1, bursts: 0, recoilS: 0, safeX: NaN, safeZ: NaN };
+  const ai: EnemyAI = { room, fireS: 0, spawnS: 0, strafe: 1, bursts: 0, recoilS: 0, safeX: NaN, safeZ: NaN, contactS: 0 };
   if (kind === 'shooter') {
     // Staggered so a pack does not fire in step; the sim's seeded RNG only.
     ai.fireS = 1 + sim.rng.next();
@@ -262,7 +270,11 @@ function stepEnemy(sim: Sim, t: Target, edt: number, events: SimEvent[]): void {
     if (other && touching(t, other)) dealDamage(sim, other, CHARM_DPS * dt, events, false);
     return;
   }
-  if (touchesPlayer(sim, t) && hitPlayer(sim, events)) knockBack(sim, t, ai);
+  if (!touchesPlayer(sim, t)) ai.contactS = 0;
+  else {
+    ai.contactS += dt;
+    if (ai.contactS >= CONTACT_WINDUP_S[kind] - EPS && hitPlayer(sim, events)) { ai.contactS = 0; knockBack(sim, t, ai); }
+  }
   if (kind === 'shooter') {
     ai.fireS -= dt;
     if (ai.fireS <= EPS) { ai.fireS += SHOOTER_FIRE_S; fireAtPlayer(sim, t, events); }
