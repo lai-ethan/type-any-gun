@@ -7,7 +7,7 @@ import type { FireInput } from '../sim/types';
 import type { MoveInput } from './player';
 
 const LOOK_SENSITIVITY = 0.0022; // radians per pixel
-const PITCH_LIMIT = Math.PI / 2 - 0.01;
+export const PITCH_LIMIT = Math.PI / 2 - 0.01;
 
 export class Input {
   yaw = 0;

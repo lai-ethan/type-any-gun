@@ -1,16 +1,15 @@
-// Plain three.js drawing for the game shell: a flat-shaded arena, the targets,
-// the live shots, and a block of a gun in view. Deliberately simple; Task 10
-// replaces the shot and gun drawing. Those two sit behind small interfaces
-// (ShotDrawer, GunDrawer) that match Task 10's ShotLayer and GunView, so main.ts
-// swaps a constructor and nothing else.
+// Plain three.js drawing for the game shell: a flat-shaded arena and the targets.
+// The live shots (shots.ts, ShotLayer), the gun in view (gunview.ts, GunView) and
+// the effects (fx.ts) draw themselves into this scene and camera; ShotDrawer and
+// GunDrawer are the small interfaces those two implement.
 
 import * as THREE from 'three';
-import { LIMITS, type Emitter, type Look } from '../../recipe/schema';
+import type { Emitter, Look } from '../../recipe/schema';
 import type { AABB, Shot, SimEvent, Target } from '../../sim/types';
 
-/** Draws the sim's live shots each frame (Task 10: ShotLayer). */
+/** Draws the sim's live shots each frame (ShotLayer). */
 export interface ShotDrawer { sync(shots: Shot[]): void }
-/** Draws the gun in view (Task 10: GunView). */
+/** Draws the gun in view (GunView). */
 export interface GunDrawer {
   build(look: Look, emitter: Emitter): void;
   onEvent(e: SimEvent): void;
@@ -23,7 +22,6 @@ const FLOOR_COLOR = 0x3a4150;
 const WALL_COLOR = 0x5b6475;
 const SOLID_COLOR = 0x7b8496;
 const SKY_COLOR = 0x1d2230;
-const HOSTILE_COLOR = '#ff3030';
 const NEUTRAL_COLOR = '#ffffff';
 
 const colors = new Map<string, THREE.Color>();
@@ -63,72 +61,6 @@ function buildArena(scene: THREE.Scene, layout: ArenaLayout): void {
   const grid = new THREE.GridHelper(b.max[0] - b.min[0], (b.max[0] - b.min[0]) / 2, 0x4a5262, 0x4a5262);
   grid.position.y = y0 + 0.01;
   scene.add(grid);
-}
-
-/** Every live shot as one instance of a sphere, in its recipe's primary colour. */
-export class PlainShots implements ShotDrawer {
-  private readonly mesh: THREE.InstancedMesh;
-  private readonly m = new THREE.Matrix4();
-
-  constructor(scene: THREE.Scene) {
-    const geo = new THREE.SphereGeometry(1, 10, 8);
-    this.mesh = new THREE.InstancedMesh(geo, new THREE.MeshBasicMaterial(), LIMITS.maxLive);
-    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.mesh.setColorAt(0, colorOf(NEUTRAL_COLOR)); // creates instanceColor
-    this.mesh.count = 0;
-    this.mesh.frustumCulled = false;
-    scene.add(this.mesh);
-  }
-
-  sync(shots: Shot[]): void {
-    const n = Math.min(shots.length, LIMITS.maxLive);
-    const m = this.m;
-    let k = 0;
-    for (let i = 0; i < n; i++) {
-      const s = shots[i]!;
-      if (s.dead) continue;
-      const r = s.radius;
-      m.makeScale(r, r, r).setPosition(s.pos[0], s.pos[1], s.pos[2]);
-      this.mesh.setMatrixAt(k, m);
-      this.mesh.setColorAt(k, colorOf(s.hostile ? HOSTILE_COLOR : s.recipe.look.primary));
-      k++;
-    }
-    this.mesh.count = k;
-    this.mesh.instanceMatrix.needsUpdate = true;
-    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
-  }
-}
-
-/** A block with a barrel, fixed in the lower right of the view, in the gun's colours. */
-export class PlainGun implements GunDrawer {
-  private readonly group = new THREE.Group();
-  private readonly body: THREE.Mesh;
-  private readonly barrel: THREE.Mesh;
-  /** Metres the gun is pushed back by the last shot; returns linearly. */
-  private kick = 0;
-
-  constructor(camera: THREE.Camera) {
-    this.body = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.14, 0.4), new THREE.MeshStandardMaterial({ flatShading: true }));
-    this.barrel = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, 0.3), new THREE.MeshStandardMaterial({ flatShading: true }));
-    this.barrel.position.set(0, 0.03, -0.32);
-    this.group.add(this.body, this.barrel);
-    this.group.position.set(0.25, -0.22, -0.5);
-    camera.add(this.group);
-  }
-
-  build(look: Look, _emitter: Emitter): void {
-    (this.body.material as THREE.MeshStandardMaterial).color.copy(colorOf(look.primary));
-    (this.barrel.material as THREE.MeshStandardMaterial).color.copy(colorOf(look.secondary));
-  }
-
-  onEvent(e: SimEvent): void {
-    if (e.t === 'fire') this.kick = Math.max(this.kick, 0.03 + 0.07 * e.kick);
-  }
-
-  update(dt: number, _moveSpeed: number, _yawRate: number): void {
-    this.kick = Math.max(0, this.kick - dt * 0.6);
-    this.group.position.z = -0.5 + this.kick;
-  }
 }
 
 /** One cylinder per target, coloured by health and hidden while dead. */

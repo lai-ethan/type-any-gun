@@ -1,0 +1,371 @@
+// The gun in first-person view: built from boxes, cylinders, rings and balls by
+// `look.body` and the emitter (gunparts.ts), coloured by `look.primary` and
+// `look.secondary`, and moved only by springs:
+//   - recoil: z push and pitch up on every `fire`, scaled by the emitter's kick
+//     and felt by `look.recoil` (snap 320/22, heavy 140/14 with a roll, float
+//     60/6 drifting up, none: no kick at all);
+//   - sway from the yaw rate, bob from the move speed;
+//   - a reload dip-and-twist over the reload's seconds, with a slap near the end;
+//   - a charge shake and glow that grow while a charge gun is held (setCharge).
+// `assemble(s)` plays while a gun is being built: the current parts burst into
+// an exploded view and drift back together over `s` seconds; `build` then throws
+// those parts out and flies the new gun's parts in from off-screen.
+
+import * as THREE from 'three';
+import type { Emitter, Look } from '../../recipe/schema';
+import type { SimEvent } from '../../sim/types';
+import { gunLayout, type PartSpec } from './gunparts';
+import { colorOf, type GunDrawer } from './scene';
+import { Spring } from './spring';
+
+export { Spring } from './spring';
+
+/** Where the gun's grip sits in camera space. */
+const ANCHOR = new THREE.Vector3(0.2, -0.16, -0.5);
+
+/**
+ * Recoil feel: spring stiffness and damping, and the impulse per unit of kick
+ * (back and lift in m/s, pitch and roll in rad/s). Peaks come out near 4 cm and
+ * 7° for the starter's snap at kick 0.3, 15 cm and 17° for a heavy gun at kick 1.
+ */
+const FEEL: Record<Look['recoil'], { k: number; c: number; back: number; pitch: number; roll: number; lift: number }> = {
+  snap: { k: 320, c: 22, back: 2.3, pitch: 7, roll: 0, lift: 0 },
+  heavy: { k: 140, c: 14, back: 2.6, pitch: 5, roll: 2.5, lift: -0.6 },
+  float: { k: 60, c: 6, back: 0.8, pitch: 2, roll: 1, lift: 1.2 },
+  none: { k: 320, c: 22, back: 0, pitch: 0, roll: 0, lift: 0 },
+};
+
+/** Fly-in: each part's progress springs 0 → 1, a little overshoot. */
+const PART_K = 170;
+const PART_C = 15;
+/** Seconds over which the parts start flying in, first to last. */
+const FLY_IN_STAGGER_S = 0.35;
+/** Old parts thrown out by `build` are removed after this long. */
+const THROW_S = 0.6;
+
+// Shared geometry: unit shapes, scaled per part. Never disposed.
+const GEO: Record<PartSpec['shape'], THREE.BufferGeometry> = {
+  box: new THREE.BoxGeometry(1, 1, 1),
+  cyl: new THREE.CylinderGeometry(1, 1, 1, 14),
+  ring: new THREE.TorusGeometry(1, 0.14, 6, 24),
+  ball: new THREE.IcosahedronGeometry(1, 1),
+};
+const DARK = 0x2a2d34;
+
+interface Part {
+  mesh: THREE.Mesh;
+  restPos: THREE.Vector3;
+  restQuat: THREE.Quaternion;
+  awayPos: THREE.Vector3;
+  awayQuat: THREE.Quaternion;
+  /** 0 = away, 1 = at rest. */
+  p: Spring;
+  /** Seconds before `p` starts moving. */
+  delay: number;
+  spin: number;
+  spinAngle: number;
+  /** Rings spin about z; everything else about y. */
+  spinAxis: THREE.Vector3;
+  /** Per-part phase for the hover wobble while assembling. */
+  phase: number;
+}
+
+interface Thrown { mesh: THREE.Mesh; vel: THREE.Vector3; axis: THREE.Vector3; rate: number; left: number }
+
+const Y_AXIS = new THREE.Vector3(0, 1, 0);
+const Z_AXIS = new THREE.Vector3(0, 0, 1);
+
+function rand(a: number, b: number): number {
+  return a + Math.random() * (b - a);
+}
+
+export class GunView implements GunDrawer {
+  /** Muzzle point, a child of the moving gun; Fx hangs the flash and light here. */
+  readonly muzzle = new THREE.Object3D();
+  private readonly anchor = new THREE.Group();
+  private readonly rig = new THREE.Group();
+  private parts: Part[] = [];
+  private thrown: Thrown[] = [];
+  /** Materials of thrown-out builds, disposed once their parts are gone. */
+  private oldMaterials: { mats: THREE.Material[]; left: number }[] = [];
+  private mats: THREE.MeshStandardMaterial[] = [];
+  private glow: THREE.MeshStandardMaterial | null = null;
+  private readonly chargeOrb: THREE.Mesh;
+  private readonly chargeMat = new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
+
+  private feel = FEEL.snap;
+  private kickScale = 0.3;
+  // Recoil springs (feel-dependent).
+  private readonly back = new Spring(320, 22);
+  private readonly pitch = new Spring(320, 22);
+  private readonly roll = new Spring(320, 22);
+  private readonly lift = new Spring(320, 22);
+  // Sway, bob, reload and shake springs (fixed feel).
+  private readonly swayX = new Spring(90, 13);
+  private readonly swayYaw = new Spring(90, 13);
+  private readonly swayRoll = new Spring(90, 13);
+  private readonly bobY = new Spring(160, 18);
+  private readonly dip = new Spring(120, 16);
+  private readonly twist = new Spring(120, 16);
+  private readonly shakeX = new Spring(700, 12);
+  private readonly shakeY = new Spring(700, 12);
+  private readonly springs = [this.back, this.pitch, this.roll, this.lift, this.swayX, this.swayYaw, this.swayRoll,
+    this.bobY, this.dip, this.twist, this.shakeX, this.shakeY];
+
+  private bobPhase = 0;
+  private reloadT = 0;
+  private reloadS = 0;
+  private slapped = false;
+  private charge = 0;
+  /** Seconds into an assembly, and its planned length (0: not assembling). */
+  private assembleT = 0;
+  private assembleS = 0;
+  private time = 0;
+
+  private readonly q = new THREE.Quaternion();
+  private readonly e = new THREE.Euler();
+
+  constructor(camera: THREE.Camera) {
+    this.anchor.position.copy(ANCHOR);
+    this.anchor.add(this.rig);
+    this.rig.add(this.muzzle);
+    this.chargeOrb = new THREE.Mesh(GEO.ball, this.chargeMat);
+    this.chargeOrb.visible = false;
+    this.muzzle.add(this.chargeOrb);
+    camera.add(this.anchor);
+  }
+
+  build(look: Look, emitter: Emitter): void {
+    this.throwOut();
+    this.assembleS = 0;
+    this.assembleT = 0;
+
+    this.feel = FEEL[look.recoil] ?? FEEL.snap;
+    for (let i = 0; i < 4; i++) { this.springs[i]!.stiffness = this.feel.k; this.springs[i]!.damping = this.feel.c; }
+    this.kickScale = emitter.kick;
+
+    const primary = colorOf(look.primary);
+    const secondary = colorOf(look.secondary);
+    const mat = (paint: PartSpec['paint']): THREE.MeshStandardMaterial => {
+      switch (paint) {
+        case 'primary': return new THREE.MeshStandardMaterial({ color: primary, flatShading: true, roughness: 0.55, metalness: 0.2 });
+        case 'secondary': return new THREE.MeshStandardMaterial({ color: secondary, flatShading: true, roughness: 0.4, metalness: 0.3 });
+        case 'glow': return new THREE.MeshStandardMaterial({ color: secondary, emissive: secondary, emissiveIntensity: 0.9, flatShading: true });
+        case 'dark': return new THREE.MeshStandardMaterial({ color: DARK, flatShading: true, roughness: 0.35, metalness: 0.6 });
+      }
+    };
+    const byPaint = new Map<PartSpec['paint'], THREE.MeshStandardMaterial>();
+    const paint = (p: PartSpec['paint']) => {
+      let m = byPaint.get(p);
+      if (!m) { m = mat(p); byPaint.set(p, m); }
+      return m;
+    };
+    this.glow = paint('glow');
+    this.mats = [...byPaint.values()];
+    this.chargeMat.color.copy(secondary);
+
+    const layout = gunLayout(look, emitter);
+    this.rig.scale.setScalar(layout.scale);
+    this.muzzle.position.set(...layout.muzzle);
+    const n = layout.parts.length;
+    this.parts = layout.parts.map((spec, i) => {
+      const mesh = new THREE.Mesh(GEO[spec.shape], paint(spec.paint));
+      mesh.scale.set(...spec.size);
+      const restPos = new THREE.Vector3(...spec.pos);
+      const restQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(...spec.rot));
+      // Off-screen: below, to the right and behind the view, tumbled.
+      const awayPos = new THREE.Vector3(rand(-0.2, 0.9), rand(-1.1, -0.6), rand(0.1, 0.6));
+      const awayQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(rand(-3, 3), rand(-3, 3), rand(-3, 3)));
+      mesh.position.copy(awayPos);
+      mesh.quaternion.copy(awayQuat);
+      this.rig.add(mesh);
+      return {
+        mesh, restPos, restQuat, awayPos, awayQuat, p: new Spring(PART_K, PART_C),
+        delay: n > 1 ? (FLY_IN_STAGGER_S * i) / (n - 1) : 0, spin: spec.spin, spinAngle: 0,
+        spinAxis: spec.shape === 'ring' ? Z_AXIS : Y_AXIS, phase: rand(0, Math.PI * 2),
+      };
+    });
+    for (const part of this.parts) part.p.target = 1;
+  }
+
+  /**
+   * Starts the building animation: the parts burst apart into an exploded view
+   * and drift back together over `seconds`. Ends when `build` is called.
+   */
+  assemble(seconds: number): void {
+    this.assembleS = Math.max(0.3, seconds);
+    this.assembleT = 0;
+    for (const part of this.parts) {
+      // Away becomes an exploded pose near the gun; progress springs back from 1 toward 0.
+      const dir = part.restPos.clone().add(new THREE.Vector3(rand(-0.05, 0.05), rand(0, 0.06), rand(-0.05, 0.05)));
+      if (dir.lengthSq() < 1e-6) dir.set(0, 1, 0);
+      dir.normalize();
+      part.awayPos.copy(part.restPos).addScaledVector(dir, rand(0.1, 0.2));
+      part.awayQuat.copy(part.restQuat).multiply(this.q.setFromEuler(this.e.set(rand(-1, 1), rand(-1, 1), rand(-1, 1))));
+      part.delay = 0;
+      part.p.target = 0;
+    }
+  }
+
+  /** Charge progress 0..1 for a charge gun being held; 0 otherwise. */
+  setCharge(f: number): void {
+    this.charge = Math.max(0, Math.min(1, f));
+  }
+
+  onEvent(e: SimEvent): void {
+    switch (e.t) {
+      case 'fire': {
+        const f = this.feel;
+        if (f.back === 0) return;
+        const k = 0.25 + this.kickScale;
+        this.back.kick(f.back * k);
+        this.pitch.kick(f.pitch * k);
+        if (f.roll) this.roll.kick(f.roll * k * (Math.random() < 0.5 ? -1 : 1));
+        if (f.lift) this.lift.kick(f.lift * k);
+        break;
+      }
+      case 'reload':
+        this.reloadS = Math.max(0.05, e.s);
+        this.reloadT = 0;
+        this.slapped = false;
+        break;
+      case 'empty':
+        this.pitch.kick(-1.5);
+        break;
+      case 'playerHurt':
+        this.shakeX.kick(rand(-0.5, 0.5));
+        this.shakeY.kick(-0.5);
+        break;
+      default:
+        break;
+    }
+  }
+
+  update(dt: number, moveSpeed: number, yawRate: number): void {
+    if (!(dt > 0)) return;
+    this.time += dt;
+
+    // Sway: the gun lags behind a turn. Bob: a figure-eight from walking.
+    const yr = Math.max(-8, Math.min(8, yawRate));
+    this.swayX.target = yr * 0.008;
+    this.swayYaw.target = -yr * 0.025;
+    this.swayRoll.target = yr * 0.04;
+    const amp = Math.min(1, moveSpeed / 7) * 0.012;
+    this.bobPhase += dt * (4 + moveSpeed * 1.2);
+    this.bobY.target = amp * (1 - 2 * Math.abs(Math.sin(this.bobPhase)));
+    const bobX = amp * Math.cos(this.bobPhase);
+
+    // Reload: dip and twist over the reload's seconds, a slap when the magazine goes in.
+    if (this.reloadS > 0) {
+      this.reloadT += dt;
+      const u = Math.min(1, this.reloadT / this.reloadS);
+      const bump = Math.sin(Math.PI * Math.min(1, u * 1.15));
+      this.dip.target = -0.12 * Math.max(0, bump);
+      this.twist.target = 0.8 * Math.max(0, bump);
+      if (!this.slapped && u >= 0.7) { this.slapped = true; this.lift.kick(0.5); this.shakeY.kick(0.2); }
+      if (u >= 1) { this.reloadS = 0; this.dip.target = 0; this.twist.target = 0; }
+    }
+
+    // Charge: a shake that grows with the square of the charge, and the glow brightens.
+    const c = this.charge;
+    if (c > 0) {
+      const s = c * c * 0.15;
+      this.shakeX.kick(rand(-s, s));
+      this.shakeY.kick(rand(-s, s));
+    }
+    if (this.glow) {
+      const pulse = this.assembleS > 0 ? 0.6 + 0.6 * Math.sin(this.time * 12) : 0;
+      this.glow.emissiveIntensity = 0.9 + 3 * c + pulse;
+    }
+    this.chargeOrb.visible = c > 0.01;
+    if (this.chargeOrb.visible) {
+      this.chargeOrb.scale.setScalar(0.012 + 0.05 * c + 0.004 * Math.sin(this.time * 40));
+      this.chargeMat.opacity = 0.4 + 0.6 * c;
+    }
+
+    for (const s of this.springs) s.step(dt);
+
+    // Clamped so a fast gun's stacked kicks never push the gun out of view.
+    const clamp = (x: number, a: number) => Math.max(-a, Math.min(a, x));
+    this.rig.position.set(
+      this.swayX.x + bobX + this.shakeX.x,
+      this.bobY.x + this.dip.x + clamp(this.lift.x, 0.12) + this.shakeY.x,
+      clamp(this.back.x, 0.2),
+    );
+    this.rig.rotation.set(
+      clamp(this.pitch.x, 0.6) + this.twist.x * 0.25,
+      this.swayYaw.x,
+      this.swayRoll.x + clamp(this.roll.x, 0.5) + this.twist.x,
+    );
+
+    this.updateParts(dt);
+    this.updateThrown(dt);
+  }
+
+  private updateParts(dt: number): void {
+    if (this.assembleS > 0) {
+      this.assembleT += dt;
+      // Exploded at first, then most of the way back by the planned end.
+      const u = Math.min(1, this.assembleT / this.assembleS);
+      const target = 0.85 * u * u;
+      for (const part of this.parts) part.p.target = target;
+    }
+    const wobble = this.assembleS > 0 ? 0.25 : 0;
+    for (const part of this.parts) {
+      if (part.delay > 0) { part.delay -= dt; continue; }
+      part.p.step(dt);
+      const x = part.p.x;
+      part.mesh.position.lerpVectors(part.awayPos, part.restPos, x);
+      part.mesh.quaternion.slerpQuaternions(part.awayQuat, part.restQuat, Math.max(0, Math.min(1, x)));
+      if (wobble > 0) {
+        const w = Math.sin(this.time * 3 + part.phase) * wobble;
+        part.mesh.quaternion.multiply(this.q.setFromEuler(this.e.set(w, w * 0.7, 0)));
+        part.mesh.position.y += Math.sin(this.time * 2.3 + part.phase) * 0.01;
+      }
+      if (part.spin !== 0) {
+        part.spinAngle += part.spin * dt * (1 + 4 * this.charge);
+        part.mesh.quaternion.multiply(this.q.setFromAxisAngle(part.spinAxis, part.spinAngle));
+      }
+    }
+  }
+
+  /** The current parts fly out of view, tumbling, and are removed shortly. */
+  private throwOut(): void {
+    for (const part of this.parts) {
+      const out = part.mesh.position.clone();
+      if (out.lengthSq() < 1e-6) out.set(0, 1, 0);
+      out.normalize().multiplyScalar(rand(1.5, 3));
+      out.x += rand(0.5, 2);
+      out.y += rand(-0.5, 1.5);
+      out.z += rand(0.5, 2);
+      this.thrown.push({
+        mesh: part.mesh, vel: out, axis: new THREE.Vector3(rand(-1, 1), rand(-1, 1), rand(-1, 1)).normalize(),
+        rate: rand(6, 14), left: THROW_S,
+      });
+    }
+    this.parts = [];
+    if (this.mats.length > 0) this.oldMaterials.push({ mats: this.mats, left: THROW_S + 0.05 });
+    this.mats = [];
+    this.glow = null;
+  }
+
+  private updateThrown(dt: number): void {
+    if (this.thrown.length > 0) {
+      for (const t of this.thrown) {
+        t.left -= dt;
+        t.vel.y -= 6 * dt;
+        t.mesh.position.addScaledVector(t.vel, dt);
+        t.mesh.quaternion.multiply(this.q.setFromAxisAngle(t.axis, t.rate * dt));
+        if (t.left <= 0) this.rig.remove(t.mesh);
+      }
+      this.thrown = this.thrown.filter((t) => t.left > 0);
+    }
+    if (this.oldMaterials.length > 0) {
+      for (const o of this.oldMaterials) {
+        o.left -= dt;
+        if (o.left <= 0) for (const m of o.mats) m.dispose();
+      }
+      this.oldMaterials = this.oldMaterials.filter((o) => o.left > 0);
+    }
+  }
+}

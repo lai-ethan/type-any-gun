@@ -7,6 +7,10 @@
 // pips, shield and the shots. `playerMove` events (teleport, swap, recoil jump)
 // are copied back onto the game's player. The sim pauses while the text box is
 // open, while the pointer is not locked, and while the window is not focused.
+//
+// Presentation (gun view, shots, effects, sound) reads the sim's events and state
+// after the steps. Hit-stop on a kill pauses the frame accumulation for 40 ms;
+// screen shake moves only the rendered camera. Neither touches the sim.
 
 import { interpret, type InterpretResult } from '../interpret/index';
 import { DEFAULT_MODEL, loadModel, webgpuAvailable, type GunModel } from '../interpret/model';
@@ -14,9 +18,13 @@ import { STARTER, type Recipe } from '../recipe/schema';
 import { DT, Sim } from '../sim/sim';
 import type { FireInput, PlayerState, SimEvent, Vec3 } from '../sim/types';
 import { createHud } from './hud';
-import { Input } from './input';
+import { Input, PITCH_LIMIT } from './input';
 import { PLAYER, stepPlayer, type MoveInput } from './player';
-import { GameScene, PlainGun, PlainShots, type ArenaLayout, type GunDrawer, type ShotDrawer } from './render/scene';
+import { Audio as GunAudio } from './render/audio';
+import { Fx } from './render/fx';
+import { GunView } from './render/gunview';
+import { GameScene, type ArenaLayout } from './render/scene';
+import { ShotLayer } from './render/shots';
 
 declare global {
   interface Window {
@@ -30,6 +38,12 @@ declare global {
         play(on: boolean): void;
         /** Overrides these input fields every step until input(null); fire holds the trigger; yaw/pitch set the aim. */
         input(i: Partial<DebugInput> | null): void;
+        /**
+         * Runs `n` whole game frames now at a fixed `dt` (default 1/60), paused or not (an open
+         * text box still stops the sim), then renders once. Returns mean CPU ms per frame in the
+         * sim, and in presentation (update + sync, plus the one render call).
+         */
+        frames(n: number, dt?: number): { simMs: number; drawMs: number };
       };
     };
   }
@@ -40,6 +54,9 @@ const MAX_STEPS = 5;
 /** Real seconds counted per frame at most (a frame after a long stall). */
 const MAX_FRAME_S = 0.25;
 const SEED = 1;
+/** How long the gun's building animation is planned to last, by interpreter (seconds). */
+const MODEL_BUILD_S = 6;
+const MATCHER_BUILD_S = 0.5;
 
 /** 30 × 30 m with 6 m walls. Shots may fly above the walls; the bounds stop them 20 m up. */
 export const ARENA: ArenaLayout = {
@@ -72,8 +89,10 @@ type Phase = 'typing' | 'building' | 'paused' | 'playing';
 export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   const hud = createHud(root);
   const view = new GameScene(canvas, ARENA);
-  const shots: ShotDrawer = new PlainShots(view.scene);
-  const gun: GunDrawer = new PlainGun(view.camera);
+  const shots = new ShotLayer(view.scene);
+  const gun = new GunView(view.camera);
+  const fx = new Fx(view.scene, view.camera);
+  const audio = new GunAudio();
 
   const sim = new Sim({ seed: SEED, bounds: ARENA.bounds, solids: ARENA.solids });
   const me: PlayerState = {
@@ -123,6 +142,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   function equip(r: Recipe): void {
     sim.setRecipe(r);
     gun.build(sim.recipe.look, sim.recipe.emitter);
+    fx.setGun(sim.recipe.look, sim.recipe.emitter, gun.muzzle);
   }
 
   /** The original prompt in quotes, then each later change; prompts still building end in an ellipsis. */
@@ -135,14 +155,21 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
 
   async function build(text: string): Promise<InterpretResult> {
     building++;
+    let built = false;
     try {
       // The first prompt makes a new gun; every later one changes the current gun.
       const previous = prompts.length > 0 ? sim.recipe : undefined;
-      const result = await interpret(text, previous, { model: model?.ready ? model : undefined });
+      const useModel = model?.ready ? model : undefined;
+      // The gun comes apart while it is rebuilt (the model takes seconds, the matcher none).
+      gun.assemble(useModel ? MODEL_BUILD_S : MATCHER_BUILD_S);
+      const result = await interpret(text, previous, { model: useModel });
       equip(result.recipe);
+      built = true;
       prompts.push(text);
       return result;
     } finally {
+      // A failed build puts the current gun back together.
+      if (!built) gun.build(sim.recipe.look, sim.recipe.emitter);
       // Confirmed above, or rolled back when the build failed.
       pendingPrompts.splice(pendingPrompts.indexOf(text), 1);
       building--;
@@ -184,7 +211,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     const d = debugInput;
     if (d) {
       if (d.yaw !== undefined) input.yaw = d.yaw;
-      if (d.pitch !== undefined) input.pitch = d.pitch;
+      if (d.pitch !== undefined) input.pitch = Math.max(-PITCH_LIMIT, Math.min(PITCH_LIMIT, d.pitch));
     }
     const move = input.takeMove();
     const fire = input.takeFire();
@@ -231,6 +258,8 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
       if (e.pips <= 0) sim.player.pips = PLAYER.pips;
     }
     gun.onEvent(e);
+    fx.onEvent(e);
+    audio.onEvent(e, sim.recipe.look);
     view.onEvent(e);
   }
 
@@ -263,26 +292,66 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     if (notice !== shownNotice) { shownNotice = notice; hud.setPaused(notice); }
   }
 
-  const eye: [number, number, number] = [0, 0, 0];
-  let last = performance.now();
+  /** Charge gun being held: 0..1 of the way to full; 0 otherwise. */
+  function chargeFraction(): number {
+    const e = sim.recipe.emitter;
+    if (e.kind !== 'charge' || e.chargeS <= 0 || sim.reloadLeft > 0) return 0;
+    return 1 - sim.chargeLeft / e.chargeS;
+  }
+
   let acc = 0;
+  /** The sim part of a frame: fixed steps for `dt` of real time. `run` ignores pause (debug.frames). */
+  function simulate(dt: number, run: boolean): void {
+    if (hud.asking || (!run && paused())) { acc = 0; return; }
+    if (fx.hitStopped) return; // hit-stop: this frame's time is not counted
+    acc += dt;
+    let n = 0;
+    while (acc >= DT && n < MAX_STEPS) { tick(); acc -= DT; n++; }
+    if (acc >= DT) acc = 0; // too far behind: drop the rest
+  }
+
+  /** The presentation part of a frame, before rendering. */
+  function present(dt: number): void {
+    updateHud();
+    shots.sync(sim.shots);
+    gun.setCharge(chargeFraction());
+    gun.update(dt, Math.hypot(me.vel[0], me.vel[2]), dt > 0 ? input.takeYawDelta() / dt : 0);
+    fx.update(dt);
+  }
+
+  const eye: [number, number, number] = [0, 0, 0];
+  function draw(dt: number): void {
+    const s = fx.shakePos;
+    eye[0] = me.pos[0] + s.x; eye[1] = me.pos[1] + PLAYER.eyeHeight + s.y; eye[2] = me.pos[2] + s.z;
+    view.render(eye, input.yaw + fx.shakeYaw, input.pitch + fx.shakePitch, sim.targets, dt);
+  }
+
+  let last = performance.now();
   function frame(now: number): void {
     requestAnimationFrame(frame);
     const dt = Math.min(MAX_FRAME_S, Math.max(0, (now - last) / 1000));
     last = now;
-    if (paused()) {
-      acc = 0;
-    } else {
-      acc += dt;
-      let n = 0;
-      while (acc >= DT && n < MAX_STEPS) { tick(); acc -= DT; n++; }
-      if (acc >= DT) acc = 0; // too far behind: drop the rest
+    simulate(dt, false);
+    present(dt);
+    draw(dt);
+  }
+
+  function frames(n: number, dt = DT): { simMs: number; drawMs: number } {
+    const count = Math.max(1, Math.floor(n));
+    let simMs = 0;
+    let presentMs = 0;
+    for (let i = 0; i < count; i++) {
+      const t0 = performance.now();
+      simulate(dt, true);
+      const t1 = performance.now();
+      present(dt);
+      presentMs += performance.now() - t1;
+      simMs += t1 - t0;
     }
-    updateHud();
-    shots.sync(sim.shots);
-    gun.update(dt, Math.hypot(me.vel[0], me.vel[2]), dt > 0 ? input.takeYawDelta() / dt : 0);
-    eye[0] = me.pos[0]; eye[1] = me.pos[1] + PLAYER.eyeHeight; eye[2] = me.pos[2];
-    view.render(eye, input.yaw, input.pitch, sim.targets, dt);
+    const t2 = performance.now();
+    draw(dt);
+    const renderMs = performance.now() - t2;
+    return { simMs: simMs / count, drawMs: presentMs / count + renderMs };
   }
 
   // Pausing: focus and pointer lock.
@@ -290,14 +359,17 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   window.addEventListener('focus', () => { focused = true; });
   document.addEventListener('pointerlockchange', () => { if (!locked()) input.clear(); });
   window.addEventListener('mousedown', () => { if (!hud.asking && !locked()) lock(); });
+  // Sound may only start inside a user gesture; capture so the text box's own handlers cannot hide it.
+  window.addEventListener('pointerdown', () => audio.unlock(), { capture: true });
+  window.addEventListener('keydown', () => audio.unlock(), { capture: true });
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.repeat && !hud.asking) { e.preventDefault(); void openBox(); }
   });
 
   // Boot: the starter gun, the model in the background, the text box open.
   hud.setRoom('RANGE');
-  hud.setPrompts([]);
   equip(STARTER);
+  showPrompts();
   if (DEFAULT_MODEL && webgpuAvailable()) {
     hud.setModelStatus('model: starting');
     loadModel(DEFAULT_MODEL, (f) => hud.setModelStatus(`model: loading ${Math.round(f * 100)}%`)).then(
@@ -318,6 +390,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
         debugInput = i ? { ...i } : null;
         if (!i || i.fire === undefined) debugFireWasDown = false;
       },
+      frames,
     },
   };
 
