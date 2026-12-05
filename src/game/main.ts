@@ -4,7 +4,8 @@
 // Each frame accumulates real time and runs the sim in fixed DT steps (at most
 // MAX_STEPS per frame). The game owns the player's movement: before each sim step
 // it copies position, velocity, aim and airborne into `sim.player`; the sim owns
-// pips, shield and the shots. `playerMove` events (teleport, swap, recoil jump)
+// pips, shield, invulnerability, the shots and any enemies and their orbs
+// (enemies spawn only through debug.spawn for now). `playerMove` events (teleport, swap, recoil jump)
 // are copied back onto the game's player. The sim pauses while the text box is
 // open, while the pointer is not locked, and while the window is not focused.
 //
@@ -16,6 +17,7 @@ import { interpret, type InterpretResult } from '../interpret/index';
 import { DEFAULT_MODEL, loadModel, webgpuAvailable, type GunModel } from '../interpret/model';
 import { STARTER, type Recipe } from '../recipe/schema';
 import { DT, Sim } from '../sim/sim';
+import { spawnEnemy, type EnemyKind } from '../sim/enemies';
 import type { FireInput, PlayerState, SimEvent, Vec3 } from '../sim/types';
 import { arm } from './arm';
 import { createHud } from './hud';
@@ -45,6 +47,11 @@ declare global {
          * sim, and in presentation (update + sync, plus the one render call).
          */
         frames(n: number, dt?: number): { simMs: number; drawMs: number };
+        /**
+         * Spawns an enemy (chaser, shooter, shield, swarm = a group of 8, boss) standing at
+         * (x, z), hp scaled for `room` (default 1). Returns its id (a swarm's first).
+         */
+        spawn(kind: string, x: number, z: number, room?: number): number;
       };
     };
   }
@@ -81,6 +88,8 @@ const DUMMY_RESPAWN_S = 3;
 const DUMMY_SPOTS: Vec3[] = [
   [-7, 1.3, -6], [-3.5, 1.3, -9], [0, 1.3, -11], [3.5, 1.3, -9], [7, 1.3, -6], [0, 1.3, -3],
 ];
+
+const ENEMY_KINDS: readonly EnemyKind[] = ['chaser', 'shooter', 'shield', 'swarm', 'boss'];
 
 interface DebugInput { fwd: number; right: number; jump: boolean; dash: boolean; fire: boolean; reload: boolean; yaw: number; pitch: number }
 type DebugOverride = Partial<DebugInput>;
@@ -256,9 +265,11 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
       me.pos[0] = e.pos[0]; me.pos[1] = e.pos[1]; me.pos[2] = e.pos[2];
       me.vel[0] = e.vel[0]; me.vel[1] = e.vel[1]; me.vel[2] = e.vel[2];
     } else if (e.t === 'playerHurt') {
-      sim.player.invulnS = PLAYER.invulnS;
+      // The sim starts and counts down invulnerability (Sim.hurtPlayer, effects.ts).
       // Range mode is practice: running out of pips refills them.
       if (e.pips <= 0) sim.player.pips = PLAYER.pips;
+      // A hit the shield absorbed is not a hurt: only the scene's shield flash shows it.
+      if (e.absorbed) { view.onEvent(e); return; }
     }
     gun.onEvent(e);
     fx.onEvent(e);
@@ -276,7 +287,6 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     sp.airborne = me.airborne;
     const events = sim.step(fire);
     for (const e of events) onEvent(e);
-    sp.invulnS = Math.max(0, sp.invulnS - DT);
     respawnDummies();
   }
 
@@ -326,7 +336,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   function draw(dt: number): void {
     const s = fx.shakePos;
     eye[0] = me.pos[0] + s.x; eye[1] = me.pos[1] + PLAYER.eyeHeight + s.y; eye[2] = me.pos[2] + s.z;
-    view.render(eye, input.yaw + fx.shakeYaw, input.pitch + fx.shakePitch, sim.targets, dt);
+    view.render(eye, input.yaw + fx.shakeYaw, input.pitch + fx.shakePitch, sim.targets, dt, sim.orbs);
   }
 
   let last = performance.now();
@@ -394,6 +404,10 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
         if (!i || i.fire === undefined) debugFireWasDown = false;
       },
       frames,
+      spawn(kind, x, z, room = 1) {
+        if (!ENEMY_KINDS.includes(kind as EnemyKind)) throw new Error(`unknown enemy kind: ${kind}`);
+        return spawnEnemy(sim, kind as EnemyKind, [x, 0, z], room);
+      },
     },
   };
 

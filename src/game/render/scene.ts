@@ -1,11 +1,13 @@
-// Plain three.js drawing for the game shell: a flat-shaded arena and the targets.
+// Plain three.js drawing for the game shell: a flat-shaded arena, the targets
+// (range dummies as posts, enemies as geometric robots, enemies.ts) and hostile orbs.
 // The live shots (shots.ts, ShotLayer), the gun in view (gunview.ts, GunView) and
 // the effects (fx.ts) draw themselves into this scene and camera; ShotDrawer and
 // GunDrawer are the small interfaces those two implement.
 
 import * as THREE from 'three';
 import type { Emitter, Look } from '../../recipe/schema';
-import type { AABB, Shot, SimEvent, Target } from '../../sim/types';
+import type { AABB, Orb, Shot, SimEvent, Target } from '../../sim/types';
+import { MAX_ORBS } from '../../sim/enemies';
 
 /** Draws the sim's live shots each frame (ShotLayer). */
 export interface ShotDrawer { sync(shots: Shot[]): void }
@@ -63,7 +65,7 @@ function buildArena(scene: THREE.Scene, layout: ArenaLayout): void {
   scene.add(grid);
 }
 
-/** One cylinder per target, coloured by health and hidden while dead. */
+/** Dummies: one cylinder per target, coloured by health and hidden while dead. Enemies: EnemyLayer. */
 class TargetLayer {
   private readonly meshes = new Map<number, THREE.Mesh>();
   private readonly flash = new Map<number, number>();
@@ -71,15 +73,21 @@ class TargetLayer {
   private readonly full = new THREE.Color(0xe8d9b0);
   private readonly empty = new THREE.Color(0xb03020);
   private readonly frozen = new THREE.Color(0x80c8ff);
+  private readonly enemies: EnemyLayer;
 
-  constructor(private readonly scene: THREE.Scene) {}
+  constructor(private readonly scene: THREE.Scene) {
+    this.enemies = new EnemyLayer(scene);
+  }
 
   onEvent(e: SimEvent): void {
-    if (e.t === 'hit') this.flash.set(e.target, 0.08);
+    if (e.t === 'hit' && this.meshes.has(e.target)) this.flash.set(e.target, 0.08);
+    this.enemies.onEvent(e);
   }
 
   sync(targets: Target[], dt: number): void {
+    this.enemies.sync(targets, dt);
     for (const tg of targets) {
+      if (tg.kind !== 'dummy') continue;
       let mesh = this.meshes.get(tg.id);
       if (!mesh) {
         mesh = new THREE.Mesh(this.geo, new THREE.MeshStandardMaterial({ flatShading: true }));
@@ -106,12 +114,302 @@ class TargetLayer {
   }
 }
 
-/** The renderer, scene and first-person camera, plus the arena and targets. */
+// ---------------------------------------------------------------- enemies
+
+type EnemyKind = Exclude<Target['kind'], 'dummy'>;
+
+/** Body colour per kind; status tints override it. */
+const ENEMY_COLOR: Record<EnemyKind, number> = {
+  chaser: 0xd8452e,
+  shooter: 0x8a5cf0,
+  shield: 0x6c7a89,
+  swarm: 0xc8e040,
+  boss: 0x8a1c2c,
+};
+const EYE_COLOR = 0xfff2a0;
+const PLATE_COLOR = 0x5fd6ff;
+const TINT = {
+  frozen: new THREE.Color(0x80c8ff),
+  burning: new THREE.Color(0xff7a20),
+  charmed: new THREE.Color(0xff60d0),
+  marked: new THREE.Color(0xffe040),
+  floating: new THREE.Color(0xb0a0ff),
+  shrunk: new THREE.Color(0x60ff90),
+  hurt: new THREE.Color(0x301010),
+  white: new THREE.Color(0xffffff),
+};
+
+// Shared geometry, built for a robot of hit radius 1 facing +z (the rig is scaled by the radius).
+const GEO = {
+  wedge: (() => {
+    // A triangular prism lying down, its sharp edge forward.
+    const g = new THREE.CylinderGeometry(1, 1, 0.8, 3);
+    g.rotateY(Math.PI); // a vertex toward +z
+    return g;
+  })(),
+  tread: new THREE.BoxGeometry(0.22, 0.3, 1.3),
+  eye: new THREE.BoxGeometry(0.3, 0.14, 0.14),
+  orb: new THREE.IcosahedronGeometry(0.85, 0),
+  barrel: (() => {
+    const g = new THREE.CylinderGeometry(0.16, 0.2, 0.9, 6);
+    g.rotateX(Math.PI / 2);
+    g.translate(0, 0, 0.95);
+    return g;
+  })(),
+  ring: (() => {
+    const g = new THREE.TorusGeometry(1.0, 0.07, 4, 16);
+    g.rotateX(Math.PI / 2);
+    return g;
+  })(),
+  block: new THREE.BoxGeometry(1.2, 1.3, 0.9),
+  plate: new THREE.BoxGeometry(1.7, 1.7, 0.14),
+  tetra: new THREE.TetrahedronGeometry(1.1, 0),
+  core: new THREE.DodecahedronGeometry(0.75, 0),
+  pylon: new THREE.BoxGeometry(0.28, 1.1, 0.28),
+  spike: new THREE.ConeGeometry(0.16, 0.5, 4),
+  halo: new THREE.OctahedronGeometry(0.22, 0),
+};
+
+interface Rig {
+  root: THREE.Group;
+  /** Turns with `facing`. */
+  body: THREE.Group;
+  /** Materials that take the status tint. */
+  mat: THREE.MeshStandardMaterial;
+  base: THREE.Color;
+  plate: THREE.MeshStandardMaterial | null;
+  halo: THREE.Mesh;
+  seen: number;
+  spin: number;
+}
+
+function flatMat(color: number, emissive = 0x000000): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({ color, emissive, flatShading: true, roughness: 0.6, metalness: 0.2 });
+}
+
+/** Builds one robot's meshes into `body` (radius 1, facing +z); returns its front plate material, if any. */
+function buildRobot(kind: EnemyKind, body: THREE.Group, mat: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial | null {
+  const eye = flatMat(EYE_COLOR, 0xffd040);
+  const add = (geo: THREE.BufferGeometry, m: THREE.Material, x = 0, y = 0, z = 0) => {
+    const mesh = new THREE.Mesh(geo, m);
+    mesh.position.set(x, y, z);
+    body.add(mesh);
+    return mesh;
+  };
+  switch (kind) {
+    case 'chaser':
+      add(GEO.wedge, mat);
+      add(GEO.tread, flatMat(0x2a2e36), -0.62, -0.4, -0.15);
+      add(GEO.tread, flatMat(0x2a2e36), 0.62, -0.4, -0.15);
+      add(GEO.eye, eye, 0, 0.12, 0.62);
+      return null;
+    case 'shooter':
+      add(GEO.orb, mat);
+      add(GEO.barrel, flatMat(0x2a2e36));
+      add(GEO.ring, flatMat(0x2a2e36));
+      add(GEO.eye, eye, 0, 0.3, 0.72);
+      return null;
+    case 'shield': {
+      add(GEO.block, mat, 0, 0, -0.2);
+      add(GEO.eye, eye, 0, 0.45, 0.27);
+      const plate = flatMat(PLATE_COLOR, 0x1a6080);
+      plate.transparent = true;
+      plate.opacity = 0.85;
+      add(GEO.plate, plate, 0, 0, 0.55);
+      return plate;
+    }
+    case 'swarm':
+      add(GEO.tetra, mat);
+      return null;
+    case 'boss': {
+      add(GEO.core, mat);
+      const dark = flatMat(0x2a2e36);
+      for (let i = 0; i < 4; i++) {
+        const a = (i * Math.PI) / 2 + Math.PI / 4;
+        const p = add(GEO.pylon, dark, Math.sin(a) * 0.85, 0, Math.cos(a) * 0.85);
+        p.rotation.y = a;
+      }
+      for (let i = 0; i < 5; i++) {
+        const a = (i * 2 * Math.PI) / 5;
+        add(GEO.spike, mat, Math.sin(a) * 0.4, 0.85, Math.cos(a) * 0.4);
+      }
+      add(GEO.eye, eye, 0, 0.15, 0.78).scale.set(2, 1.4, 1);
+      return null;
+    }
+  }
+}
+
+/** One flat-shaded robot per living enemy: shape by kind, turned to its facing, tinted by status. */
+class EnemyLayer {
+  private readonly rigs = new Map<number, Rig>();
+  private readonly flash = new Map<number, number>();
+  private readonly plateFlash = new Map<number, number>();
+  private frame = 0;
+  private time = 0;
+
+  constructor(private readonly scene: THREE.Scene) {}
+
+  onEvent(e: SimEvent): void {
+    if (e.t === 'hit') this.flash.set(e.target, 0.08);
+    else if (e.t === 'blocked') this.plateFlash.set(e.target, 0.12);
+  }
+
+  private make(tg: Target): Rig {
+    const kind = tg.kind as EnemyKind;
+    const root = new THREE.Group();
+    const body = new THREE.Group();
+    root.add(body);
+    const base = new THREE.Color(ENEMY_COLOR[kind]);
+    const mat = flatMat(ENEMY_COLOR[kind]);
+    const plate = buildRobot(kind, body, mat);
+    const halo = new THREE.Mesh(GEO.halo, new THREE.MeshBasicMaterial({ color: TINT.marked }));
+    halo.position.y = 1.5;
+    root.add(halo);
+    this.scene.add(root);
+    // Swarm spin phase differs per robot so a group does not turn in lockstep.
+    return { root, body, mat, base, plate, halo, seen: 0, spin: (tg.id * 1.7) % (Math.PI * 2) };
+  }
+
+  sync(targets: Target[], dt: number): void {
+    this.frame++;
+    this.time += dt;
+    for (const tg of targets) {
+      if (tg.kind === 'dummy' || !tg.alive) continue;
+      let rig = this.rigs.get(tg.id);
+      if (!rig) { rig = this.make(tg); this.rigs.set(tg.id, rig); }
+      rig.seen = this.frame;
+      const st = tg.status;
+      const floating = (st.float ?? 0) > 0;
+      const bob = floating ? Math.sin(this.time * 4 + rig.spin) * 0.12 : 0;
+      rig.root.position.set(tg.pos[0], tg.pos[1] + bob, tg.pos[2]);
+      rig.root.scale.setScalar(tg.radius);
+      rig.body.rotation.y = Math.atan2(tg.facing[0], tg.facing[2]);
+      if (tg.kind === 'swarm' && !((st.freeze ?? 0) > 0)) {
+        rig.body.rotation.x = this.time * 3 + rig.spin;
+        rig.body.rotation.z = this.time * 2 + rig.spin;
+      }
+      // Status tint, strongest first; a hit flashes white.
+      const f = this.flash.get(tg.id) ?? 0;
+      let tint: THREE.Color | null = null;
+      if ((st.freeze ?? 0) > 0) tint = TINT.frozen;
+      else if ((st.charm ?? 0) > 0) tint = TINT.charmed;
+      else if ((st.burn ?? 0) > 0) tint = TINT.burning;
+      else if (floating) tint = TINT.floating;
+      else if ((st.shrink ?? 0) > 0) tint = TINT.shrunk;
+      const mat = rig.mat;
+      if (f > 0) {
+        mat.color.copy(TINT.white);
+        mat.emissive.setRGB(0.6, 0.6, 0.6);
+        this.flash.set(tg.id, f - dt);
+      } else if (tint) {
+        const pulse = tint === TINT.burning ? 0.5 + 0.5 * Math.sin(this.time * 18) : 1;
+        mat.color.copy(rig.base).lerp(tint, 0.75);
+        mat.emissive.copy(tint).multiplyScalar(0.35 * pulse);
+      } else {
+        // Darker as it is hurt.
+        mat.color.copy(TINT.hurt).lerp(rig.base, 0.35 + 0.65 * Math.max(0, tg.hp / tg.maxHp));
+        mat.emissive.setRGB(0, 0, 0);
+      }
+      // Marked: a spinning diamond overhead (shown with any other tint).
+      const marked = (st.mark ?? 0) > 0;
+      rig.halo.visible = marked;
+      if (marked) rig.halo.rotation.y = this.time * 3;
+      if (rig.plate) {
+        const pf = this.plateFlash.get(tg.id) ?? 0;
+        if (pf > 0) { rig.plate.emissive.setRGB(0.9, 0.95, 1); this.plateFlash.set(tg.id, pf - dt); }
+        else rig.plate.emissive.setHex(0x1a6080);
+      }
+    }
+    // Dead or removed enemies: drop their robots.
+    for (const [id, rig] of this.rigs) {
+      if (rig.seen === this.frame) continue;
+      this.scene.remove(rig.root);
+      rig.root.traverse((o) => {
+        const m = (o as THREE.Mesh).material;
+        if (m && !Array.isArray(m)) m.dispose();
+      });
+      this.rigs.delete(id);
+      this.flash.delete(id);
+      this.plateFlash.delete(id);
+    }
+  }
+}
+
+/** Hostile orbs: a hot core in a translucent shell, unlike any player shot. */
+class OrbLayer {
+  private readonly core: THREE.InstancedMesh;
+  private readonly shell: THREE.InstancedMesh;
+  private readonly m = new THREE.Matrix4();
+  private readonly v = new THREE.Vector3();
+  private time = 0;
+
+  constructor(scene: THREE.Scene) {
+    this.core = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.6, 1), new THREE.MeshBasicMaterial({ color: 0xffe0f0 }), MAX_ORBS);
+    this.shell = new THREE.InstancedMesh(
+      new THREE.IcosahedronGeometry(1, 0),
+      new THREE.MeshBasicMaterial({ color: 0xff1f6a, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false }),
+      MAX_ORBS,
+    );
+    for (const mesh of [this.core, this.shell]) {
+      mesh.count = 0;
+      mesh.frustumCulled = false;
+      scene.add(mesh);
+    }
+  }
+
+  sync(orbs: Orb[], dt: number): void {
+    this.time += dt;
+    const n = Math.min(orbs.length, MAX_ORBS);
+    const pulse = 1 + 0.15 * Math.sin(this.time * 20);
+    for (let i = 0; i < n; i++) {
+      const o = orbs[i]!;
+      this.m.makeScale(o.radius, o.radius, o.radius).setPosition(o.pos[0], o.pos[1], o.pos[2]);
+      this.core.setMatrixAt(i, this.m);
+      const r = o.radius * pulse;
+      this.m.makeRotationY(this.time * 4 + o.id).scale(this.v.set(r, r, r)).setPosition(o.pos[0], o.pos[1], o.pos[2]);
+      this.shell.setMatrixAt(i, this.m);
+    }
+    this.core.count = n;
+    this.shell.count = n;
+    this.core.instanceMatrix.needsUpdate = true;
+    this.shell.instanceMatrix.needsUpdate = true;
+  }
+}
+
+/** A blue bubble round the camera when the player's shield absorbs a hit. */
+class ShieldFlash {
+  private readonly mesh: THREE.Mesh;
+  private readonly mat: THREE.MeshBasicMaterial;
+  private left = 0;
+  private static readonly S = 0.45;
+
+  constructor(camera: THREE.Camera) {
+    this.mat = new THREE.MeshBasicMaterial({ color: 0x60c8ff, transparent: true, opacity: 0, side: THREE.BackSide, depthTest: false, depthWrite: false });
+    this.mesh = new THREE.Mesh(new THREE.IcosahedronGeometry(0.4, 1), this.mat);
+    this.mesh.renderOrder = 1000;
+    this.mesh.visible = false;
+    camera.add(this.mesh);
+  }
+
+  onEvent(e: SimEvent): void {
+    if (e.t === 'playerHurt' && e.absorbed) this.left = ShieldFlash.S;
+  }
+
+  update(dt: number): void {
+    this.left = Math.max(0, this.left - dt);
+    this.mesh.visible = this.left > 0;
+    this.mat.opacity = 0.35 * (this.left / ShieldFlash.S);
+  }
+}
+
+/** The renderer, scene and first-person camera, plus the arena, targets and hostile orbs. */
 export class GameScene {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
   readonly camera: THREE.PerspectiveCamera;
   private readonly targets: TargetLayer;
+  private readonly orbs: OrbLayer;
+  private readonly shieldFlash: ShieldFlash;
 
   constructor(canvas: HTMLCanvasElement, layout: ArenaLayout) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -126,6 +424,8 @@ export class GameScene {
     this.scene.add(sun);
     buildArena(this.scene, layout);
     this.targets = new TargetLayer(this.scene);
+    this.orbs = new OrbLayer(this.scene);
+    this.shieldFlash = new ShieldFlash(this.camera);
     this.resize();
     window.addEventListener('resize', () => this.resize());
   }
@@ -140,13 +440,16 @@ export class GameScene {
 
   onEvent(e: SimEvent): void {
     this.targets.onEvent(e);
+    this.shieldFlash.onEvent(e);
   }
 
   /** Places the camera at the eye and draws a frame. */
-  render(eye: [number, number, number], yaw: number, pitch: number, targets: Target[], dt: number): void {
+  render(eye: [number, number, number], yaw: number, pitch: number, targets: Target[], dt: number, orbs: Orb[] = []): void {
     this.camera.position.set(eye[0], eye[1], eye[2]);
     this.camera.rotation.set(pitch, yaw, 0);
     this.targets.sync(targets, dt);
+    this.orbs.sync(orbs, dt);
+    this.shieldFlash.update(dt);
     this.renderer.render(this.scene, this.camera);
   }
 }

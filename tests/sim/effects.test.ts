@@ -3,6 +3,7 @@ import { EFFECT_KINDS, STARTER, normalize, type EffectKind, type Recipe, type Tr
 import { EYE_HEIGHT, Sim, type SimConfig } from '../../src/sim/sim';
 import { MAX_CHAIN_EFFECTS, fireTrigger } from '../../src/sim/effects';
 import { MAX_ZONES } from '../../src/sim/effect-handlers';
+import { hitPlayer } from '../../src/sim/enemies';
 import type { FireInput, SimEvent, TriggerCtx, Vec3 } from '../../src/sim/types';
 
 const PRESS: FireInput = { held: true, pressed: true, reload: false };
@@ -287,6 +288,13 @@ describe('effects: one test per kind', () => {
     expect(s.player.shieldS).toBeGreaterThan(0);
     run(s, IDLE, 1);
     expect(s.player.shieldS).toBe(0);
+    // The next enemy hit is absorbed: no pip lost, the shield is used up.
+    fire(s, r);
+    const ev: SimEvent[] = [];
+    hitPlayer(s, ev);
+    expect(s.player.pips).toBe(5);
+    expect(s.player.shieldS).toBe(0);
+    expect(ev).toEqual([{ t: 'playerHurt', pips: 5, absorbed: true }]);
   });
 
   it('zone deals 8p/s within radius for durationS', () => {

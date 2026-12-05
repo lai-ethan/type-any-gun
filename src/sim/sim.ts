@@ -6,7 +6,7 @@
 //
 // Step order (see `step`):
 //   1. gun: reload timer, manual reload, burst continuation, trigger / charge, firing
-//   2. hooks: stepStatuses (Task 8, effects.ts), stepEnemies (Task 13)
+//   2. hooks: stepStatuses (Task 8, effects.ts), stepEnemies (Task 13, enemies.ts)
 //   3. shots: gravity, flight steering (flight.ts), motion and contacts (solids, bounds, targets), lifetime
 //   4. cleanup: compact the shot list, append shots spawned during step 3, advance time
 //
@@ -20,9 +20,10 @@
 import { LIMITS, STARTER, normalize, type Recipe, type Trigger } from '../recipe/schema';
 import { sweepSphereAABBInto, sweepSphereExit, sweepSphereSphere } from './collide';
 import { fireTrigger, stepStatuses, targetDamageTaken } from './effects';
+import { PLAYER_INVULN_S, blockShot, hitPlayer, shieldBlocks, stepEnemies, sweepPlayerShot } from './enemies';
 import { canHitTarget, flightHitTarget, flightHitWall, ignoresWalls, initFlight, stepFlight } from './flight';
 import { makeRng, type Rng } from './rng';
-import type { AABB, FireInput, PlayerState, Shot, ShotFate, SimEvent, Target, TriggerCtx, Vec3, Zone } from './types';
+import type { AABB, FireInput, Orb, PlayerState, Shot, ShotFate, SimEvent, Target, TriggerCtx, Vec3, Zone } from './types';
 
 export const DT = 1 / 60;
 
@@ -74,6 +75,10 @@ export class Sim {
   player: PlayerState = { pos: [0, 0, 0], vel: [0, 0, 0], aim: [0, 0, -1], pips: 5, airborne: false, shieldS: 0, invulnS: 0 };
   targets: Target[] = [];
   shots: Shot[] = [];
+  /** Hostile orbs fired by enemies (Task 13, enemies.ts); not shots, not in the shot cap. */
+  orbs: Orb[] = [];
+  /** Id of the next orb; enemies.ts owns it. */
+  nextOrbId = 1;
   /** The equipped gun, always normalized. */
   recipe: Recipe;
   /** Rounds left in the magazine; one round per trigger pull. */
@@ -222,14 +227,16 @@ export class Sim {
   }
 
   /**
-   * Removes `amount` pips (not below 0) and emits `playerHurt` with the pips left.
-   * Self-damage ignores `invulnS` and `shieldS`; Task 13 applies those for enemy hits
-   * before calling this.
+   * Removes `amount` pips (not below 0), emits `playerHurt` with the pips left and
+   * starts PLAYER_INVULN_S of invulnerability (effects.ts counts it down).
+   * Self-damage ignores `invulnS` and `shieldS`; enemy hits go through
+   * enemies.ts `hitPlayer`, which applies them before calling this.
    */
   hurtPlayer(amount: number, events: SimEvent[]): void {
     const p = this.player;
     if (p.pips <= 0 || amount <= 0) return;
     p.pips = Math.max(0, p.pips - amount);
+    p.invulnS = PLAYER_INVULN_S;
     events.push({ t: 'playerHurt', pips: p.pips });
     this.trigger(this.recipe, 'onDamaged', this.muzzlePos(), p.aim, 1, events);
   }
@@ -307,8 +314,10 @@ export class Sim {
     stepStatuses(this, events);
   }
 
-  /** HOOK (Task 13): enemy movement and enemy fire (hostile shots via `spawnShot(..., true)`). Runs before shots move. No-op for now. */
-  stepEnemies(_events: SimEvent[]): void {}
+  /** HOOK (Task 13): enemy movement, contact, fire and hostile orbs (enemies.ts). Runs after statuses, before shots move. */
+  stepEnemies(events: SimEvent[]): void {
+    stepEnemies(this, events);
+  }
 
   /**
    * HOOK (Task 7): flight steering, called once per shot per step after `age`
@@ -333,10 +342,13 @@ export class Sim {
   /**
    * HOOK (Task 7 piercing/orbiting, Task 13 shield): a player shot touched a
    * living target `tg` it may hit (see `canHitTarget`); `s.pos` is at the
-   * contact point. Damages through `damageTarget`; piercing and orbiting shots
-   * keep flying, others are removed.
+   * contact point. A shield enemy facing the shot blocks it (`blocked`, then the
+   * shot bounces or expires as off a wall). Otherwise damages through
+   * `damageTarget`; piercing and orbiting shots keep flying, others are removed.
    */
   onShotHitTarget(s: Shot, tg: Target, events: SimEvent[]): ShotFate {
+    // A shield enemy's plate stops shots arriving within 60° of its facing (enemies.ts).
+    if (tg.kind === 'shield' && shieldBlocks(tg, s.vel)) return blockShot(this, s, tg, events);
     const fate = flightHitTarget(this, s, tg, events);
     // A ricochet raised by this hit (onHit / onKill) keeps the shot flying once.
     const fx = s.fx;
@@ -376,14 +388,16 @@ export class Sim {
 
   /**
    * HOOK (Task 13): earliest time within `maxT` at which hostile shot `s`
-   * touches the player, or -1. Never called for player shots. Returns -1 for now.
+   * touches the player's capsule, or -1. Never called for player shots. Enemy
+   * fire is `orbs`; hostile shots only come from rules of a hostile shot.
    */
-  sweepPlayer(_s: Shot, _maxT: number): number {
-    return -1;
+  sweepPlayer(s: Shot, maxT: number): number {
+    return sweepPlayerShot(this, s, maxT);
   }
 
-  /** HOOK (Task 13): hostile shot `s` touched the player (at the contact point). Removes the shot for now. */
-  onShotHitPlayer(_s: Shot, _events: SimEvent[]): ShotFate {
+  /** HOOK (Task 13): hostile shot `s` touched the player: an enemy hit (enemies.ts hitPlayer); the shot is removed. */
+  onShotHitPlayer(_s: Shot, events: SimEvent[]): ShotFate {
+    hitPlayer(this, events);
     return 'remove';
   }
 

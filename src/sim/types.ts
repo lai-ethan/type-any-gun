@@ -14,7 +14,32 @@ export interface Target {
    * the same key in `status` is above 0.
    */
   statusPower: Record<string, number>;
+  /** Enemy brain (Task 13, enemies.ts); set by spawnEnemy, absent on dummies. */
+  ai?: EnemyAI;
 }
+
+/** Per-enemy timers and choices (Task 13). Times are enemy seconds (scaled by sim.timeScale). */
+export interface EnemyAI {
+  /** Room the enemy was spawned for (hp scaling; the boss passes it to its swarm). */
+  room: number;
+  /** Seconds until the next shot (shooter) or radial burst (boss). */
+  fireS: number;
+  /** Boss: seconds until it next spawns swarm. */
+  spawnS: number;
+  /** Shooter: +1 or -1, the way it circles while in range. */
+  strafe: number;
+  /** Boss: bursts fired so far (each burst turns by half an orb spacing). */
+  bursts: number;
+  /** Last x, z where the enemy stood clear of every solid (NaN until it has). */
+  safeX: number;
+  safeZ: number;
+}
+
+/**
+ * A hostile orb fired by an enemy (Task 13). Kept apart from `Sim.shots`, so the
+ * player's shot cap never culls enemy fire; capped by MAX_ORBS in enemies.ts.
+ */
+export interface Orb { id: number; pos: Vec3; vel: Vec3; radius: number; age: number }
 
 export interface Shot {
   id: number; pos: Vec3; vel: Vec3; radius: number; age: number; damage: number; depth: number;
@@ -58,7 +83,10 @@ export type SimEvent =
   | { t: 'fire'; kick: number } | { t: 'spawn'; shot: number } | { t: 'hit'; target: number; pos: Vec3; damage: number }
   | { t: 'kill'; target: number; pos: Vec3 } | { t: 'bounce'; pos: Vec3 } | { t: 'expire'; pos: Vec3 }
   | { t: 'effect'; kind: EffectKind; pos: Vec3; radius: number } | { t: 'reload'; s: number } | { t: 'empty' }
-  | { t: 'playerHurt'; pips: number } | { t: 'playerMove'; pos: Vec3; vel: Vec3 } | { t: 'cull'; count: number };
+  | { t: 'playerHurt'; pips: number; absorbed?: true } | { t: 'playerMove'; pos: Vec3; vel: Vec3 } | { t: 'cull'; count: number }
+  // Task 13. playerHurt with absorbed: true = the shield took an enemy hit (no pip lost).
+  // blocked: a shield enemy's plate stopped a shot. enemyFire: an enemy fired `count` orbs from `pos`.
+  | { t: 'blocked'; target: number; pos: Vec3 } | { t: 'enemyFire'; target: number; pos: Vec3; count: number };
 
 /** What a contact or flight handler decides for a shot. */
 export type ShotFate = 'keep' | 'remove';

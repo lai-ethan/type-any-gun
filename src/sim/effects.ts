@@ -66,7 +66,7 @@ function dispatch(sim: Sim, recipe: Recipe, trigger: Trigger, ctx: TriggerCtx, e
 
 /**
  * Once per step, after the gun and before enemies and shots: counts down the
- * player's boosts and timers, ticks target statuses (burn damage, freeze,
+ * player's boosts and timers (shield, invulnerability), ticks target statuses (burn damage, freeze,
  * shrink / float restore), damages with zones, grows shots, then fires the
  * time-based triggers. All durations count real sim time (not timeScale).
  */
@@ -97,6 +97,11 @@ function stepPlayer(sim: Sim): void {
   if (p.shieldS > 0) {
     p.shieldS -= DT;
     if (p.shieldS <= EPS) p.shieldS = 0;
+  }
+  // The only countdown of invulnerability (set by Sim.hurtPlayer / enemies.ts hitPlayer).
+  if (p.invulnS > 0) {
+    p.invulnS -= DT;
+    if (p.invulnS <= EPS) p.invulnS = 0;
   }
 }
 
