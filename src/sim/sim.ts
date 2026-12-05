@@ -152,8 +152,11 @@ export class Sim {
    * from any phase: shots made while shots are moving join the list at cleanup
    * and first move next step. Does not dispatch `onFire` and does not cull;
    * callers own those (Task 8 adds the LIMITS.maxLive cull).
+   * `volleyIndex` / `volleyCount`: this shot's place among the shots created
+   * together (a spread, or a rule's child shots); orbiting shots use them to
+   * space their start angles evenly. Defaults: 0 of 1.
    */
-  spawnShot(r: Recipe, pos: Vec3, dir: Vec3, depth: number, hostile: boolean, events?: SimEvent[]): Shot {
+  spawnShot(r: Recipe, pos: Vec3, dir: Vec3, depth: number, hostile: boolean, events?: SimEvent[], volleyIndex = 0, volleyCount = 1): Shot {
     const speed = r.projectile.speed;
     const shot: Shot = {
       id: this.nextShotId++,
@@ -174,7 +177,7 @@ export class Sim {
       orbitAngle: 0,
     };
     if (r.emitter.kind === 'thrown') shot.vel[1] += THROW_UP_SPEED;
-    initFlight(this, shot);
+    initFlight(this, shot, volleyIndex, volleyCount);
     (this.movingShots ? this.pending : this.shots).push(shot);
     events?.push({ t: 'spawn', shot: shot.id });
     return shot;
@@ -388,7 +391,7 @@ export class Sim {
     const muzzle = this.muzzlePos();
     for (let i = 0; i < n; i++) {
       this.spreadDir(this.player.aim, r.emitter.spreadDeg, this.dir);
-      const shot = this.spawnShot(r, muzzle, this.dir, 1, false, events);
+      const shot = this.spawnShot(r, muzzle, this.dir, 1, false, events, i, n);
       this.trigger(r, 'onFire', shot.pos, this.dir, 1, events, undefined, shot);
     }
   }

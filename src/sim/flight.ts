@@ -7,8 +7,9 @@
 //
 // Combinations: orbiting overrides homing and boomerang steering, ignores walls
 // and is removed only at its lifetime. A returning boomerang flies straight at
-// the player (no turn limit) and ignores homing. Bouncing applies to walls and
-// piercing to targets, so they combine with everything else.
+// the player (no turn limit) and ignores homing. Orbiting and boomerang shots
+// pass through targets with no cap (so piercing adds nothing to them). Bouncing
+// applies to walls and piercing to targets, so they combine with everything else.
 
 import type { Recipe } from '../recipe/schema';
 import { DT, EYE_HEIGHT, shotLife, type Sim } from './sim';
@@ -55,8 +56,12 @@ export function flightFlags(r: Recipe): number {
   return f;
 }
 
-/** Sets a new shot's flight state. Orbiting starts at the angle of its offset from the player's eye. */
-export function initFlight(sim: Sim, s: Shot): void {
+/**
+ * Sets a new shot's flight state. Orbiting starts at the angle of its offset
+ * from the player's eye, plus `volleyIndex × 2π / volleyCount` so the shots of
+ * one volley spread evenly around the circle instead of overlapping.
+ */
+export function initFlight(sim: Sim, s: Shot, volleyIndex = 0, volleyCount = 1): void {
   s.flightFlags = flightFlags(s.recipe);
   if (s.flightFlags & FLIGHT_ORBITING) {
     const p = sim.player;
@@ -64,6 +69,8 @@ export function initFlight(sim: Sim, s: Shot): void {
     let dz = s.pos[2] - p.pos[2];
     if (dx * dx + dz * dz < EPS) { dx = p.aim[0]; dz = p.aim[2]; }
     s.orbitAngle = dx * dx + dz * dz < EPS ? 0 : Math.atan2(dz, dx);
+    if (volleyCount > 1) s.orbitAngle += (volleyIndex * 2 * Math.PI) / volleyCount;
+    if (s.orbitAngle > Math.PI) s.orbitAngle -= 2 * Math.PI;
   }
 }
 
@@ -117,13 +124,15 @@ export function flightHitWall(sim: Sim, s: Shot, normal: Vec3, events: SimEvent[
 }
 
 /**
- * The `onShotHitTarget` hook. Orbiting shots damage and keep flying; piercing
- * shots damage up to PIERCE_MAX targets and expire on the next target contact;
- * anything else damages and is removed.
+ * The `onShotHitTarget` hook. Orbiting and boomerang shots damage and keep
+ * flying with no cap (a boomerang hits each target at most once per leg, as
+ * `hitIds` is cleared when it turns); piercing shots damage up to PIERCE_MAX
+ * targets and expire on the next target contact; anything else damages and is
+ * removed.
  */
 export function flightHitTarget(sim: Sim, s: Shot, tg: Target, events: SimEvent[]): ShotFate {
   const f = s.flightFlags;
-  if (f & FLIGHT_ORBITING) {
+  if (f & (FLIGHT_ORBITING | FLIGHT_BOOMERANG)) {
     sim.damageTarget(s, tg, events);
     return 'keep';
   }
@@ -190,7 +199,7 @@ function steerReturn(sim: Sim, s: Shot, events: SimEvent[]): ShotFate {
   return 'keep';
 }
 
-/** Turns the velocity toward the homing target by at most HOMING_TURN_RAD_PER_STEP, keeping speed. */
+/** Turns the velocity toward the homing target by at most HOMING_TURN_DEG_PER_S × DT, keeping speed. */
 function steerHoming(sim: Sim, s: Shot): void {
   const to = scratchTo;
   if (!homingTarget(sim, s, to)) return;
@@ -215,7 +224,8 @@ function homingTarget(sim: Sim, s: Shot, out: Vec3): boolean {
     const targets = sim.targets;
     for (let i = 0; i < targets.length; i++) {
       const tg = targets[i]!;
-      if (!tg.alive) continue;
+      // Skip targets this shot can no longer hit (a piercing shot passing through).
+      if (!tg.alive || (s.hitIds.length > 0 && !canHitTarget(sim, s, tg))) continue;
       const dx = tg.pos[0] - sp[0];
       const dy = tg.pos[1] - sp[1];
       const dz = tg.pos[2] - sp[2];

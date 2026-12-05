@@ -114,6 +114,37 @@ describe('homing', () => {
     expect(len(shot.vel)).toBeCloseTo(10, 9);
   });
 
+  it('homing + piercing flies on after passing through its only target', () => {
+    const s = sim(recipe(['homing', 'piercing']));
+    const id = s.addTarget({ kind: 'dummy', pos: [0, 1.6, -10] });
+    s.step(PRESS);
+    let hits: SimEvent[] = [];
+    while (hits.length === 0) hits = ofType(s.step(IDLE), 'hit');
+    expect((hits[0] as { target: number }).target).toBe(id);
+    // No target it can still hit: it keeps flying straight on, away from the dummy.
+    for (let i = 0; i < 30; i++) {
+      expect(ofType(s.step(IDLE), 'hit')).toHaveLength(0);
+      expect(s.shots[0]!.vel[0]).toBeCloseTo(0, 9);
+      expect(s.shots[0]!.vel[2]).toBeCloseTo(-60, 9);
+    }
+    expect(s.shots[0]!.pos[2]).toBeLessThan(-30);
+    expect(s.targets[0]!.hp).toBe(88);
+  });
+
+  it('homing + piercing goes on to the next target after the first', () => {
+    const straight = sim(recipe(['piercing']));
+    straight.addTarget({ kind: 'dummy', pos: [0, 1.6, -6] });
+    straight.addTarget({ kind: 'dummy', pos: [3, 1.6, -16] });
+    expect(ofType(fireOnce(straight, 60), 'hit')).toHaveLength(1);
+
+    const s = sim(recipe(['homing', 'piercing']));
+    const a = s.addTarget({ kind: 'dummy', pos: [0, 1.6, -6] });
+    const b = s.addTarget({ kind: 'dummy', pos: [3, 1.6, -16] });
+    const ev = fireOnce(s, 60);
+    expect(ofType(ev, 'hit').map((h) => h.target)).toEqual([a, b]);
+    expect(s.targets.map((t) => t.hp)).toEqual([88, 88]);
+  });
+
   it('a target directly behind gives a finite turn', () => {
     const s = sim(recipe(['homing'], { speed: 10 }));
     s.addTarget({ kind: 'dummy', pos: [0, 1.6, 5] });
@@ -244,6 +275,28 @@ describe('boomerang', () => {
     expect(n).toBeLessThan(59);
   });
 
+  it('a plain boomerang passes through a target, hitting it out and back, and returns', () => {
+    const s = sim(recipe(['boomerang'], { speed: 20, lifeS: 4 }));
+    s.addTarget({ kind: 'dummy', pos: [0, 1.6, -10] });
+    const ev = fireOnce(s, 240);
+    const hits = ofType(ev, 'hit');
+    expect(hits).toHaveLength(2);
+    expect(hits[0]!.pos[2]).toBeLessThan(-9); // out: the near side
+    expect(s.targets[0]!.hp).toBe(76);
+    expect(s.shots).toHaveLength(0);
+    const exp = ofType(ev, 'expire');
+    expect(exp).toHaveLength(1);
+    expect(dist(exp[0]!.pos, eye(s))).toBeLessThanOrEqual(1);
+  });
+
+  it('a plain boomerang is still removed by a solid', () => {
+    const s = sim(recipe(['boomerang'], { speed: 20, lifeS: 4 }), { solids: [{ min: [-5, 0, -10.5], max: [5, 10, -10] }] });
+    const ev = fireOnce(s, 60);
+    expect(ofType(ev, 'expire')).toHaveLength(1);
+    expect(ofType(ev, 'expire')[0]!.pos[2]).toBeCloseTo(-10 + STARTER.projectile.size / 2, 6);
+    expect(s.shots).toHaveLength(0);
+  });
+
   it('can hit a target on the way out and again on the way back', () => {
     const s = sim(recipe(['boomerang', 'piercing'], { speed: 20, lifeS: 4 }));
     s.addTarget({ kind: 'dummy', pos: [0, 1.6, -10] });
@@ -284,6 +337,29 @@ describe('orbiting', () => {
       }
     }
     expect(steps).toBe(180); // removed only at lifeS = 3 s
+  });
+
+  it('a volley of 4 orbiting shots starts about 90 degrees apart and stays apart', () => {
+    for (const spreadDeg of [0, 10]) {
+      const s = sim(recipe(['orbiting'], { speed: 20, lifeS: 3 }, { kind: 'spread', count: 4, spreadDeg }));
+      s.step(PRESS);
+      for (let k = 0; k < 2; k++) {
+        expect(s.shots).toHaveLength(4);
+        const e = eye(s);
+        const angles = s.shots.map((sh) => Math.atan2(sh.pos[2] - e[2], sh.pos[0] - e[0])).sort((x, y) => x - y);
+        const gaps = angles.map((a, i) => (i < 3 ? angles[i + 1]! - a : angles[0]! + 2 * Math.PI - a));
+        for (const g of gaps) expect(Math.abs(g - Math.PI / 2)).toBeLessThan(spreadDeg === 0 ? 1e-9 : 0.15);
+        run(s, IDLE, 50);
+      }
+    }
+  });
+
+  it('a lone orbiting shot (spawnShot defaults) starts at its offset angle', () => {
+    const s = sim(recipe(['orbiting'], { speed: 20 }));
+    const shot = s.spawnShot(s.recipe, [0, 1.6, -0.5], [0, 0, -1], 1, false);
+    expect(shot.orbitAngle).toBeCloseTo(-Math.PI / 2, 12);
+    const second = s.spawnShot(s.recipe, [0, 1.6, -0.5], [0, 0, -1], 2, false, undefined, 1, 2);
+    expect(second.orbitAngle).toBeCloseTo(Math.PI / 2, 12);
   });
 
   it('damages a target it touches at most once per 0.5 s and is not removed by it', () => {
