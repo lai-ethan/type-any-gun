@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { STARTER, normalize, type Recipe } from '../../src/recipe/schema';
-import { EYE_HEIGHT, Sim, type SimConfig } from '../../src/sim/sim';
+import { DT, EYE_HEIGHT, Sim, type SimConfig } from '../../src/sim/sim';
 import { fireTrigger } from '../../src/sim/effects';
 import {
-  BOSS_BURST, CHARM_DPS, ENEMY_STATS, MAX_ORBS, ORB_RADIUS, ORB_SPEED, SWARM_GROUP, hitPlayer, spawnEnemy,
+  BOSS_BURST, CHARM_DPS, ENEMY_STATS, MAX_ORBS, MIN_GAP, ORB_RADIUS, ORB_SPEED, PLAYER_RADIUS, SWARM_GROUP, hitPlayer, spawnEnemy,
 } from '../../src/sim/enemies';
 import type { AABB, FireInput, SimEvent, Target, Vec3 } from '../../src/sim/types';
 
@@ -89,13 +89,71 @@ describe('enemies: chaser and the player', () => {
     expect(hurtAt).toBeGreaterThan(0);
     expect(s.player.pips).toBe(4);
     expect(s.player.invulnS).toBeCloseTo(1, 9);
-    // Still touching: nothing more for just under a second...
-    const quiet = run(s, 58);
+    // Nothing more for just under a second...
+    const quiet = run(s, 59);
     expect(count(quiet, 'playerHurt')).toBe(0);
     expect(s.player.pips).toBe(4);
-    // ...then the next pip goes.
-    run(s, 5);
+    // ...then, once it has come back from the knockback, the next pip goes.
+    let next = -1;
+    for (let i = 0; i < 180 && next < 0; i++) if (count(s.step(IDLE), 'playerHurt') > 0) next = i;
+    expect(next).toBeGreaterThanOrEqual(0);
     expect(s.player.pips).toBe(3);
+  });
+
+  it('invulnerability holds for 1 s against an enemy kept in contact', () => {
+    const s = sim();
+    const c = byId(s, spawnEnemy(s, 'chaser', [0, 0, -8], 1));
+    for (let i = 0; i < 300 && s.player.pips === 5; i++) s.step(IDLE);
+    expect(s.player.pips).toBe(4);
+    // Hold it at touching distance from now on.
+    const gap = PLAYER_RADIUS + c.radius + MIN_GAP;
+    const hurts: number[] = [];
+    for (let i = 0; i < 70; i++) {
+      c.pos[0] = 0; c.pos[2] = -gap; c.vel[0] = 0; c.vel[2] = 0;
+      if (count(s.step(IDLE), 'playerHurt') > 0) hurts.push(i);
+    }
+    expect(hurts).toEqual([59]);
+  });
+
+  it('a contact hit knocks the enemy back at least 2 m within 0.5 s, also when absorbed', () => {
+    for (const shield of [0, 5]) {
+      const s = sim();
+      const c = byId(s, spawnEnemy(s, 'chaser', [0, 0, -8], 1));
+      let hit = false;
+      for (let i = 0; i < 300 && !hit; i++) {
+        if (i === 60) s.player.shieldS = shield;
+        hit = count(s.step(IDLE), 'playerHurt') > 0;
+      }
+      expect(hit).toBe(true);
+      run(s, 30);
+      expect(xzDist(c.pos, s.player.pos)).toBeGreaterThanOrEqual(2);
+    }
+  });
+
+  it('knockback is blocked by solids', () => {
+    const wall: AABB = { min: [-5, 0, -3.2], max: [5, 6, -2.8] };
+    const s = sim({ solids: [wall] });
+    const c = byId(s, spawnEnemy(s, 'chaser', [0, 0, -1.5], 1));
+    s.player.pos = [0, 0, 0];
+    run(s, 60);
+    expect(c.pos[2]).toBeGreaterThanOrEqual(-2.8 + c.radius - 1e-6);
+    expect(s.player.pips).toBe(4);
+  });
+
+  it('no enemy ends a step closer than player radius + its radius + 0.3 m', () => {
+    const s = sim();
+    s.player.invulnS = 1e9;
+    spawnEnemy(s, 'chaser', [0, 0, -8], 1);
+    spawnEnemy(s, 'chaser', [3, 0, -6], 1);
+    spawnEnemy(s, 'shield', [-4, 0, -6], 1);
+    spawnEnemy(s, 'swarm', [0, 0, 8], 1);
+    spawnEnemy(s, 'boss', [8, 0, 8], 1);
+    for (let i = 0; i < 600; i++) {
+      s.step(IDLE);
+      for (const t of s.targets) {
+        if (t.alive) expect(xzDist(t.pos, s.player.pos)).toBeGreaterThanOrEqual(PLAYER_RADIUS + t.radius + MIN_GAP - 1e-9);
+      }
+    }
   });
 
   it('a shield absorbs an enemy hit: no pip lost, shield cleared, absorbed playerHurt', () => {
@@ -260,7 +318,9 @@ describe('enemies: boss', () => {
       if (f.length > 0) {
         expect(f).toHaveLength(1);
         expect(f[0]).toMatchObject({ count: 12 });
-        expect(s.orbs.length - before).toBeGreaterThanOrEqual(12 - 12); // some may already have hit
+        // The new orbs have moved exactly one step.
+        expect(s.orbs.filter((o) => o.age < DT * 1.5)).toHaveLength(12);
+        expect(s.orbs.length).toBeGreaterThan(before);
         bursts.push(i);
       }
     }
@@ -334,10 +394,17 @@ describe('enemies: statuses', () => {
   });
 
   it('time slow stretches enemy fire', () => {
-    const s = sim();
-    s.timeScale = 0.3;
-    spawnEnemy(s, 'shooter', [0, 0, -12], 1);
-    expect(count(run(s, 60 * 6), 'enemyFire')).toBeLessThanOrEqual(1);
+    const fast = sim();
+    const slow = sim();
+    slow.timeScale = 0.3;
+    spawnEnemy(fast, 'shooter', [0, 0, -12], 1);
+    spawnEnemy(slow, 'shooter', [0, 0, -12], 1);
+    const nFast = count(run(fast, 60 * 6), 'enemyFire');
+    const nSlow = count(run(slow, 60 * 6), 'enemyFire');
+    expect(nFast).toBeGreaterThanOrEqual(2);
+    expect(nSlow).toBeLessThanOrEqual(1);
+    // Slow time is still time: 20 s at 0.3 is 6 enemy seconds.
+    expect(count(run(slow, 60 * 14), 'enemyFire')).toBeGreaterThanOrEqual(1);
   });
 
   it('a charmed chaser hunts the nearest other enemy for 20 damage per second and spares the player', () => {
@@ -456,4 +523,78 @@ describe('enemies: solids, separation, determinism', () => {
     expect(ev).toEqual([]);
     expect(s.orbs).toEqual([]);
   });
+});
+
+describe('enemies: a level shot hits them', () => {
+  function levelShot(kind: 'chaser' | 'swarm', z: number): Target {
+    const s = sim();
+    s.setRecipe(gun({ speed: 60, damage: 1 }));
+    const tg = byId(s, spawnEnemy(s, kind, [0, 0, z], 1));
+    tg.status.freeze = 5; // stays where it was put
+    s.player.aim = [0, 0, -1];
+    s.player.invulnS = 1e9;
+    s.step(PRESS);
+    run(s, 20);
+    return tg;
+  }
+
+  it('a chaser 5 m ahead', () => {
+    const tg = levelShot('chaser', -5);
+    expect(tg.hp).toBeLessThan(tg.maxHp);
+  });
+
+  it('one swarm unit 5 m ahead', () => {
+    const s = sim();
+    s.setRecipe(gun({ speed: 60, damage: 1 }));
+    spawnEnemy(s, 'swarm', [0, 0, -5 - 1.2], 1); // the ring's first unit sits at +z of the centre
+    const first = s.targets[0]!;
+    for (const t of s.targets) t.status.freeze = 5;
+    expect(first.pos[2]).toBeCloseTo(-5, 9);
+    expect(first.pos[0]).toBeCloseTo(0, 9);
+    s.player.aim = [0, 0, -1];
+    s.step(PRESS);
+    run(s, 20);
+    expect(first.hp).toBeLessThan(first.maxHp);
+  });
+
+  it('a chaser in contact range', () => {
+    const tg = levelShot('chaser', -(PLAYER_RADIUS + ENEMY_STATS.chaser.radius + MIN_GAP));
+    expect(tg.hp).toBeLessThan(tg.maxHp);
+  });
+
+  it('every kind but the shooter spans eye height (the shooter floats at it)', () => {
+    for (const k of ['chaser', 'shield', 'swarm', 'boss', 'shooter'] as const) {
+      const st = ENEMY_STATS[k];
+      expect(st.height - st.radius).toBeLessThan(EYE_HEIGHT);
+      expect(st.height + st.radius).toBeGreaterThan(EYE_HEIGHT);
+    }
+  });
+
+  it('float lifts 3 m and puts it back at its hover height', () => {
+    const s = sim();
+    const t = byId(s, spawnEnemy(s, 'chaser', [0, 0, -10], 1));
+    const r = normalize({ ...STARTER, rules: [{ trigger: 'onHit', effect: { kind: 'gravityFlip', power: 1, radius: 1, durationS: 1, count: 1 }, everyS: 1 }] });
+    fireTrigger(s, r, 'onHit', { pos: t.pos, dir: [0, 0, -1], depth: 1, target: t }, []);
+    expect(t.pos[1]).toBeCloseTo(ENEMY_STATS.chaser.height + 3, 9);
+    run(s, 60 * 4);
+    expect(t.pos[1]).toBeCloseTo(ENEMY_STATS.chaser.height, 9);
+  });
+});
+
+describe('enemies: shield against piercing and wall-ignoring shots', () => {
+  for (const flight of ['piercing', 'orbiting'] as const) {
+    it(`a blocked ${flight} shot is consumed`, () => {
+      const s = sim();
+      const tg = byId(s, spawnEnemy(s, 'shield', [0, 0, -8], 1));
+      tg.facing = [0, 0, 1];
+      const r = gun({ flight: [flight] });
+      const shot = s.spawnShot(r, [0, tg.pos[1], -7], [0, 0, -1], 1, false);
+      shot.vel = [0, 0, -40];
+      const ev: SimEvent[] = [];
+      expect(s.onShotHitTarget(shot, tg, ev)).toBe('remove');
+      expect(count(ev, 'blocked')).toBe(1);
+      expect(count(ev, 'hit')).toBe(0);
+      expect(tg.hp).toBe(60);
+    });
+  }
 });

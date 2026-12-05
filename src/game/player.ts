@@ -26,8 +26,6 @@ export const PLAYER = {
   /** Body height for collisions (eye plus a little head). */
   height: 1.8,
   pips: 5,
-  /** Seconds of invulnerability after an enemy hit. */
-  invulnS: 1,
   /**
    * In the air, horizontal velocity moves toward the input velocity at this rate per
    * second (exponential), so a recoil jump or a dash keeps its momentum for a moment.

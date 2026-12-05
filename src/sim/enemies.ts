@@ -7,16 +7,16 @@
 //      stay inside the bounds
 //   4. hostile orbs move and hit the player, solids or the bounds
 //
-// Enemies hover at a fixed height per kind and move only in x and z, so the
+// Enemies hover at a fixed height per kind, their bodies across the eye line
+// (EYE_HEIGHT 1.6) so a level shot hits them, and move only in x and z, so the
 // `float` status (gravityFlip lifts 3 m and effects.ts puts them back) and
 // low crates work without gravity. `vel` is the enemy's whole horizontal
 // velocity: steering pulls it toward the wanted velocity at STEER_RATE per
 // second, so a push or pull impulse written into it carries the enemy and then
 // wears off.
 //
-// Enemy time runs at sim.timeScale (0.3 while slowTime runs) and at
-// SLOW_STATUS_SCALE more under a per-target `slow` status: movement, steering,
-// fire and spawn timers, charm damage and orb flight all scale. Player-side
+// Enemy time runs at sim.timeScale (0.3 while slowTime runs): movement,
+// steering, fire and spawn timers, charm damage and orb flight all scale. Player-side
 // timers (invulnS, shieldS) count real sim seconds in effects.ts.
 //
 // Statuses: freeze and float stop an enemy completely (no movement, turning,
@@ -34,6 +34,14 @@
 // true, no pip lost); otherwise Sim.hurtPlayer removes one pip. Both start
 // PLAYER_INVULN_S of invulnerability, which effects.ts counts down each step.
 // The player is a capsule PLAYER_RADIUS wide and PLAYER_HEIGHT tall from the feet.
+//
+// Personal space: an enemy's centre never ends a step closer to the player
+// horizontally than PLAYER_RADIUS + its radius + MIN_GAP (it is pushed out), so
+// it never sits inside the camera. Contact is horizontal: within that distance
+// + CONTACT_SLACK, with its body overlapping the player's height. A contact hit
+// that lands (or is absorbed) knocks the enemy back KNOCKBACK_SPEED along the
+// line from the player, through `vel`, and it stops chasing for KNOCKBACK_S, so
+// it slides about KNOCKBACK_SPEED / STEER_RATE = 2.5 m (less against a solid).
 
 import { dealDamage } from './effect-handlers';
 import { flightHitWall } from './flight';
@@ -45,10 +53,11 @@ export type EnemyKind = Exclude<Target['kind'], 'dummy'>;
 
 /** hp at room 1, speed m/s, hit radius m, hover height of the centre above the floor m. */
 export const ENEMY_STATS: Record<EnemyKind, { hp: number; speed: number; radius: number; height: number }> = {
-  chaser: { hp: 40, speed: 4, radius: 0.55, height: 0.9 },
-  shooter: { hp: 30, speed: 2, radius: 0.45, height: 2.0 },
-  shield: { hp: 60, speed: 2.5, radius: 0.7, height: 1.0 },
-  swarm: { hp: 8, speed: 6, radius: 0.25, height: 1.0 },
+  chaser: { hp: 40, speed: 4, radius: 0.55, height: 1.2 },
+  shooter: { hp: 30, speed: 2, radius: 0.45, height: 1.6 },
+  shield: { hp: 60, speed: 2.5, radius: 0.7, height: 1.1 },
+  // A swarm unit is small: 1.4 puts its top just above the eye line.
+  swarm: { hp: 8, speed: 6, radius: 0.25, height: 1.4 },
   boss: { hp: 1200, speed: 2, radius: 1.5, height: 1.8 },
 };
 
@@ -86,10 +95,13 @@ export const CHARM_DPS = 20;
 export const STEER_RATE = 6;
 /** Enemy speed limit, m/s, however much push stacks up. */
 export const MAX_ENEMY_SPEED = 20;
-/** A per-target `slow` status scales its enemy time by this. */
-export const SLOW_STATUS_SCALE = 0.3;
-/** Contact reaches this far past touching. */
+/** Contact reaches this far past the closest an enemy may stand. */
 export const CONTACT_SLACK = 0.1;
+/** Horizontal clearance kept between an enemy's body and the player's. */
+export const MIN_GAP = 0.3;
+/** Speed of the knockback after a contact hit, m/s, and how long the enemy stops chasing. */
+export const KNOCKBACK_SPEED = 15;
+export const KNOCKBACK_S = 0.5;
 export const PLAYER_RADIUS = 0.4;
 export const PLAYER_HEIGHT = 1.8;
 /** Seconds of invulnerability after any playerHurt. */
@@ -133,7 +145,7 @@ function spawnOne(sim: Sim, kind: EnemyKind, x: number, floor: number, z: number
 }
 
 function newAI(sim: Sim, kind: EnemyKind, room: number): EnemyAI {
-  const ai: EnemyAI = { room, fireS: 0, spawnS: 0, strafe: 1, bursts: 0, safeX: NaN, safeZ: NaN };
+  const ai: EnemyAI = { room, fireS: 0, spawnS: 0, strafe: 1, bursts: 0, recoilS: 0, safeX: NaN, safeZ: NaN };
   if (kind === 'shooter') {
     // Staggered so a pack does not fire in step; the sim's seeded RNG only.
     ai.fireS = 1 + sim.rng.next();
@@ -187,7 +199,7 @@ function stepEnemy(sim: Sim, t: Target, edt: number, events: SimEvent[]): void {
     v[0] = 0; v[1] = 0; v[2] = 0;
     return;
   }
-  const dt = t.status.slow! > 0 ? edt * SLOW_STATUS_SCALE : edt;
+  const dt = edt;
   const charmed = t.status.charm! > 0;
   const pos = t.pos;
 
@@ -202,7 +214,7 @@ function stepEnemy(sim: Sim, t: Target, edt: number, events: SimEvent[]): void {
     else { gx = pos[0]; gz = pos[2]; reach = 0; }
   } else {
     const p = sim.player.pos;
-    gx = p[0]; gz = p[2]; reach = t.radius + PLAYER_RADIUS;
+    gx = p[0]; gz = p[2]; reach = minDist(t);
   }
   const dx = gx - pos[0];
   const dz = gz - pos[2];
@@ -214,7 +226,9 @@ function stepEnemy(sim: Sim, t: Target, edt: number, events: SimEvent[]): void {
   const speed = ENEMY_STATS[kind].speed;
   let wx = 0;
   let wz = 0;
-  if (kind === 'shooter' && !charmed) {
+  if (ai.recoilS > 0) {
+    ai.recoilS -= dt; // knocked back: let the impulse play out
+  } else if (kind === 'shooter' && !charmed) {
     if (d < SHOOTER_MIN) { wx = -ux; wz = -uz; }
     else if (d > SHOOTER_MAX) { wx = ux; wz = uz; }
     else { wx = -uz * SHOOTER_STRAFE * ai.strafe; wz = ux * SHOOTER_STRAFE * ai.strafe; }
@@ -244,7 +258,7 @@ function stepEnemy(sim: Sim, t: Target, edt: number, events: SimEvent[]): void {
     if (other && touching(t, other)) dealDamage(sim, other, CHARM_DPS * dt, events, false);
     return;
   }
-  if (touchesPlayer(sim, t, CONTACT_SLACK)) hitPlayer(sim, events);
+  if (touchesPlayer(sim, t) && hitPlayer(sim, events)) knockBack(sim, t, ai);
   if (kind === 'shooter') {
     ai.fireS -= dt;
     if (ai.fireS <= EPS) { ai.fireS += SHOOTER_FIRE_S; fireAtPlayer(sim, t, events); }
@@ -307,9 +321,31 @@ function capsuleD2(sim: Sim, x: number, y: number, z: number): number {
   return dx * dx + dy * dy + dz * dz;
 }
 
-function touchesPlayer(sim: Sim, t: Target, slack: number): boolean {
-  const r = t.radius + PLAYER_RADIUS + slack;
-  return capsuleD2(sim, t.pos[0], t.pos[1], t.pos[2]) <= r * r;
+/** The closest an enemy's centre may stand to the player, horizontally. */
+function minDist(t: Target): number {
+  return PLAYER_RADIUS + t.radius + MIN_GAP;
+}
+
+/** Horizontal contact: within minDist + CONTACT_SLACK, its body overlapping the player's height. */
+function touchesPlayer(sim: Sim, t: Target): boolean {
+  const p = sim.player.pos;
+  if (t.pos[1] - t.radius >= p[1] + PLAYER_HEIGHT || t.pos[1] + t.radius <= p[1]) return false;
+  const r = minDist(t) + CONTACT_SLACK;
+  const dx = t.pos[0] - p[0];
+  const dz = t.pos[2] - p[2];
+  return dx * dx + dz * dz <= r * r;
+}
+
+/** After a contact hit: an impulse away from the player and a pause in chasing. */
+function knockBack(sim: Sim, t: Target, ai: EnemyAI): void {
+  const p = sim.player.pos;
+  let dx = t.pos[0] - p[0];
+  let dz = t.pos[2] - p[2];
+  const d = Math.hypot(dx, dz);
+  if (d > EPS) { dx /= d; dz /= d; } else { dx = -t.facing[0]; dz = -t.facing[2]; }
+  t.vel[0] = dx * KNOCKBACK_SPEED;
+  t.vel[2] = dz * KNOCKBACK_SPEED;
+  ai.recoilS = KNOCKBACK_S;
 }
 
 // ---------------------------------------------------------------- the player
@@ -318,18 +354,20 @@ function touchesPlayer(sim: Sim, t: Target, slack: number): boolean {
  * An enemy hit on the player (contact or orb). Does nothing while invulnerable;
  * a running shield absorbs it (shieldS → 0, playerHurt with absorbed: true, no
  * pip lost, no onDamaged); otherwise removes one pip through Sim.hurtPlayer.
- * Either way the player is invulnerable for PLAYER_INVULN_S.
+ * Either way the player is invulnerable for PLAYER_INVULN_S. Returns true if
+ * the hit landed or was absorbed.
  */
-export function hitPlayer(sim: Sim, events: SimEvent[]): void {
+export function hitPlayer(sim: Sim, events: SimEvent[]): boolean {
   const p = sim.player;
-  if (p.invulnS > 0) return;
+  if (p.invulnS > 0) return false;
   if (p.shieldS > 0) {
     p.shieldS = 0;
     p.invulnS = PLAYER_INVULN_S;
     events.push({ t: 'playerHurt', pips: p.pips, absorbed: true });
-    return;
+    return true;
   }
   sim.hurtPlayer(1, events);
+  return true;
 }
 
 const sweepCentre: Vec3 = [0, 0, 0];
@@ -476,18 +514,36 @@ function separate(sim: Sim): void {
 }
 
 /**
- * Keeps an enemy out of solids and inside the bounds: slides it out (a few
- * passes, for corners). If it is still inside a solid (wedged in a gap narrower
- * than itself), it goes back to the last clear place it stood.
+ * Keeps an enemy out of the player's personal space, out of solids and inside
+ * the bounds: slides it out (a few passes, for corners). If it is still inside
+ * a solid (wedged in a gap narrower than itself), it goes back to the last
+ * clear place it stood.
  */
 function place(sim: Sim, t: Target): void {
   const ai = t.ai!;
+  keepClearOfPlayer(sim, t);
   for (let pass = 0; pass < 3; pass++) if (!slideOut(sim, t)) break;
   if (!overlapsSolid(sim, t)) { ai.safeX = t.pos[0]; ai.safeZ = t.pos[2]; return; }
   if (!Number.isNaN(ai.safeX)) {
     t.pos[0] = ai.safeX; t.pos[2] = ai.safeZ;
     t.vel[0] = 0; t.vel[2] = 0;
   }
+}
+
+/** Pushes the centre out to minDist from the player horizontally, removing velocity toward the player. */
+function keepClearOfPlayer(sim: Sim, t: Target): void {
+  const p = sim.player.pos;
+  const m = minDist(t);
+  let dx = t.pos[0] - p[0];
+  let dz = t.pos[2] - p[2];
+  const d2 = dx * dx + dz * dz;
+  if (d2 >= m * m) return;
+  const d = Math.sqrt(d2);
+  if (d > 1e-6) { dx /= d; dz /= d; } else { dx = -t.facing[0]; dz = -t.facing[2]; if (dx === 0 && dz === 0) dz = -1; }
+  t.pos[0] = p[0] + dx * m;
+  t.pos[2] = p[2] + dz * m;
+  const vn = t.vel[0] * dx + t.vel[2] * dz;
+  if (vn < 0) { t.vel[0] -= vn * dx; t.vel[2] -= vn * dz; }
 }
 
 function overlapsSolid(sim: Sim, t: Target): boolean {

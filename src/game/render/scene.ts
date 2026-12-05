@@ -142,9 +142,15 @@ const TINT = {
 // Shared geometry, built for a robot of hit radius 1 facing +z (the rig is scaled by the radius).
 const GEO = {
   wedge: (() => {
-    // A triangular prism lying down, its sharp edge forward.
-    const g = new THREE.CylinderGeometry(1, 1, 0.8, 3);
-    g.rotateY(Math.PI); // a vertex toward +z
+    // A ramp seen from the side: tall at the back (-z), down to a sharp edge at the front (+z).
+    const side = new THREE.Shape();
+    side.moveTo(-0.8, -0.4); // back, bottom  (shape x = robot z, shape y = robot y)
+    side.lineTo(0.95, -0.4); // front edge
+    side.lineTo(-0.8, 0.55); // back, top
+    side.closePath();
+    const g = new THREE.ExtrudeGeometry(side, { depth: 1.2, bevelEnabled: false });
+    g.rotateY(-Math.PI / 2); // shape x -> +z, extrusion -> -x
+    g.translate(0.6, 0, 0); // centred across x
     return g;
   })(),
   tread: new THREE.BoxGeometry(0.22, 0.3, 1.3),
@@ -199,9 +205,9 @@ function buildRobot(kind: EnemyKind, body: THREE.Group, mat: THREE.MeshStandardM
   switch (kind) {
     case 'chaser':
       add(GEO.wedge, mat);
-      add(GEO.tread, flatMat(0x2a2e36), -0.62, -0.4, -0.15);
-      add(GEO.tread, flatMat(0x2a2e36), 0.62, -0.4, -0.15);
-      add(GEO.eye, eye, 0, 0.12, 0.62);
+      add(GEO.tread, flatMat(0x2a2e36), -0.66, -0.45, -0.05);
+      add(GEO.tread, flatMat(0x2a2e36), 0.66, -0.45, -0.05);
+      add(GEO.eye, eye, 0, -0.05, 0.3); // on the slope, looking forward
       return null;
     case 'shooter':
       add(GEO.orb, mat);

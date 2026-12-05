@@ -30,6 +30,8 @@ export interface EnemyAI {
   strafe: number;
   /** Boss: bursts fired so far (each burst turns by half an orb spacing). */
   bursts: number;
+  /** Seconds left of not chasing after a contact knockback. */
+  recoilS: number;
   /** Last x, z where the enemy stood clear of every solid (NaN until it has). */
   safeX: number;
   safeZ: number;
