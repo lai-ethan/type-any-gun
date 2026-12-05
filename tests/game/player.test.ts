@@ -66,7 +66,8 @@ describe('stepPlayer', () => {
     const p = player();
     run(p, { dash: true }, 1, [wall]);
     run(p, {}, 60, [wall]);
-    expect(p.pos[2]).toBeGreaterThan(-1.2);
+    // The dash happened (a walk would not move) and stopped flush against the wall.
+    expect(p.pos[2]).toBeCloseTo(-1.2 + PLAYER.radius, 6);
   });
 
   it('jumps to an apex of about 0.84 m and lands', () => {

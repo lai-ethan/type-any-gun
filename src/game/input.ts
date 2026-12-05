@@ -27,8 +27,8 @@ export class Input {
     window.addEventListener('keydown', (e) => {
       if (isTyping(e) || !this.enabled()) return;
       this.keys.add(e.code);
-      if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') this.dash = true;
-      if (e.code === 'KeyR') this.reload = true;
+      if (!e.repeat && (e.code === 'ShiftLeft' || e.code === 'ShiftRight')) this.dash = true;
+      if (!e.repeat && e.code === 'KeyR') this.reload = true;
       if (e.code === 'Space') e.preventDefault();
     });
     window.addEventListener('keyup', (e) => { this.keys.delete(e.code); });

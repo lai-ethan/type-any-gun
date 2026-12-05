@@ -12,10 +12,10 @@ import { interpret, type InterpretResult } from '../interpret/index';
 import { DEFAULT_MODEL, loadModel, webgpuAvailable, type GunModel } from '../interpret/model';
 import { STARTER, type Recipe } from '../recipe/schema';
 import { DT, Sim } from '../sim/sim';
-import type { PlayerState, SimEvent, Vec3 } from '../sim/types';
+import type { FireInput, PlayerState, SimEvent, Vec3 } from '../sim/types';
 import { createHud } from './hud';
 import { Input } from './input';
-import { PLAYER, stepPlayer } from './player';
+import { PLAYER, stepPlayer, type MoveInput } from './player';
 import { GameScene, PlainGun, PlainShots, type ArenaLayout, type GunDrawer, type ShotDrawer } from './render/scene';
 
 declare global {
@@ -24,6 +24,13 @@ declare global {
       sim: Sim;
       typeGun(text: string): Promise<InterpretResult>;
       state(): { room: number; pips: number; live: number; phase: string };
+      /** For automated checks; no effect unless called. */
+      debug: {
+        /** true: the sim runs without pointer lock or window focus (an open text box still pauses). */
+        play(on: boolean): void;
+        /** Overrides these input fields every step until input(null); fire holds the trigger; yaw/pitch set the aim. */
+        input(i: Partial<DebugInput> | null): void;
+      };
     };
   }
 }
@@ -57,6 +64,9 @@ const DUMMY_SPOTS: Vec3[] = [
   [-7, 1.3, -6], [-3.5, 1.3, -9], [0, 1.3, -11], [3.5, 1.3, -9], [7, 1.3, -6], [0, 1.3, -3],
 ];
 
+interface DebugInput { fwd: number; right: number; jump: boolean; dash: boolean; fire: boolean; reload: boolean; yaw: number; pitch: number }
+type DebugOverride = Partial<DebugInput>;
+
 type Phase = 'typing' | 'building' | 'paused' | 'playing';
 
 export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
@@ -82,10 +92,21 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   let focused = document.hasFocus();
   let building = 0;
   let model: GunModel | undefined;
+  /** Prompts whose builds finished, in order. */
   const prompts: string[] = [];
+  /** Prompts typed but still building, in order; shown at once with a trailing ellipsis. */
+  const pendingPrompts: string[] = [];
+
+  // Debug surface (window.__tag.debug): no effect until called.
+  /** play(true): run without pointer lock or window focus. */
+  let debugPlay = false;
+  /** input(i): fields that override the real input every step. */
+  let debugInput: DebugOverride | null = null;
+  /** Whether the overridden trigger was down last step, for the press edge. */
+  let debugFireWasDown = false;
 
   const locked = () => document.pointerLockElement === canvas;
-  const paused = () => hud.asking || !locked() || !focused;
+  const paused = () => hud.asking || (!debugPlay && (!locked() || !focused));
   const phase = (): Phase => (hud.asking ? 'typing' : building > 0 ? 'building' : paused() ? 'paused' : 'playing');
   const input = new Input(canvas, () => !paused());
 
@@ -97,36 +118,50 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     } catch { /* not allowed without a user gesture; the pause notice asks for a click */ }
   }
 
+  const describeGun = () => `${sim.recipe.look.name}: ${sim.recipe.description}`;
+
   function equip(r: Recipe): void {
     sim.setRecipe(r);
     gun.build(sim.recipe.look, sim.recipe.emitter);
-    hud.setDescription(`${sim.recipe.look.name}: ${sim.recipe.description}`);
   }
 
-  /** The original prompt in quotes, then each later change. */
-  const promptLines = () => prompts.map((p, i) => (i === 0 ? `“${p}”` : `+ ${p}`));
+  /** The original prompt in quotes, then each later change; prompts still building end in an ellipsis. */
+  function showPrompts(): void {
+    const line = (p: string, i: number) => (i === 0 ? `“${p}”` : `+ ${p}`);
+    const n = prompts.length;
+    hud.setPrompts([...prompts.map(line), ...pendingPrompts.map((p, i) => `${line(p, n + i)}…`)]);
+    hud.setDescription(pendingPrompts.length > 0 ? `Building… (${describeGun()})` : describeGun());
+  }
 
   async function build(text: string): Promise<InterpretResult> {
     building++;
     try {
-      const t = text.trim();
       // The first prompt makes a new gun; every later one changes the current gun.
       const previous = prompts.length > 0 ? sim.recipe : undefined;
-      const result = await interpret(t, previous, { model: model?.ready ? model : undefined });
+      const result = await interpret(text, previous, { model: model?.ready ? model : undefined });
       equip(result.recipe);
-      if (t !== '') prompts.push(t);
-      hud.setPrompts(promptLines());
+      prompts.push(text);
       return result;
     } finally {
+      // Confirmed above, or rolled back when the build failed.
+      pendingPrompts.splice(pendingPrompts.indexOf(text), 1);
       building--;
+      showPrompts();
     }
   }
 
   // One build at a time, in the order they were asked for.
   let queue: Promise<unknown> = Promise.resolve();
   function typeGun(text: string): Promise<InterpretResult> {
+    const t = text.trim();
+    if (t === '') {
+      // Nothing typed changes nothing.
+      return Promise.resolve({ recipe: sim.recipe, via: 'matcher', ms: 0, coverage: 1, modelMs: null });
+    }
     hud.cancelAsk();
-    const run = queue.then(() => build(text));
+    pendingPrompts.push(t);
+    showPrompts();
+    const run = queue.then(() => build(t));
     queue = run.catch(() => {});
     return run;
   }
@@ -135,9 +170,37 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     if (hud.asking) return;
     input.clear();
     if (locked()) document.exitPointerLock();
-    const text = await hud.askForGun(prompts.length === 0 ? 'Describe your gun' : 'Change your gun');
+    const text = await hud.askForGun(prompts.length + pendingPrompts.length === 0 ? 'Describe your gun' : 'Change your gun');
     lock(); // still inside the Enter key's user gesture
-    if (text !== '') await typeGun(text);
+    try {
+      await typeGun(text);
+    } catch (err) {
+      console.error('building the gun failed', err);
+    }
+  }
+
+  /** The real input for one step, with any debug overrides applied. */
+  function stepInput(): { move: MoveInput; fire: FireInput } {
+    const d = debugInput;
+    if (d) {
+      if (d.yaw !== undefined) input.yaw = d.yaw;
+      if (d.pitch !== undefined) input.pitch = d.pitch;
+    }
+    const move = input.takeMove();
+    const fire = input.takeFire();
+    if (d) {
+      if (d.fwd !== undefined) move.fwd = d.fwd;
+      if (d.right !== undefined) move.right = d.right;
+      if (d.jump !== undefined) move.jump = d.jump;
+      if (d.dash !== undefined) move.dash = d.dash;
+      if (d.reload !== undefined) fire.reload = d.reload;
+      if (d.fire !== undefined) {
+        fire.held = d.fire;
+        fire.pressed = d.fire && !debugFireWasDown;
+        debugFireWasDown = d.fire;
+      }
+    }
+    return { move, fire };
   }
 
   function respawnDummies(): void {
@@ -172,13 +235,14 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   }
 
   function tick(): void {
-    stepPlayer(me, input.takeMove(), ARENA.solids, ARENA.bounds, DT);
+    const { move, fire } = stepInput();
+    stepPlayer(me, move, ARENA.solids, ARENA.bounds, DT);
     const sp = sim.player;
     sp.pos[0] = me.pos[0]; sp.pos[1] = me.pos[1]; sp.pos[2] = me.pos[2];
     sp.vel[0] = me.vel[0]; sp.vel[1] = me.vel[1]; sp.vel[2] = me.vel[2];
     sp.aim[0] = me.aim[0]; sp.aim[1] = me.aim[1]; sp.aim[2] = me.aim[2];
     sp.airborne = me.airborne;
-    const events = sim.step(input.takeFire());
+    const events = sim.step(fire);
     for (const e of events) onEvent(e);
     sp.invulnS = Math.max(0, sp.invulnS - DT);
     respawnDummies();
@@ -187,6 +251,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   // HUD text changes only when the value does.
   let shownPips = -1;
   let shownAmmo = '';
+  let shownNotice: string | null = null;
   function updateHud(): void {
     if (sim.player.pips !== shownPips) { shownPips = sim.player.pips; hud.setPips(shownPips); }
     const ammo = sim.reloadLeft > 0 ? 'reloading' : `${sim.ammo}/${sim.recipe.emitter.magazine}`;
@@ -194,8 +259,8 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
       shownAmmo = ammo;
       hud.setAmmo(sim.reloadLeft > 0 ? 0 : sim.ammo, sim.recipe.emitter.magazine);
     }
-    const p = phase();
-    hud.setPaused(p === 'paused' ? 'Paused · click to play · Enter to type a gun' : null);
+    const notice = paused() && !hud.asking ? 'Paused · click to play · Enter to type a gun' : null;
+    if (notice !== shownNotice) { shownNotice = notice; hud.setPaused(notice); }
   }
 
   const eye: [number, number, number] = [0, 0, 0];
@@ -226,7 +291,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   document.addEventListener('pointerlockchange', () => { if (!locked()) input.clear(); });
   window.addEventListener('mousedown', () => { if (!hud.asking && !locked()) lock(); });
   window.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !hud.asking) { e.preventDefault(); void openBox(); }
+    if (e.key === 'Enter' && !e.repeat && !hud.asking) { e.preventDefault(); void openBox(); }
   });
 
   // Boot: the starter gun, the model in the background, the text box open.
@@ -247,6 +312,13 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     sim,
     typeGun,
     state: () => ({ room: 0, pips: sim.player.pips, live: sim.liveShots, phase: phase() }),
+    debug: {
+      play(on) { debugPlay = on; },
+      input(i) {
+        debugInput = i ? { ...i } : null;
+        if (!i || i.fire === undefined) debugFireWasDown = false;
+      },
+    },
   };
 
   void openBox();
