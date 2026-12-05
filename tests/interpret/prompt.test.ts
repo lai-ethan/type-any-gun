@@ -28,6 +28,11 @@ describe('buildTagMessages', () => {
     expect(system.length).toBeLessThan(2000);
   });
 
+  it('asks for the fewest rules and no child unless shots release things', () => {
+    expect(system).toContain('fewest rules');
+    expect(system).toContain('child is none unless');
+  });
+
   it('says not to add homing unless the text asks for it', () => {
     expect(system).toMatch(/homing/);
     expect(system).toMatch(/seek|follow|chase/);

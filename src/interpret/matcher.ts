@@ -24,14 +24,29 @@ export interface KnobStats { damage: number; rate: number; size: number; speed: 
 
 /**
  * What the matcher made of the text. `coverage` is understood content words / content
- * words (0-1; 1 when the text has none). The two optional fields are for mergeTags:
- * `colourWord` is true when a word in the text set the gun's colour, and
- * `archetypeStats` are the knob numbers before any word changed them (the weapon
- * noun's values on STARTER, or the previous gun's in an edit).
+ * words (0-1; 1 when the text has none). The optional fields are for mergeTags, which
+ * does not see the text:
+ * - `colourWord`: a word in the text set the gun's colour.
+ * - `archetypeStats`: the knob numbers before any word changed them (the weapon noun's
+ *   values on STARTER, or the previous gun's in an edit).
+ * - `nestingCue`: the text has a word that says shots release other things (NESTING_CUES).
+ * - `defaultName`: the name the matcher gives a fresh gun from the text; absent in an edit.
  */
 export interface MatchDetail {
   recipe: Recipe; archetypeFound: boolean; coverage: number;
-  colourWord?: boolean; archetypeStats?: KnobStats;
+  colourWord?: boolean; archetypeStats?: KnobStats; nestingCue?: boolean; defaultName?: string;
+}
+
+/** Words and phrases that say shots release other shots or things. */
+export const NESTING_CUES: readonly string[] = [
+  'shoot', 'shoots', 'fire', 'fires', 'release', 'releases', 'split', 'splits', 'burst', 'bursts', 'spawn', 'spawns',
+  'drop', 'drops', 'spit', 'spits', 'make', 'makes', 'create', 'creates', 'turn into', 'turns into', 'become', 'becomes',
+  'full of', 'filled with',
+];
+
+function hasNestingCue(text: string): boolean {
+  const joined = ` ${tokenize(text).join(' ')} `;
+  return NESTING_CUES.some((cue) => joined.includes(` ${cue} `));
 }
 
 /** Characters and tokens read from the prompt; the rest is ignored. */
@@ -313,10 +328,14 @@ export async function matchRecipe(text: string, opts: MatchOptions = {}): Promis
 export async function matchDetailed(text: string, opts: MatchOptions = {}): Promise<MatchDetail> {
   try {
     const m = await matchAt(typeof text === 'string' ? text : '', 1, opts.previous, opts.embed);
+    const t = typeof text === 'string' ? text : '';
     return {
       recipe: m.recipe, archetypeFound: m.archetypeFound,
       coverage: m.content === 0 ? 1 : m.understood / m.content,
       colourWord: m.colourWord, archetypeStats: m.archetypeStats,
+      nestingCue: hasNestingCue(t),
+      // As matchAt names a fresh gun, after normalize's trimming and cut.
+      ...(opts.previous ? {} : { defaultName: normalize({ look: { name: nameFrom(t) } }).look.name }),
     };
   } catch {
     const recipe = normalize(opts.previous ?? { ...STARTER, look: { ...STARTER.look, ...hashedColours(String(text)) } });

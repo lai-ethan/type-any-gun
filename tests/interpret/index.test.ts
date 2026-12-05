@@ -26,6 +26,8 @@ const TAGS = {
 const CONFIDENT = 'shotgun that freezes';
 /** The matcher reads half of this one and finds no weapon noun. */
 const ODD = 'fires a bubble and when it pops it releases fish that bite';
+/** The matcher reads none of this one. */
+const LOST = 'it is scared of the enemies and refuses to look at them';
 
 /** A ready fake model that records what it was asked and replies with `reply`. */
 function fake(reply: (text: string, previous?: Recipe, signal?: AbortSignal) => Promise<unknown>) {
@@ -71,15 +73,27 @@ describe('interpret', () => {
     expect(res.modelMs).not.toBeNull();
     expect(res.modelMs!).toBeGreaterThanOrEqual(0);
     expect(res.recipe).toEqual(mergeTags(await matchDetailed(ODD), parseTags(TAGS)!));
-    expect(res.recipe.emitter.kind).toBe('thrown');
+    expect(res.recipe.rules.some((r) => r.trigger === 'onExpire' && r.effect.kind === 'spawn')).toBe(true);
     expect(res.recipe.look.name).toBe('Bubble Fish');
     isFinished(res.recipe);
   });
 
-  it('a weapon noun with high coverage but no archetype still asks the model', async () => {
+  it('high coverage without a weapon noun skips the model too (it is not asked just for a name)', async () => {
     const { model, calls } = replying(TAGS);
-    await interpret('kills everything instantly', undefined, { model });
-    expect(calls).toHaveLength(1);
+    const detail = await matchDetailed('kills everything instantly');
+    expect(detail.archetypeFound).toBe(false);
+    expect(detail.coverage).toBeGreaterThanOrEqual(0.9);
+    const res = await interpret('kills everything instantly', undefined, { model });
+    expect(calls).toHaveLength(0);
+    expect(res.via).toBe('matcher');
+    expect(res.modelMs).toBeNull();
+  });
+
+  it('very low coverage: the tags emitter is used', async () => {
+    const res = await interpret(LOST, undefined, { model: replying(TAGS).model });
+    expect(res.coverage).toBeLessThan(0.5);
+    expect(res.via).toBe('model');
+    expect(res.recipe.emitter.kind).toBe('thrown');
   });
 
   it('accepts the tags as a JSON string', async () => {
@@ -98,7 +112,7 @@ describe('interpret', () => {
     expect(res.via).toBe('model');
     const lax = replying(TAGS);
     await interpret(ODD, undefined, { model: lax.model, confidentAt: 0.4 });
-    expect(lax.calls).toHaveLength(1); // no weapon noun, so still not confident
+    expect(lax.calls).toHaveLength(0); // coverage 0.5 is confident at 0.4, weapon noun or not
   });
 
   it('falls back to the matcher when the model throws', async () => {
@@ -167,8 +181,8 @@ describe('interpret', () => {
 
   it('cuts after trimming, by character, never splitting an emoji', async () => {
     const { model, calls } = replying(TAGS);
-    await interpret(' '.repeat(400) + '🐝'.repeat(400), undefined, { model });
-    expect(calls[0]!.text).toBe('🐝'.repeat(300));
+    await interpret(' '.repeat(400) + 'zorp ' + '🐝'.repeat(400), undefined, { model });
+    expect(calls[0]!.text).toBe('zorp ' + '🐝'.repeat(295));
   });
 
   it('never throws', async () => {

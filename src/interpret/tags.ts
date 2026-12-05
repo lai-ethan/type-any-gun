@@ -42,8 +42,23 @@ const NAME_MAX = 40;
 const LEVELS: readonly Level[] = [1, 2, 3, 4, 5];
 /** Multiplier per knob level. */
 const KNOB_SCALE: Record<Level, number> = { 1: 0.5, 2: 0.75, 3: 1, 4: 1.5, 5: 2.2 };
-/** At or above this coverage the matcher read the text well, so the tags add at most one flight. */
-const WELL_READ = 0.5;
+/**
+ * How much the tags may add, by the matcher's coverage. Small models over-add mechanics,
+ * so the better the matcher read the text, the less the tags add.
+ * - At or above READ_WELL: no rules, flights or child.
+ * - At or above READ_HALF: one rule.
+ * - Below READ_HALF: two rules.
+ * - Below READ_POORLY with no weapon noun: the tags may also choose the emitter.
+ */
+const READ_WELL = 0.67;
+const READ_HALF = 0.34;
+const READ_POORLY = 0.5;
+const MAX_NEW_FLIGHTS = 1;
+
+/** Rules the tags may add at this coverage. */
+function ruleBudget(coverage: number): number {
+  return coverage >= READ_WELL ? 0 : coverage >= READ_HALF ? 1 : 2;
+}
 const CHILD_SCALE = 0.5;
 const CHILD_SHOTS = 3;
 
@@ -233,9 +248,14 @@ function childOf(r: Recipe, oneShot: boolean, rules: Recipe['rules']): Recipe {
 /**
  * Lays the model's tags over the matcher's reading (`base`). The matcher wins where it
  * understood something: its weapon, the numbers its words changed, its rules, its colour
- * word and its glyph. With `previous` (an edit) the tags only add rules, at most one
- * flight and a child. Returns a normalized recipe with descriptions regenerated; the
- * inputs are not changed.
+ * word and its glyph, and the better it read the text the less the tags add (see
+ * READ_WELL). With `previous` (an edit) the tags only add rules, at most one flight and
+ * a child, under the same budget. Returns a normalized recipe with descriptions
+ * regenerated; the inputs are not changed.
+ *
+ * Rules spend the budget first. A child needs a nesting cue in the text
+ * (`base.nestingCue`), coverage under READ_WELL and no spawn or split rule on the gun
+ * (a tag spawn rule counts); it is allowed even when the rules used the whole budget.
  */
 export function mergeTags(base: MatchDetail, tags: TagRead, previous?: Recipe): Recipe {
   const r = normalize(base.recipe);
@@ -243,33 +263,11 @@ export function mergeTags(base: MatchDetail, tags: TagRead, previous?: Recipe): 
 
   if (!editing) {
     let untouched = base.archetypeStats ?? statsOf(normalize(STARTER));
-    if (!base.archetypeFound && tags.emitter !== 'none') untouched = applyArchetype(r, tags.emitter);
+    if (!base.archetypeFound && base.coverage < READ_POORLY && tags.emitter !== 'none') untouched = applyArchetype(r, tags.emitter);
     applyKnobs(r, tags, untouched);
-  }
 
-  const flights = new Set(r.projectile.flight);
-  const maxNew = editing || base.coverage >= WELL_READ ? 1 : MAX_FLIGHTS;
-  for (const f of tags.flights.filter((x) => !flights.has(x)).slice(0, maxNew)) flights.add(f);
-  if (flights.size > 1) flights.delete('straight');
-  r.projectile.flight = [...flights];
-
-  const seen = new Set(r.rules.map((x) => `${x.trigger}/${x.effect.kind}`));
-  for (const t of tags.rules) {
-    if (r.rules.length >= LIMITS.maxRules) break;
-    if (seen.has(`${t.when}/${t.do}`)) continue;
-    seen.add(`${t.when}/${t.do}`);
-    r.rules.push(fx(t.do, t.when));
-  }
-
-  if (tags.child !== 'none' && r.rules.length < LIMITS.maxRules && !r.rules.some((x) => x.effect.kind === 'spawn')) {
-    const smaller = tags.child === 'smaller' || tags.child === 'spawn';
-    const rule = fx('spawn', 'onHit', smaller ? {} : { count: CHILD_SHOTS });
-    rule.effect.child = smaller ? childOf(r, false, []) : childOf(r, true, [fx(tags.child as EffectKind, 'onHit')]);
-    r.rules.push(rule);
-  }
-
-  if (!editing) {
-    if (tags.name) r.look.name = tags.name;
+    // Look first, so a smaller child copies it.
+    if (tags.name && base.defaultName !== undefined && r.look.name === base.defaultName) r.look.name = tags.name;
     // A single letter is the matcher's last-resort glyph (the first word it did not know), so an emoji replaces it.
     const letterGlyph = /^\p{L}$/u.test(r.projectile.glyph);
     if (tags.emoji && (r.projectile.shape !== 'glyph' || letterGlyph)) {
@@ -277,6 +275,32 @@ export function mergeTags(base: MatchDetail, tags: TagRead, previous?: Recipe): 
       r.projectile.glyph = tags.emoji;
     }
     if (tags.color && !base.colourWord) r.look.primary = COLOR_HEX[tags.color];
+  }
+
+  if (base.coverage < READ_WELL) {
+    const flights = new Set(r.projectile.flight);
+    for (const f of tags.flights.filter((x) => !flights.has(x)).slice(0, MAX_NEW_FLIGHTS)) flights.add(f);
+    if (flights.size > 1) flights.delete('straight');
+    r.projectile.flight = [...flights];
+  }
+
+  const seen = new Set(r.rules.map((x) => `${x.trigger}/${x.effect.kind}`));
+  let budget = ruleBudget(base.coverage);
+  for (const t of tags.rules) {
+    if (budget === 0 || r.rules.length >= LIMITS.maxRules) break;
+    if (seen.has(`${t.when}/${t.do}`)) continue;
+    seen.add(`${t.when}/${t.do}`);
+    r.rules.push(fx(t.do, t.when));
+    budget -= 1;
+  }
+
+  const nests = r.rules.some((x) => x.effect.kind === 'spawn' || x.effect.kind === 'split');
+  if (tags.child !== 'none' && base.nestingCue === true && base.coverage < READ_WELL && !nests
+    && r.rules.length < LIMITS.maxRules) {
+    const smaller = tags.child === 'smaller' || tags.child === 'spawn';
+    const rule = fx('spawn', 'onHit', smaller ? {} : { count: CHILD_SHOTS });
+    rule.effect.child = smaller ? childOf(r, false, []) : childOf(r, true, [fx(tags.child as EffectKind, 'onHit')]);
+    r.rules.push(rule);
   }
 
   return withDescriptions(normalize(r));

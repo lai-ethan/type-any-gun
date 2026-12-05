@@ -14,6 +14,7 @@ function systemPrompt(): string {
   return [
     'Read a player\'s gun description and answer with tags. For anything odd pick the nearest meaning; '
       + 'leave lists empty when nothing fits. Never add homing unless the text says shots seek, follow or chase.',
+    'Use the fewest rules that capture the idea (0 to 2). child is none unless the shots release other shots or things.',
     `emitter: ${glossed(TAG_EMITTERS)}`,
     `flights (up to 3): ${glossed(TAG_FLIGHTS)}`,
     `rules (up to 4) {when, do}. when: ${glossed(TRIGGER_KINDS)}`,

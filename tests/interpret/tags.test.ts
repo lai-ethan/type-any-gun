@@ -93,62 +93,117 @@ describe('TAG_SCHEMA', () => {
 });
 
 describe('mergeTags', () => {
-  it('uses the tags emitter only when the matcher found no weapon noun', async () => {
-    const odd = await matchDetailed('fires a bubble');
-    expect(odd.archetypeFound).toBe(false);
-    const r = mergeTags(odd, tags({ emitter: 'spread' }));
+  /** The matcher's reading of `text` with its coverage set to `coverage`. */
+  const at = async (text: string, coverage: number): Promise<MatchDetail> => ({ ...(await matchDetailed(text)), coverage });
+  const added = (r: Recipe, base: MatchDetail) => r.rules.length - base.recipe.rules.length;
+  const THREE_RULES = tags({ rules: [{ when: 'onHit', do: 'pull' }, { when: 'onKill', do: 'heal' }, { when: 'onFire', do: 'mark' }] });
+
+  it('rule budget: 0 rules at coverage 0.8, 1 at 0.5, 2 at 0.2', async () => {
+    for (const [coverage, budget] of [[0.8, 0], [0.67, 0], [0.5, 1], [0.34, 1], [0.2, 2], [0, 2]] as const) {
+      const base = await at('shotgun', coverage);
+      expect(added(mergeTags(base, THREE_RULES), base), `coverage ${coverage}`).toBe(budget);
+    }
+    const base = await at('shotgun', 0.5);
+    expect(has(mergeTags(base, THREE_RULES), 'onHit', 'pull')).toBe(true);
+  });
+
+  it('the budget counts only new rules: one already present is skipped and the next one used', async () => {
+    const base = await at('shotgun that freezes', 0.5);
+    const r = mergeTags(base, tags({ rules: [{ when: 'onHit', do: 'freeze' }, { when: 'onHit', do: 'pull' }, { when: 'onKill', do: 'heal' }] }));
+    expect(r.rules.filter((x) => x.effect.kind === 'freeze')).toHaveLength(1);
+    expect(r.rules[0]).toEqual(base.recipe.rules[0]);
+    const pull = r.rules.find((x) => x.effect.kind === 'pull')!;
+    expect(pull.trigger).toBe('onHit');
+    expect(pull.effect.radius).toBe(4);
+    expect(has(r, 'onKill', 'heal')).toBe(false);
+  });
+
+  it('the same budget applies with previous', async () => {
+    const previous = (await matchDetailed('shotgun')).recipe;
+    for (const [coverage, budget] of [[0.8, 0], [0.5, 1], [0.2, 2]] as const) {
+      const base = { ...(await matchDetailed('make it weird', { previous })), coverage };
+      expect(added(mergeTags(base, THREE_RULES, previous), base), `coverage ${coverage}`).toBe(budget);
+    }
+  });
+
+  it('stops at the rule cap', async () => {
+    const seven = normalize({ ...STARTER, rules: ['freeze', 'burn', 'shock', 'push', 'pull', 'mark', 'charm'].map((k) => ({ trigger: 'onHit', effect: { kind: k } })) });
+    const base: MatchDetail = { recipe: seven, archetypeFound: true, coverage: 0.2 };
+    expect(mergeTags(base, THREE_RULES).rules).toHaveLength(LIMITS.maxRules);
+  });
+
+  it('the tags emitter is used only with no weapon noun and coverage under 0.5', async () => {
+    const low = await at('fires a bubble', 0.2);
+    expect(low.archetypeFound).toBe(false);
+    const r = mergeTags(low, tags({ emitter: 'spread' }));
     expect(r.emitter.kind).toBe('spread');
     expect(r.emitter.count).toBeGreaterThan(1);
     expect(r.look.body).toBe('wide');
-
-    const none = mergeTags(odd, tags({ emitter: 'none' }));
-    expect(none.emitter.kind).toBe(odd.recipe.emitter.kind);
+    expect(mergeTags(low, tags({ emitter: 'none' })).emitter.kind).toBe(low.recipe.emitter.kind);
+    for (const coverage of [0.5, 0.6]) {
+      const mid = await at('fires a bubble', coverage);
+      expect(mergeTags(mid, tags({ emitter: 'beam' })).emitter).toEqual(mid.recipe.emitter);
+    }
   });
 
   it('a "shotgun" keeps its spread even if the tags say single', async () => {
-    const base = await matchDetailed('shotgun');
-    const r = mergeTags(base, tags({ emitter: 'single' }));
-    expect(r.emitter).toEqual(base.recipe.emitter);
+    const base = await at('shotgun', 0);
+    expect(mergeTags(base, tags({ emitter: 'single' })).emitter).toEqual(base.recipe.emitter);
   });
 
   it('the matcher\'s numbers win over the tags emitter\'s archetype', async () => {
-    const base = await matchDetailed('rapid fire bubbles');
+    const base = await at('rapid fire bubbles', 0.2);
     const r = mergeTags(base, tags({ emitter: 'spread' }));
     expect(r.emitter.kind).toBe('spread');
     expect(r.emitter.rate).toBe(base.recipe.emitter.rate);
   });
 
-  it('does not duplicate a rule already there; adds new ones with catalogue defaults, base rules first', async () => {
-    const base = await matchDetailed('shotgun that freezes');
-    const r = mergeTags(base, tags({ rules: [{ when: 'onHit', do: 'freeze' }, { when: 'onHit', do: 'pull' }] }));
-    expect(r.rules.filter((x) => x.trigger === 'onHit' && x.effect.kind === 'freeze')).toHaveLength(1);
-    expect(r.rules[0]).toEqual(base.recipe.rules[0]);
-    const pull = r.rules.find((x) => x.effect.kind === 'pull')!;
-    expect(pull.trigger).toBe('onHit');
-    expect(pull.effect.radius).toBe(4);
+  it('flights: none at coverage 0.67 or more, otherwise at most one', async () => {
+    const many = tags({ flights: ['homing', 'bouncing', 'piercing'] });
+    expect(mergeTags(await at('shotgun', 0.8), many).projectile.flight).toEqual(['straight']);
+    expect(mergeTags(await at('shotgun', 0.67), many).projectile.flight).toEqual(['straight']);
+    expect(mergeTags(await at('shotgun', 0.5), many).projectile.flight).toEqual(['homing']);
+    expect(mergeTags(await at('shotgun', 0.1), many).projectile.flight).toEqual(['homing']);
   });
 
-  it('stops at the rule cap', async () => {
-    const base = await matchDetailed('shotgun');
-    const many = tags({ rules: ['freeze', 'burn', 'shock', 'push'].map((k) => ({ when: 'onHit' as const, do: k as 'burn' })) });
-    let r = base.recipe;
-    for (const when of ['onHit', 'onKill', 'onFire'] as const) {
-      r = mergeTags({ ...base, recipe: r }, { ...many, rules: many.rules.map((x) => ({ ...x, when })) });
-    }
-    expect(r.rules).toHaveLength(LIMITS.maxRules);
+  it('records a nesting cue in the text', async () => {
+    expect((await matchDetailed('shotgun that shoots blorps')).nestingCue).toBe(true);
+    expect((await matchDetailed('a bomb that turns into bees')).nestingCue).toBe(true);
+    expect((await matchDetailed('a box full of snakes')).nestingCue).toBe(true);
+    expect((await matchDetailed('crossbow with poision bolts')).nestingCue).toBe(false);
+    expect((await matchDetailed('freezes everything around me when i get hurt')).nestingCue).toBe(false);
   });
 
-  it('adds at most one flight from the tags when coverage is at least 0.5', async () => {
-    const base = await matchDetailed('shotgun');
-    expect(base.coverage).toBeGreaterThanOrEqual(0.5);
-    const r = mergeTags(base, tags({ flights: ['homing', 'bouncing', 'piercing'] }));
-    expect(r.projectile.flight).toEqual(['homing']);
-    const low = mergeTags({ ...base, coverage: 0.2 }, tags({ flights: ['homing', 'bouncing', 'piercing'] }));
-    expect(low.projectile.flight).toEqual(['homing', 'bouncing', 'piercing']);
+  it('child is ignored without a nesting cue and honoured with one', async () => {
+    const without = await at('crossbow with poision bolts', 0.2);
+    expect(mergeTags(without, tags({ child: 'smaller' })).rules.some((x) => x.effect.kind === 'spawn')).toBe(false);
+    expect(mergeTags(without, tags({ child: 'leech' })).rules).toEqual(without.recipe.rules);
+    const cued = await matchDetailed('shotgun that shoots blorps');
+    expect(cued.coverage).toBeLessThan(0.67);
+    expect(mergeTags(cued, tags({ child: 'smaller' })).rules.some((x) => x.effect.kind === 'spawn')).toBe(true);
+  });
+
+  it('child is ignored at coverage 0.67 or more, and when the gun already spawns or splits', async () => {
+    const high = await at('shotgun that shoots blorps', 0.7);
+    expect(mergeTags(high, tags({ child: 'smaller' })).rules).toEqual(high.recipe.rules);
+    const spawns = await at('a shotgun that fires tiny shotguns', 0.2);
+    expect(mergeTags(spawns, tags({ child: 'smaller' })).rules.filter((x) => x.effect.kind === 'spawn')).toHaveLength(1);
+    const splits = await at('bullets that split and shoot blorps', 0.2);
+    expect(splits.recipe.rules.some((x) => x.effect.kind === 'split')).toBe(true);
+    expect(mergeTags(splits, tags({ child: 'burn' })).rules).toEqual(splits.recipe.rules);
+  });
+
+  it('a child is still allowed when the rules used the budget; a tag spawn rule stands in for it', async () => {
+    const base = await matchDetailed('shotgun that shoots blorps');
+    const r = mergeTags(base, tags({ rules: [{ when: 'onKill', do: 'heal' }], child: 'smaller' }));
+    expect(has(r, 'onKill', 'heal')).toBe(true);
+    expect(r.rules.some((x) => x.effect.kind === 'spawn')).toBe(true);
+    const bounce = mergeTags(base, tags({ rules: [{ when: 'onBounce', do: 'spawn' }], child: 'smaller' }));
+    expect(bounce.rules.filter((x) => x.effect.kind === 'spawn')).toEqual([expect.objectContaining({ trigger: 'onBounce' })]);
   });
 
   it('child smaller adds an onHit spawn of the gun itself at half size and damage', async () => {
-    const base = await matchDetailed('shotgun');
+    const base = await matchDetailed('shotgun that shoots blorps');
     const r = mergeTags(base, tags({ child: 'smaller' }));
     const spawn = r.rules.find((x) => x.effect.kind === 'spawn')!;
     expect(spawn.trigger).toBe('onHit');
@@ -160,14 +215,18 @@ describe('mergeTags', () => {
     isFinished(r);
   });
 
-  it('child smaller is skipped when the gun already spawns', async () => {
-    const base = await matchDetailed('a shotgun that fires tiny shotguns');
-    const r = mergeTags(base, tags({ child: 'smaller' }));
-    expect(r.rules.filter((x) => x.effect.kind === 'spawn')).toHaveLength(1);
+  it('a smaller child inherits the tags glyph and colour', async () => {
+    const base = await matchDetailed('shotgun that shoots blorps');
+    const r = mergeTags(base, tags({ child: 'smaller', emoji: '🫧', color: 'teal', name: 'Bubble Gun' }));
+    const child = r.rules.find((x) => x.effect.kind === 'spawn')!.effect.child!;
+    expect(child.projectile.shape).toBe('glyph');
+    expect(child.projectile.glyph).toBe('🫧');
+    expect(child.look.primary).toBe(r.look.primary);
+    expect(child.look.name).toBe('Bubble Gun');
   });
 
   it('a child effect kind adds an onHit spawn of 3 small shots that carry that effect', async () => {
-    const base = await matchDetailed('fires a bubble');
+    const base = await at('fires a bubble', 0.2);
     const r = mergeTags(base, tags({ child: 'leech' }));
     const spawn = r.rules.find((x) => x.effect.kind === 'spawn')!;
     expect(spawn.trigger).toBe('onHit');
@@ -208,6 +267,15 @@ describe('mergeTags', () => {
     expect(mergeTags(base, NEUTRAL).look).toEqual(base.recipe.look);
   });
 
+  it('the tags name is used only when the gun still has the matcher\'s default name', async () => {
+    const base = await matchDetailed('fires a zorp');
+    expect(base.defaultName).toBe('Fires A Zorp');
+    const renamed = { ...base, recipe: normalize({ ...base.recipe, look: { ...base.recipe.look, name: 'My Gun' } }) };
+    expect(mergeTags(renamed, tags({ name: 'Bubble Trouble' })).look.name).toBe('My Gun');
+    const unknown: MatchDetail = { recipe: base.recipe, archetypeFound: false, coverage: 0 };
+    expect(mergeTags(unknown, tags({ name: 'Bubble Trouble' })).look.name).toBe(base.recipe.look.name);
+  });
+
   it('a colour word in the text wins over the tags colour; a glyph from the text wins over the emoji', async () => {
     const red = await matchDetailed('red shotgun');
     expect(mergeTags(red, tags({ color: 'blue' })).look.primary).toBe(red.recipe.look.primary);
@@ -217,7 +285,8 @@ describe('mergeTags', () => {
 
   it('with previous: emitter, knobs and look stay; rules, one flight and child are added', async () => {
     const previous = (await matchDetailed('shotgun')).recipe;
-    const base = await matchDetailed('make it weird', { previous });
+    const base = { ...(await matchDetailed('make it weird', { previous })), coverage: 0.2 };
+    expect(base.nestingCue).toBe(true);
     const r = mergeTags(base, tags({
       emitter: 'beam', power: 5, rate: 1, name: 'New Name', emoji: '🐟', color: 'pink',
       rules: [{ when: 'onKill', do: 'heal' }], flights: ['homing', 'bouncing'], child: 'smaller',
@@ -232,7 +301,7 @@ describe('mergeTags', () => {
   });
 
   it('output is normalized with its description regenerated, inputs untouched', async () => {
-    const base = await matchDetailed('fires a bubble');
+    const base = await at('fires a bubble', 0.2);
     const before = JSON.stringify(base);
     const r = mergeTags(base, tags({
       emitter: 'thrown', flights: ['bouncing'], rules: [{ when: 'onExpire', do: 'explode' }], child: 'freeze',
@@ -244,8 +313,9 @@ describe('mergeTags', () => {
 
   it('works on a hand-built detail without the optional fields', () => {
     const detail: MatchDetail = { recipe: normalize(STARTER), archetypeFound: false, coverage: 0 };
-    const r = mergeTags(detail, tags({ emitter: 'beam', power: 5, color: 'gold' }));
+    const r = mergeTags(detail, tags({ emitter: 'beam', power: 5, color: 'gold', child: 'smaller' }));
     expect(r.emitter.kind).toBe('beam');
+    expect(r.rules).toEqual([]); // no nesting cue known
     isFinished(r);
   });
 });

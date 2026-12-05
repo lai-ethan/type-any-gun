@@ -15,8 +15,8 @@ import { mergeTags, parseTags, type TagRead } from './tags';
  */
 export interface InterpretResult { recipe: Recipe; via: 'model' | 'matcher'; ms: number; coverage: number; modelMs: number | null }
 /**
- * `confidentAt`: at or above this coverage, with a weapon noun found (or a previous gun
- * to edit), the matcher answers alone. 0 turns that off, so every prompt goes to the model.
+ * `confidentAt`: at or above this coverage the matcher answers alone, weapon noun or not
+ * (the model is never asked just for a name). 0 turns that off, so every prompt goes to the model.
  */
 export interface InterpretDeps { model?: GunModel; embed?: Embedder; timeoutMs?: number; confidentAt?: number }
 
@@ -85,7 +85,7 @@ async function run(input: unknown, previousInput: unknown, deps: InterpretDeps):
 
   const detail = await matchDetailed(text, { previous, embed: deps.embed });
   const confidentAt = deps.confidentAt ?? DEFAULT_CONFIDENT_AT;
-  const confident = confidentAt > 0 && detail.coverage >= confidentAt && (detail.archetypeFound || previous !== undefined);
+  const confident = confidentAt > 0 && detail.coverage >= confidentAt;
   if (!deps.model?.ready || confident) return fromMatcher(detail);
 
   const { tags, ms } = await askModel(deps.model, text, previous, deps.timeoutMs ?? DEFAULT_TIMEOUT_MS);
