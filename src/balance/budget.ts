@@ -7,13 +7,26 @@
 import { describe } from '../recipe/describe';
 import { EFFECTS, FLIGHTS, TRIGGERS } from '../recipe/parts';
 import { LIMITS, normalize, type Emitter, type Recipe, type Rule } from '../recipe/schema';
+import { BURST_GAP_S } from '../sim/sim';
 
 /** Fraction of the budget below which a gun is raised. */
 const FLOOR = 0.6;
 /** Damage is never lowered below this fraction of its starting value. */
 const DAMAGE_FLOOR = 0.4;
-/** Self-damage credit per point of selfDamage per effective shot. */
+/** Points per point of damage a shot deals (before the size and flight factors). */
+export const SHOT_POINTS = 0.94;
+/** Spawned child shots are worth this fraction of a gun's shots (they start mid-flight, past the target hit). */
+export const SPAWN_SHARE = 0.2;
+/** Angular radius, in degrees, of a typical target at range (a 0.5 m dummy 6-14 m away), for spreadHits. */
+export const SPREAD_REF_DEG = 4.2;
+/** Extra targets an area effect reaches per m² of radius² (the test range's ring: about 1 + 0.045 r²). */
+const AREA_PER_M2 = 0.045;
+/** Zone cost is for a zone of this many seconds. */
+const ZONE_REF_S = 2;
+/** Self-damage credit per pip lost per second. */
 const SELF_DAMAGE_CREDIT = 15;
+/** Self damage beyond this many pips a second earns no more credit. */
+const SELF_DAMAGE_MAX_PIPS_PER_S = 1;
 /** Bisection steps: 2^-60 of the range is far below anything a player could notice. */
 const STEPS = 60;
 /** Stand-in for a zero or missing rate in a raw recipe, so cost stays finite. */
@@ -34,52 +47,119 @@ function halfCopy(r: Recipe): Recipe {
   return { ...r, projectile: { ...r.projectile, size: r.projectile.size / 2, damage: r.projectile.damage / 2 }, rules: [] };
 }
 
-/** Expected firings relative to onFire. onTimer's table entry is 1 and is divided by the rule's everyS. */
-function freqOf(rule: Rule): number {
-  const f = TRIGGERS[rule.trigger]?.freq ?? 0;
-  return rule.trigger === 'onTimer' ? f / atLeast(rule.everyS, LIMITS.everyS[0]) : f;
-}
-
-function effRateOf(e: Emitter): number {
-  return 1 / (1 / atLeast(e.rate, RATE_MIN) + atLeast(e.chargeS, 0));
-}
-
-/** `depth` is 1 for the top-level recipe; at LIMITS.maxDepth the sim ignores spawn and split, so they cost nothing. */
-function costAt(r: Recipe, depth: number): number {
-  const e = r.emitter;
-  const p = r.projectile;
-  const rate = atLeast(e.rate, RATE_MIN);
-  const effRate = effRateOf(e);
-  const firing = atLeast(e.magazine, 1) / rate;
-  const duty = firing / (firing + atLeast(e.reloadS, 0));
-  let flightMult = 1;
-  for (const f of new Set(p.flight)) flightMult *= FLIGHTS[f]?.mult ?? 1;
-  let total = effRate * atLeast(e.count, 0) * atLeast(p.damage, 0) * duty * 0.5 * (1 + atLeast(p.size, 0)) * flightMult;
-
-  for (const rule of r.rules) {
-    const fx = rule.effect;
-    if ((fx.kind === 'spawn' || fx.kind === 'split') && depth >= LIMITS.maxDepth) continue;
-    const freq = freqOf(rule);
-    total += (EFFECTS[fx.kind]?.cost ?? 0) * atLeast(fx.power, 0) * freq * effRate;
-    if (fx.kind === 'spawn') {
-      const child = fx.child ?? halfCopy(r);
-      total += 0.5 * costAt(child, depth + 1) * atLeast(fx.count, 0) * freq;
-    }
-  }
-
-  total -= SELF_DAMAGE_CREDIT * atLeast(e.selfDamage, 0) * effRate;
-  return Math.max(0, total);
+/**
+ * Trigger pulls per second over a whole magazine and reload, as the sim fires:
+ * pulls are gap + charge apart (gap = 1/rate, or a burst's length if longer),
+ * the last one starts the reload, and the next pull needs the reload and the
+ * cooldown done, then a fresh charge.
+ * cycle = (magazine − 1) × (gap + charge) + charge + max(reloadS, gap),
+ * where charge is chargeS for the charge emitter and 0 for the others (the sim
+ * ignores chargeS on them).
+ */
+export function pullRate(e: Emitter): number {
+  // A burst blocks the next pull until its last shot is out.
+  const burst = e.kind === 'burst' ? (atLeast(e.count, 1) - 1) * BURST_GAP_S : 0;
+  const gap = Math.max(1 / atLeast(e.rate, RATE_MIN), burst);
+  const charge = e.kind === 'charge' ? atLeast(e.chargeS, 0) : 0;
+  const mag = atLeast(e.magazine, 1);
+  return mag / ((mag - 1) * (gap + charge) + charge + Math.max(atLeast(e.reloadS, 0), gap));
 }
 
 /**
- * Power points of a recipe. effRate = 1 / (1/rate + chargeS),
- * duty = (magazine/rate) / (magazine/rate + reloadS),
- * base = effRate × count × damage × duty × 0.5 × (1 + size) × Π flight mult;
- * each rule adds EFFECTS cost × power × freq × effRate, a spawn also
- * 0.5 × cost(child) × count × freq; minus 15 × selfDamage × effRate. Never negative.
+ * Fraction of a spread's shots that land: min(1, (SPREAD_REF_DEG / half-angle)²),
+ * the share of the cone (uniform by solid angle) a target SPREAD_REF_DEG wide
+ * covers. A narrow spread lands everything; a wide cone mostly misses at range.
+ */
+export function spreadHits(spreadDeg: number): number {
+  const half = atLeast(spreadDeg, 0) / 2;
+  return half <= SPREAD_REF_DEG ? 1 : (SPREAD_REF_DEG / half) ** 2;
+}
+
+/**
+ * Points per second for shots of recipe `r` at `depth` fired at `shotsPerS`
+ * with spread `spreadDeg`: each shot's damagePoints × Π flight mult ×
+ * spreadHits, plus each per-shot rule (ruleCost) at freq × shotsPerS firings
+ * per second, × spreadHits for onHit and onKill (a miss sets neither off).
+ * Rules that are not per shot never fire for spawned children.
+ */
+function shotsCost(r: Recipe, depth: number, shotsPerS: number, spreadDeg: number): number {
+  const p = r.projectile;
+  let flightMult = 1;
+  for (const f of new Set(p.flight)) flightMult *= FLIGHTS[f]?.mult ?? 1;
+  const hits = spreadHits(spreadDeg);
+  const shot = damagePoints(r);
+  let total = shotsPerS * shot * flightMult * hits;
+  for (const rule of r.rules) {
+    const t = TRIGGERS[rule.trigger];
+    if (t?.per !== 'shot') continue;
+    // A hit or kill needs the shot to land.
+    const lands = rule.trigger === 'onHit' || rule.trigger === 'onKill' ? hits : 1;
+    total += ruleCost(r, rule, depth, t.freq * shotsPerS * lands);
+  }
+  return total;
+}
+
+/** Damage points of one shot of `r`: damage × SHOT_POINTS × (1 + size). */
+function damagePoints(r: Recipe): number {
+  return atLeast(r.projectile.damage, 0) * SHOT_POINTS * (1 + atLeast(r.projectile.size, 0));
+}
+
+/**
+ * Targets an area of `radius` reaches, relative to the 3 m default:
+ * (1 + AREA_PER_M2 × radius²) / (1 + AREA_PER_M2 × 9).
+ */
+export function areaFactor(radius: number): number {
+  const r = atLeast(radius, 0);
+  return (1 + AREA_PER_M2 * r * r) / (1 + AREA_PER_M2 * 9);
+}
+
+/**
+ * Points per second for `rule` of `r` (at `depth`) firing `perS` times a second:
+ * (EFFECTS cost + shotShare × damagePoints(r)) × power × min(perS, maxPerS),
+ * × areaFactor(radius) for area effects and × durationS / 2 for zone. A spawn
+ * adds its child's shots (shotsCost at depth + 1) at
+ * perS × SPAWN_SHARE × count × child count shots per second; with no child it
+ * fires a half-size, half-damage copy of `r` with no rules.
+ */
+function ruleCost(r: Recipe, rule: Rule, depth: number, perS: number): number {
+  const fx = rule.effect;
+  if ((fx.kind === 'spawn' || fx.kind === 'split') && depth >= LIMITS.maxDepth) return 0;
+  const part = EFFECTS[fx.kind];
+  let perFiring = (part?.cost ?? 0) + (part?.shotShare ?? 0) * damagePoints(r);
+  if (part?.area) perFiring *= areaFactor(fx.radius);
+  if (fx.kind === 'zone') perFiring *= atLeast(fx.durationS, 0) / ZONE_REF_S;
+  let total = perFiring * atLeast(fx.power, 0) * Math.min(perS, part?.maxPerS ?? Infinity);
+  if (fx.kind === 'spawn') {
+    const child = fx.child ?? halfCopy(r);
+    const childShots = perS * SPAWN_SHARE * atLeast(fx.count, 0) * atLeast(child.emitter.count, 0);
+    total += shotsCost(child, depth + 1, childShots, child.emitter.spreadDeg);
+  }
+  return total;
+}
+
+/**
+ * Power points of a recipe: what it does per second while firing.
+ * pulls = pullRate(emitter); shots/s = pulls × count (see shotsCost);
+ * gun-level rules add EFFECTS cost × power × firings per second (capped at
+ * maxPerS): per reload, freq × pulls / magazine; per second, freq (÷ everyS
+ * for onTimer); minus 15 × min(selfDamage × pulls, 1) (pips lost per second:
+ * past one a second the player is dead, so more is no further price). Never negative.
+ * At LIMITS.maxDepth the sim ignores spawn and split, so there they cost nothing.
  */
 export function cost(r: Recipe): number {
-  return costAt(r, 1);
+  const e = r.emitter;
+  const pulls = pullRate(e);
+  let total = shotsCost(r, 1, pulls * atLeast(e.count, 0), e.spreadDeg);
+  for (const rule of r.rules) {
+    const t = TRIGGERS[rule.trigger];
+    if (!t || t.per === 'shot') continue;
+    const perS = t.per === 'reload'
+      ? (t.freq * pulls) / atLeast(e.magazine, 1)
+      : rule.trigger === 'onTimer' ? t.freq / atLeast(rule.everyS, LIMITS.everyS[0]) : t.freq;
+    total += ruleCost(r, rule, 1, perS);
+  }
+  total -= SELF_DAMAGE_CREDIT * Math.min(atLeast(e.selfDamage, 0) * pulls, SELF_DAMAGE_MAX_PIPS_PER_S);
+  return Math.max(0, total);
 }
 
 // ---------------------------------------------------------------- fitting
@@ -122,12 +202,16 @@ function scalePower(r: Recipe, f: number): Recipe {
   };
 }
 
-/** Damage of every spawned child recipe, at every depth below the top, times f. */
+/**
+ * Damage of every spawned child recipe, at every depth below the top, times f.
+ * A spawn with no child fires a half-size copy of its parent; it gets that copy
+ * written out so its damage can be lowered on its own (the sim fires the same shots).
+ */
 function scaleChildDamage(r: Recipe, f: number): Recipe {
   return {
     ...r,
     rules: r.rules.map((rule) => {
-      const child = rule.effect.child;
+      const child = rule.effect.child ?? (rule.effect.kind === 'spawn' ? halfCopy(r) : undefined);
       if (!child) return rule;
       const scaled = scaleChildDamage(withDamage(child, child.projectile.damage * f), f);
       return { ...rule, effect: { ...rule.effect, child: scaled } };
@@ -165,6 +249,8 @@ function lower(start: Recipe, budget: number): Recipe {
     ['reloadS', LIMITS.reloadS[1]], ['chargeS', LIMITS.chargeS[1]], ['kick', LIMITS.kick[1]], ['selfDamage', LIMITS.selfDamage[1]],
   ] as const;
   for (const [field, target] of prices) {
+    // The sim only charges the charge emitter: a charge on any other is no price.
+    if (field === 'chargeS' && r.emitter.kind !== 'charge') continue;
     const base = r;
     const from = base.emitter[field];
     if (from >= target) continue;
@@ -192,9 +278,9 @@ function raise(start: Recipe, budget: number): Recipe {
 /**
  * The recipe moved into [60%, 100%] of `budget` where it can be. Over budget:
  * lower damage (to no less than 40%), then pay prices in order (magazine toward 1,
- * reloadS toward 8, chargeS toward 6, kick to 1, selfDamage toward 2), then scale
- * every rule's power, then rule power and child damage together. Each step goes only
- * as far as needed. Under 60%: raise damage, capped at 100. Rules and kinds are
+ * reloadS toward 8, chargeS toward 6 on the charge emitter, kick to 1, selfDamage
+ * toward 2), then scale every rule's power, then rule power and child damage
+ * together. Each step goes only as far as needed. Under 60%: raise damage, capped at 100. Rules and kinds are
  * never removed or changed. Pure; the output passes normalize unchanged and has a
  * fresh description. A recipe already in range comes back the same apart from that.
  */

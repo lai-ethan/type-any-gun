@@ -1,0 +1,243 @@
+// The test range: before a typed gun reaches the player it is fired at dummies
+// in a fast headless simulation, and corrected if its measured damage is far
+// from what the room's budget asks for.
+//
+//   measure   10 simulated seconds; a bot holds fire at a ring of 12 dummies
+//             (hp effectively infinite) 6-14 m away and reports the damage.
+//   calibrate fitToBudget, then at most 3 rounds scaling damage and damaging
+//             rule power until measured dps is within ±25% of targetDps.
+//
+// Deterministic: the only randomness is the Sim's seeded RNG. `Measure.ms` is
+// the one wall-clock number; the clock is injected (default: the host's
+// high-resolution timer if it has one) and nothing else reads it.
+
+import { describe } from '../recipe/describe';
+import { LIMITS, normalize, type Effect, type Recipe } from '../recipe/schema';
+import { DT, EYE_HEIGHT, GRAVITY, Sim, THROWN_MIN_GRAVITY, THROW_UP_SPEED } from '../sim/sim';
+import type { FireInput, Vec3 } from '../sim/types';
+import { fitToBudget } from './budget';
+
+export interface Measure { dps: number; coverage: number; selfPips: number; maxLive: number; ms: number }
+
+/** Simulated seconds per measurement. */
+export const RANGE_S = 10;
+/**
+ * Dummy hit points, restored after every step, so no dummy dies during a
+ * measurement. A power of two well above any one step's damage, small enough
+ * that maxHp − hp is exact to about 1e-9 of a point (a 1e12 hp dummy would lose
+ * burn ticks to rounding).
+ */
+const DUMMY_HP = 2 ** 24;
+const DUMMY_RADIUS = 0.5;
+/** Dummy centre height (a standing body; the player's eye is at 1.6). */
+const DUMMY_Y = 1.3;
+/** Calibration stops when measured dps is within this fraction of the target. */
+const TOLERANCE = 0.25;
+const MAX_ROUNDS = 3;
+/** A gun that measures no damage gets at least this projectile damage. */
+const MIN_DAMAGE = 8;
+/** One round never scales by more than this factor (or less than its inverse). */
+const MAX_FACTOR = 20;
+const DEFAULT_SEED = 1;
+/** Seconds the bot keeps its aim on one dummy before moving on, if the gun has not fired. */
+const DWELL_S = 0.4;
+const EPS = 1e-9;
+
+/**
+ * The ring: 12 dummies 30° apart, at distances 6-14 m in a shuffled order (the
+ * k-th dummy's distance step is 5k mod 12), so neighbours are near and far.
+ */
+export const DUMMIES: readonly Vec3[] = Array.from({ length: 12 }, (_, k) => {
+  const a = (k * Math.PI) / 6;
+  const d = 6 + (8 * ((5 * k) % 12)) / 11;
+  return [Math.sin(a) * d, DUMMY_Y, -Math.cos(a) * d] as Vec3;
+});
+
+const BOUNDS = { min: [-20, 0, -20] as Vec3, max: [20, 8, 20] as Vec3 };
+
+/** budget × 0.5. */
+export function targetDps(budget: number): number {
+  return budget * 0.5;
+}
+
+/** A clock if the host has one; only Measure.ms uses it. */
+function hostClock(): number {
+  const perf = (globalThis as { performance?: { now(): number } }).performance;
+  return perf ? perf.now() : 0;
+}
+
+/**
+ * Unit aim from `eye` to `to` for a shot of recipe `r`: straight at it, or for
+ * a shot that falls, the low arc that lands on it (bisection on elevation).
+ */
+function aimAt(r: Recipe, eye: Vec3, to: Vec3, out: Vec3): void {
+  const dx = to[0] - eye[0];
+  const dy = to[1] - eye[1];
+  const dz = to[2] - eye[2];
+  const flat = Math.hypot(dx, dz);
+  const thrown = r.emitter.kind === 'thrown';
+  const g = GRAVITY * (thrown ? Math.max(THROWN_MIN_GRAVITY, r.projectile.gravity) : r.projectile.gravity);
+  let elev = Math.atan2(dy, flat);
+  if ((g > 0 || thrown) && flat > EPS) {
+    const v = r.projectile.speed;
+    const up = thrown ? THROW_UP_SPEED : 0;
+    // Height of the shot when it has travelled `flat` horizontally, at elevation a.
+    const heightAt = (a: number): number => {
+      const vx = v * Math.cos(a);
+      const t = flat / vx;
+      return (v * Math.sin(a) + up) * t - 0.5 * g * t * t;
+    };
+    let lo = -Math.PI / 3;
+    let hi = Math.PI / 4; // the low arc rises monotonically up to 45°
+    if (heightAt(lo) <= dy && heightAt(hi) >= dy) {
+      for (let i = 0; i < 30; i++) {
+        const mid = (lo + hi) / 2;
+        if (heightAt(mid) < dy) lo = mid; else hi = mid;
+      }
+      elev = (lo + hi) / 2;
+    } else if (heightAt(hi) < dy) {
+      elev = hi; // out of reach: throw as far as it goes
+    }
+  }
+  const c = Math.cos(elev);
+  out[0] = flat > EPS ? (dx / flat) * c : 0;
+  out[1] = Math.sin(elev);
+  out[2] = flat > EPS ? (dz / flat) * c : -c;
+}
+
+/**
+ * Fires recipe `r` for RANGE_S simulated seconds at the ring of DUMMIES. The
+ * bot holds the trigger (releasing a charge gun each time it is fully
+ * charged; the sim reloads by itself), aims at one dummy at a time and moves
+ * to the next after each shot or DWELL_S seconds, leading lobbed shots.
+ * dps counts all damage the dummies took (shots, explosions, burn and zone
+ * ticks) / RANGE_S; coverage is the fraction of dummies damaged at all;
+ * selfPips the pips the player lost; maxLive the peak of live shots.
+ * Deterministic for a recipe and seed, apart from `ms` (wall-clock time of the
+ * run, read from `now`).
+ */
+export function measure(r: Recipe, seed = DEFAULT_SEED, now: () => number = hostClock): Measure {
+  const t0 = now();
+  const sim = new Sim({ seed, bounds: BOUNDS, solids: [] });
+  sim.setRecipe(r);
+  for (const pos of DUMMIES) sim.addTarget({ kind: 'dummy', pos, hp: DUMMY_HP, radius: DUMMY_RADIUS });
+
+  const charge = sim.recipe.emitter.kind === 'charge';
+  const input: FireInput = { held: true, pressed: true, reload: false };
+  const eye: Vec3 = [0, 0, 0];
+  let aimIndex = 0;
+  let dwell = 0;
+  let selfPips = 0;
+  let maxLive = 0;
+  let damage = 0;
+  const damaged = DUMMIES.map(() => false);
+  const steps = Math.round(RANGE_S / DT);
+
+  for (let i = 0; i < steps; i++) {
+    const p = sim.player;
+    // Swap, teleport and friends move the player: aim from wherever it is now.
+    eye[0] = p.pos[0]; eye[1] = p.pos[1] + EYE_HEIGHT; eye[2] = p.pos[2];
+    aimAt(sim.recipe, eye, sim.targets[aimIndex]!.pos, p.aim);
+    // A charge gun fires on release: let go for one step once fully charged.
+    const release = charge && sim.chargeLeft <= EPS && input.held;
+    input.held = !release;
+    input.pressed = !release;
+
+    const pipsBefore = p.pips;
+    const events = sim.step(input);
+    let fired = false;
+    for (let j = 0; j < events.length && !fired; j++) if (events[j]!.t === 'fire') fired = true;
+    // Pips lost this step (a heal in the same step can hide a loss; self damage and heals rarely coincide).
+    if (sim.player.pips < pipsBefore) selfPips += pipsBefore - sim.player.pips;
+    if (sim.liveShots > maxLive) maxLive = sim.liveShots;
+    // Count this step's damage (shots, explosions, burn and zone ticks) and heal the dummies.
+    for (let k = 0; k < sim.targets.length; k++) {
+      const tg = sim.targets[k]!;
+      const lost = tg.maxHp - tg.hp;
+      if (lost > 0) {
+        damage += lost;
+        damaged[k] = true;
+        tg.hp = tg.maxHp;
+      }
+    }
+
+    dwell += DT;
+    if (fired || dwell >= DWELL_S - EPS) {
+      aimIndex = (aimIndex + 1) % DUMMIES.length;
+      dwell = 0;
+    }
+  }
+
+  const hit = damaged.filter(Boolean).length;
+  return { dps: damage / RANGE_S, coverage: hit / DUMMIES.length, selfPips, maxLive, ms: Math.max(0, now() - t0) };
+}
+
+// ---------------------------------------------------------------- calibration
+
+/** Effects whose power sets the damage they deal. */
+const DAMAGE_EFFECTS: ReadonlySet<Effect['kind']> = new Set(['explode', 'burn', 'zone']);
+
+const clamp = (x: number, [lo, hi]: readonly [number, number]): number => Math.min(hi, Math.max(lo, x));
+
+/**
+ * Projectile damage times f, at every depth, and the power of every damaging
+ * effect (explode, burn, zone) times f; everything else unchanged. `exact` is
+ * false when a limit clipped any number, so measured dps will not scale by f.
+ */
+function scaleDamage(r: Recipe, f: number): { recipe: Recipe; exact: boolean } {
+  let exact = true;
+  const scale = (x: number, lim: readonly [number, number]): number => {
+    const y = clamp(x * f, lim);
+    if (y !== x * f) exact = false;
+    return y;
+  };
+  const walk = (x: Recipe): Recipe => ({
+    ...x,
+    projectile: { ...x.projectile, damage: scale(x.projectile.damage, LIMITS.damage) },
+    rules: x.rules.map((rule) => {
+      const e = rule.effect;
+      const effect: Effect = { ...e };
+      if (DAMAGE_EFFECTS.has(e.kind)) effect.power = scale(e.power, LIMITS.power);
+      if (e.child) effect.child = walk(e.child);
+      return { ...rule, effect };
+    }),
+  });
+  const recipe = walk(r);
+  return { recipe, exact };
+}
+
+const finish = (r: Recipe): Recipe => {
+  const out = normalize(r);
+  return { ...out, description: describe(out) };
+};
+
+/**
+ * The gun the player gets for `budget`: fitToBudget, then up to 3 rounds of
+ * measure-and-scale (projectile damage at every depth and damaging rule power
+ * by target / measured) until measured dps is within ±25% of targetDps(budget).
+ * Dummies never die, so dps is exactly proportional to that scale: after a round
+ * that no limit clipped, the new dps is known without firing again, which keeps
+ * calibration to one or two runs of the range. A gun that measures 0 dps gets
+ * projectile damage of at least 8 before the next round. Rules and kinds are
+ * never removed or changed. Pure and deterministic; the output is normalized
+ * with a fresh description.
+ */
+export function calibrate(r: Recipe, budget: number): Recipe {
+  const target = targetDps(budget);
+  let out = fitToBudget(r, budget);
+  let dps = measure(out).dps;
+  for (let round = 0; round < MAX_ROUNDS; round++) {
+    if (Math.abs(dps - target) <= TOLERANCE * target) break;
+    if (dps <= 0) {
+      out = finish({ ...out, projectile: { ...out.projectile, damage: Math.max(out.projectile.damage, MIN_DAMAGE) } });
+      dps = measure(out).dps;
+      continue;
+    }
+    const raw = target / dps;
+    const f = Math.min(MAX_FACTOR, Math.max(1 / MAX_FACTOR, raw));
+    const scaled = scaleDamage(out, f);
+    out = finish(scaled.recipe);
+    dps = scaled.exact ? dps * f : measure(out).dps;
+  }
+  return out;
+}

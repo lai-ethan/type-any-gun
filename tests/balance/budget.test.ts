@@ -1,5 +1,8 @@
 import { describe as group, expect, it } from 'vitest';
-import { budgetForRoom, cost, fitToBudget } from '../../src/balance/budget';
+import {
+  SHOT_POINTS, SPAWN_SHARE, SPREAD_REF_DEG, areaFactor, budgetForRoom, cost, fitToBudget, pullRate, spreadHits,
+} from '../../src/balance/budget';
+import { EFFECTS, FLIGHTS, TRIGGERS } from '../../src/recipe/parts';
 import { describe } from '../../src/recipe/describe';
 import { EFFECT_KINDS, LIMITS, STARTER, TRIGGER_KINDS, normalize, type Effect, type Recipe, type Rule } from '../../src/recipe/schema';
 
@@ -38,8 +41,9 @@ const nested: Recipe = withRules(
   withProjectile({ damage: 100, flight: ['homing'] }, withEmitter({ rate: 20, count: 12, magazine: 200, reloadS: 0.2 })),
 );
 
-/** Eight full-power heals every 0.2 s: only rule power can pay for this. */
-const healStorm: Recipe = withRules(Array.from({ length: 8 }, () => rule('onTimer', { kind: 'heal', power: 1 }, 0.2)));
+/** Eight full-power heals every 0.2 s on a charge gun: only rule power can pay for this. */
+const healStorm: Recipe = withRules(Array.from({ length: 8 }, () => rule('onTimer', { kind: 'heal', power: 1 }, 0.2)),
+  withEmitter({ kind: 'charge' }));
 
 /** Every rule, recursively, as [kind, trigger] pairs. */
 function shape(r: Recipe): unknown {
@@ -56,20 +60,38 @@ group('budgetForRoom', () => {
 });
 
 group('cost', () => {
-  it('STARTER costs between 15 and 40 (about 19.7 by the formula)', () => {
+  const pulls = 12 / (11 * 0.25 + 1.2); // STARTER: (magazine − 1) gaps, then the reload
+  const starterShot = 12 * SHOT_POINTS * 1.15; // damage × SHOT_POINTS × (1 + size)
+  const extra = (r: Recipe) => cost(r) - cost(STARTER);
+
+  it('STARTER costs between 15 and 40 (pulls × damage × SHOT_POINTS × (1 + size))', () => {
     expect(cost(STARTER)).toBeGreaterThanOrEqual(15);
     expect(cost(STARTER)).toBeLessThanOrEqual(40);
-    // 4 × 1 × 12 × (3 / 4.2) × 0.5 × 1.15 × 1
-    expect(cost(STARTER)).toBeCloseTo(4 * 12 * (3 / 4.2) * 0.5 * 1.15, 6);
+    expect(pullRate(STARTER.emitter)).toBeCloseTo(pulls, 12);
+    expect(cost(STARTER)).toBeCloseTo(pulls * starterShot, 9);
   });
 
-  it('cost rises with rate, damage, each flight and each rule', () => {
+  it('pullRate follows the sim: charge only on the charge emitter, a burst blocks the next pull', () => {
+    // 3 rounds, 0.5 s apart plus a 1 s charge each, then a 2 s reload: 2 × 1.5 + 1 + 2 = 6 s per 3 pulls.
+    expect(pullRate({ ...STARTER.emitter, kind: 'charge', rate: 2, magazine: 3, chargeS: 1, reloadS: 2 })).toBeCloseTo(0.5, 12);
+    expect(pullRate({ ...STARTER.emitter, chargeS: 3 })).toBeCloseTo(pulls, 12);
+    // A reload shorter than the cooldown waits for the cooldown.
+    expect(pullRate({ ...STARTER.emitter, rate: 0.5, magazine: 1, reloadS: 0.2 })).toBeCloseTo(0.5, 12);
+    // 5-shot burst: 4 × 0.05 s outlasts the 0.1 s cooldown.
+    expect(pullRate({ ...STARTER.emitter, kind: 'burst', count: 5, rate: 10, magazine: 200, reloadS: 0.2 }))
+      .toBeCloseTo(200 / (199 * 0.2 + 0.2), 12);
+  });
+
+  it('cost rises with rate, damage, each rule and the flights the range rewards', () => {
     const c = cost(STARTER);
     expect(cost(withEmitter({ rate: 8 }))).toBeGreaterThan(c);
     expect(cost(withProjectile({ damage: 30 }))).toBeGreaterThan(c);
-    for (const f of ['homing', 'bouncing', 'orbiting', 'boomerang', 'piercing'] as const) {
+    for (const f of ['orbiting', 'boomerang', 'piercing'] as const) {
+      expect(cost(withProjectile({ flight: ['straight', f] }))).toBeCloseTo(c * FLIGHTS[f].mult, 9);
       expect(cost(withProjectile({ flight: ['straight', f] }))).toBeGreaterThan(c);
     }
+    // The test range found homing and bouncing shots land less often than straight ones.
+    for (const f of ['homing', 'bouncing'] as const) expect(cost(withProjectile({ flight: [f] }))).toBeLessThan(c);
     const one = withRules([rule('onHit', { kind: 'burn' })]);
     const two = withRules([rule('onHit', { kind: 'burn' }), rule('onFire', { kind: 'mark' })]);
     expect(cost(one)).toBeGreaterThan(c);
@@ -78,43 +100,95 @@ group('cost', () => {
 
   it('prices lower the cost: charge, small magazine, long reload, self damage', () => {
     const c = cost(STARTER);
-    expect(cost(withEmitter({ chargeS: 2 }))).toBeLessThan(c);
+    expect(cost(withEmitter({ kind: 'charge', chargeS: 2 }))).toBeLessThan(cost(withEmitter({ kind: 'charge' })));
     expect(cost(withEmitter({ magazine: 2 }))).toBeLessThan(c);
     expect(cost(withEmitter({ reloadS: 4 }))).toBeLessThan(c);
     expect(cost(withEmitter({ selfDamage: 0.5 }))).toBeLessThan(c);
+    // The sim ignores chargeS on other emitters, so it is no price there.
+    expect(cost(withEmitter({ chargeS: 2 }))).toBe(c);
   });
 
-  it('a rule adds EFFECTS cost × power × freq × effective rate', () => {
-    // explode (30) × 1 × onHit (0.8) × rate 4
-    expect(cost(withRules([rule('onHit', { kind: 'explode', power: 1 })])) - cost(STARTER)).toBeCloseTo(30 * 0.8 * 4, 6);
-    // confetti costs nothing
+  it('a per-shot rule adds EFFECTS cost × power × freq × shots per second', () => {
+    expect(extra(withRules([rule('onHit', { kind: 'explode', power: 1 })]))).toBeCloseTo(EFFECTS.explode.cost * 0.8 * pulls, 9);
+    expect(extra(withRules([rule('onFire', { kind: 'mark', power: 0.5 })]))).toBeCloseTo(EFFECTS.mark.cost * 0.5 * Math.min(pulls, 0.6), 9);
     expect(cost(withRules([rule('onFire', { kind: 'confetti', power: 1 })]))).toBeCloseTo(cost(STARTER), 9);
   });
 
-  it('onTimer frequency is 1 / everyS', () => {
-    const every2 = cost(withRules([rule('onTimer', { kind: 'explode', power: 1 }, 2)])) - cost(STARTER);
-    const every10 = cost(withRules([rule('onTimer', { kind: 'explode', power: 1 }, 10)])) - cost(STARTER);
-    expect(every2).toBeCloseTo(30 * (1 / 2) * 4, 6);
-    expect(every10).toBeCloseTo(30 * (1 / 10) * 4, 6);
+  it('per-shot rules count every shot of a spread, and onHit / onKill only the shots that land', () => {
+    const spread = withEmitter({ kind: 'spread', count: 8, spreadDeg: 25 });
+    const hits = (SPREAD_REF_DEG / 12.5) ** 2;
+    expect(spreadHits(25)).toBeCloseTo(hits, 12);
+    expect(spreadHits(6)).toBe(1);
+    expect(cost(spread)).toBeCloseTo(pulls * 8 * starterShot * hits, 9);
+    const onHit = withRules([rule('onHit', { kind: 'explode', power: 1 })], spread);
+    expect(cost(onHit) - cost(spread)).toBeCloseTo(EFFECTS.explode.cost * 0.8 * pulls * 8 * hits, 9);
+    const onFire = withRules([rule('onFire', { kind: 'explode', power: 1 })], spread);
+    expect(cost(onFire) - cost(spread)).toBeCloseTo(EFFECTS.explode.cost * pulls * 8, 9);
   });
 
-  it('selfDamage is a credit of 15 × selfDamage × effective rate', () => {
-    expect(cost(STARTER) - cost(withEmitter({ selfDamage: 0.2 }))).toBeCloseTo(15 * 0.2 * 4, 6);
+  it('caps firings at maxPerS: a heal on every shot costs no more than one every 10 s', () => {
+    expect(EFFECTS.heal.maxPerS).toBe(0.1);
+    const fast = withRules([rule('onFire', { kind: 'heal', power: 1 })], withEmitter({ rate: 20, magazine: 200 }));
+    expect(cost(fast) - cost(withEmitter({ rate: 20, magazine: 200 }))).toBeCloseTo(EFFECTS.heal.cost * 0.1, 9);
   });
 
-  it('spawn adds its own cost plus half the child cost × count × freq', () => {
+  it('shotShare effects scale with the damage of the shot that sets them off', () => {
+    const share = EFFECTS.shock.shotShare!;
+    expect(share).toBeGreaterThan(0);
+    expect(extra(withRules([rule('onHit', { kind: 'shock', power: 1 })])))
+      .toBeCloseTo((EFFECTS.shock.cost + share * starterShot) * 0.8 * pulls, 9);
+    const big = withProjectile({ damage: 48 });
+    const bigShock = withRules([rule('onHit', { kind: 'shock', power: 1 })], big);
+    expect(cost(bigShock) - cost(big)).toBeGreaterThan(extra(withRules([rule('onHit', { kind: 'shock', power: 1 })])));
+  });
+
+  it('area effects scale with the area reached, zones with their duration', () => {
+    expect(areaFactor(3)).toBeCloseTo(1, 12);
+    const r3 = extra(withRules([rule('onHit', { kind: 'explode', power: 1, radius: 3 })]));
+    const r10 = extra(withRules([rule('onHit', { kind: 'explode', power: 1, radius: 10 })]));
+    expect(r10 / r3).toBeCloseTo(areaFactor(10), 9);
+    expect(areaFactor(10)).toBeGreaterThan(3.5);
+    const z2 = extra(withRules([rule('onHit', { kind: 'zone', power: 1, durationS: 2 })]));
+    const z6 = extra(withRules([rule('onHit', { kind: 'zone', power: 1, durationS: 6 })]));
+    expect(z6 / z2).toBeCloseTo(3, 9);
+  });
+
+  it('time-based triggers fire per second, whatever the fire rate', () => {
+    const every2 = extra(withRules([rule('onTimer', { kind: 'explode', power: 1 }, 2)]));
+    const every10 = extra(withRules([rule('onTimer', { kind: 'explode', power: 1 }, 10)]));
+    expect(every2).toBeCloseTo(EFFECTS.explode.cost / 2, 9);
+    expect(every10).toBeCloseTo(EFFECTS.explode.cost / 10, 9);
+    const fast = withEmitter({ rate: 16 });
+    expect(cost(withRules([rule('onTimer', { kind: 'explode', power: 1 }, 2)], fast)) - cost(fast)).toBeCloseTo(every2, 9);
+    expect(extra(withRules([rule('whileHeld', { kind: 'explode', power: 1 })]))).toBeCloseTo(EFFECTS.explode.cost * TRIGGERS.whileHeld.freq, 9);
+    // Once per magazine.
+    expect(extra(withRules([rule('onReload', { kind: 'explode', power: 1 })]))).toBeCloseTo(EFFECTS.explode.cost * pulls / 12, 9);
+  });
+
+  it('selfDamage is a credit of 15 × pips lost per second, at most one pip a second', () => {
+    expect(cost(STARTER) - cost(withEmitter({ selfDamage: 0.2 }))).toBeCloseTo(15 * 0.2 * pulls, 9);
+    expect(cost(STARTER) - cost(withEmitter({ selfDamage: 2 }))).toBeCloseTo(15, 9);
+  });
+
+  it('spawn adds a small flat cost plus its child shots, at the parent\'s firing rate', () => {
     const child = smallShotgun;
+    const childShot = 12 * SHOT_POINTS * 1.08 * spreadHits(30);
     const r = withRules([rule('onHit', { kind: 'spawn', power: 1, count: 3, child })]);
-    const expected = cost(STARTER) + 10 * 1 * 0.8 * 4 + 0.5 * cost(child) * 3 * 0.8;
-    expect(cost(r)).toBeCloseTo(expected, 6);
+    const firings = 0.8 * pulls;
+    expect(extra(r)).toBeCloseTo(firings * (EFFECTS.spawn.cost + SPAWN_SHARE * 3 * 5 * childShot), 9);
     expect(cost(withRules([rule('onHit', { kind: 'spawn', power: 1, count: 6, child })]))).toBeGreaterThan(cost(r));
+    // A slow charged spawner pays less for its children than a fast one.
+    const slow = withEmitter({ kind: 'charge', chargeS: 2 });
+    const slowSpawn = cost(withRules(r.rules, slow)) - cost(slow);
+    expect(slowSpawn).toBeCloseTo(extra(r) * (pullRate(slow.emitter) / pulls), 9);
+    expect(slowSpawn).toBeLessThan(extra(r) / 4);
   });
 
   it('spawn with no child costs the parent projectile at half size and damage, with no rules', () => {
     const parent = withRules([rule('onHit', { kind: 'spawn', power: 1, count: 2 }), rule('onFire', { kind: 'burn' })]);
-    const half = withRules([], withProjectile({ size: STARTER.projectile.size / 2, damage: STARTER.projectile.damage / 2 }));
     const withoutSpawn = withRules([rule('onFire', { kind: 'burn' })]);
-    expect(cost(parent)).toBeCloseTo(cost(withoutSpawn) + 10 * 0.8 * 4 + 0.5 * cost(half) * 2 * 0.8, 6);
+    const halfShot = 6 * SHOT_POINTS * (1 + 0.075);
+    expect(cost(parent) - cost(withoutSpawn)).toBeCloseTo(0.8 * pulls * (EFFECTS.spawn.cost + SPAWN_SHARE * 2 * 1 * halfShot), 9);
   });
 
   it('nested spawn costs more with each level and stays finite', () => {
@@ -167,12 +241,15 @@ group('fitToBudget', () => {
     const r = fitToBudget(killsEverything, 100);
     expect(cost(r)).toBeLessThanOrEqual(100);
     expect(r.rules.map((x) => x.effect.kind)).toEqual(killsEverything.rules.map((x) => x.effect.kind));
-    expect(r.emitter.chargeS + r.emitter.reloadS).toBeGreaterThan(killsEverything.emitter.chargeS + killsEverything.emitter.reloadS);
-    // Damage to its floor, then magazine and reload in full, then only as much charge as needed.
+    // Damage to its floor, then magazine and reload in full; a spread gun has no charge to pay
+    // (the sim only charges the charge emitter), so kick and then self damage pay the rest:
+    // one heavy volley every 8 s that hurts its owner.
     expect(r.projectile.damage).toBeCloseTo(0.4 * killsEverything.projectile.damage, 9);
     expect(r.emitter.magazine).toBe(1);
     expect(r.emitter.reloadS).toBe(8);
-    expect(r.emitter.chargeS).toBeGreaterThan(0);
+    expect(r.emitter.chargeS).toBe(0);
+    expect(r.emitter.kick).toBe(1);
+    expect(r.emitter.selfDamage).toBeGreaterThan(0);
     expect(cost(r)).toBeGreaterThan(0.6 * 100);
   });
 
