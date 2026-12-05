@@ -1,0 +1,254 @@
+// The game shell: one arena in range mode (six dummies), the first-person player,
+// the HUD with its text box, and the typed gun firing in the live sim.
+//
+// Each frame accumulates real time and runs the sim in fixed DT steps (at most
+// MAX_STEPS per frame). The game owns the player's movement: before each sim step
+// it copies position, velocity, aim and airborne into `sim.player`; the sim owns
+// pips, shield and the shots. `playerMove` events (teleport, swap, recoil jump)
+// are copied back onto the game's player. The sim pauses while the text box is
+// open, while the pointer is not locked, and while the window is not focused.
+
+import { interpret, type InterpretResult } from '../interpret/index';
+import { DEFAULT_MODEL, loadModel, webgpuAvailable, type GunModel } from '../interpret/model';
+import { STARTER, type Recipe } from '../recipe/schema';
+import { DT, Sim } from '../sim/sim';
+import type { PlayerState, SimEvent, Vec3 } from '../sim/types';
+import { createHud } from './hud';
+import { Input } from './input';
+import { PLAYER, stepPlayer } from './player';
+import { GameScene, PlainGun, PlainShots, type ArenaLayout, type GunDrawer, type ShotDrawer } from './render/scene';
+
+declare global {
+  interface Window {
+    __tag: {
+      sim: Sim;
+      typeGun(text: string): Promise<InterpretResult>;
+      state(): { room: number; pips: number; live: number; phase: string };
+    };
+  }
+}
+
+/** Sim steps per frame at most; a longer stall is dropped rather than caught up. */
+const MAX_STEPS = 5;
+/** Real seconds counted per frame at most (a frame after a long stall). */
+const MAX_FRAME_S = 0.25;
+const SEED = 1;
+
+/** 30 × 30 m with 6 m walls. Shots may fly above the walls; the bounds stop them 20 m up. */
+export const ARENA: ArenaLayout = {
+  bounds: { min: [-15, 0, -15], max: [15, 20, 15] },
+  wallHeight: 6,
+  solids: [
+    // Pillars
+    { min: [-9.75, 0, -0.75], max: [-8.25, 6, 0.75] },
+    { min: [8.25, 0, -0.75], max: [9.75, 6, 0.75] },
+    // Low crates, jumpable (jump apex ≈ 0.84 m)
+    { min: [-5, 0, 3], max: [-3.5, 0.7, 4.5] },
+    { min: [3.5, 0, 3], max: [5, 0.7, 4.5] },
+  ],
+};
+const PLAYER_START: Vec3 = [0, 0, 10];
+
+/** Range mode: six dummies, hp 100, back 3 s after dying. Centres at chest height so a level shot hits. */
+const DUMMY_HP = 100;
+const DUMMY_RADIUS = 0.6;
+const DUMMY_RESPAWN_S = 3;
+const DUMMY_SPOTS: Vec3[] = [
+  [-7, 1.3, -6], [-3.5, 1.3, -9], [0, 1.3, -11], [3.5, 1.3, -9], [7, 1.3, -6], [0, 1.3, -3],
+];
+
+type Phase = 'typing' | 'building' | 'paused' | 'playing';
+
+export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
+  const hud = createHud(root);
+  const view = new GameScene(canvas, ARENA);
+  const shots: ShotDrawer = new PlainShots(view.scene);
+  const gun: GunDrawer = new PlainGun(view.camera);
+
+  const sim = new Sim({ seed: SEED, bounds: ARENA.bounds, solids: ARENA.solids });
+  const me: PlayerState = {
+    pos: [...PLAYER_START], vel: [0, 0, 0], aim: [0, 0, -1], pips: PLAYER.pips, airborne: false, shieldS: 0, invulnS: 0,
+  };
+  sim.player.pips = PLAYER.pips;
+
+  // Dummies: home position by target id, and the sim time each one died.
+  const homes = new Map<number, Vec3>();
+  const diedAt = new Map<number, number>();
+  for (const spot of DUMMY_SPOTS) {
+    const id = sim.addTarget({ kind: 'dummy', pos: spot, hp: DUMMY_HP, radius: DUMMY_RADIUS });
+    homes.set(id, spot);
+  }
+
+  let focused = document.hasFocus();
+  let building = 0;
+  let model: GunModel | undefined;
+  const prompts: string[] = [];
+
+  const locked = () => document.pointerLockElement === canvas;
+  const paused = () => hud.asking || !locked() || !focused;
+  const phase = (): Phase => (hud.asking ? 'typing' : building > 0 ? 'building' : paused() ? 'paused' : 'playing');
+  const input = new Input(canvas, () => !paused());
+
+  function lock(): void {
+    if (locked() || hud.asking) return;
+    try {
+      const r = canvas.requestPointerLock() as unknown;
+      if (r instanceof Promise) r.catch(() => {});
+    } catch { /* not allowed without a user gesture; the pause notice asks for a click */ }
+  }
+
+  function equip(r: Recipe): void {
+    sim.setRecipe(r);
+    gun.build(sim.recipe.look, sim.recipe.emitter);
+    hud.setDescription(`${sim.recipe.look.name}: ${sim.recipe.description}`);
+  }
+
+  /** The original prompt in quotes, then each later change. */
+  const promptLines = () => prompts.map((p, i) => (i === 0 ? `“${p}”` : `+ ${p}`));
+
+  async function build(text: string): Promise<InterpretResult> {
+    building++;
+    try {
+      const t = text.trim();
+      // The first prompt makes a new gun; every later one changes the current gun.
+      const previous = prompts.length > 0 ? sim.recipe : undefined;
+      const result = await interpret(t, previous, { model: model?.ready ? model : undefined });
+      equip(result.recipe);
+      if (t !== '') prompts.push(t);
+      hud.setPrompts(promptLines());
+      return result;
+    } finally {
+      building--;
+    }
+  }
+
+  // One build at a time, in the order they were asked for.
+  let queue: Promise<unknown> = Promise.resolve();
+  function typeGun(text: string): Promise<InterpretResult> {
+    hud.cancelAsk();
+    const run = queue.then(() => build(text));
+    queue = run.catch(() => {});
+    return run;
+  }
+
+  async function openBox(): Promise<void> {
+    if (hud.asking) return;
+    input.clear();
+    if (locked()) document.exitPointerLock();
+    const text = await hud.askForGun(prompts.length === 0 ? 'Describe your gun' : 'Change your gun');
+    lock(); // still inside the Enter key's user gesture
+    if (text !== '') await typeGun(text);
+  }
+
+  function respawnDummies(): void {
+    for (const tg of sim.targets) {
+      const home = homes.get(tg.id);
+      if (!home) continue;
+      if (tg.alive) { diedAt.delete(tg.id); continue; }
+      const t = diedAt.get(tg.id);
+      if (t === undefined) { diedAt.set(tg.id, sim.time); continue; }
+      if (sim.time - t < DUMMY_RESPAWN_S - 1e-9) continue;
+      diedAt.delete(tg.id);
+      tg.alive = true;
+      tg.hp = tg.maxHp;
+      tg.pos[0] = home[0]; tg.pos[1] = home[1]; tg.pos[2] = home[2];
+      tg.vel[0] = 0; tg.vel[1] = 0; tg.vel[2] = 0;
+      tg.status = {};
+      tg.statusPower = {};
+    }
+  }
+
+  function onEvent(e: SimEvent): void {
+    if (e.t === 'playerMove') {
+      me.pos[0] = e.pos[0]; me.pos[1] = e.pos[1]; me.pos[2] = e.pos[2];
+      me.vel[0] = e.vel[0]; me.vel[1] = e.vel[1]; me.vel[2] = e.vel[2];
+    } else if (e.t === 'playerHurt') {
+      sim.player.invulnS = PLAYER.invulnS;
+      // Range mode is practice: running out of pips refills them.
+      if (e.pips <= 0) sim.player.pips = PLAYER.pips;
+    }
+    gun.onEvent(e);
+    view.onEvent(e);
+  }
+
+  function tick(): void {
+    stepPlayer(me, input.takeMove(), ARENA.solids, ARENA.bounds, DT);
+    const sp = sim.player;
+    sp.pos[0] = me.pos[0]; sp.pos[1] = me.pos[1]; sp.pos[2] = me.pos[2];
+    sp.vel[0] = me.vel[0]; sp.vel[1] = me.vel[1]; sp.vel[2] = me.vel[2];
+    sp.aim[0] = me.aim[0]; sp.aim[1] = me.aim[1]; sp.aim[2] = me.aim[2];
+    sp.airborne = me.airborne;
+    const events = sim.step(input.takeFire());
+    for (const e of events) onEvent(e);
+    sp.invulnS = Math.max(0, sp.invulnS - DT);
+    respawnDummies();
+  }
+
+  // HUD text changes only when the value does.
+  let shownPips = -1;
+  let shownAmmo = '';
+  function updateHud(): void {
+    if (sim.player.pips !== shownPips) { shownPips = sim.player.pips; hud.setPips(shownPips); }
+    const ammo = sim.reloadLeft > 0 ? 'reloading' : `${sim.ammo}/${sim.recipe.emitter.magazine}`;
+    if (ammo !== shownAmmo) {
+      shownAmmo = ammo;
+      hud.setAmmo(sim.reloadLeft > 0 ? 0 : sim.ammo, sim.recipe.emitter.magazine);
+    }
+    const p = phase();
+    hud.setPaused(p === 'paused' ? 'Paused · click to play · Enter to type a gun' : null);
+  }
+
+  const eye: [number, number, number] = [0, 0, 0];
+  let last = performance.now();
+  let acc = 0;
+  function frame(now: number): void {
+    requestAnimationFrame(frame);
+    const dt = Math.min(MAX_FRAME_S, Math.max(0, (now - last) / 1000));
+    last = now;
+    if (paused()) {
+      acc = 0;
+    } else {
+      acc += dt;
+      let n = 0;
+      while (acc >= DT && n < MAX_STEPS) { tick(); acc -= DT; n++; }
+      if (acc >= DT) acc = 0; // too far behind: drop the rest
+    }
+    updateHud();
+    shots.sync(sim.shots);
+    gun.update(dt, Math.hypot(me.vel[0], me.vel[2]), dt > 0 ? input.takeYawDelta() / dt : 0);
+    eye[0] = me.pos[0]; eye[1] = me.pos[1] + PLAYER.eyeHeight; eye[2] = me.pos[2];
+    view.render(eye, input.yaw, input.pitch, sim.targets, dt);
+  }
+
+  // Pausing: focus and pointer lock.
+  window.addEventListener('blur', () => { focused = false; input.clear(); });
+  window.addEventListener('focus', () => { focused = true; });
+  document.addEventListener('pointerlockchange', () => { if (!locked()) input.clear(); });
+  window.addEventListener('mousedown', () => { if (!hud.asking && !locked()) lock(); });
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !hud.asking) { e.preventDefault(); void openBox(); }
+  });
+
+  // Boot: the starter gun, the model in the background, the text box open.
+  hud.setRoom('RANGE');
+  hud.setPrompts([]);
+  equip(STARTER);
+  if (DEFAULT_MODEL && webgpuAvailable()) {
+    hud.setModelStatus('model: starting');
+    loadModel(DEFAULT_MODEL, (f) => hud.setModelStatus(`model: loading ${Math.round(f * 100)}%`)).then(
+      (m) => { model = m; hud.setModelStatus('model ready'); },
+      () => hud.setModelStatus('matcher only'),
+    );
+  } else {
+    hud.setModelStatus('matcher only');
+  }
+
+  window.__tag = {
+    sim,
+    typeGun,
+    state: () => ({ room: 0, pips: sim.player.pips, live: sim.liveShots, phase: phase() }),
+  };
+
+  void openBox();
+  requestAnimationFrame(frame);
+}

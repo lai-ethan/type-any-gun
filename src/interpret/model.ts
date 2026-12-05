@@ -17,8 +17,11 @@ export interface GunModel {
   unload?(): Promise<void>;
 }
 
-/** The model the game offers to download. Filled in once the reading test picks one. */
-export let DEFAULT_MODEL: string | null = null;
+/**
+ * The model the game downloads in the background (chosen by the reading test, gate round 3).
+ * null means matcher only.
+ */
+export let DEFAULT_MODEL: string | null = 'Qwen2.5-1.5B-Instruct-q4f16_1-MLC';
 
 export function setDefaultModel(id: string | null): void {
   DEFAULT_MODEL = id;

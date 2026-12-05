@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Type Any Gun</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #1d2230; }
+    #game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+    .hud { position: fixed; inset: 0; pointer-events: none; color: #f2f2f2;
+      font: 15px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace; text-shadow: 0 1px 2px #000; }
+    .hud-top { position: absolute; top: 12px; left: 16px; right: 16px; display: flex; justify-content: space-between; }
+    .hud-room { font-weight: bold; letter-spacing: 0.08em; }
+    .hud-pips { color: #ff5a5a; font-size: 20px; letter-spacing: 0.1em; }
+    .hud-model { opacity: 0.75; }
+    .hud-crosshair { position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px;
+      border-radius: 50%; background: #fff; box-shadow: 0 0 2px #000; }
+    .hud-corner { position: absolute; left: 16px; bottom: 16px; max-width: 42vw; }
+    .hud-prompts div:first-child { font-size: 17px; }
+    .hud-prompts div + div { color: #9fe3a8; }
+    .hud-description { margin-top: 6px; opacity: 0.8; font-size: 13px; }
+    .hud-ammo { position: absolute; right: 20px; bottom: 16px; font-size: 22px; font-weight: bold; }
+    .hud-paused { position: absolute; left: 50%; top: 38%; transform: translateX(-50%); padding: 10px 16px;
+      background: rgba(0, 0, 0, 0.55); border-radius: 6px; }
+    .hud-box { position: absolute; left: 50%; top: 42%; transform: translateX(-50%); width: min(640px, 90vw);
+      pointer-events: auto; background: rgba(10, 12, 18, 0.9); border: 1px solid #4a5262; border-radius: 8px; padding: 14px 16px; }
+    .hud-box label span { display: block; margin-bottom: 8px; font-weight: bold; }
+    .hud-box input { width: 100%; box-sizing: border-box; font: inherit; font-size: 18px; color: #fff;
+      background: #161a24; border: 1px solid #6b7488; border-radius: 4px; padding: 8px 10px; outline: none; }
+    .hud-box-hint { margin-top: 6px; font-size: 12px; opacity: 0.6; }
+    .hud-card { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); pointer-events: auto;
+      background: rgba(10, 12, 18, 0.95); border-radius: 10px; padding: 20px; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <canvas id="game"></canvas>
+  <div id="hud"></div>
+  <script type="module">
+    import { boot } from '/src/game/main.ts';
+    boot(document.getElementById('hud'), document.getElementById('game'));
+  </script>
+</body>
+</html>
