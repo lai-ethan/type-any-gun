@@ -1,0 +1,206 @@
+// Recipe data types, hard limits, and normalize(): the one gate every recipe
+// passes through, whether it came from the matcher, the model, or an edit.
+// Pure data code: no three.js, no DOM, no randomness, no clock.
+
+export type EmitterKind = 'single' | 'burst' | 'spread' | 'beam' | 'charge' | 'thrown';
+export type Flight = 'straight' | 'homing' | 'bouncing' | 'orbiting' | 'boomerang' | 'piercing';
+export type Trigger = 'onFire' | 'onHit' | 'onBounce' | 'onKill' | 'onExpire' | 'onTimer' | 'whileHeld'
+  | 'onReload' | 'onEmpty' | 'whenLowHealth' | 'whenAirborne' | 'onDamaged';
+export type EffectKind = 'spawn' | 'explode' | 'freeze' | 'burn' | 'shock' | 'pull' | 'push' | 'swap' | 'shrink'
+  | 'grow' | 'slowTime' | 'split' | 'teleport' | 'heal' | 'shield' | 'zone' | 'charm' | 'damageBoost' | 'rateBoost'
+  | 'recoilJump' | 'ricochet' | 'leech' | 'mark' | 'gravityFlip' | 'confetti';
+
+export interface Emitter {
+  kind: EmitterKind; rate: number; count: number; spreadDeg: number;
+  magazine: number; reloadS: number; chargeS: number; kick: number; selfDamage: number;
+}
+export interface Projectile {
+  shape: 'sphere' | 'cube' | 'shard' | 'disc' | 'glyph'; glyph: string;
+  speed: number; size: number; gravity: number; lifeS: number; damage: number; flight: Flight[];
+}
+export interface Effect {
+  kind: EffectKind; power: number; radius: number; durationS: number;
+  count: number; child?: Recipe;
+}
+export interface Rule { trigger: Trigger; effect: Effect; everyS: number }
+export interface Look {
+  name: string; primary: string; secondary: string;
+  sound: 'thump' | 'zap' | 'pew' | 'boom' | 'whir' | 'chime'; recoil: 'snap' | 'heavy' | 'float' | 'none';
+  body: 'pistol' | 'long' | 'wide' | 'orb' | 'blocky';
+}
+export interface Recipe {
+  v: 1; emitter: Emitter; projectile: Projectile; rules: Rule[];
+  look: Look; description: string;
+}
+
+export const LIMITS = {
+  rate: [0.2, 20], count: [1, 24], spreadDeg: [0, 60], magazine: [1, 200],
+  reloadS: [0.2, 8], chargeS: [0, 6], kick: [0, 1], selfDamage: [0, 2], speed: [2, 120], size: [0.05, 3],
+  gravity: [0, 2], lifeS: [0.1, 10], damage: [0, 100], power: [0, 1], radius: [0, 12], durationS: [0, 10],
+  effectCount: [1, 12], everyS: [0.2, 10], maxRules: 8, maxDepth: 3, maxLive: 400,
+} as const;
+
+export const STARTER: Recipe = {
+  v: 1,
+  emitter: { kind: 'single', rate: 4, count: 1, spreadDeg: 0, magazine: 12, reloadS: 1.2, chargeS: 0, kick: 0.3, selfDamage: 0 },
+  projectile: { shape: 'sphere', glyph: '', speed: 60, size: 0.15, gravity: 0, lifeS: 2, damage: 12, flight: ['straight'] },
+  rules: [],
+  look: { name: 'Starter Pistol', primary: '#e8e8e8', secondary: '#ff5a36', sound: 'pew', recoil: 'snap', body: 'pistol' },
+  description: 'A plain pistol.',
+};
+
+// Values used for effect and rule fields the input leaves out.
+const EFFECT_DEFAULTS = { power: 0.5, radius: 3, durationS: 2, count: 1 } as const;
+const EVERY_S_DEFAULT = 1;
+const NAME_MAX = 40;
+const GLYPH_MAX = 2;
+
+const EMITTER_KINDS: readonly EmitterKind[] = ['single', 'burst', 'spread', 'beam', 'charge', 'thrown'];
+const FLIGHTS: readonly Flight[] = ['straight', 'homing', 'bouncing', 'orbiting', 'boomerang', 'piercing'];
+const TRIGGERS: readonly Trigger[] = ['onFire', 'onHit', 'onBounce', 'onKill', 'onExpire', 'onTimer', 'whileHeld',
+  'onReload', 'onEmpty', 'whenLowHealth', 'whenAirborne', 'onDamaged'];
+const EFFECT_KINDS: readonly EffectKind[] = ['spawn', 'explode', 'freeze', 'burn', 'shock', 'pull', 'push', 'swap',
+  'shrink', 'grow', 'slowTime', 'split', 'teleport', 'heal', 'shield', 'zone', 'charm', 'damageBoost', 'rateBoost',
+  'recoilJump', 'ricochet', 'leech', 'mark', 'gravityFlip', 'confetti'];
+const SHAPES: readonly Projectile['shape'][] = ['sphere', 'cube', 'shard', 'disc', 'glyph'];
+const SOUNDS: readonly Look['sound'][] = ['thump', 'zap', 'pew', 'boom', 'whir', 'chime'];
+const RECOILS: readonly Look['recoil'][] = ['snap', 'heavy', 'float', 'none'];
+const BODIES: readonly Look['body'][] = ['pistol', 'long', 'wide', 'orb', 'blocky'];
+
+const HEX_COLOUR = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
+
+type Obj = Record<string, unknown>;
+
+function isObj(x: unknown): x is Obj {
+  return typeof x === 'object' && x !== null && !Array.isArray(x);
+}
+
+function asObj(x: unknown): Obj {
+  return isObj(x) ? x : {};
+}
+
+function num(x: unknown, fallback: number, [lo, hi]: readonly [number, number], integer = false): number {
+  const n = typeof x === 'number' && Number.isFinite(x) ? x : fallback;
+  const clamped = Math.min(hi, Math.max(lo, n));
+  return integer ? Math.round(clamped) : clamped;
+}
+
+function oneOf<T extends string>(x: unknown, allowed: readonly T[], fallback: T): T {
+  return allowed.includes(x as T) ? (x as T) : fallback;
+}
+
+/** First `max` characters by code point, so emoji are never split. */
+function cut(s: string, max: number): string {
+  return Array.from(s).slice(0, max).join('');
+}
+
+function colour(x: unknown, fallback: string): string {
+  return typeof x === 'string' && HEX_COLOUR.test(x) ? x : fallback;
+}
+
+function normalizeEmitter(input: unknown): Emitter {
+  const e = asObj(input);
+  const d = STARTER.emitter;
+  return {
+    kind: oneOf(e.kind, EMITTER_KINDS, d.kind),
+    rate: num(e.rate, d.rate, LIMITS.rate),
+    count: num(e.count, d.count, LIMITS.count, true),
+    spreadDeg: num(e.spreadDeg, d.spreadDeg, LIMITS.spreadDeg),
+    magazine: num(e.magazine, d.magazine, LIMITS.magazine, true),
+    reloadS: num(e.reloadS, d.reloadS, LIMITS.reloadS),
+    chargeS: num(e.chargeS, d.chargeS, LIMITS.chargeS),
+    kick: num(e.kick, d.kick, LIMITS.kick),
+    selfDamage: num(e.selfDamage, d.selfDamage, LIMITS.selfDamage),
+  };
+}
+
+function normalizeProjectile(input: unknown): Projectile {
+  const p = asObj(input);
+  const d = STARTER.projectile;
+  const flight: Flight[] = [];
+  if (Array.isArray(p.flight)) {
+    for (const f of p.flight) {
+      if (FLIGHTS.includes(f as Flight) && !flight.includes(f as Flight)) flight.push(f as Flight);
+    }
+  }
+  return {
+    shape: oneOf(p.shape, SHAPES, d.shape),
+    glyph: typeof p.glyph === 'string' ? cut(p.glyph, GLYPH_MAX) : d.glyph,
+    speed: num(p.speed, d.speed, LIMITS.speed),
+    size: num(p.size, d.size, LIMITS.size),
+    gravity: num(p.gravity, d.gravity, LIMITS.gravity),
+    lifeS: num(p.lifeS, d.lifeS, LIMITS.lifeS),
+    damage: num(p.damage, d.damage, LIMITS.damage),
+    flight: flight.length > 0 ? flight : [...d.flight],
+  };
+}
+
+/** Returns null for a rule that cannot be repaired (unknown trigger or effect kind). */
+function normalizeRule(input: unknown, depth: number): Rule | null {
+  if (!isObj(input) || !isObj(input.effect)) return null;
+  const trigger = input.trigger as Trigger;
+  const e = input.effect;
+  const kind = e.kind as EffectKind;
+  if (!TRIGGERS.includes(trigger) || !EFFECT_KINDS.includes(kind)) return null;
+  const effect: Effect = {
+    kind,
+    power: num(e.power, EFFECT_DEFAULTS.power, LIMITS.power),
+    radius: num(e.radius, EFFECT_DEFAULTS.radius, LIMITS.radius),
+    durationS: num(e.durationS, EFFECT_DEFAULTS.durationS, LIMITS.durationS),
+    count: num(e.count, EFFECT_DEFAULTS.count, LIMITS.effectCount, true),
+  };
+  // Children only belong to spawn, and the recipe at maxDepth may not have one.
+  if (kind === 'spawn' && isObj(e.child) && depth < LIMITS.maxDepth) {
+    effect.child = normalizeRecipe(e.child, depth + 1);
+  }
+  return { trigger, effect, everyS: num(input.everyS, EVERY_S_DEFAULT, LIMITS.everyS) };
+}
+
+function normalizeLook(input: unknown): Look {
+  const l = asObj(input);
+  const d = STARTER.look;
+  // Trim, cut, then trim again so a cut that ends on a space is still stable.
+  const name = typeof l.name === 'string' ? cut(l.name.trim(), NAME_MAX).trim() : '';
+  return {
+    name: name || d.name,
+    primary: colour(l.primary, d.primary),
+    secondary: colour(l.secondary, d.secondary),
+    sound: oneOf(l.sound, SOUNDS, d.sound),
+    recoil: oneOf(l.recoil, RECOILS, d.recoil),
+    body: oneOf(l.body, BODIES, d.body),
+  };
+}
+
+/** `depth` is 1 for the top-level recipe, 2 for its spawn children, and so on. */
+function normalizeRecipe(input: unknown, depth: number): Recipe {
+  const r = asObj(input);
+  const rules: Rule[] = [];
+  if (Array.isArray(r.rules)) {
+    for (const raw of r.rules) {
+      if (rules.length >= LIMITS.maxRules) break;
+      const rule = normalizeRule(raw, depth);
+      if (rule) rules.push(rule);
+    }
+  }
+  return {
+    v: 1,
+    emitter: normalizeEmitter(r.emitter),
+    projectile: normalizeProjectile(r.projectile),
+    rules,
+    look: normalizeLook(r.look),
+    description: typeof r.description === 'string' ? r.description : STARTER.description,
+  };
+}
+
+/**
+ * Turns anything into a valid Recipe: missing or invalid fields come from STARTER,
+ * numbers are clamped to LIMITS, unknown rules are dropped, nesting stops at
+ * LIMITS.maxDepth. Never throws; always returns a fresh object.
+ */
+export function normalize(input: unknown): Recipe {
+  try {
+    return normalizeRecipe(input, 1);
+  } catch {
+    return normalizeRecipe(STARTER, 1);
+  }
+}
