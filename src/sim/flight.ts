@@ -1,0 +1,269 @@
+// How shots fly: homing, bouncing, orbiting, boomerang and piercing on top of
+// the core's straight flight and gravity. The Sim calls in through its hooks:
+//   steerShot       -> stepFlight       (once per shot per step, after gravity, before motion)
+//   onShotHitWall   -> flightHitWall    (a solid or the arena bounds)
+//   onShotHitTarget -> flightHitTarget  (a living target the shot may hit)
+//   findContact     -> ignoresWalls / canHitTarget
+//
+// Combinations: orbiting overrides homing and boomerang steering, ignores walls
+// and is removed only at its lifetime. A returning boomerang flies straight at
+// the player (no turn limit) and ignores homing. Bouncing applies to walls and
+// piercing to targets, so they combine with everything else.
+
+import type { Recipe } from '../recipe/schema';
+import { DT, EYE_HEIGHT, shotLife, type Sim } from './sim';
+import type { Shot, ShotFate, SimEvent, Target, Vec3 } from './types';
+
+// Flight flags, fixed per shot at spawn (`Shot.flightFlags`).
+export const FLIGHT_HOMING = 1;
+export const FLIGHT_BOUNCING = 2;
+export const FLIGHT_ORBITING = 4;
+export const FLIGHT_BOOMERANG = 8;
+export const FLIGHT_PIERCING = 16;
+
+/** Homing looks for targets within this many metres of the shot. */
+export const HOMING_RANGE = 25;
+/** Homing turns at most this fast, degrees per second. */
+export const HOMING_TURN_DEG_PER_S = 180;
+// (Per-step values are computed inside functions: sim.ts imports this module, so
+// its constants such as DT are not yet defined while this module's top level runs.)
+/** Bounces before the next solid contact expires the shot. */
+export const MAX_BOUNCES = 4;
+/** Targets a piercing shot damages; the next target contact removes it. */
+export const PIERCE_MAX = 5;
+/** Orbit radius around the player's eye, metres. */
+export const ORBIT_RADIUS = 2.5;
+/** An orbiting shot hits the same target at most once per this many seconds. */
+export const ORBIT_REHIT_S = 0.5;
+/** A returning boomerang is caught within this distance of the player's eye. */
+export const CATCH_RADIUS = 1;
+/** Pushes a bounced shot this far off the surface so the next sweep does not see it again. */
+const BOUNCE_NUDGE = 1e-6;
+const EPS = 1e-9;
+
+const scratchTo: Vec3 = [0, 0, 0];
+
+export function flightFlags(r: Recipe): number {
+  let f = 0;
+  for (const k of r.projectile.flight) {
+    if (k === 'homing') f |= FLIGHT_HOMING;
+    else if (k === 'bouncing') f |= FLIGHT_BOUNCING;
+    else if (k === 'orbiting') f |= FLIGHT_ORBITING;
+    else if (k === 'boomerang') f |= FLIGHT_BOOMERANG;
+    else if (k === 'piercing') f |= FLIGHT_PIERCING;
+  }
+  return f;
+}
+
+/** Sets a new shot's flight state. Orbiting starts at the angle of its offset from the player's eye. */
+export function initFlight(sim: Sim, s: Shot): void {
+  s.flightFlags = flightFlags(s.recipe);
+  if (s.flightFlags & FLIGHT_ORBITING) {
+    const p = sim.player;
+    let dx = s.pos[0] - p.pos[0];
+    let dz = s.pos[2] - p.pos[2];
+    if (dx * dx + dz * dz < EPS) { dx = p.aim[0]; dz = p.aim[2]; }
+    s.orbitAngle = dx * dx + dz * dz < EPS ? 0 : Math.atan2(dz, dx);
+  }
+}
+
+/**
+ * Per-step steering (the `steerShot` hook). Runs after gravity and before
+ * motion; changes `s.vel` only. Returns 'remove' when a returning boomerang
+ * is caught (it emits `expire` first).
+ */
+export function stepFlight(sim: Sim, s: Shot, events: SimEvent[]): ShotFate {
+  const f = s.flightFlags;
+  if (f === 0) return 'keep';
+  if (f & FLIGHT_ORBITING) {
+    steerOrbit(sim, s);
+    return 'keep';
+  }
+  if (f & FLIGHT_BOOMERANG) {
+    if (!s.returning && s.age >= shotLife(s.recipe) / 2 - EPS) {
+      s.returning = true;
+      s.hitIds.length = 0;
+      s.hitAt.length = 0;
+    }
+    if (s.returning) return steerReturn(sim, s, events);
+  }
+  if (f & FLIGHT_HOMING) steerHoming(sim, s);
+  return 'keep';
+}
+
+/** The `onShotHitWall` hook: bounce while bounces remain, otherwise expire. */
+export function flightHitWall(sim: Sim, s: Shot, normal: Vec3, events: SimEvent[]): ShotFate {
+  if (s.flightFlags & FLIGHT_BOUNCING) {
+    const v = s.vel;
+    const vn = v[0] * normal[0] + v[1] * normal[1] + v[2] * normal[2];
+    // Already moving off the surface (a resting overlap): no new bounce.
+    if (vn >= 0) return 'keep';
+    if (s.bounces < MAX_BOUNCES) {
+      v[0] -= 2 * vn * normal[0];
+      v[1] -= 2 * vn * normal[1];
+      v[2] -= 2 * vn * normal[2];
+      s.bounces++;
+      const pos: Vec3 = [s.pos[0], s.pos[1], s.pos[2]];
+      s.pos[0] += normal[0] * BOUNCE_NUDGE;
+      s.pos[1] += normal[1] * BOUNCE_NUDGE;
+      s.pos[2] += normal[2] * BOUNCE_NUDGE;
+      events.push({ t: 'bounce', pos });
+      sim.trigger(s.recipe, 'onBounce', pos, v, s.depth, events, undefined, s);
+      return 'keep';
+    }
+  }
+  sim.expireShot(s, events);
+  return 'remove';
+}
+
+/**
+ * The `onShotHitTarget` hook. Orbiting shots damage and keep flying; piercing
+ * shots damage up to PIERCE_MAX targets and expire on the next target contact;
+ * anything else damages and is removed.
+ */
+export function flightHitTarget(sim: Sim, s: Shot, tg: Target, events: SimEvent[]): ShotFate {
+  const f = s.flightFlags;
+  if (f & FLIGHT_ORBITING) {
+    sim.damageTarget(s, tg, events);
+    return 'keep';
+  }
+  if (f & FLIGHT_PIERCING) {
+    if (s.pierced >= PIERCE_MAX) {
+      sim.expireShot(s, events);
+      return 'remove';
+    }
+    sim.damageTarget(s, tg, events);
+    s.pierced++;
+    return 'keep';
+  }
+  sim.damageTarget(s, tg, events);
+  return 'remove';
+}
+
+/** Orbiting shots pass through solids and the bounds. */
+export function ignoresWalls(s: Shot): boolean {
+  return (s.flightFlags & FLIGHT_ORBITING) !== 0;
+}
+
+/**
+ * Whether shot `s` may hit living target `tg` now. A target in `hitIds` is
+ * never hit again, except by an orbiting shot once ORBIT_REHIT_S has passed.
+ */
+export function canHitTarget(sim: Sim, s: Shot, tg: Target): boolean {
+  if (s.hitIds.length === 0) return true;
+  const i = s.hitIds.indexOf(tg.id);
+  if (i < 0) return true;
+  return (s.flightFlags & FLIGHT_ORBITING) !== 0 && sim.time - s.hitAt[i]! >= ORBIT_REHIT_S - EPS;
+}
+
+// ---------------------------------------------------------------- steering
+
+/** Sets the velocity that carries the shot to its next point on the orbit this step. */
+function steerOrbit(sim: Sim, s: Shot): void {
+  const p = sim.player.pos;
+  s.orbitAngle += (s.recipe.projectile.speed / ORBIT_RADIUS) * DT;
+  if (s.orbitAngle > Math.PI) s.orbitAngle -= 2 * Math.PI;
+  const tx = p[0] + ORBIT_RADIUS * Math.cos(s.orbitAngle);
+  const ty = p[1] + EYE_HEIGHT;
+  const tz = p[2] + ORBIT_RADIUS * Math.sin(s.orbitAngle);
+  s.vel[0] = (tx - s.pos[0]) / DT;
+  s.vel[1] = (ty - s.pos[1]) / DT;
+  s.vel[2] = (tz - s.pos[2]) / DT;
+}
+
+/** Returning boomerang: straight at the player's eye at projectile speed; caught within CATCH_RADIUS. */
+function steerReturn(sim: Sim, s: Shot, events: SimEvent[]): ShotFate {
+  const p = sim.player.pos;
+  const dx = p[0] - s.pos[0];
+  const dy = p[1] + EYE_HEIGHT - s.pos[1];
+  const dz = p[2] - s.pos[2];
+  const d = Math.hypot(dx, dy, dz);
+  if (d <= CATCH_RADIUS) {
+    sim.expireShot(s, events);
+    return 'remove';
+  }
+  // Never overshoot the eye: a fast shot lands on it and is caught next step.
+  const speed = Math.min(s.recipe.projectile.speed, d / DT);
+  s.vel[0] = (dx / d) * speed;
+  s.vel[1] = (dy / d) * speed;
+  s.vel[2] = (dz / d) * speed;
+  return 'keep';
+}
+
+/** Turns the velocity toward the homing target by at most HOMING_TURN_RAD_PER_STEP, keeping speed. */
+function steerHoming(sim: Sim, s: Shot): void {
+  const to = scratchTo;
+  if (!homingTarget(sim, s, to)) return;
+  rotateToward(s.vel, to, (HOMING_TURN_DEG_PER_S * Math.PI / 180) * DT);
+}
+
+/**
+ * Unit direction from the shot to its homing target, into `out`: the nearest
+ * living target within HOMING_RANGE, or the player's eye for hostile shots.
+ * False when there is none (or it is at the shot's centre).
+ */
+function homingTarget(sim: Sim, s: Shot, out: Vec3): boolean {
+  const sp = s.pos;
+  const range2 = HOMING_RANGE * HOMING_RANGE;
+  let best = Infinity;
+  if (s.hostile) {
+    const p = sim.player.pos;
+    out[0] = p[0] - sp[0]; out[1] = p[1] + EYE_HEIGHT - sp[1]; out[2] = p[2] - sp[2];
+    best = out[0] * out[0] + out[1] * out[1] + out[2] * out[2];
+    if (best > range2) return false;
+  } else {
+    const targets = sim.targets;
+    for (let i = 0; i < targets.length; i++) {
+      const tg = targets[i]!;
+      if (!tg.alive) continue;
+      const dx = tg.pos[0] - sp[0];
+      const dy = tg.pos[1] - sp[1];
+      const dz = tg.pos[2] - sp[2];
+      const d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 <= range2 && d2 < best) {
+        best = d2;
+        out[0] = dx; out[1] = dy; out[2] = dz;
+      }
+    }
+    if (best === Infinity) return false;
+  }
+  const d = Math.sqrt(best);
+  if (d < EPS) return false;
+  out[0] /= d; out[1] /= d; out[2] /= d;
+  return true;
+}
+
+/**
+ * Rotates `v` toward unit direction `to` by at most `maxRad`, keeping |v|.
+ * A zero `v` is left alone; an exactly opposite `to` turns about a fixed
+ * perpendicular axis so the result stays finite and deterministic.
+ */
+export function rotateToward(v: Vec3, to: Vec3, maxRad: number): void {
+  const speed = Math.hypot(v[0], v[1], v[2]);
+  if (speed < EPS) return;
+  const ux = v[0] / speed;
+  const uy = v[1] / speed;
+  const uz = v[2] / speed;
+  const c = Math.max(-1, Math.min(1, ux * to[0] + uy * to[1] + uz * to[2]));
+  const ang = Math.acos(c);
+  if (ang <= maxRad) {
+    v[0] = to[0] * speed; v[1] = to[1] * speed; v[2] = to[2] * speed;
+    return;
+  }
+  // w: unit vector perpendicular to u, in the plane of u and `to`.
+  let wx = to[0] - c * ux;
+  let wy = to[1] - c * uy;
+  let wz = to[2] - c * uz;
+  let wl = Math.hypot(wx, wy, wz);
+  if (wl < 1e-6) {
+    // Opposite directions: any perpendicular will do; u × up, or u × x when u is near vertical.
+    if (Math.abs(uy) < 0.9) { wx = -uz; wy = 0; wz = ux; } else { wx = 0; wy = uz; wz = -uy; }
+    wl = Math.hypot(wx, wy, wz);
+  }
+  wx /= wl; wy /= wl; wz /= wl;
+  const cm = Math.cos(maxRad) * speed;
+  const sm = Math.sin(maxRad) * speed;
+  v[0] = ux * cm + wx * sm;
+  v[1] = uy * cm + wy * sm;
+  v[2] = uz * cm + wz * sm;
+}

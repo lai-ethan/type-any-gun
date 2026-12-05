@@ -381,7 +381,7 @@ describe('Sim performance and purity', () => {
     // Loaded at run time: the project has no Node type definitions.
     const fsModule = 'node:fs';
     const { readFileSync } = (await import(/* @vite-ignore */ fsModule)) as { readFileSync: (p: URL, enc: 'utf8') => string };
-    for (const file of ['rng.ts', 'types.ts', 'collide.ts', 'sim.ts']) {
+    for (const file of ['rng.ts', 'types.ts', 'collide.ts', 'sim.ts', 'flight.ts']) {
       // Code only: comments may mention what the sim avoids.
       const src = readFileSync(new URL(`../../src/sim/${file}`, import.meta.url), 'utf8')
         .replace(/\/\*[\s\S]*?\*\//g, '')

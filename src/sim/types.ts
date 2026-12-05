@@ -13,6 +13,17 @@ export interface Target {
 export interface Shot {
   id: number; pos: Vec3; vel: Vec3; radius: number; age: number; damage: number; depth: number;
   recipe: Recipe; bounces: number; hitIds: number[]; hostile: boolean;
+  // Flight state (Task 7, src/sim/flight.ts); set by Sim.spawnShot.
+  /** FLIGHT_* bit flags from the recipe's flight list, fixed at spawn. */
+  flightFlags: number;
+  /** Sim time of each hit in `hitIds`, same order (orbiting shots re-hit after a delay). */
+  hitAt: number[];
+  /** Targets damaged so far by a piercing shot; not reset when a boomerang turns. */
+  pierced: number;
+  /** Boomerang: true once it has turned back toward the player. */
+  returning: boolean;
+  /** Orbiting: angle around the player in the xz plane, radians (x = cos, z = sin). */
+  orbitAngle: number;
 }
 
 export interface PlayerState { pos: Vec3; vel: Vec3; aim: Vec3; pips: number; airborne: boolean; shieldS: number; invulnS: number }

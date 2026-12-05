@@ -7,14 +7,15 @@
 // Step order (see `step`):
 //   1. gun: reload timer, manual reload, burst continuation, trigger / charge, firing
 //   2. hooks: stepStatuses (Task 8), stepEnemies (Task 13)
-//   3. shots: motion and contacts (solids, bounds, targets), lifetime
+//   3. shots: gravity, flight steering (flight.ts), motion and contacts (solids, bounds, targets), lifetime
 //   4. cleanup: compact the shot list, append shots spawned during step 3, advance time
 //
-// Hook points for later tasks are the methods marked HOOK below; each is a
-// no-op or the plain straight-flight behaviour for now.
+// Hook points for later tasks are the methods marked HOOK below. The flight
+// hooks (Task 7) delegate to flight.ts; the others are no-ops for now.
 
 import { STARTER, normalize, type Recipe, type Trigger } from '../recipe/schema';
 import { sweepSphereAABBInto, sweepSphereExit, sweepSphereSphere } from './collide';
+import { canHitTarget, flightHitTarget, flightHitWall, ignoresWalls, initFlight, stepFlight } from './flight';
 import { makeRng, type Rng } from './rng';
 import type { AABB, FireInput, PlayerState, Shot, ShotFate, SimEvent, Target, TriggerCtx, Vec3 } from './types';
 
@@ -166,8 +167,14 @@ export class Sim {
       bounces: 0,
       hitIds: [],
       hostile,
+      flightFlags: 0,
+      hitAt: [],
+      pierced: 0,
+      returning: false,
+      orbitAngle: 0,
     };
     if (r.emitter.kind === 'thrown') shot.vel[1] += THROW_UP_SPEED;
+    initFlight(this, shot);
     (this.movingShots ? this.pending : this.shots).push(shot);
     events?.push({ t: 'spawn', shot: shot.id });
     return shot;
@@ -206,36 +213,49 @@ export class Sim {
 
   /**
    * HOOK (Task 7): flight steering, called once per shot per step after `age`
-   * advances and before gravity and motion. Change `s.vel` here (homing,
-   * orbiting, boomerang) or return 'remove' (boomerang caught). Straight flight
-   * does nothing.
+   * advances and gravity applies, before motion. `stepFlight` changes `s.vel`
+   * (homing, orbiting, boomerang) or returns 'remove' (boomerang caught, after
+   * emitting `expire`). Straight flight does nothing.
    */
-  steerShot(_s: Shot, _events: SimEvent[]): ShotFate {
-    return 'keep';
+  steerShot(s: Shot, events: SimEvent[]): ShotFate {
+    return stepFlight(this, s, events);
   }
 
   /**
    * HOOK (Task 7): a shot touched a solid or the arena bounds. `s.pos` is at the
    * contact point; `normal` is the surface normal facing the shot (copy it to
-   * keep it). Straight flight: emit `expire`, dispatch onExpire, remove.
-   * Bouncing would reflect `s.vel`, emit `bounce` and return 'keep'.
+   * keep it). Bouncing shots reflect, emit `bounce`, dispatch onBounce and keep
+   * flying (MAX_BOUNCES times); otherwise emit `expire`, dispatch onExpire, remove.
    */
-  onShotHitWall(s: Shot, _normal: Vec3, events: SimEvent[]): ShotFate {
-    this.expireShot(s, events);
-    return 'remove';
+  onShotHitWall(s: Shot, normal: Vec3, events: SimEvent[]): ShotFate {
+    return flightHitWall(this, s, normal, events);
   }
 
   /**
-   * HOOK (Task 7 piercing, Task 13 shield): a player shot touched living target
-   * `tg`; `s.pos` is at the contact point. Applies damage, records the hit in
-   * `s.hitIds` (targets already listed are not hit again by that shot), emits
-   * `hit` and, if the target dies, `kill`, dispatching onHit / onKill.
-   * Straight flight removes the shot.
+   * HOOK (Task 7 piercing/orbiting, Task 13 shield): a player shot touched a
+   * living target `tg` it may hit (see `canHitTarget`); `s.pos` is at the
+   * contact point. Damages through `damageTarget`; piercing and orbiting shots
+   * keep flying, others are removed.
    */
   onShotHitTarget(s: Shot, tg: Target, events: SimEvent[]): ShotFate {
+    return flightHitTarget(this, s, tg, events);
+  }
+
+  /**
+   * Applies shot `s`'s damage to `tg`: records the hit in `s.hitIds` / `s.hitAt`
+   * (a repeat hit by an orbiting shot updates the time), emits `hit` and, if the
+   * target dies, `kill`, dispatching onHit / onKill.
+   */
+  damageTarget(s: Shot, tg: Target, events: SimEvent[]): void {
     const damage = s.damage;
     tg.hp -= damage;
-    s.hitIds.push(tg.id);
+    const i = s.hitIds.indexOf(tg.id);
+    if (i < 0) {
+      s.hitIds.push(tg.id);
+      s.hitAt.push(this.time);
+    } else {
+      s.hitAt[i] = this.time;
+    }
     const pos: Vec3 = [s.pos[0], s.pos[1], s.pos[2]];
     events.push({ t: 'hit', target: tg.id, pos, damage });
     this.trigger(s.recipe, 'onHit', pos, s.vel, s.depth, events, tg, s);
@@ -245,7 +265,6 @@ export class Sim {
       events.push({ t: 'kill', target: tg.id, pos: [tg.pos[0], tg.pos[1], tg.pos[2]] });
       this.trigger(s.recipe, 'onKill', tg.pos, s.vel, s.depth, events, tg, s);
     }
-    return 'remove';
   }
 
   /**
@@ -415,8 +434,11 @@ export class Sim {
     out[2] = az * cosT + uz * c + wz * s;
   }
 
-  /** Calls the onTrigger hook only when the recipe has rules, so rule-less guns allocate nothing. */
-  private trigger(r: Recipe, trigger: Trigger, pos: Vec3, dir: Vec3, depth: number, events: SimEvent[], target?: Target, shot?: Shot): void {
+  /**
+   * Calls the onTrigger hook only when the recipe has rules, so rule-less guns
+   * allocate nothing. Public for the flight module (onBounce); not for the renderer.
+   */
+  trigger(r: Recipe, trigger: Trigger, pos: Vec3, dir: Vec3, depth: number, events: SimEvent[], target?: Target, shot?: Shot): void {
     if (r.rules.length === 0) return;
     this.onTrigger(r, trigger, { pos: [pos[0], pos[1], pos[2]], dir: [dir[0], dir[1], dir[2]], target, shot, depth }, events);
   }
@@ -440,12 +462,16 @@ export class Sim {
     }
   }
 
-  /** One shot for one step: age, steer (Task 7 hook), gravity, motion with contacts, lifetime. */
+  /**
+   * One shot for one step: age, gravity, steer (flight hook), motion with
+   * contacts, lifetime. Gravity comes before steering so orbiting and a
+   * returning boomerang, which set the whole velocity, are not pulled down.
+   */
   private stepShot(s: Shot, events: SimEvent[]): ShotFate {
     s.age += DT;
-    if (this.steerShot(s, events) === 'remove') return 'remove';
     const g = shotGravity(s.recipe);
     if (g !== 0) s.vel[1] -= g * DT;
+    if (this.steerShot(s, events) === 'remove') return 'remove';
     if (this.moveShot(s, events) === 'remove') return 'remove';
     if (s.age >= shotLife(s.recipe) - EPS) {
       this.expireShot(s, events);
@@ -480,7 +506,8 @@ export class Sim {
 
   /**
    * Earliest contact for shot `s` within `maxT`: solids and bounds (normal in
-   * `this.normal`), living targets not in `s.hitIds` (player shots only), or the
+   * `this.normal`; skipped by orbiting shots), living targets it may hit
+   * (`canHitTarget`: not in `s.hitIds`; player shots only), or the
    * player (hostile shots, via the Task 13 hook). Ties go to walls, then targets
    * in array order. Sets `this.contactT` / `this.contactTarget`.
    */
@@ -491,19 +518,21 @@ export class Sim {
     const v = s.vel;
     const r = s.radius;
 
-    const tb = sweepSphereExit(p, v, r, this.cfg.bounds, maxT, this.scratchNormal);
-    if (tb >= 0) {
-      best = tb;
-      kind = CONTACT_WALL;
-      this.copyNormal();
-    }
-    const solids = this.cfg.solids;
-    for (let i = 0; i < solids.length; i++) {
-      const t = sweepSphereAABBInto(p, v, r, solids[i]!, maxT, this.scratchNormal);
-      if (t >= 0 && t < best) {
-        best = t;
+    if (!ignoresWalls(s)) {
+      const tb = sweepSphereExit(p, v, r, this.cfg.bounds, maxT, this.scratchNormal);
+      if (tb >= 0) {
+        best = tb;
         kind = CONTACT_WALL;
         this.copyNormal();
+      }
+      const solids = this.cfg.solids;
+      for (let i = 0; i < solids.length; i++) {
+        const t = sweepSphereAABBInto(p, v, r, solids[i]!, maxT, this.scratchNormal);
+        if (t >= 0 && t < best) {
+          best = t;
+          kind = CONTACT_WALL;
+          this.copyNormal();
+        }
       }
     }
 
@@ -517,7 +546,7 @@ export class Sim {
       const targets = this.targets;
       for (let i = 0; i < targets.length; i++) {
         const tg = targets[i]!;
-        if (!tg.alive || (s.hitIds.length > 0 && s.hitIds.includes(tg.id))) continue;
+        if (!tg.alive || (s.hitIds.length > 0 && !canHitTarget(this, s, tg))) continue;
         const t = sweepSphereSphere(p, v, r, tg.pos, tg.radius, maxT);
         if (t >= 0 && t < best) {
           best = t;
@@ -536,8 +565,8 @@ export class Sim {
     this.normal[2] = this.scratchNormal[2];
   }
 
-  /** Emits `expire` at the shot and dispatches onExpire. */
-  private expireShot(s: Shot, events: SimEvent[]): void {
+  /** Emits `expire` at the shot and dispatches onExpire. Public for the flight module. */
+  expireShot(s: Shot, events: SimEvent[]): void {
     const pos: Vec3 = [s.pos[0], s.pos[1], s.pos[2]];
     events.push({ t: 'expire', pos });
     this.trigger(s.recipe, 'onExpire', pos, s.vel, s.depth, events, undefined, s);
