@@ -71,7 +71,7 @@ describe('Sim basics', () => {
     const a = s.addTarget({ kind: 'dummy', pos });
     const b = s.addTarget({ kind: 'chaser', pos: [0, 0, 0], hp: 40, radius: 0.8 });
     expect(b).toBeGreaterThan(a);
-    expect(s.targets[0]).toEqual({ id: a, kind: 'dummy', pos: [1, 2, 3], vel: [0, 0, 0], radius: 0.5, hp: 100, maxHp: 100, alive: true, status: {}, facing: [0, 0, 1] });
+    expect(s.targets[0]).toEqual({ id: a, kind: 'dummy', pos: [1, 2, 3], vel: [0, 0, 0], radius: 0.5, hp: 100, maxHp: 100, alive: true, status: {}, facing: [0, 0, 1], statusPower: {} });
     expect(s.targets[0]!.pos).not.toBe(pos);
     expect(s.targets[1]).toMatchObject({ hp: 40, maxHp: 40, radius: 0.8 });
   });
@@ -381,7 +381,7 @@ describe('Sim performance and purity', () => {
     // Loaded at run time: the project has no Node type definitions.
     const fsModule = 'node:fs';
     const { readFileSync } = (await import(/* @vite-ignore */ fsModule)) as { readFileSync: (p: URL, enc: 'utf8') => string };
-    for (const file of ['rng.ts', 'types.ts', 'collide.ts', 'sim.ts', 'flight.ts']) {
+    for (const file of ['rng.ts', 'types.ts', 'collide.ts', 'sim.ts', 'flight.ts', 'effects.ts', 'effect-handlers.ts']) {
       // Code only: comments may mention what the sim avoids.
       const src = readFileSync(new URL(`../../src/sim/${file}`, import.meta.url), 'utf8')
         .replace(/\/\*[\s\S]*?\*\//g, '')

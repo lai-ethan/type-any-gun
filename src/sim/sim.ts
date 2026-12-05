@@ -6,18 +6,23 @@
 //
 // Step order (see `step`):
 //   1. gun: reload timer, manual reload, burst continuation, trigger / charge, firing
-//   2. hooks: stepStatuses (Task 8), stepEnemies (Task 13)
+//   2. hooks: stepStatuses (Task 8, effects.ts), stepEnemies (Task 13)
 //   3. shots: gravity, flight steering (flight.ts), motion and contacts (solids, bounds, targets), lifetime
 //   4. cleanup: compact the shot list, append shots spawned during step 3, advance time
 //
 // Hook points for later tasks are the methods marked HOOK below. The flight
-// hooks (Task 7) delegate to flight.ts; the others are no-ops for now.
+// hooks (Task 7) delegate to flight.ts, the rule hooks (Task 8) to effects.ts.
+//
+// Live shots never exceed LIMITS.maxLive: every caller that adds shots calls
+// `makeRoom(n)` first, which removes the oldest shots (no onExpire) and emits
+// `cull`. A shot removed mid-step is flagged `dead` and dropped by the shot loop.
 
-import { STARTER, normalize, type Recipe, type Trigger } from '../recipe/schema';
+import { LIMITS, STARTER, normalize, type Recipe, type Trigger } from '../recipe/schema';
 import { sweepSphereAABBInto, sweepSphereExit, sweepSphereSphere } from './collide';
+import { fireTrigger, stepStatuses, targetDamageTaken } from './effects';
 import { canHitTarget, flightHitTarget, flightHitWall, ignoresWalls, initFlight, stepFlight } from './flight';
 import { makeRng, type Rng } from './rng';
-import type { AABB, FireInput, PlayerState, Shot, ShotFate, SimEvent, Target, TriggerCtx, Vec3 } from './types';
+import type { AABB, FireInput, PlayerState, Shot, ShotFate, SimEvent, Target, TriggerCtx, Vec3, Zone } from './types';
 
 export const DT = 1 / 60;
 
@@ -77,8 +82,29 @@ export class Sim {
   reloadLeft = 0;
   /** Charge emitter: seconds of holding still needed (chargeS when idle); 0 for other emitters. */
   chargeLeft = 0;
-  /** Stored for later tasks (slowTime); not used by the core. */
+  /** Enemy speed factor: 0.3 while `slowTime` runs (slowTimeS > 0), else 1. Enemy movement (Task 13) reads it. */
   timeScale = 1;
+
+  // Effect state (Task 8, effects.ts). Durations count down in real sim seconds.
+  /** True when the fire button is down this step (held or pressed); whileHeld reads it. */
+  triggerDown = false;
+  /** `damageBoost`: player shots deal × damageBoostMult while damageBoostS > 0. */
+  damageBoostS = 0;
+  damageBoostMult = 1;
+  /** `rateBoost`: the gun fires at rate × rateBoostMult while rateBoostS > 0. */
+  rateBoostS = 0;
+  rateBoostMult = 1;
+  /** `heal`: seconds until heal may add a pip again. */
+  healCooldownS = 0;
+  /** `leech`: fraction of a pip earned so far (damage × power / 500). */
+  leechCredit = 0;
+  /** `slowTime`: seconds left at timeScale 0.3. */
+  slowTimeS = 0;
+  /** `zone` areas, oldest first (at most MAX_ZONES). */
+  zones: Zone[] = [];
+  /** Time-based rule timers for the equipped recipe; effects.ts owns and resets them. */
+  ruleTimers: { recipe: Recipe | null; onTimer: number[]; whileHeld: number; lowHealth: number; airborne: number } =
+    { recipe: null, onTimer: [], whileHeld: 0, lowHealth: 0, airborne: 0 };
 
   /** Seconds until the gun may fire again; may go slightly negative to keep fractional rates exact. */
   private cooldown = 0;
@@ -94,6 +120,13 @@ export class Sim {
   /** True during the shot phase; shots spawned then wait in `pending` until cleanup. */
   private movingShots = false;
   private pending: Shot[] = [];
+  /** Shots not yet removed, in `shots` and `pending`. */
+  private live = 0;
+  /** Shot loop position (shot phase only): shots[0, moveW) are kept, shots[moveI, n) not yet stepped. */
+  private moveI = 0;
+  private moveW = 0;
+  /** A shot already kept this step was removed; compact again at cleanup. */
+  private removedWhileMoving = false;
 
   // Scratch vectors for the hot loop.
   private readonly muzzle: Vec3 = [0, 0, 0];
@@ -130,6 +163,7 @@ export class Sim {
       maxHp: init.maxHp ?? hp,
       alive: init.alive ?? true,
       status: { ...init.status },
+      statusPower: { ...init.statusPower },
       facing: init.facing ? [init.facing[0], init.facing[1], init.facing[2]] : [0, 0, 1],
     });
     return id;
@@ -138,6 +172,7 @@ export class Sim {
   /** Advances exactly DT and returns the events of this step, in the order they happened. */
   step(input: FireInput): SimEvent[] {
     const events: SimEvent[] = [];
+    this.triggerDown = input.held || input.pressed;
     this.stepGun(input, events);
     this.stepStatuses(events);
     this.stepEnemies(events);
@@ -175,10 +210,13 @@ export class Sim {
       pierced: 0,
       returning: false,
       orbitAngle: 0,
+      dead: false,
+      fx: null,
     };
     if (r.emitter.kind === 'thrown') shot.vel[1] += THROW_UP_SPEED;
     initFlight(this, shot, volleyIndex, volleyCount);
     (this.movingShots ? this.pending : this.shots).push(shot);
+    this.live++;
     events?.push({ t: 'spawn', shot: shot.id });
     return shot;
   }
@@ -193,23 +231,81 @@ export class Sim {
     if (p.pips <= 0 || amount <= 0) return;
     p.pips = Math.max(0, p.pips - amount);
     events.push({ t: 'playerHurt', pips: p.pips });
-    this.trigger(this.recipe, 'onDamaged', p.pos, p.aim, 1, events);
+    this.trigger(this.recipe, 'onDamaged', this.muzzlePos(), p.aim, 1, events);
+  }
+
+  /** Shots alive now, including ones spawned this step that join `shots` at cleanup. */
+  get liveShots(): number {
+    return this.live;
+  }
+
+  /**
+   * Call before adding `n` shots: if live + n > LIMITS.maxLive, removes the
+   * oldest live shots (lowest id) without onExpire and emits one `cull` with
+   * the number removed. Safe in any phase.
+   */
+  makeRoom(n: number, events: SimEvent[]): void {
+    const excess = this.live + Math.min(n, LIMITS.maxLive) - LIMITS.maxLive;
+    if (excess <= 0) return;
+    let left = excess;
+    const shots = this.shots;
+    // Oldest first: ids rise along `shots`, then `pending`. In the shot phase,
+    // shots[moveW, moveI) are stale slots of the compaction and are skipped.
+    for (let j = 0; j < shots.length && left > 0; j++) {
+      if (this.movingShots && j === this.moveW && this.moveW < this.moveI) j = this.moveI;
+      const s = shots[j]!;
+      if (!s.dead) { this.markRemoved(s); left--; }
+    }
+    const pending = this.pending;
+    for (let j = 0; j < pending.length && left > 0; j++) {
+      const s = pending[j]!;
+      if (!s.dead) { this.markRemoved(s); left--; }
+    }
+    if (!this.movingShots) {
+      let k = 0;
+      for (let i = 0; i < shots.length; i++) if (!shots[i]!.dead) shots[k++] = shots[i]!;
+      shots.length = k;
+    }
+    events.push({ t: 'cull', count: excess - left });
+  }
+
+  /**
+   * Removes a shot silently (no event, no onExpire): culling, or a `split`
+   * replacing its projectile. In the shot phase the shot is only flagged
+   * `dead`; the shot loop drops it.
+   */
+  removeShot(s: Shot): void {
+    if (s.dead) return;
+    this.markRemoved(s);
+    if (this.movingShots) return;
+    const i = this.shots.indexOf(s);
+    if (i >= 0) this.shots.splice(i, 1);
+  }
+
+  private markRemoved(s: Shot): void {
+    s.dead = true;
+    this.live--;
+    if (this.movingShots) this.removedWhileMoving = true;
   }
 
   // ---------------------------------------------------------------- hooks
 
   /**
-   * HOOK (Task 8): rule dispatch. Called for the gun recipe (or a shot's recipe)
-   * at: onFire (each shot the gun creates), onHit, onKill, onExpire (lifetime,
-   * solid or bounds), onReload (reload start), onEmpty, onDamaged (playerHurt).
-   * Only called when the recipe has rules. Time-based triggers (onTimer,
-   * whileHeld, whenLowHealth, whenAirborne) belong in `stepStatuses`; onBounce is
-   * raised by the bouncing flight (Task 7). No-op for now.
+   * HOOK (Task 8): rule dispatch to effects.ts. Called for the gun recipe (or a
+   * shot's recipe) at: onFire (each shot the gun or a `spawn` creates), onHit,
+   * onKill, onExpire (lifetime, solid or bounds), onReload (reload start),
+   * onEmpty, onDamaged (playerHurt), onBounce (flight.ts). Only called when the
+   * recipe has rules. Time-based triggers (onTimer, whileHeld, whenLowHealth,
+   * whenAirborne) fire from `stepStatuses`.
    */
-  onTrigger(_recipe: Recipe, _trigger: Trigger, _ctx: TriggerCtx, _events: SimEvent[]): void {}
+  onTrigger(recipe: Recipe, trigger: Trigger, ctx: TriggerCtx, events: SimEvent[]): void {
+    fireTrigger(this, recipe, trigger, ctx, events);
+  }
 
-  /** HOOK (Task 8): per-step statuses and time-based triggers. Runs after the gun, before enemies and shots. No-op for now. */
-  stepStatuses(_events: SimEvent[]): void {}
+  /** HOOK (Task 8): statuses, boosts, zones, growth and time-based triggers. Runs after the gun, before enemies and shots. */
+  stepStatuses(events: SimEvent[]): void {
+    stepStatuses(this, events);
+  }
 
   /** HOOK (Task 13): enemy movement and enemy fire (hostile shots via `spawnShot(..., true)`). Runs before shots move. No-op for now. */
   stepEnemies(_events: SimEvent[]): void {}
@@ -241,16 +337,24 @@ export class Sim {
    * keep flying, others are removed.
    */
   onShotHitTarget(s: Shot, tg: Target, events: SimEvent[]): ShotFate {
-    return flightHitTarget(this, s, tg, events);
+    const fate = flightHitTarget(this, s, tg, events);
+    // A ricochet raised by this hit (onHit / onKill) keeps the shot flying once.
+    const fx = s.fx;
+    if (fx !== null && fx.keepOnce) {
+      fx.keepOnce = false;
+      return 'keep';
+    }
+    return fate;
   }
 
   /**
    * Applies shot `s`'s damage to `tg`: records the hit in `s.hitIds` / `s.hitAt`
    * (a repeat hit by an orbiting shot updates the time), emits `hit` and, if the
-   * target dies, `kill`, dispatching onHit / onKill.
+   * target dies, `kill`, dispatching onHit / onKill. Damage is `s.damage` ×
+   * damageBoostMult (player shots) × the target's mark / shrink multiplier.
    */
   damageTarget(s: Shot, tg: Target, events: SimEvent[]): void {
-    const damage = s.damage;
+    const damage = s.damage * (s.hostile ? 1 : this.damageBoostMult) * targetDamageTaken(tg);
     tg.hp -= damage;
     const i = s.hitIds.indexOf(tg.id);
     if (i < 0) {
@@ -261,12 +365,12 @@ export class Sim {
     }
     const pos: Vec3 = [s.pos[0], s.pos[1], s.pos[2]];
     events.push({ t: 'hit', target: tg.id, pos, damage });
-    this.trigger(s.recipe, 'onHit', pos, s.vel, s.depth, events, tg, s);
+    this.trigger(s.recipe, 'onHit', pos, s.vel, s.depth, events, tg, s, damage);
     if (tg.hp <= 0 && tg.alive) {
       tg.hp = 0;
       tg.alive = false;
       events.push({ t: 'kill', target: tg.id, pos: [tg.pos[0], tg.pos[1], tg.pos[2]] });
-      this.trigger(s.recipe, 'onKill', tg.pos, s.vel, s.depth, events, tg, s);
+      this.trigger(s.recipe, 'onKill', tg.pos, s.vel, s.depth, events, tg, s, damage);
     }
   }
 
@@ -351,7 +455,7 @@ export class Sim {
   private pull(events: SimEvent[]): void {
     const e = this.recipe.emitter;
     this.ammo--;
-    this.cooldown += 1 / e.rate;
+    this.cooldown += 1 / (e.rate * this.rateBoostMult);
     if (e.kind === 'burst') {
       this.launch(1, events);
       this.burstLeft = e.count - 1;
@@ -388,16 +492,16 @@ export class Sim {
   private launch(n: number, events: SimEvent[]): void {
     const r = this.recipe;
     events.push({ t: 'fire', kick: r.emitter.kick });
-    const muzzle = this.muzzlePos();
+    this.makeRoom(n, events);
     for (let i = 0; i < n; i++) {
       this.spreadDir(this.player.aim, r.emitter.spreadDeg, this.dir);
-      const shot = this.spawnShot(r, muzzle, this.dir, 1, false, events, i, n);
+      const shot = this.spawnShot(r, this.muzzlePos(), this.dir, 1, false, events, i, n);
       this.trigger(r, 'onFire', shot.pos, this.dir, 1, events, undefined, shot);
     }
   }
 
   /** Eye position plus MUZZLE_OFFSET along aim, into a scratch vector (copy to keep). */
-  private muzzlePos(): Vec3 {
+  muzzlePos(): Vec3 {
     const p = this.player.pos;
     const a = this.player.aim;
     const m = this.muzzle;
@@ -409,9 +513,10 @@ export class Sim {
 
   /**
    * A unit direction uniformly distributed (by solid angle) in the cone of full
-   * angle `spreadDeg` around unit vector `aim`, written into `out`.
+   * angle `spreadDeg` around unit vector `aim`, written into `out` (which must not be `aim`).
+   * Draws from `rng` only when spreadDeg > 0.
    */
-  private spreadDir(aim: Vec3, spreadDeg: number, out: Vec3): void {
+  spreadDir(aim: Vec3, spreadDeg: number, out: Vec3): void {
     if (spreadDeg <= 0) {
       out[0] = aim[0]; out[1] = aim[1]; out[2] = aim[2];
       return;
@@ -441,9 +546,9 @@ export class Sim {
    * Calls the onTrigger hook only when the recipe has rules, so rule-less guns
    * allocate nothing. Public for the flight module (onBounce); not for the renderer.
    */
-  trigger(r: Recipe, trigger: Trigger, pos: Vec3, dir: Vec3, depth: number, events: SimEvent[], target?: Target, shot?: Shot): void {
+  trigger(r: Recipe, trigger: Trigger, pos: Vec3, dir: Vec3, depth: number, events: SimEvent[], target?: Target, shot?: Shot, damage?: number): void {
     if (r.rules.length === 0) return;
-    this.onTrigger(r, trigger, { pos: [pos[0], pos[1], pos[2]], dir: [dir[0], dir[1], dir[2]], target, shot, depth }, events);
+    this.onTrigger(r, trigger, { pos: [pos[0], pos[1], pos[2]], dir: [dir[0], dir[1], dir[2]], target, shot, depth, damage }, events);
   }
 
   // ---------------------------------------------------------------- shots
@@ -453,14 +558,27 @@ export class Sim {
     const n = shots.length;
     let w = 0;
     this.movingShots = true;
+    this.removedWhileMoving = false;
     for (let i = 0; i < n; i++) {
       const s = shots[i]!;
-      if (this.stepShot(s, events) === 'keep') shots[w++] = s;
+      if (s.dead) continue;
+      this.moveI = i;
+      this.moveW = w;
+      const fate = this.stepShot(s, events);
+      if (s.dead) continue; // removed by an effect during its own step
+      if (fate === 'keep') shots[w++] = s;
+      else { s.dead = true; this.live--; }
     }
     this.movingShots = false;
     shots.length = w;
+    if (this.removedWhileMoving) {
+      // A shot kept earlier this step was culled while a later one moved.
+      let k = 0;
+      for (let i = 0; i < w; i++) if (!shots[i]!.dead) shots[k++] = shots[i]!;
+      shots.length = k;
+    }
     if (this.pending.length > 0) {
-      for (const s of this.pending) shots.push(s);
+      for (const s of this.pending) if (!s.dead) shots.push(s);
       this.pending.length = 0;
     }
   }
@@ -475,7 +593,7 @@ export class Sim {
     const g = shotGravity(s.recipe);
     if (g !== 0) s.vel[1] -= g * DT;
     if (this.steerShot(s, events) === 'remove') return 'remove';
-    if (this.moveShot(s, events) === 'remove') return 'remove';
+    if (this.moveShot(s, events) === 'remove' || s.dead) return 'remove';
     if (s.age >= shotLife(s.recipe) - EPS) {
       this.expireShot(s, events);
       return 'remove';
@@ -498,7 +616,7 @@ export class Sim {
       if (kind === CONTACT_WALL) fate = this.onShotHitWall(s, this.normal, events);
       else if (kind === CONTACT_TARGET) fate = this.onShotHitTarget(s, this.contactTarget!, events);
       else fate = this.onShotHitPlayer(s, events);
-      if (fate === 'remove') return 'remove';
+      if (fate === 'remove' || s.dead) return 'remove';
       if (remaining <= 0) return 'keep';
     }
     const p = s.pos;
