@@ -1,18 +1,22 @@
-// The HUD: room and health along the top, the prompts that made the gun in the
+// The HUD: room, enemies left and health along the top, a banner under them, the prompts that made the gun in the
 // bottom-left corner (always visible), the gun's one-line description, ammo,
 // model status, a crosshair, the text box for typing a gun, a pause notice and
 // a card slot (the death card, Task 15). Plain DOM; styles live in index.html.
 
 export interface Hud {
-  /** Opens the text box with `label` and resolves with what was typed ('' when cancelled with Escape). */
-  askForGun(label: string): Promise<string>;
-  /** Closes an open text box as if cancelled (its promise resolves with ''). No-op when closed. */
+  /** Opens the text box with `label` and resolves with what was typed, trimmed ('' for an empty Enter; null when cancelled with Escape). */
+  askForGun(label: string): Promise<string | null>;
+  /** Closes an open text box as if cancelled (its promise resolves with null). No-op when closed. */
   cancelAsk(): void;
   /** True while the text box is open. */
   readonly asking: boolean;
   setPrompts(lines: string[]): void;
   setPips(n: number): void;
   setRoom(text: string): void;
+  /** Enemies left in the room (null hides the counter). */
+  setEnemies(n: number | null): void;
+  /** A short line across the top (room cleared, death); null hides it. */
+  setBanner(text: string | null): void;
   setAmmo(a: number, mag: number): void;
   setDescription(s: string): void;
   setModelStatus(s: string): void;
@@ -35,8 +39,11 @@ export function createHud(root: HTMLElement): Hud {
   root.classList.add('hud');
   const top = div(root, 'hud-top');
   const room = div(top, 'hud-room');
+  const enemies = div(top, 'hud-enemies');
   const pips = div(top, 'hud-pips');
   const model = div(top, 'hud-model');
+  const banner = div(root, 'hud-banner');
+  banner.hidden = true;
   div(root, 'hud-crosshair');
   const corner = div(root, 'hud-corner');
   const prompts = div(corner, 'hud-prompts');
@@ -61,9 +68,9 @@ export function createHud(root: HTMLElement): Hud {
   const hint = div(box, 'hud-box-hint');
   hint.textContent = 'Enter to build · Esc to cancel';
 
-  let resolveAsk: ((text: string) => void) | null = null;
+  let resolveAsk: ((text: string | null) => void) | null = null;
 
-  function closeBox(text: string): void {
+  function closeBox(text: string | null): void {
     const r = resolveAsk;
     if (!r) return;
     resolveAsk = null;
@@ -75,21 +82,21 @@ export function createHud(root: HTMLElement): Hud {
   input.addEventListener('keydown', (e) => {
     e.stopPropagation();
     if (e.key === 'Enter') { e.preventDefault(); closeBox(input.value.trim()); }
-    else if (e.key === 'Escape') { e.preventDefault(); closeBox(''); }
+    else if (e.key === 'Escape') { e.preventDefault(); closeBox(null); }
   });
   input.addEventListener('keyup', (e) => e.stopPropagation());
 
   const hud: Hud = {
     get asking() { return resolveAsk !== null; },
     askForGun(text) {
-      closeBox('');
+      closeBox(null);
       (label.firstChild as HTMLElement).textContent = text;
       input.value = '';
       box.hidden = false;
       input.focus();
-      return new Promise<string>((resolve) => { resolveAsk = resolve; });
+      return new Promise<string | null>((resolve) => { resolveAsk = resolve; });
     },
-    cancelAsk() { closeBox(''); },
+    cancelAsk() { closeBox(null); },
     setPrompts(lines) {
       prompts.replaceChildren(...lines.map((l) => {
         const el = document.createElement('div');
@@ -102,6 +109,11 @@ export function createHud(root: HTMLElement): Hud {
       pips.textContent = '♥'.repeat(k) + '░'.repeat(MAX_PIPS - k);
     },
     setRoom(text) { room.textContent = text; },
+    setEnemies(n) { enemies.textContent = n === null ? '' : `${n} left`; },
+    setBanner(text) {
+      banner.hidden = text === null;
+      banner.textContent = text ?? '';
+    },
     setAmmo(a, mag) { ammo.textContent = `${a} / ${mag}`; },
     setDescription(s) { description.textContent = s; },
     setModelStatus(s) { model.textContent = s; },

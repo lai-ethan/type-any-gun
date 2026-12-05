@@ -1,0 +1,59 @@
+// Test doubles for the run and the range: a HUD that records what it was told, an
+// interpreter that names the gun after the prompt, and the real Sim on a layout.
+
+import type { Hud } from '../../src/game/hud';
+import { ARENA_BOUNDS, type Layout } from '../../src/game/rooms';
+import type { InterpretDeps, InterpretResult } from '../../src/interpret/index';
+import { STARTER, normalize, type Recipe } from '../../src/recipe/schema';
+import { Sim } from '../../src/sim/sim';
+
+export interface FakeHud extends Hud {
+  room: string; lines: string[]; description: string; enemies: number | null; banner: string | null; pips: number;
+}
+
+export function fakeHud(): FakeHud {
+  const h: FakeHud = {
+    room: '', lines: [], description: '', enemies: null, banner: null, pips: -1,
+    asking: false,
+    askForGun: async () => null,
+    cancelAsk() {},
+    setPrompts(lines) { h.lines = [...lines]; },
+    setPips(n) { h.pips = n; },
+    setRoom(text) { h.room = text; },
+    setAmmo() {},
+    setDescription(s) { h.description = s; },
+    setModelStatus() {},
+    setPaused() {},
+    showCard() {},
+    setEnemies(n) { h.enemies = n; },
+    setBanner(text) { h.banner = text; },
+  };
+  return h;
+}
+
+/** A rule the fake adds for prompts containing "explod", so rule sets can be checked. */
+const EXPLODE = { trigger: 'onHit', effect: { kind: 'explode', power: 0.5, radius: 3, durationS: 2, count: 1 }, everyS: 1 } as const;
+
+export interface FakeInterpreter {
+  calls: { text: string; previous: string | undefined }[];
+  fn(text: string, previous: Recipe | undefined, deps: InterpretDeps): Promise<InterpretResult>;
+}
+
+/** Names the gun after the prompt (previous gun's numbers and rules kept), records each call. */
+export function fakeInterpreter(): FakeInterpreter {
+  const f: FakeInterpreter = {
+    calls: [],
+    async fn(text, previous) {
+      f.calls.push({ text, previous: previous?.look.name });
+      const base = previous ?? STARTER;
+      const rules = text.includes('explod') ? [...base.rules, EXPLODE] : base.rules;
+      const recipe = normalize({ ...base, rules, look: { ...base.look, name: text || base.look.name } });
+      return { recipe, via: 'matcher', ms: 0, coverage: 1, modelMs: null };
+    },
+  };
+  return f;
+}
+
+export function makeSim(layout: Layout, seed: number): Sim {
+  return new Sim({ seed, bounds: ARENA_BOUNDS, solids: layout.solids });
+}

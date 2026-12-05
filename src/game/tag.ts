@@ -1,0 +1,62 @@
+// window.__tag: the game's surface for automated checks (main.ts fills it in),
+// and the debug input override it applies each step.
+
+import type { InterpretResult } from '../interpret/index';
+import type { Sim } from '../sim/sim';
+import type { FireInput } from '../sim/types';
+import type { MoveInput } from './player';
+import type { RunState } from './run';
+
+export type Mode = 'run' | 'range';
+export interface DebugInput { fwd: number; right: number; jump: boolean; dash: boolean; fire: boolean; reload: boolean; yaw: number; pitch: number }
+
+export interface Tag {
+  /** The active sim: the run's current room, or the range. */
+  readonly sim: Sim;
+  /** Answers whatever is being asked: the run's first gun or change (a dead run restarts first), or a range prompt. */
+  typeGun(text: string): Promise<InterpretResult>;
+  /** room 0 and mode 'range' in the range; enemies = left in the run's room (alive + still to arrive). */
+  state(): { room: number; pips: number; live: number; phase: string; mode: Mode; enemies: number };
+  /** For automated checks; no effect unless called. */
+  debug: {
+    /** true: the sim runs without pointer lock or window focus (an open text box still pauses). */
+    play(on: boolean): void;
+    /** Overrides these input fields every step until input(null); fire holds the trigger; yaw/pitch set the aim. */
+    input(i: Partial<DebugInput> | null): void;
+    /**
+     * Runs `n` whole game frames now at a fixed `dt` (default 1/60), paused or not (an open
+     * text box still stops the sim), then renders once. Returns mean CPU ms per frame in the
+     * sim, and in presentation (update + sync, plus the one render call).
+     */
+    frames(n: number, dt?: number): { simMs: number; drawMs: number };
+    /**
+     * Spawns an enemy (chaser, shooter, shield, swarm = a group of 8, boss) standing at
+     * (x, z) in the active sim, hp scaled for `room` (default 1). Returns its id (a swarm's first).
+     */
+    spawn(kind: string, x: number, z: number, room?: number): number;
+    /** Lets due waves arrive, then kills every living enemy through the sim's damage path (kill events fire). */
+    killAll(): void;
+    /** A copy of the run's state. */
+    run(): RunState;
+  };
+}
+
+declare global {
+  interface Window { __tag: Tag }
+}
+
+/**
+ * Writes the overridden fields of `d` into one step's move and fire input. The
+ * trigger's press edge needs last step's state: pass it in, store what is returned.
+ */
+export function overrideInput(d: Partial<DebugInput>, move: MoveInput, fire: FireInput, fireWasDown: boolean): boolean {
+  if (d.fwd !== undefined) move.fwd = d.fwd;
+  if (d.right !== undefined) move.right = d.right;
+  if (d.jump !== undefined) move.jump = d.jump;
+  if (d.dash !== undefined) move.dash = d.dash;
+  if (d.reload !== undefined) fire.reload = d.reload;
+  if (d.fire === undefined) return fireWasDown;
+  fire.held = d.fire;
+  fire.pressed = d.fire && !fireWasDown;
+  return d.fire;
+}

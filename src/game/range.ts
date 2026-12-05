@@ -1,0 +1,152 @@
+// The practice range (Task 14 moved it out of main.ts): the pillars arena with
+// six dummies that come back 3 s after dying, pips that refill at 0, and guns
+// typed freely. Entering takes a copy of the run's gun and prompts; nothing
+// typed here reaches the run. A prompt starting "new " or "new:" starts a
+// fresh gun; any other prompt changes the current one. Builds run one at a
+// time in the order typed. Pure: no three.js, no DOM, no clock.
+
+import { budgetForRoom } from '../balance/budget';
+import { calibrate as calibrateGun } from '../balance/range';
+import { interpret as interpretText, type InterpretDeps, type InterpretResult } from '../interpret/index';
+import type { Recipe } from '../recipe/schema';
+import type { Sim } from '../sim/sim';
+import type { SimEvent, Vec3 } from '../sim/types';
+import { RANGE_ROOM } from './arm';
+import type { Hud } from './hud';
+import { PLAYER } from './player';
+import { RANGE_LAYOUT, type Layout } from './rooms';
+import { gunDescription, promptLines, type Calibrator, type GunListener, type Interpreter } from './run';
+
+/** Dummies: hp 100, back 3 s after dying. Centres at chest height so a level shot hits. */
+export const DUMMY_HP = 100;
+export const DUMMY_RADIUS = 0.6;
+export const DUMMY_RESPAWN_S = 3;
+export const DUMMY_SPOTS: readonly Vec3[] = [
+  [-7, 1.3, -6], [-3.5, 1.3, -9], [0, 1.3, -11], [3.5, 1.3, -9], [7, 1.3, -6], [0, 1.3, -3],
+];
+const RANGE_SEED = 1;
+const EPS = 1e-9;
+
+/** The gun text of a prompt that asks for a fresh gun ("new laser", "new: laser"), else null. */
+export function newGunText(text: string): string | null {
+  const m = /^\s*new(?:\s*:\s*|\s+)(.*)$/i.exec(text);
+  return m ? m[1]!.trim() : null;
+}
+
+export interface RangeDeps {
+  hud: Hud;
+  interpretDeps: InterpretDeps;
+  makeSim(layout: Layout, seed: number): Sim;
+  interpret?: Interpreter;
+  calibrate?: Calibrator;
+  on?: GunListener;
+}
+
+export class Range {
+  readonly layout: Layout = RANGE_LAYOUT;
+  readonly sim: Sim;
+  /** Prompts whose builds finished, in order (a "new" prompt starts the list again). */
+  prompts: string[] = [];
+  /** Prompts typed but still building, in order. */
+  private readonly pending: string[] = [];
+  private readonly deps: RangeDeps;
+  /** Home spot by dummy id, and the sim time each dead one was first seen dead. */
+  private readonly homes = new Map<number, Vec3>();
+  private readonly diedAt = new Map<number, number>();
+  private queue: Promise<unknown> = Promise.resolve();
+
+  constructor(deps: RangeDeps) {
+    this.deps = deps;
+    this.sim = deps.makeSim(this.layout, RANGE_SEED);
+    this.sim.player.pos = [...this.layout.playerStart];
+    this.sim.player.pips = PLAYER.pips;
+    for (const spot of DUMMY_SPOTS) {
+      this.homes.set(this.sim.addTarget({ kind: 'dummy', pos: spot, hp: DUMMY_HP, radius: DUMMY_RADIUS }), spot);
+    }
+  }
+
+  get building(): boolean {
+    return this.pending.length > 0;
+  }
+
+  /** Arrives from the run: holds a copy of its gun with its prompts, standing at the start. */
+  enter(recipe: Recipe, prompts: readonly string[]): void {
+    this.sim.setRecipe(recipe);
+    this.prompts = [...prompts];
+    const p = this.sim.player;
+    p.pos = [...this.layout.playerStart];
+    p.vel = [0, 0, 0];
+    this.showHud();
+  }
+
+  /** Builds a typed gun (or change) and equips it; blank text changes nothing. */
+  type(text: string): Promise<InterpretResult> {
+    const t = text.trim();
+    if (t === '') return Promise.resolve({ recipe: this.sim.recipe, via: 'matcher', ms: 0, coverage: 1, modelMs: null });
+    this.pending.push(t);
+    this.showPrompts();
+    const run = this.queue.then(() => this.build(t));
+    this.queue = run.catch(() => {});
+    return run;
+  }
+
+  onSimEvents(events: SimEvent[]): void {
+    for (const e of events) {
+      // Practice: running out of pips refills them.
+      if (e.t === 'playerHurt' && e.pips <= 0) this.sim.player.pips = PLAYER.pips;
+    }
+  }
+
+  /** After each sim step: dummies dead for DUMMY_RESPAWN_S come back at their spots. */
+  update(): void {
+    const sim = this.sim;
+    for (const tg of sim.targets) {
+      const home = this.homes.get(tg.id);
+      if (!home) continue;
+      if (tg.alive) { this.diedAt.delete(tg.id); continue; }
+      const t = this.diedAt.get(tg.id);
+      if (t === undefined) { this.diedAt.set(tg.id, sim.time); continue; }
+      if (sim.time - t < DUMMY_RESPAWN_S - EPS) continue;
+      this.diedAt.delete(tg.id);
+      sim.reviveTarget(tg.id, home);
+    }
+  }
+
+  showHud(): void {
+    const { hud } = this.deps;
+    hud.setRoom('RANGE');
+    hud.setEnemies(null);
+    hud.setBanner(null);
+    this.showPrompts();
+  }
+
+  private async build(text: string): Promise<InterpretResult> {
+    let built = false;
+    try {
+      const fresh = newGunText(text);
+      const gunText = fresh ?? text;
+      // The first prompt, or a "new" one, makes a new gun; any other changes the current gun.
+      const previous = fresh === null && this.prompts.length > 0 ? this.sim.recipe : undefined;
+      this.deps.on?.onBuild?.(gunText);
+      const result = await (this.deps.interpret ?? interpretText)(gunText, previous, this.deps.interpretDeps);
+      // Priced as room 1 (arm()).
+      this.sim.setRecipe((this.deps.calibrate ?? calibrateGun)(result.recipe, budgetForRoom(RANGE_ROOM)));
+      built = true;
+      if (fresh !== null) this.prompts = [];
+      this.prompts.push(gunText);
+      this.deps.on?.onGun?.(this.sim.recipe);
+      return { ...result, recipe: this.sim.recipe };
+    } finally {
+      // A failed build puts the current gun back together.
+      if (!built) this.deps.on?.onGun?.(this.sim.recipe);
+      this.pending.splice(this.pending.indexOf(text), 1);
+      this.showPrompts();
+    }
+  }
+
+  private showPrompts(): void {
+    const { hud } = this.deps;
+    hud.setPrompts(promptLines(this.prompts, this.pending));
+    hud.setDescription(gunDescription(this.sim.recipe, this.building));
+  }
+}

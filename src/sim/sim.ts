@@ -19,6 +19,7 @@
 
 import { LIMITS, STARTER, normalize, type Recipe, type Trigger } from '../recipe/schema';
 import { sweepSphereAABBInto, sweepSphereExit, sweepSphereSphere } from './collide';
+import { dealDamage } from './effect-handlers';
 import { fireTrigger, stepStatuses, targetDamageTaken } from './effects';
 import { PLAYER_INVULN_S, blockShot, hitPlayer, shieldBlocks, stepEnemies, sweepPlayerShot } from './enemies';
 import { canHitTarget, flightHitTarget, flightHitWall, ignoresWalls, initFlight, stepFlight } from './flight';
@@ -172,6 +173,39 @@ export class Sim {
       facing: init.facing ? [init.facing[0], init.facing[1], init.facing[2]] : [0, 0, 1],
     });
     return id;
+  }
+
+  /**
+   * Brings dead target `id` back at `pos` with full hp, no velocity and no
+   * statuses (the range's dummies). Returns false, changing nothing, if the
+   * target is alive or no longer in `targets` (dead enemies leave it).
+   */
+  reviveTarget(id: number, pos: Vec3): boolean {
+    const tg = this.targets.find((t) => t.id === id);
+    if (!tg || tg.alive) return false;
+    tg.alive = true;
+    tg.hp = tg.maxHp;
+    tg.pos[0] = pos[0]; tg.pos[1] = pos[1]; tg.pos[2] = pos[2];
+    tg.vel[0] = 0; tg.vel[1] = 0; tg.vel[2] = 0;
+    tg.status = {};
+    tg.statusPower = {};
+    return true;
+  }
+
+  /**
+   * Kills every living enemy (not dummies) through the damage path, so each
+   * gets `hit` and `kill` events; no rules fire. For the game's debug surface.
+   * Returns the number killed.
+   */
+  killEnemies(events: SimEvent[]): number {
+    let n = 0;
+    for (const tg of this.targets) {
+      if (!tg.alive || tg.kind === 'dummy') continue;
+      // Enough that the mark / shrink multiplier cannot leave it standing.
+      dealDamage(this, tg, (Math.max(0, tg.hp) + 1) / targetDamageTaken(tg), events, true);
+      if (!tg.alive) n++;
+    }
+    return n;
   }
 
   /** Advances exactly DT and returns the events of this step, in the order they happened. */

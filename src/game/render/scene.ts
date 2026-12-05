@@ -47,7 +47,9 @@ function box(b: AABB, material: THREE.Material): THREE.Mesh {
   return mesh;
 }
 
-function buildArena(scene: THREE.Scene, layout: ArenaLayout): void {
+/** The floor, walls, solids and grid of a layout, in one group (disposed when the layout changes). */
+function buildArena(layout: ArenaLayout): THREE.Group {
+  const scene = new THREE.Group();
   const { bounds: b, wallHeight: h } = layout;
   const flat = (color: number) => new THREE.MeshStandardMaterial({ color, flatShading: true, roughness: 0.9 });
   const t = 0.5; // wall thickness, outside the bounds
@@ -63,6 +65,17 @@ function buildArena(scene: THREE.Scene, layout: ArenaLayout): void {
   const grid = new THREE.GridHelper(b.max[0] - b.min[0], (b.max[0] - b.min[0]) / 2, 0x4a5262, 0x4a5262);
   grid.position.y = y0 + 0.01;
   scene.add(grid);
+  return scene;
+}
+
+function dispose(root: THREE.Object3D): void {
+  root.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    mesh.geometry?.dispose();
+    const m = mesh.material;
+    if (Array.isArray(m)) m.forEach((x) => x.dispose());
+    else m?.dispose();
+  });
 }
 
 /** Dummies: one cylinder per target, coloured by health and hidden while dead. Enemies: EnemyLayer. */
@@ -82,6 +95,17 @@ class TargetLayer {
   onEvent(e: SimEvent): void {
     if (e.t === 'hit' && this.meshes.has(e.target)) this.flash.set(e.target, 0.08);
     this.enemies.onEvent(e);
+  }
+
+  /** Forgets every dummy and robot (a new sim reuses target ids). */
+  clear(): void {
+    for (const mesh of this.meshes.values()) {
+      this.scene.remove(mesh);
+      (mesh.material as THREE.Material).dispose();
+    }
+    this.meshes.clear();
+    this.flash.clear();
+    this.enemies.clear();
   }
 
   sync(targets: Target[], dt: number): void {
@@ -276,6 +300,12 @@ class EnemyLayer {
     return { root, body, mat, base, plate, halo, seen: 0, spin: (tg.id * 1.7) % (Math.PI * 2) };
   }
 
+  /** Drops every robot. */
+  clear(): void {
+    this.frame++;
+    this.drop();
+  }
+
   sync(targets: Target[], dt: number): void {
     this.frame++;
     this.time += dt;
@@ -326,7 +356,11 @@ class EnemyLayer {
         else rig.plate.emissive.setHex(0x1a6080);
       }
     }
-    // Dead or removed enemies: drop their robots.
+    this.drop();
+  }
+
+  /** Dead or removed enemies (not seen this frame): drop their robots. */
+  private drop(): void {
     for (const [id, rig] of this.rigs) {
       if (rig.seen === this.frame) continue;
       this.scene.remove(rig.root);
@@ -416,6 +450,7 @@ export class GameScene {
   private readonly targets: TargetLayer;
   private readonly orbs: OrbLayer;
   private readonly shieldFlash: ShieldFlash;
+  private arena: THREE.Group;
 
   constructor(canvas: HTMLCanvasElement, layout: ArenaLayout) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -428,12 +463,22 @@ export class GameScene {
     const sun = new THREE.DirectionalLight(0xffffff, 1.6);
     sun.position.set(8, 20, 5);
     this.scene.add(sun);
-    buildArena(this.scene, layout);
+    this.arena = buildArena(layout);
+    this.scene.add(this.arena);
     this.targets = new TargetLayer(this.scene);
     this.orbs = new OrbLayer(this.scene);
     this.shieldFlash = new ShieldFlash(this.camera);
     this.resize();
     window.addEventListener('resize', () => this.resize());
+  }
+
+  /** Swaps the arena for `layout` (a new room) and forgets the old sim's targets. */
+  setArena(layout: ArenaLayout): void {
+    this.scene.remove(this.arena);
+    dispose(this.arena);
+    this.arena = buildArena(layout);
+    this.scene.add(this.arena);
+    this.targets.clear();
   }
 
   resize(): void {

@@ -1,0 +1,360 @@
+import { describe, expect, it } from 'vitest';
+import { Run, type Phase } from '../../src/game/run';
+import { MIN_SPAWN_DIST, layoutFor, wavesFor, type Layout } from '../../src/game/rooms';
+import { budgetForRoom } from '../../src/balance/budget';
+import { calibrate } from '../../src/balance/range';
+import { interpret } from '../../src/interpret/index';
+import { STARTER, normalize } from '../../src/recipe/schema';
+import { DT, type Sim } from '../../src/sim/sim';
+import type { FireInput, SimEvent, Target, Vec3 } from '../../src/sim/types';
+import { fakeHud, fakeInterpreter, makeSim, type FakeHud, type FakeInterpreter } from './fakes';
+
+const IDLE: FireInput = { held: false, pressed: false, reload: false };
+const SEED = 3;
+
+interface Rig {
+  run: Run; hud: FakeHud; interp: FakeInterpreter; budgets: number[]; asks: string[];
+  sims: { layout: Layout; seed: number }[]; phases: Phase[]; rooms: number[];
+}
+
+function rig(opts: { realInterpret?: boolean; realCalibrate?: boolean } = {}): Rig {
+  const hud = fakeHud();
+  const interp = fakeInterpreter();
+  const budgets: number[] = [];
+  const asks: string[] = [];
+  const sims: Rig['sims'] = [];
+  const rooms: number[] = [];
+  const run = new Run({
+    hud,
+    interpretDeps: {},
+    makeSim(layout, seed) { sims.push({ layout, seed }); return makeSim(layout, seed); },
+    interpret: opts.realInterpret ? interpret : interp.fn,
+    calibrate: (r, b) => { budgets.push(b); return opts.realCalibrate ? calibrate(r, b) : r; },
+    ask(label) { asks.push(label); },
+    on: { onRoom() { rooms.push(run.state.room); } },
+  });
+  const r: Rig = { run, hud, interp, budgets, asks, sims, phases: [], rooms };
+  return r;
+}
+
+const enemies = (s: Sim): Target[] => s.targets.filter((t) => t.alive && t.kind !== 'dummy');
+const ofKind = (s: Sim, kind: Target['kind']) => enemies(s).filter((t) => t.kind === kind);
+
+/** One game tick as main.ts runs it: sim step, events to the run, run update. */
+function tick(run: Run, n = 1): void {
+  for (let i = 0; i < n; i++) {
+    run.onSimEvents(run.sim.step(IDLE));
+    run.update();
+  }
+}
+
+/** debug.killAll as main.ts does it. */
+function killAll(run: Run): void {
+  run.update();
+  const ev: SimEvent[] = [];
+  run.sim.killEnemies(ev);
+  run.onSimEvents(ev);
+  run.update();
+}
+
+/** Kills everything as it arrives until the room is cleared. */
+function clearRoom(run: Run): void {
+  for (let i = 0; i < 60 * 40 && run.state.phase === 'fighting'; i++) {
+    killAll(run);
+    if (run.state.phase !== 'fighting') break;
+    tick(run);
+  }
+  expect(run.state.phase).toBe('cleared');
+}
+
+/** From a fresh start, answers the first gun and clears rooms until `room` is being fought. */
+async function reach(r: Rig, room: number): Promise<void> {
+  await r.run.start(SEED, 1000);
+  await r.run.answer('a pistol');
+  while (r.run.state.room < room) {
+    clearRoom(r.run);
+    await r.run.answer(`change ${r.run.state.room}`);
+  }
+  expect(r.run.state.phase).toBe('fighting');
+}
+
+describe('Run: one room', () => {
+  it('goes typing → building → fighting → cleared → building → next room fighting', async () => {
+    const r = rig();
+    const { run, hud } = r;
+    await run.start(SEED, 1000);
+    expect(run.state).toMatchObject({ phase: 'typing', room: 1, prompts: [], kills: 0, seed: SEED, startedAt: 1000 });
+    expect(r.asks).toEqual(['Describe your gun']);
+    expect(run.prompt()).toBe('Describe your gun');
+    expect(hud.room).toBe('ROOM 1');
+    expect(run.layout).toBe(layoutFor(SEED, 1));
+    expect(run.sim.player.pos).toEqual(layoutFor(SEED, 1).playerStart);
+    // While the first gun builds the player holds the starter.
+    expect(run.sim.recipe).toEqual(normalize(STARTER));
+
+    const building = run.answer('a pistol');
+    expect(run.state.phase).toBe('building');
+    expect(run.prompt()).toBeNull();
+    await building;
+    expect(run.state.phase).toBe('fighting');
+    expect(run.sim.recipe.look.name).toBe('a pistol');
+    expect(run.state.recipe.look.name).toBe('a pistol');
+
+    tick(run);
+    expect(ofKind(run.sim, 'chaser')).toHaveLength(5);
+    expect(hud.enemies).toBe(5);
+    killAll(run);
+    expect(run.state.phase).toBe('cleared');
+    expect(run.state.kills).toBe(5);
+    expect(hud.enemies).toBe(0);
+    expect(hud.banner).toBe('Room 1 cleared — type one change');
+    expect(r.asks.at(-1)).toBe('Room 1 cleared — type one change');
+    expect(run.prompt()).toBe('Room 1 cleared — type one change');
+
+    const firstSim = run.sim;
+    const change = run.answer('faster');
+    expect(run.state.phase).toBe('building');
+    expect(run.state.room).toBe(1);
+    await change;
+    expect(run.state.phase).toBe('fighting');
+    expect(run.state.room).toBe(2);
+    expect(run.sim).not.toBe(firstSim);
+    expect(run.layout).toBe(layoutFor(SEED, 2));
+    expect(r.sims.at(-1)!.layout).toBe(layoutFor(SEED, 2));
+    expect(run.sim.cfg.solids).toBe(layoutFor(SEED, 2).solids);
+    expect(run.sim.player.pos).toEqual(layoutFor(SEED, 2).playerStart);
+    expect(run.sim.liveShots).toBe(0);
+    expect(run.sim.recipe.look.name).toBe('faster');
+    expect(hud.room).toBe('ROOM 2');
+    expect(hud.banner).toBeNull();
+    expect(r.rooms).toEqual([1, 2]);
+  });
+
+  it('does not take an answer while fighting or building', async () => {
+    const { run } = rig();
+    await run.start(SEED, 0);
+    const p = run.answer('a pistol');
+    await expect(run.answer('another')).rejects.toThrow(/building/);
+    await p;
+    await expect(run.answer('change')).rejects.toThrow(/fighting/);
+  });
+
+  it('a blank first gun builds nothing and asks again', async () => {
+    const r = rig();
+    await r.run.start(SEED, 0);
+    await r.run.answer('  ');
+    expect(r.run.state.phase).toBe('typing');
+    expect(r.interp.calls).toHaveLength(0);
+    expect(r.asks).toEqual(['Describe your gun', 'Describe your gun']);
+  });
+});
+
+describe('Run: prompts and building', () => {
+  it('the prompts list grows by one per change and never loses the first prompt', async () => {
+    const r = rig();
+    await reach(r, 1);
+    expect(r.run.state.prompts).toEqual(['a pistol']);
+    expect(r.hud.lines).toEqual(['“a pistol”']);
+    clearRoom(r.run);
+    const p = r.run.answer('bouncy');
+    // Pending while it builds, with an ellipsis.
+    expect(r.hud.lines).toEqual(['“a pistol”', '+ bouncy…']);
+    expect(r.hud.description).toMatch(/^Building…/);
+    await p;
+    expect(r.run.state.prompts).toEqual(['a pistol', 'bouncy']);
+    expect(r.hud.lines).toEqual(['“a pistol”', '+ bouncy']);
+    clearRoom(r.run);
+    await r.run.answer('explodes');
+    expect(r.run.state.prompts).toEqual(['a pistol', 'bouncy', 'explodes']);
+    expect(r.hud.lines).toEqual(['“a pistol”', '+ bouncy', '+ explodes']);
+  });
+
+  it('the first prompt makes a new gun, each change is read against the current gun', async () => {
+    const r = rig();
+    await reach(r, 3);
+    expect(r.interp.calls).toEqual([
+      { text: 'a pistol', previous: undefined },
+      { text: 'change 1', previous: 'a pistol' },
+      { text: 'change 2', previous: 'change 1' },
+    ]);
+  });
+
+  it('calibrates each gun at budgetForRoom of the room it is for', async () => {
+    const r = rig();
+    await reach(r, 4);
+    expect(r.budgets).toEqual([budgetForRoom(1), budgetForRoom(2), budgetForRoom(3), budgetForRoom(4)]);
+  });
+
+  it('a blank change keeps the rule set, re-calibrated to the next room', async () => {
+    const r = rig({ realInterpret: true, realCalibrate: true });
+    await r.run.start(SEED, 0);
+    // The first gun comes from the real matcher; give it a rule it must keep.
+    await r.run.answer('pistol that explodes on hit');
+    const before = r.run.state.recipe;
+    expect(before.rules.length).toBeGreaterThan(0);
+    clearRoom(r.run);
+    await r.run.answer('');
+    const after = r.run.state.recipe;
+    expect(r.run.state.room).toBe(2);
+    expect(after.rules.map((x) => [x.trigger, x.effect.kind])).toEqual(before.rules.map((x) => [x.trigger, x.effect.kind]));
+    expect(after.emitter.kind).toBe(before.emitter.kind);
+    expect(r.run.state.prompts).toEqual(['pistol that explodes on hit']);
+    expect(r.budgets).toEqual([budgetForRoom(1), budgetForRoom(2)]);
+  }, 30_000);
+});
+
+describe('Run: waves', () => {
+  it('spawns each wave entry at its atS of room time, swarm counts as individual robots', async () => {
+    const r = rig();
+    await reach(r, 3);
+    const run = r.run;
+    run.sim.player.invulnS = 1e9; // keep the player alive while the clock runs
+    tick(run);
+    // 16 swarm = two groups of 8; the shooters wait for 8 s.
+    expect(ofKind(run.sim, 'swarm')).toHaveLength(16);
+    expect(ofKind(run.sim, 'shooter')).toHaveLength(0);
+    expect(run.enemiesLeft()).toBe(18);
+    expect(r.hud.enemies).toBe(18);
+    while (run.fightClock() < 8 - 2 * DT) tick(run);
+    expect(ofKind(run.sim, 'shooter')).toHaveLength(0);
+    tick(run, 3);
+    expect(ofKind(run.sim, 'shooter')).toHaveLength(2);
+  });
+
+  it('counts room time from the start of the fight, so time spent typing or paused skips nothing', async () => {
+    const r = rig();
+    await r.run.start(SEED, 0);
+    tick(r.run, 600); // ten seconds walking about with the box closed
+    expect(enemies(r.run.sim)).toHaveLength(0);
+    await r.run.answer('a pistol');
+    expect(r.run.fightClock()).toBe(0);
+    clearRoom(r.run);
+    await r.run.answer('x');
+    r.run.sim.player.invulnS = 1e9;
+    tick(r.run);
+    // Not stepping the sim (text box open, pause) stops room time: no shooters yet.
+    for (let i = 0; i < 100; i++) r.run.update();
+    expect(ofKind(r.run.sim, 'shooter')).toHaveLength(0);
+    expect(wavesFor(2)[1]).toMatchObject({ kind: 'shooter', atS: 8 });
+  });
+
+  it('spawns enemies at layout spawn points at least 8 m from where the player is', async () => {
+    const r = rig();
+    await reach(r, 2);
+    const run = r.run;
+    run.sim.player.invulnS = 1e9;
+    const spawns = run.layout.spawns;
+    // Stand on a spawn point when the shooters arrive.
+    while (run.fightClock() < 8 - 2 * DT) { killAll(run); tick(run); }
+    const stand: Vec3 = [spawns[0]![0], 0, spawns[0]![2]];
+    run.sim.player.pos = [...stand];
+    let fresh: Target[] = [];
+    for (let i = 0; i < 5 && fresh.length === 0; i++) {
+      run.onSimEvents(run.sim.step(IDLE));
+      run.sim.player.pos = [...stand];
+      run.update();
+      fresh = ofKind(run.sim, 'shooter');
+    }
+    expect(fresh).toHaveLength(2);
+    for (const t of fresh) {
+      expect(Math.hypot(t.pos[0] - stand[0], t.pos[2] - stand[2])).toBeGreaterThanOrEqual(MIN_SPAWN_DIST);
+      expect(spawns.some((p) => p[0] === t.pos[0] && p[2] === t.pos[2])).toBe(true);
+    }
+  });
+
+  it('room 8 contains the boss and is labelled BOSS', async () => {
+    const r = rig();
+    await reach(r, 8);
+    expect(r.hud.room).toBe('BOSS');
+    tick(r.run);
+    expect(ofKind(r.run.sim, 'boss')).toHaveLength(1);
+  }, 30_000);
+
+  it('overtime rooms keep escalating', async () => {
+    const r = rig();
+    await reach(r, 9);
+    expect(r.hud.room).toBe('ROOM 9');
+    r.run.sim.player.invulnS = 1e9;
+    tick(r.run);
+    expect(ofKind(r.run.sim, 'swarm').length).toBe(wavesFor(9)[0]!.count);
+    expect(wavesFor(9)[0]!.count).toBeGreaterThan(wavesFor(7)[0]!.count);
+    expect(r.budgets.at(-1)).toBe(budgetForRoom(9));
+  }, 30_000);
+});
+
+describe('Run: pips and death', () => {
+  it('pips carry over between rooms, not refilled', async () => {
+    const r = rig();
+    await reach(r, 1);
+    r.run.sim.player.pips = 2;
+    clearRoom(r.run);
+    await r.run.answer('x');
+    expect(r.run.state.room).toBe(2);
+    expect(r.run.sim.player.pips).toBe(2);
+  });
+
+  it('+1 pip after the boss, capped at 5', async () => {
+    for (const [before, after] of [[3, 4], [5, 5]] as const) {
+      const r = rig();
+      await reach(r, 8);
+      r.run.sim.player.pips = before;
+      clearRoom(r.run);
+      expect(r.run.sim.player.pips).toBe(after);
+      await r.run.answer('x');
+      expect(r.run.state.room).toBe(9);
+      expect(r.run.sim.player.pips).toBe(after);
+    }
+  }, 60_000);
+
+  it('death at 0 pips sets dead, says so, stops spawning and takes no answer', async () => {
+    const r = rig();
+    await reach(r, 2);
+    tick(r.run);
+    const before = enemies(r.run.sim).length;
+    expect(before).toBe(6);
+    const ev: SimEvent[] = [];
+    r.run.sim.hurtPlayer(5, ev);
+    r.run.onSimEvents(ev);
+    expect(r.run.state.phase).toBe('dead');
+    expect(r.hud.banner).toBe('You died in room 2 · press Enter to type a new gun');
+    expect(r.run.prompt()).toBeNull();
+    // Even if something kept stepping, nothing more arrives (the shooters were due at 8 s).
+    for (let i = 0; i < 60 * 12; i++) tick(r.run);
+    expect(ofKind(r.run.sim, 'shooter')).toHaveLength(0);
+    expect(r.run.state.phase).toBe('dead');
+    await expect(r.run.answer('x')).rejects.toThrow(/dead/);
+  });
+
+  it('a gun that finishes building after the player died is dropped', async () => {
+    const r = rig();
+    await reach(r, 1);
+    clearRoom(r.run);
+    const p = r.run.answer('late');
+    const ev: SimEvent[] = [];
+    r.run.sim.hurtPlayer(5, ev);
+    r.run.onSimEvents(ev);
+    await p;
+    expect(r.run.state.phase).toBe('dead');
+    expect(r.run.state.room).toBe(1);
+    expect(r.run.state.prompts).toEqual(['a pistol']);
+  });
+
+  it('restarting after death resets the run', async () => {
+    const r = rig();
+    await reach(r, 3);
+    const ev: SimEvent[] = [];
+    r.run.sim.hurtPlayer(5, ev);
+    r.run.onSimEvents(ev);
+    expect(r.run.state.phase).toBe('dead');
+    await r.run.start(77, 5000);
+    expect(r.run.state).toMatchObject({ phase: 'typing', room: 1, prompts: [], kills: 0, seed: 77, startedAt: 5000 });
+    expect(r.run.state.recipe).toEqual(normalize(STARTER));
+    expect(r.run.sim.player.pips).toBe(5);
+    expect(r.run.layout).toBe(layoutFor(77, 1));
+    expect(enemies(r.run.sim)).toHaveLength(0);
+    expect(r.hud).toMatchObject({ room: 'ROOM 1', banner: null, lines: [], enemies: null });
+    expect(r.asks.at(-1)).toBe('Describe your gun');
+    await r.run.answer('again');
+    expect(r.interp.calls.at(-1)).toEqual({ text: 'again', previous: undefined });
+  });
+});

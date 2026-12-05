@@ -1,143 +1,122 @@
-// The game shell: one arena in range mode (six dummies), the first-person player,
-// the HUD with its text box, and the typed gun firing in the live sim.
+// The game shell: the run (run.ts: rooms, waves, typing a gun and one change per
+// room) or the practice range (range.ts), the first-person player, the HUD with
+// its text box, and the typed gun firing in the live sim. F1 or ` switches
+// between the run and the range.
 //
-// Each frame accumulates real time and runs the sim in fixed DT steps (at most
-// MAX_STEPS per frame). The game owns the player's movement: before each sim step
-// it copies position, velocity, aim and airborne into `sim.player`; the sim owns
-// pips, shield, invulnerability, the shots and any enemies and their orbs
-// (enemies spawn only through debug.spawn for now). `playerMove` events (teleport, swap, recoil jump)
-// are copied back onto the game's player. The sim pauses while the text box is
-// open, while the pointer is not locked, and while the window is not focused.
+// Each frame accumulates real time and runs the active sim in fixed DT steps (at
+// most MAX_STEPS per frame). The game owns the player's movement: before each sim
+// step it copies position, velocity, aim and airborne into `sim.player`; the sim
+// owns pips, shield, invulnerability, the shots, enemies and their orbs.
+// `playerMove` events (teleport, swap, recoil jump) are copied back onto the
+// game's player. After each step the run or range hears the events and updates
+// (waves, room clear, death; dummy respawns). The sim pauses while the text box
+// is open, while the pointer is not locked, while the window is not focused,
+// and after death.
 //
 // Presentation (gun view, shots, effects, sound) reads the sim's events and state
 // after the steps. Hit-stop on a kill pauses the frame accumulation for 40 ms;
 // screen shake moves only the rendered camera. Neither touches the sim.
 
-import { interpret, type InterpretResult } from '../interpret/index';
-import { DEFAULT_MODEL, loadModel, webgpuAvailable, type GunModel } from '../interpret/model';
-import { STARTER, type Recipe } from '../recipe/schema';
+import type { InterpretDeps, InterpretResult } from '../interpret/index';
+import { DEFAULT_MODEL, loadModel, webgpuAvailable } from '../interpret/model';
+import type { Recipe } from '../recipe/schema';
 import { DT, Sim } from '../sim/sim';
 import { spawnEnemy, type EnemyKind } from '../sim/enemies';
-import type { FireInput, PlayerState, SimEvent, Vec3 } from '../sim/types';
-import { arm } from './arm';
+import type { FireInput, PlayerState, SimEvent } from '../sim/types';
 import { createHud } from './hud';
 import { Input, PITCH_LIMIT } from './input';
 import { PLAYER, stepPlayer, type MoveInput } from './player';
+import { Range } from './range';
+import { ARENA_BOUNDS, RANGE_LAYOUT, WALL_HEIGHT, type Layout } from './rooms';
+import { FIRST_GUN_LABEL, Run } from './run';
+import { overrideInput, type DebugInput, type Mode } from './tag';
 import { Audio as GunAudio } from './render/audio';
 import { Fx } from './render/fx';
 import { GunView } from './render/gunview';
 import { GameScene, type ArenaLayout } from './render/scene';
 import { ShotLayer } from './render/shots';
 
-declare global {
-  interface Window {
-    __tag: {
-      sim: Sim;
-      typeGun(text: string): Promise<InterpretResult>;
-      state(): { room: number; pips: number; live: number; phase: string };
-      /** For automated checks; no effect unless called. */
-      debug: {
-        /** true: the sim runs without pointer lock or window focus (an open text box still pauses). */
-        play(on: boolean): void;
-        /** Overrides these input fields every step until input(null); fire holds the trigger; yaw/pitch set the aim. */
-        input(i: Partial<DebugInput> | null): void;
-        /**
-         * Runs `n` whole game frames now at a fixed `dt` (default 1/60), paused or not (an open
-         * text box still stops the sim), then renders once. Returns mean CPU ms per frame in the
-         * sim, and in presentation (update + sync, plus the one render call).
-         */
-        frames(n: number, dt?: number): { simMs: number; drawMs: number };
-        /**
-         * Spawns an enemy (chaser, shooter, shield, swarm = a group of 8, boss) standing at
-         * (x, z), hp scaled for `room` (default 1). Returns its id (a swarm's first).
-         */
-        spawn(kind: string, x: number, z: number, room?: number): number;
-      };
-    };
-  }
-}
-
 /** Sim steps per frame at most; a longer stall is dropped rather than caught up. */
 const MAX_STEPS = 5;
 /** Real seconds counted per frame at most (a frame after a long stall). */
 const MAX_FRAME_S = 0.25;
-const SEED = 1;
 /** How long the gun's building animation is planned to last, by interpreter (seconds). */
 const MODEL_BUILD_S = 6;
 const MATCHER_BUILD_S = 0.5;
-
-/** 30 × 30 m with 6 m walls. Shots may fly above the walls; the bounds stop them 20 m up. */
-export const ARENA: ArenaLayout = {
-  bounds: { min: [-15, 0, -15], max: [15, 20, 15] },
-  wallHeight: 6,
-  solids: [
-    // Pillars
-    { min: [-9.75, 0, -0.75], max: [-8.25, 6, 0.75] },
-    { min: [8.25, 0, -0.75], max: [9.75, 6, 0.75] },
-    // Low crates, jumpable (jump apex ≈ 0.84 m)
-    { min: [-5, 0, 3], max: [-3.5, 0.7, 4.5] },
-    { min: [3.5, 0, 3], max: [5, 0.7, 4.5] },
-  ],
-};
-const PLAYER_START: Vec3 = [0, 0, 10];
-
-/** Range mode: six dummies, hp 100, back 3 s after dying. Centres at chest height so a level shot hits. */
-const DUMMY_HP = 100;
-const DUMMY_RADIUS = 0.6;
-const DUMMY_RESPAWN_S = 3;
-const DUMMY_SPOTS: Vec3[] = [
-  [-7, 1.3, -6], [-3.5, 1.3, -9], [0, 1.3, -11], [3.5, 1.3, -9], [7, 1.3, -6], [0, 1.3, -3],
-];
+/** Keys (KeyboardEvent.code) that switch between the run and the range. R is reload. */
+const RANGE_KEYS: ReadonlySet<string> = new Set(['F1', 'Backquote']);
 
 const ENEMY_KINDS: readonly EnemyKind[] = ['chaser', 'shooter', 'shield', 'swarm', 'boss'];
 
-interface DebugInput { fwd: number; right: number; jump: boolean; dash: boolean; fire: boolean; reload: boolean; yaw: number; pitch: number }
-type DebugOverride = Partial<DebugInput>;
 
-type Phase = 'typing' | 'building' | 'paused' | 'playing';
+const arenaOf = (layout: Layout): ArenaLayout => ({ bounds: ARENA_BOUNDS, wallHeight: WALL_HEIGHT, solids: layout.solids });
+const makeSim = (layout: Layout, seed: number) => new Sim({ seed, bounds: ARENA_BOUNDS, solids: layout.solids });
+const newSeed = () => Date.now() % 2 ** 31;
 
 export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   const hud = createHud(root);
-  const view = new GameScene(canvas, ARENA);
+  const view = new GameScene(canvas, arenaOf(RANGE_LAYOUT));
   const shots = new ShotLayer(view.scene);
   const gun = new GunView(view.camera);
   const fx = new Fx(view.scene, view.camera);
   const audio = new GunAudio();
 
-  const sim = new Sim({ seed: SEED, bounds: ARENA.bounds, solids: ARENA.solids });
-  const me: PlayerState = {
-    pos: [...PLAYER_START], vel: [0, 0, 0], aim: [0, 0, -1], pips: PLAYER.pips, airborne: false, shieldS: 0, invulnS: 0,
-  };
-  sim.player.pips = PLAYER.pips;
-
-  // Dummies: home position by target id, and the sim time each one died.
-  const homes = new Map<number, Vec3>();
-  const diedAt = new Map<number, number>();
-  for (const spot of DUMMY_SPOTS) {
-    const id = sim.addTarget({ kind: 'dummy', pos: spot, hp: DUMMY_HP, radius: DUMMY_RADIUS });
-    homes.set(id, spot);
-  }
-
+  const me: PlayerState = { pos: [0, 0, 0], vel: [0, 0, 0], aim: [0, 0, -1], pips: PLAYER.pips, airborne: false, shieldS: 0, invulnS: 0 };
+  let mode: Mode = 'run';
   let focused = document.hasFocus();
-  let building = 0;
-  let model: GunModel | undefined;
-  /** Prompts whose builds finished, in order. */
-  const prompts: string[] = [];
-  /** Prompts typed but still building, in order; shown at once with a trailing ellipsis. */
-  const pendingPrompts: string[] = [];
+  /** Shared by every interpret call; `model` is set once it has loaded. */
+  const interpretDeps: InterpretDeps = {};
 
   // Debug surface (window.__tag.debug): no effect until called.
   /** play(true): run without pointer lock or window focus. */
   let debugPlay = false;
   /** input(i): fields that override the real input every step. */
-  let debugInput: DebugOverride | null = null;
+  let debugInput: Partial<DebugInput> | null = null;
   /** Whether the overridden trigger was down last step, for the press edge. */
   let debugFireWasDown = false;
 
   const locked = () => document.pointerLockElement === canvas;
   const paused = () => hud.asking || (!debugPlay && (!locked() || !focused));
-  const phase = (): Phase => (hud.asking ? 'typing' : building > 0 ? 'building' : paused() ? 'paused' : 'playing');
   const input = new Input(canvas, () => !paused());
+
+  const showGun = (r: Recipe) => {
+    gun.build(r.look, r.emitter);
+    fx.setGun(r.look, r.emitter, gun.muzzle);
+  };
+  // The gun comes apart while it is rebuilt (the model takes seconds, the matcher none).
+  const assemble = () => gun.assemble(interpretDeps.model?.ready ? MODEL_BUILD_S : MATCHER_BUILD_S);
+
+  const run = new Run({
+    hud, interpretDeps, makeSim,
+    ask: (label) => void openBox(label),
+    on: {
+      onBuild: () => { if (mode === 'run') assemble(); },
+      onGun: (r) => { if (mode === 'run') showGun(r); },
+      onRoom: (sim, layout) => { if (mode === 'run') enterSim(sim, layout, true); },
+    },
+  });
+  const range = new Range({
+    hud, interpretDeps, makeSim,
+    on: {
+      onBuild: () => { if (mode === 'range') assemble(); },
+      onGun: (r) => { if (mode === 'range') showGun(r); },
+    },
+  });
+  const active = (): Run | Range => (mode === 'run' ? run : range);
+  const dead = () => mode === 'run' && run.state.phase === 'dead';
+
+  /** The player, camera and arena move into `sim`'s world (a new room, or switching run ↔ range). */
+  function enterSim(sim: Sim, layout: Layout, faceForward: boolean): void {
+    view.setArena(arenaOf(layout));
+    const p = sim.player;
+    me.pos = [...p.pos];
+    me.vel = [...p.vel];
+    me.airborne = false;
+    if (faceForward) { input.yaw = 0; input.pitch = 0; }
+    acc = 0;
+    showGun(sim.recipe);
+    shownAmmo = '';
+  }
 
   function lock(): void {
     if (locked() || hud.asking) return;
@@ -147,74 +126,51 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     } catch { /* not allowed without a user gesture; the pause notice asks for a click */ }
   }
 
-  const describeGun = () => `${sim.recipe.look.name}: ${sim.recipe.description}`;
-
-  function equip(r: Recipe): void {
-    sim.setRecipe(r);
-    gun.build(sim.recipe.look, sim.recipe.emitter);
-    fx.setGun(sim.recipe.look, sim.recipe.emitter, gun.muzzle);
-  }
-
-  /** The original prompt in quotes, then each later change; prompts still building end in an ellipsis. */
-  function showPrompts(): void {
-    const line = (p: string, i: number) => (i === 0 ? `“${p}”` : `+ ${p}`);
-    const n = prompts.length;
-    hud.setPrompts([...prompts.map(line), ...pendingPrompts.map((p, i) => `${line(p, n + i)}…`)]);
-    hud.setDescription(pendingPrompts.length > 0 ? `Building… (${describeGun()})` : describeGun());
-  }
-
-  async function build(text: string): Promise<InterpretResult> {
-    building++;
-    let built = false;
-    try {
-      // The first prompt makes a new gun; every later one changes the current gun.
-      const previous = prompts.length > 0 ? sim.recipe : undefined;
-      const useModel = model?.ready ? model : undefined;
-      // The gun comes apart while it is rebuilt (the model takes seconds, the matcher none).
-      gun.assemble(useModel ? MODEL_BUILD_S : MATCHER_BUILD_S);
-      const result = await interpret(text, previous, { model: useModel });
-      // Calibrated on the range before it is equipped (the range prices guns as room 1).
-      equip(arm(result.recipe));
-      built = true;
-      prompts.push(text);
-      // Report the gun actually equipped, with the description the HUD shows.
-      return { ...result, recipe: sim.recipe };
-    } finally {
-      // A failed build puts the current gun back together.
-      if (!built) gun.build(sim.recipe.look, sim.recipe.emitter);
-      // Confirmed above, or rolled back when the build failed.
-      pendingPrompts.splice(pendingPrompts.indexOf(text), 1);
-      building--;
-      showPrompts();
-    }
-  }
-
-  // One build at a time, in the order they were asked for.
-  let queue: Promise<unknown> = Promise.resolve();
+  /** Answers what is being asked: in the run, the first gun or the change (restarting a dead run first). */
   function typeGun(text: string): Promise<InterpretResult> {
-    const t = text.trim();
-    if (t === '') {
-      // Nothing typed changes nothing.
-      return Promise.resolve({ recipe: sim.recipe, via: 'matcher', ms: 0, coverage: 1, modelMs: null });
-    }
     hud.cancelAsk();
-    pendingPrompts.push(t);
-    showPrompts();
-    const run = queue.then(() => build(t));
-    queue = run.catch(() => {});
-    return run;
+    if (mode === 'range') return range.type(text);
+    if (dead()) {
+      restart();
+      hud.cancelAsk();
+    }
+    return run.answer(text);
   }
 
-  async function openBox(): Promise<void> {
+  async function openBox(label: string): Promise<void> {
     if (hud.asking) return;
     input.clear();
     if (locked()) document.exitPointerLock();
-    const text = await hud.askForGun(prompts.length + pendingPrompts.length === 0 ? 'Describe your gun' : 'Change your gun');
+    const text = await hud.askForGun(label);
     lock(); // still inside the Enter key's user gesture
+    if (text === null) return; // cancelled: Enter asks again
     try {
       await typeGun(text);
     } catch (err) {
       console.error('building the gun failed', err);
+    }
+  }
+
+  function rangeLabel(): string {
+    return range.prompts.length === 0 && !range.building ? FIRST_GUN_LABEL : 'Change your gun (start with "new " for a fresh one)';
+  }
+
+  function restart(): void {
+    void run.start(newSeed(), Date.now());
+  }
+
+  function toggleRange(): void {
+    hud.cancelAsk();
+    if (mode === 'run') {
+      mode = 'range';
+      range.enter(run.state.recipe, run.state.prompts);
+      enterSim(range.sim, range.layout, true);
+    } else {
+      mode = 'run';
+      run.showHud();
+      enterSim(run.sim, run.layout, false);
+      const label = run.prompt();
+      if (label) void openBox(label);
     }
   }
 
@@ -227,49 +183,19 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     }
     const move = input.takeMove();
     const fire = input.takeFire();
-    if (d) {
-      if (d.fwd !== undefined) move.fwd = d.fwd;
-      if (d.right !== undefined) move.right = d.right;
-      if (d.jump !== undefined) move.jump = d.jump;
-      if (d.dash !== undefined) move.dash = d.dash;
-      if (d.reload !== undefined) fire.reload = d.reload;
-      if (d.fire !== undefined) {
-        fire.held = d.fire;
-        fire.pressed = d.fire && !debugFireWasDown;
-        debugFireWasDown = d.fire;
-      }
-    }
+    if (d) debugFireWasDown = overrideInput(d, move, fire, debugFireWasDown);
     return { move, fire };
   }
 
-  function respawnDummies(): void {
-    for (const tg of sim.targets) {
-      const home = homes.get(tg.id);
-      if (!home) continue;
-      if (tg.alive) { diedAt.delete(tg.id); continue; }
-      const t = diedAt.get(tg.id);
-      if (t === undefined) { diedAt.set(tg.id, sim.time); continue; }
-      if (sim.time - t < DUMMY_RESPAWN_S - 1e-9) continue;
-      diedAt.delete(tg.id);
-      tg.alive = true;
-      tg.hp = tg.maxHp;
-      tg.pos[0] = home[0]; tg.pos[1] = home[1]; tg.pos[2] = home[2];
-      tg.vel[0] = 0; tg.vel[1] = 0; tg.vel[2] = 0;
-      tg.status = {};
-      tg.statusPower = {};
-    }
-  }
-
-  function onEvent(e: SimEvent): void {
+  /** Presentation for one sim event. */
+  function onEvent(e: SimEvent, sim: Sim): void {
     if (e.t === 'playerMove') {
       me.pos[0] = e.pos[0]; me.pos[1] = e.pos[1]; me.pos[2] = e.pos[2];
       me.vel[0] = e.vel[0]; me.vel[1] = e.vel[1]; me.vel[2] = e.vel[2];
-    } else if (e.t === 'playerHurt') {
-      // The sim starts and counts down invulnerability (Sim.hurtPlayer, effects.ts).
-      // Range mode is practice: running out of pips refills them.
-      if (e.pips <= 0) sim.player.pips = PLAYER.pips;
+    } else if (e.t === 'playerHurt' && e.absorbed) {
       // A hit the shield absorbed is not a hurt: only the scene's shield flash shows it.
-      if (e.absorbed) { view.onEvent(e); return; }
+      view.onEvent(e);
+      return;
     }
     gun.onEvent(e);
     fx.onEvent(e);
@@ -277,17 +203,39 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     view.onEvent(e);
   }
 
+  /** Events to the presentation, then to the run or range, which then updates. */
+  function settle(cur: Run | Range, events: SimEvent[]): void {
+    for (const e of events) onEvent(e, cur.sim);
+    cur.onSimEvents(events);
+    cur.update();
+  }
+
   function tick(): void {
+    const cur = active();
+    const sim = cur.sim;
     const { move, fire } = stepInput();
-    stepPlayer(me, move, ARENA.solids, ARENA.bounds, DT);
+    stepPlayer(me, move, cur.layout.solids, ARENA_BOUNDS, DT);
     const sp = sim.player;
     sp.pos[0] = me.pos[0]; sp.pos[1] = me.pos[1]; sp.pos[2] = me.pos[2];
     sp.vel[0] = me.vel[0]; sp.vel[1] = me.vel[1]; sp.vel[2] = me.vel[2];
     sp.aim[0] = me.aim[0]; sp.aim[1] = me.aim[1]; sp.aim[2] = me.aim[2];
     sp.airborne = me.airborne;
-    const events = sim.step(fire);
-    for (const e of events) onEvent(e);
-    respawnDummies();
+    settle(cur, sim.step(fire));
+  }
+
+  function phase(): string {
+    if (mode === 'run') {
+      const p = run.state.phase;
+      return p === 'fighting' && paused() && !hud.asking ? 'paused' : p;
+    }
+    return hud.asking ? 'typing' : range.building ? 'building' : paused() ? 'paused' : 'playing';
+  }
+
+  function pauseNotice(): string | null {
+    if (!paused() || hud.asking || dead()) return null;
+    if (mode === 'range') return 'Paused · click to play · Enter to type a gun · ` or F1: back to the run';
+    const typing = run.prompt() ? ' · Enter to type' : '';
+    return `Paused · click to play${typing} · \` or F1: practice range`;
   }
 
   // HUD text changes only when the value does.
@@ -295,38 +243,41 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   let shownAmmo = '';
   let shownNotice: string | null = null;
   function updateHud(): void {
+    const sim = active().sim;
     if (sim.player.pips !== shownPips) { shownPips = sim.player.pips; hud.setPips(shownPips); }
     const ammo = sim.reloadLeft > 0 ? 'reloading' : `${sim.ammo}/${sim.recipe.emitter.magazine}`;
     if (ammo !== shownAmmo) {
       shownAmmo = ammo;
       hud.setAmmo(sim.reloadLeft > 0 ? 0 : sim.ammo, sim.recipe.emitter.magazine);
     }
-    const notice = paused() && !hud.asking ? 'Paused · click to play · Enter to type a gun' : null;
+    const notice = pauseNotice();
     if (notice !== shownNotice) { shownNotice = notice; hud.setPaused(notice); }
   }
 
   /** Charge gun being held: 0..1 of the way to full; 0 otherwise. */
   function chargeFraction(): number {
+    const sim = active().sim;
     const e = sim.recipe.emitter;
     if (e.kind !== 'charge' || e.chargeS <= 0 || sim.reloadLeft > 0) return 0;
     return 1 - sim.chargeLeft / e.chargeS;
   }
 
   let acc = 0;
-  /** The sim part of a frame: fixed steps for `dt` of real time. `run` ignores pause (debug.frames). */
-  function simulate(dt: number, run: boolean): void {
-    if (hud.asking || (!run && paused())) { acc = 0; return; }
+  /** The sim part of a frame: fixed steps for `dt` of real time. `go` ignores pause (debug.frames). */
+  function simulate(dt: number, go: boolean): void {
+    if (hud.asking || dead() || (!go && paused())) { acc = 0; return; }
     if (fx.hitStopped) return; // hit-stop: this frame's time is not counted
     acc += dt;
     let n = 0;
-    while (acc >= DT && n < MAX_STEPS) { tick(); acc -= DT; n++; }
+    // A room clear or death mid-frame opens the box or stops the run: no more steps this frame.
+    while (acc >= DT && n < MAX_STEPS && !hud.asking && !dead()) { tick(); acc -= DT; n++; }
     if (acc >= DT) acc = 0; // too far behind: drop the rest
   }
 
   /** The presentation part of a frame, before rendering. */
   function present(dt: number): void {
     updateHud();
-    shots.sync(sim.shots);
+    shots.sync(active().sim.shots);
     gun.setCharge(chargeFraction());
     gun.update(dt, Math.hypot(me.vel[0], me.vel[2]), dt > 0 ? input.takeYawDelta() / dt : 0);
     fx.update(dt);
@@ -335,6 +286,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   const eye: [number, number, number] = [0, 0, 0];
   function draw(dt: number): void {
     const s = fx.shakePos;
+    const sim = active().sim;
     eye[0] = me.pos[0] + s.x; eye[1] = me.pos[1] + PLAYER.eyeHeight + s.y; eye[2] = me.pos[2] + s.z;
     view.render(eye, input.yaw + fx.shakeYaw, input.pitch + fx.shakePitch, sim.targets, dt, sim.orbs);
   }
@@ -375,18 +327,25 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   // Sound may only start inside a user gesture; capture so the text box's own handlers cannot hide it.
   window.addEventListener('pointerdown', () => audio.unlock(), { capture: true });
   window.addEventListener('keydown', () => audio.unlock(), { capture: true });
+  // The text box stops its own key events, so typing ` or Enter there never reaches these.
   window.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.repeat && !hud.asking) { e.preventDefault(); void openBox(); }
+    if (e.repeat || hud.asking) return;
+    if (RANGE_KEYS.has(e.code)) { e.preventDefault(); toggleRange(); return; }
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    if (mode === 'range') void openBox(rangeLabel());
+    else if (dead()) restart();
+    else {
+      const label = run.prompt();
+      if (label) void openBox(label);
+    }
   });
 
-  // Boot: the starter gun, the model in the background, the text box open.
-  hud.setRoom('RANGE');
-  equip(STARTER);
-  showPrompts();
+  // Boot: the model in the background, the run asking for the first gun.
   if (DEFAULT_MODEL && webgpuAvailable()) {
     hud.setModelStatus('model: starting');
     loadModel(DEFAULT_MODEL, (f) => hud.setModelStatus(`model: loading ${Math.round(f * 100)}%`)).then(
-      (m) => { model = m; hud.setModelStatus('model ready'); },
+      (m) => { interpretDeps.model = m; hud.setModelStatus('model ready'); },
       () => hud.setModelStatus('matcher only'),
     );
   } else {
@@ -394,9 +353,15 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   }
 
   window.__tag = {
-    sim,
+    get sim() { return active().sim; },
     typeGun,
-    state: () => ({ room: 0, pips: sim.player.pips, live: sim.liveShots, phase: phase() }),
+    state: () => {
+      const sim = active().sim;
+      return {
+        room: mode === 'run' ? run.state.room : 0, pips: sim.player.pips, live: sim.liveShots, phase: phase(), mode,
+        enemies: mode === 'run' ? run.enemiesLeft() : 0,
+      };
+    },
     debug: {
       play(on) { debugPlay = on; },
       input(i) {
@@ -406,11 +371,19 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
       frames,
       spawn(kind, x, z, room = 1) {
         if (!ENEMY_KINDS.includes(kind as EnemyKind)) throw new Error(`unknown enemy kind: ${kind}`);
-        return spawnEnemy(sim, kind as EnemyKind, [x, 0, z], room);
+        return spawnEnemy(active().sim, kind as EnemyKind, [x, 0, z], room);
       },
+      killAll() {
+        const cur = active();
+        cur.update();
+        const events: SimEvent[] = [];
+        cur.sim.killEnemies(events);
+        settle(cur, events);
+      },
+      run: () => ({ ...run.state, prompts: [...run.state.prompts] }),
     },
   };
 
-  void openBox();
+  restart();
   requestAnimationFrame(frame);
 }

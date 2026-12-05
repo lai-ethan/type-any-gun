@@ -399,3 +399,39 @@ describe('Sim performance and purity', () => {
     }
   });
 });
+
+describe('Sim: target upkeep for the game (Task 14)', () => {
+  it('reviveTarget brings a dead dummy back at a position with full hp, no statuses and no velocity', () => {
+    const s = sim();
+    const id = s.addTarget({ kind: 'dummy', pos: [0, 1.6, -10], hp: 50 });
+    const tg = s.targets[0]!;
+    tg.hp = 0; tg.alive = false; tg.vel = [1, 2, 3]; tg.status = { burn: 2 }; tg.statusPower = { burn: 5 };
+    tg.pos = [4, 4, 4];
+    expect(s.reviveTarget(id, [1, 1.3, -5])).toBe(true);
+    expect(tg).toMatchObject({ alive: true, hp: 50, pos: [1, 1.3, -5], vel: [0, 0, 0], status: {}, statusPower: {} });
+    // Living or unknown targets are left alone.
+    expect(s.reviveTarget(id, [9, 9, 9])).toBe(false);
+    expect(tg.pos).toEqual([1, 1.3, -5]);
+    expect(s.reviveTarget(999, [0, 0, 0])).toBe(false);
+  });
+
+  it('killEnemies kills every living enemy through the damage path (hit and kill events), not dummies', () => {
+    const s = sim();
+    const dummy = s.addTarget({ kind: 'dummy', pos: [0, 1.6, -10] });
+    const a = s.addTarget({ kind: 'chaser', pos: [3, 1.2, -10], hp: 40 });
+    const b = s.addTarget({ kind: 'shield', pos: [-3, 1.1, -10], hp: 60, status: { mark: 3 }, statusPower: { mark: 0.5 } });
+    const dead = s.addTarget({ kind: 'shooter', pos: [6, 1.6, -10], hp: 30, alive: false });
+    const events: SimEvent[] = [];
+    expect(s.killEnemies(events)).toBe(2);
+    const kills = events.filter((e) => e.t === 'kill').map((e) => (e as { target: number }).target);
+    expect(kills).toEqual([a, b]);
+    expect(events.filter((e) => e.t === 'hit')).toHaveLength(2);
+    for (const t of s.targets) {
+      if (t.id === dummy) expect(t.alive).toBe(true);
+      else expect(t.alive).toBe(false);
+      if (t.id === a || t.id === b) expect(t.hp).toBe(0);
+    }
+    expect(dead).toBeGreaterThan(0);
+    expect(s.killEnemies([])).toBe(0);
+  });
+});
