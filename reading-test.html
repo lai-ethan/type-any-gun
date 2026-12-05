@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Type Any Gun: reading test</title>
+  <style>
+    body { font: 14px/1.4 system-ui, sans-serif; margin: 1rem; }
+    table { border-collapse: collapse; margin-top: 1rem; }
+    th, td { border: 1px solid #ccc; padding: 4px 6px; vertical-align: top; text-align: left; max-width: 28rem; }
+    td small { display: block; color: #777; }
+    td.fallback { background: #fff2e0; }
+    #status { font-weight: bold; }
+    #nogpu { color: #b00; }
+    #listerror { color: #b00; }
+    #summary { white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <h1>Reading test</h1>
+  <p>Runs the 50 gate prompts through the chosen models and the matcher. Automate with <code>?models=id1,id2</code>.</p>
+  <p id="nogpu" hidden>WebGPU is not available in this browser, so no model can run. The matcher column still fills in.</p>
+  <p id="listerror"></p>
+  <p>
+    <select id="picker" multiple size="8"></select>
+    <button id="run">Run</button>
+    <button id="copy">Copy Markdown</button>
+  </p>
+  <p>Status: <span id="status">starting</span></p>
+  <div id="summary"></div>
+  <table id="results"></table>
+  <script type="module">
+    import { start } from '/src/reading-test.ts';
+    start();
+  </script>
+</body>
+</html>

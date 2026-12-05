@@ -10,6 +10,10 @@ export interface GunModel {
   ready: boolean;
   /** The parsed JSON reply, or the raw text when it does not parse. */
   generate(text: string, previous?: Recipe, signal?: AbortSignal): Promise<unknown>;
+  /** Prompt tokens of the last reply, when the engine reports usage; otherwise null. */
+  promptTokens?: number | null;
+  /** Frees the model's GPU memory; the model is not ready afterwards. */
+  unload?(): Promise<void>;
 }
 
 /** The model the game offers to download. Filled in once the reading test picks one. */
@@ -72,8 +76,13 @@ export async function loadModel(modelId: string, onProgress: (fraction: number, 
   // Qwen3 models think out loud unless told not to; the reply must be the recipe alone.
   const noThinking = /^qwen3/i.test(modelId) ? { extra_body: { enable_thinking: false } } : {};
 
-  return {
+  const model: GunModel = {
     ready: true,
+    promptTokens: null,
+    async unload() {
+      model.ready = false;
+      await engine.unload();
+    },
     async generate(text, previous, signal) {
       if (signal?.aborted) throw new Error('aborted');
       const stop = () => { void engine.interruptGenerate(); };
@@ -86,10 +95,12 @@ export async function loadModel(modelId: string, onProgress: (fraction: number, 
           response_format: { type: 'json_object', schema: JSON.stringify(LOOSE_SCHEMA) },
           ...noThinking,
         });
+        model.promptTokens = reply.usage?.prompt_tokens ?? null;
         return parse(reply.choices[0]?.message.content ?? '');
       } finally {
         signal?.removeEventListener('abort', stop);
       }
     },
   };
+  return model;
 }
