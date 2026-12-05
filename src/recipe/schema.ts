@@ -63,10 +63,10 @@ export const TRIGGER_KINDS: readonly Trigger[] = ['onFire', 'onHit', 'onBounce',
 export const EFFECT_KINDS: readonly EffectKind[] = ['spawn', 'explode', 'freeze', 'burn', 'shock', 'pull', 'push', 'swap',
   'shrink', 'grow', 'slowTime', 'split', 'teleport', 'heal', 'shield', 'zone', 'charm', 'damageBoost', 'rateBoost',
   'recoilJump', 'ricochet', 'leech', 'mark', 'gravityFlip', 'confetti'];
-const SHAPES: readonly Projectile['shape'][] = ['sphere', 'cube', 'shard', 'disc', 'glyph'];
-const SOUNDS: readonly Look['sound'][] = ['thump', 'zap', 'pew', 'boom', 'whir', 'chime'];
-const RECOILS: readonly Look['recoil'][] = ['snap', 'heavy', 'float', 'none'];
-const BODIES: readonly Look['body'][] = ['pistol', 'long', 'wide', 'orb', 'blocky'];
+export const SHAPE_KINDS: readonly Projectile['shape'][] = ['sphere', 'cube', 'shard', 'disc', 'glyph'];
+export const SOUND_KINDS: readonly Look['sound'][] = ['thump', 'zap', 'pew', 'boom', 'whir', 'chime'];
+export const RECOIL_KINDS: readonly Look['recoil'][] = ['snap', 'heavy', 'float', 'none'];
+export const BODY_KINDS: readonly Look['body'][] = ['pistol', 'long', 'wide', 'orb', 'blocky'];
 
 const HEX_COLOUR = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
 
@@ -125,7 +125,7 @@ function normalizeProjectile(input: unknown): Projectile {
     }
   }
   return {
-    shape: oneOf(p.shape, SHAPES, d.shape),
+    shape: oneOf(p.shape, SHAPE_KINDS, d.shape),
     glyph: typeof p.glyph === 'string' ? cut(p.glyph, GLYPH_MAX) : d.glyph,
     speed: num(p.speed, d.speed, LIMITS.speed),
     size: num(p.size, d.size, LIMITS.size),
@@ -166,9 +166,9 @@ function normalizeLook(input: unknown): Look {
     name: name || d.name,
     primary: colour(l.primary, d.primary),
     secondary: colour(l.secondary, d.secondary),
-    sound: oneOf(l.sound, SOUNDS, d.sound),
-    recoil: oneOf(l.recoil, RECOILS, d.recoil),
-    body: oneOf(l.body, BODIES, d.body),
+    sound: oneOf(l.sound, SOUND_KINDS, d.sound),
+    recoil: oneOf(l.recoil, RECOIL_KINDS, d.recoil),
+    body: oneOf(l.body, BODY_KINDS, d.body),
   };
 }
 
