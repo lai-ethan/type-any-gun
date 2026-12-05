@@ -24,6 +24,8 @@ export interface Hud {
   setPaused(message: string | null): void;
   /** Shows `el` in a centred card; replaces any card shown before. */
   showCard(el: HTMLElement): void;
+  /** Hides the card (no-op when none is shown). */
+  hideCard(): void;
 }
 
 const MAX_PIPS = 5;
@@ -124,6 +126,10 @@ export function createHud(root: HTMLElement): Hud {
     showCard(el) {
       card.replaceChildren(el);
       card.hidden = false;
+    },
+    hideCard() {
+      card.hidden = true;
+      card.replaceChildren();
     },
   };
   return hud;

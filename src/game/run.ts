@@ -13,18 +13,20 @@
 //
 // Room time runs from the start of the fight in sim seconds, so time spent
 // typing, building or paused never skips a wave. Each wave entry arrives at its
-// atS, at spawn points at least 8 m from where the player is then.
+// atS, at spawn points at least 8 m from where the player is then. In overtime
+// at most OVERTIME_LIVE_CAP enemies are alive at once: what is due waits and
+// arrives as others die.
 
 import { budgetForRoom } from '../balance/budget';
 import { calibrate as calibrateGun } from '../balance/range';
 import { interpret as interpretText, type InterpretDeps, type InterpretResult } from '../interpret/index';
 import { STARTER, normalize, type Recipe } from '../recipe/schema';
-import { spawnEnemy } from '../sim/enemies';
+import { spawnEnemy, type EnemyKind } from '../sim/enemies';
 import type { Sim } from '../sim/sim';
 import type { SimEvent } from '../sim/types';
 import type { Hud } from './hud';
 import { PLAYER } from './player';
-import { isBossRoom, layoutFor, pickSpawn, roomLabel, spawnCalls, wavesFor, type Layout, type WaveEntry } from './rooms';
+import { BOSS_ROOM, OVERTIME_LIVE_CAP, isBossRoom, layoutFor, pickSpawn, roomLabel, spawnCalls, unitsPerSpawn, wavesFor, type Layout, type WaveEntry } from './rooms';
 
 export type Phase = 'typing' | 'building' | 'fighting' | 'cleared' | 'dead';
 export interface RunState { phase: Phase; room: number; prompts: string[]; recipe: Recipe; kills: number; startedAt: number; seed: number }
@@ -41,6 +43,8 @@ export interface GunListener {
 export interface RunListener extends GunListener {
   /** A room's sim was made (run start, next room): rebuild the arena, move the camera to the start. */
   onRoom?(sim: Sim, layout: Layout): void;
+  /** The player's last pip went: the run is over (state.phase is 'dead'). */
+  onDead?(state: RunState): void;
 }
 
 export interface RunDeps {
@@ -84,8 +88,10 @@ export class Run {
   /** The prompt being built, if any. */
   private pending: string | null = null;
   private waves: WaveEntry[] = [];
-  /** Wave entries spawned so far. */
+  /** Wave entries due so far (spawned, or queued behind the overtime cap). */
   private nextWave = 0;
+  /** Spawn calls that are due but held back by OVERTIME_LIVE_CAP, oldest first. */
+  private queued: EnemyKind[] = [];
   /** Sim time the fight started. */
   private fightStartS = 0;
   /** Spawn picks so far this room (pickSpawn cycles through the far spawns). */
@@ -188,11 +194,13 @@ export class Run {
     if (this.state.phase !== 'fighting') return;
     const clock = this.fightClock();
     while (this.nextWave < this.waves.length && this.waves[this.nextWave]!.atS <= clock + EPS) {
-      this.spawn(this.waves[this.nextWave]!);
+      const e = this.waves[this.nextWave]!;
+      for (let i = spawnCalls(e); i > 0; i--) this.queued.push(e.kind);
       this.nextWave++;
     }
+    this.spawnQueued();
     this.showEnemies();
-    if (this.nextWave >= this.waves.length && this.living() === 0) this.clear();
+    if (this.nextWave >= this.waves.length && this.queued.length === 0 && this.living() === 0) this.clear();
   }
 
   /** Seconds of sim time since the fight in this room started (0 before it has). */
@@ -203,6 +211,7 @@ export class Run {
   /** Enemies alive plus those still to arrive this room. */
   enemiesLeft(): number {
     let n = this.living();
+    for (const k of this.queued) n += unitsPerSpawn(k);
     for (let i = this.nextWave; i < this.waves.length; i++) n += this.waves[i]!.count;
     return n;
   }
@@ -236,6 +245,7 @@ export class Run {
     p.pips = room === 1 ? PLAYER.pips : pips;
     this.waves = [];
     this.nextWave = 0;
+    this.queued = [];
     this.spawnCount = 0;
     this.fightStartS = 0;
     if (notify) this.deps.on?.onRoom?.(this.sim, this.layout);
@@ -244,16 +254,27 @@ export class Run {
   private startFight(): void {
     this.waves = wavesFor(this.state.room);
     this.nextWave = 0;
+    this.queued = [];
     this.fightStartS = this.sim.time;
     this.setPhase('fighting');
   }
 
-  /** One wave entry: `count` enemies (swarm in groups), each at the next far spawn point. */
-  private spawn(e: WaveEntry): void {
-    const calls = spawnCalls(e);
-    for (let i = 0; i < calls; i++) {
+  /**
+   * Spawns what is due, oldest first, each at the next far spawn point (swarm in
+   * groups). In overtime a spawn waits while it would take the living count over
+   * OVERTIME_LIVE_CAP (a swarm group always fits an empty room).
+   */
+  private spawnQueued(): void {
+    const capped = this.state.room > BOSS_ROOM;
+    let alive = capped ? this.living() : 0;
+    while (this.queued.length > 0) {
+      const kind = this.queued[0]!;
+      const units = unitsPerSpawn(kind);
+      if (capped && alive > 0 && alive + units > OVERTIME_LIVE_CAP) break;
+      this.queued.shift();
       const at = pickSpawn(this.layout, this.sim.player.pos, this.spawnCount++);
-      spawnEnemy(this.sim, e.kind, [at[0], 0, at[2]], this.state.room);
+      spawnEnemy(this.sim, kind, [at[0], 0, at[2]], this.state.room);
+      alive += units;
     }
   }
 
@@ -272,6 +293,7 @@ export class Run {
     this.setPhase('dead');
     this.deps.hud.setBanner(this.banner());
     this.showPrompts();
+    this.deps.on?.onDead?.(this.state);
   }
 
   private banner(): string | null {

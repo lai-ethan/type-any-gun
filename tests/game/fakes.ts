@@ -25,6 +25,7 @@ export function fakeHud(): FakeHud {
     setModelStatus() {},
     setPaused() {},
     showCard() {},
+    hideCard() {},
     setEnemies(n) { h.enemies = n; },
     setBanner(text) { h.banner = text; },
   };

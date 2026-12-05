@@ -1,0 +1,356 @@
+// A headless player for whole seeded runs (Task 15): the real Run, the real Sim,
+// the real interpret path with no model (the matcher alone) and the real
+// calibration, with the player moved by stepPlayer exactly as main.ts does it.
+//
+// The bot aims at the nearest living enemy (no lead), circles away from it,
+// holds the trigger (a charge gun is released when full), reloads when the gun
+// is empty and not already reloading, dashes whenever an enemy is within
+// DASH_NEAR m, and answers each cleared room with the next change from its list
+// (blank once the list runs out). Deterministic for a seed: no clock, no
+// Math.random. Each run stops at a sim-time cap so a test can never hang.
+
+import { Run } from '../../src/game/run';
+import { stepPlayer, PLAYER, type MoveInput } from '../../src/game/player';
+import { ARENA_BOUNDS, BOSS_ROOM } from '../../src/game/rooms';
+import { DT, EYE_HEIGHT } from '../../src/sim/sim';
+import type { AABB, FireInput, PlayerState, Target, Vec3 } from '../../src/sim/types';
+import { fakeHud, makeSim } from '../game/fakes';
+
+/** The changes the bot types after each cleared room, in order; blank after these. */
+export const BOT_CHANGES: readonly string[] = ['it also bounces', 'bigger bullets', 'it also burns'];
+/** Dash when an enemy is this close (xz, metres). */
+export const DASH_NEAR = 3;
+/** Distance the bot likes to keep from the nearest enemy (xz, metres). */
+const KEEP = 9;
+/** Stay this far from the arena's walls when circling. */
+const WALL_MARGIN = 3;
+
+export interface RoomLog {
+  room: number;
+  /** Pips lost in this room (contact, orbs, self-damage). */
+  pipsLost: number;
+  /** Sim seconds from the start of the fight to the clear (or death, or the cap). */
+  seconds: number;
+  cleared: boolean;
+}
+
+export interface BotResult {
+  gun: string;
+  seed: number;
+  /** The room the run ended in (died, or was fighting when the cap or stop came). */
+  roomReached: number;
+  /** Highest room cleared (0 for none). */
+  roomCleared: number;
+  died: boolean;
+  rooms: RoomLog[];
+  simSeconds: number;
+  maxLiveShots: number;
+  maxOrbs: number;
+  /** False if the run's prompts ever did not start with the first prompt. */
+  promptsKeepFirst: boolean;
+  /** Whatever a step threw, or null. */
+  error: unknown;
+  kills: number;
+}
+
+export interface BotOptions {
+  /** Sim seconds across the whole run at most (default 20 minutes). */
+  maxSimS?: number;
+  /** Stop once this room is cleared (default: never, until death or the cap). */
+  stopAfterRoom?: number;
+  changes?: readonly string[];
+}
+
+const living = (targets: readonly Target[]) => targets.filter((t) => t.alive && t.kind !== 'dummy');
+
+/** Plays one run of `gun` from `seed`. Never throws: a thrown step ends the run and is returned in `error`. */
+export async function playRun(gun: string, seed: number, opts: BotOptions = {}): Promise<BotResult> {
+  const maxSteps = Math.round((opts.maxSimS ?? 20 * 60) / DT);
+  const changes = opts.changes ?? BOT_CHANGES;
+  const run = new Run({ hud: fakeHud(), interpretDeps: {}, makeSim });
+  const me: PlayerState = { pos: [0, 0, 0], vel: [0, 0, 0], aim: [0, 0, -1], pips: PLAYER.pips, airborne: false, shieldS: 0, invulnS: 0 };
+  const res: BotResult = {
+    gun, seed, roomReached: 1, roomCleared: 0, died: false, rooms: [], simSeconds: 0,
+    maxLiveShots: 0, maxOrbs: 0, promptsKeepFirst: true, error: null, kills: 0,
+  };
+  let steps = 0;
+  let changeIndex = 0;
+  let fireWasDown = false;
+  let yaw = 0;
+  let pitch = 0;
+  const memo: Memo = { goal: null, age: 0 };
+
+  /** The player moves into the room's new sim (main.ts enterSim). */
+  const enter = () => {
+    const p = run.sim.player;
+    me.pos = [...p.pos];
+    me.vel = [...p.vel];
+    me.airborne = false;
+    yaw = 0; pitch = 0;
+    memo.goal = null; memo.age = 0;
+  };
+
+  try {
+    await run.start(seed, 0);
+    await run.answer(gun);
+    enter();
+    let log: RoomLog = { room: run.state.room, pipsLost: 0, seconds: 0, cleared: false };
+    res.rooms.push(log);
+    while (steps < maxSteps) {
+      const st = run.state;
+      if (st.prompts[0] !== gun) res.promptsKeepFirst = false;
+      if (st.phase === 'dead') { res.died = true; break; }
+      if (st.phase === 'cleared') {
+        log.cleared = true;
+        res.roomCleared = st.room;
+        if (opts.stopAfterRoom !== undefined && st.room >= opts.stopAfterRoom) break;
+        await run.answer(changes[changeIndex++] ?? '');
+        enter();
+        log = { room: run.state.room, pipsLost: 0, seconds: 0, cleared: false };
+        res.rooms.push(log);
+        continue;
+      }
+      if (st.phase !== 'fighting') throw new Error(`unexpected phase ${st.phase}`);
+
+      const sim = run.sim;
+      const { move, fire, aimYaw, aimPitch } = decide(sim.targets, me, sim, run.layout.solids, yaw, fireWasDown, memo);
+      yaw = aimYaw; pitch = aimPitch;
+      move.yaw = yaw; move.pitch = pitch;
+      fireWasDown = fire.held;
+      stepPlayer(me, move, run.layout.solids, ARENA_BOUNDS, DT);
+      const sp = sim.player;
+      sp.pos[0] = me.pos[0]; sp.pos[1] = me.pos[1]; sp.pos[2] = me.pos[2];
+      sp.vel[0] = me.vel[0]; sp.vel[1] = me.vel[1]; sp.vel[2] = me.vel[2];
+      sp.aim[0] = me.aim[0]; sp.aim[1] = me.aim[1]; sp.aim[2] = me.aim[2];
+      sp.airborne = me.airborne;
+      const pipsBefore = sp.pips;
+      const events = sim.step(fire);
+      for (const e of events) {
+        if (e.t === 'playerMove') {
+          me.pos = [e.pos[0], e.pos[1], e.pos[2]];
+          me.vel = [e.vel[0], e.vel[1], e.vel[2]];
+        }
+      }
+      run.onSimEvents(events);
+      run.update();
+      steps++;
+      log.seconds += DT;
+      log.pipsLost += Math.max(0, pipsBefore - sim.player.pips);
+      if (sim.liveShots > res.maxLiveShots) res.maxLiveShots = sim.liveShots;
+      if (sim.orbs.length > res.maxOrbs) res.maxOrbs = sim.orbs.length;
+    }
+  } catch (err) {
+    res.error = err;
+  }
+  res.roomReached = run.state.room;
+  res.kills = run.state.kills;
+  res.simSeconds = steps * DT;
+  return res;
+}
+
+interface Decision { move: MoveInput; fire: FireInput; aimYaw: number; aimPitch: number }
+
+/** Does the segment a→b pass through box `s` (slab test)? */
+function segmentHits(a: Vec3, b: Vec3, s: AABB): boolean {
+  let t0 = 0;
+  let t1 = 1;
+  for (let i = 0; i < 3; i++) {
+    const d = b[i]! - a[i]!;
+    if (Math.abs(d) < 1e-12) {
+      if (a[i]! <= s.min[i]! || a[i]! >= s.max[i]!) return false;
+      continue;
+    }
+    let u0 = (s.min[i]! - a[i]!) / d;
+    let u1 = (s.max[i]! - a[i]!) / d;
+    if (u0 > u1) { const t = u0; u0 = u1; u1 = t; }
+    t0 = Math.max(t0, u0);
+    t1 = Math.min(t1, u1);
+    if (t0 >= t1) return false;
+  }
+  return true;
+}
+
+function clear(a: Vec3, b: Vec3, solids: readonly AABB[]): boolean {
+  for (const s of solids) if (segmentHits(a, b, s)) return false;
+  return true;
+}
+
+/** A walking graph over the arena: nodes NAV_STEP apart where the player fits, 8-connected. */
+interface Nav { nodes: Vec3[]; links: number[][] }
+const NAV_STEP = 1.5;
+const navCache = new WeakMap<readonly AABB[], Nav>();
+
+/** Is xz point (x, z) clear of every solid grown by the player's radius plus a little? */
+function standable(x: number, z: number, solids: readonly AABB[]): boolean {
+  const r = PLAYER.radius + 0.1;
+  for (const s of solids) {
+    if (x > s.min[0] - r && x < s.max[0] + r && z > s.min[2] - r && z < s.max[2] + r) return false;
+  }
+  return true;
+}
+
+function navFor(solids: readonly AABB[]): Nav {
+  const cached = navCache.get(solids);
+  if (cached) return cached;
+  const lo = ARENA_BOUNDS.min[0] + NAV_STEP;
+  const n = Math.round((ARENA_BOUNDS.max[0] - ARENA_BOUNDS.min[0]) / NAV_STEP) - 1;
+  const index: number[] = [];
+  const nodes: Vec3[] = [];
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+    const x = lo + i * NAV_STEP;
+    const z = lo + j * NAV_STEP;
+    index.push(standable(x, z, solids) ? nodes.push([x, EYE_HEIGHT, z]) - 1 : -1);
+  }
+  const links: number[][] = nodes.map(() => []);
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+    const a = index[i * n + j]!;
+    if (a < 0) continue;
+    for (const [di, dj] of [[1, 0], [0, 1], [1, 1], [1, -1]] as const) {
+      const ii = i + di;
+      const jj = j + dj;
+      if (ii < 0 || jj < 0 || ii >= n || jj >= n) continue;
+      const b = index[ii * n + jj]!;
+      if (b < 0) continue;
+      const A = nodes[a]!;
+      const B = nodes[b]!;
+      // Diagonals need both corners free so the player does not clip a solid's corner.
+      if (di !== 0 && dj !== 0 && (index[ii * n + j]! < 0 || index[i * n + jj]! < 0)) continue;
+      if (!standable((A[0] + B[0]) / 2, (A[2] + B[2]) / 2, solids)) continue;
+      links[a]!.push(b);
+      links[b]!.push(a);
+    }
+  }
+  const nav = { nodes, links };
+  navCache.set(solids, nav);
+  return nav;
+}
+
+/**
+ * Where to walk to get a view of `to` from `from`: Dijkstra over the walking
+ * graph, seeded from every node that sees `to` (cost: the distance to it), then
+ * the best next node from the one nearest the player. Null if there is no way.
+ */
+function routeToward(from: Vec3, to: Vec3, solids: readonly AABB[]): Vec3 | null {
+  const nav = navFor(solids);
+  const { nodes, links } = nav;
+  const cost = new Array<number>(nodes.length).fill(Infinity);
+  const done = new Array<boolean>(nodes.length).fill(false);
+  for (let i = 0; i < nodes.length; i++) {
+    const p = nodes[i]!;
+    if (clear(p, to, solids)) cost[i] = Math.hypot(p[0] - to[0], p[2] - to[2]);
+  }
+  for (;;) {
+    let u = -1;
+    for (let i = 0; i < nodes.length; i++) if (!done[i] && cost[i]! < Infinity && (u < 0 || cost[i]! < cost[u]!)) u = i;
+    if (u < 0) break;
+    done[u] = true;
+    const pu = nodes[u]!;
+    for (const v of links[u]!) {
+      const pv = nodes[v]!;
+      const c = cost[u]! + Math.hypot(pu[0] - pv[0], pu[2] - pv[2]);
+      if (c < cost[v]!) cost[v] = c;
+    }
+  }
+  // The node the player is at (nearest it can walk straight to), then its cheapest neighbour.
+  let start = -1;
+  let startD = Infinity;
+  for (let i = 0; i < nodes.length; i++) {
+    const p = nodes[i]!;
+    const d = Math.hypot(p[0] - from[0], p[2] - from[2]);
+    if (d < startD && cost[i]! < Infinity && clear(from, p, solids)) { startD = d; start = i; }
+  }
+  if (start < 0) return null;
+  if (startD > NAV_STEP * 0.5) return nodes[start]!;
+  let next = start;
+  for (const v of links[start]!) if (cost[v]! < cost[next]!) next = v;
+  return nodes[next]!;
+}
+
+/**
+ * One step's input: aim at the nearest enemy in sight (or walk toward the
+ * nearest one round whatever hides it), circle away from it, fire, reload, dash.
+ */
+/** The route goal, recomputed every ROUTE_EVERY steps while no enemy is in sight. */
+interface Memo { goal: Vec3 | null; age: number }
+const ROUTE_EVERY = 15;
+
+function decide(targets: readonly Target[], me: PlayerState, sim: Run['sim'], solids: readonly AABB[], yaw: number, fireWasDown: boolean, memo: Memo): Decision {
+  const enemies = living(targets);
+  const eye: Vec3 = [me.pos[0], me.pos[1] + EYE_HEIGHT, me.pos[2]];
+  let near: Target | null = null;
+  let nearD = Infinity;
+  let seen: Target | null = null;
+  let seenD = Infinity;
+  for (const t of enemies) {
+    const d = Math.hypot(t.pos[0] - me.pos[0], t.pos[2] - me.pos[2]);
+    if (d < nearD) { nearD = d; near = t; }
+    if (d < seenD && clear(eye, [t.pos[0], EYE_HEIGHT, t.pos[2]], solids)) { seenD = d; seen = t; }
+  }
+  let aimYaw = yaw;
+  let aimPitch = 0;
+  // Wanted direction of travel in world xz.
+  let wx = 0;
+  let wz = 0;
+  const aim = seen ?? near;
+  if (aim) {
+    const dx = aim.pos[0] - me.pos[0];
+    const dy = aim.pos[1] - (me.pos[1] + EYE_HEIGHT);
+    const dz = aim.pos[2] - me.pos[2];
+    // Yaw 0 looks along -z, positive yaw turns left: aim = (-sin yaw, -cos yaw).
+    aimYaw = Math.atan2(-dx, -dz);
+    aimPitch = Math.atan2(dy, Math.hypot(dx, dz));
+  }
+  if (seen) memo.age = 0;
+  if (seen && near) {
+    // Circle the nearest enemy (tangent), leaning away when closer than KEEP and in when further.
+    const l = Math.max(1e-9, nearD);
+    const ux = (me.pos[0] - near.pos[0]) / l;
+    const uz = (me.pos[2] - near.pos[2]) / l;
+    const away = Math.max(-0.5, Math.min(1.5, (KEEP - nearD) / 3));
+    wx = -uz + ux * away;
+    wz = ux + uz * away;
+  } else if (near) {
+    // Nothing in sight: walk round the cover toward the nearest enemy.
+    if (memo.goal === null || memo.age <= 0) {
+      memo.goal = routeToward(eye, [near.pos[0], EYE_HEIGHT, near.pos[2]], solids) ?? [0, 0, 0];
+      memo.age = ROUTE_EVERY;
+    }
+    memo.age--;
+    const goal = memo.goal;
+    wx = goal[0] - me.pos[0];
+    wz = goal[2] - me.pos[2];
+  }
+  // Keep off the walls: push back toward the middle near the bounds.
+  const b = ARENA_BOUNDS;
+  if (me.pos[0] < b.min[0] + WALL_MARGIN) wx += 1.5;
+  if (me.pos[0] > b.max[0] - WALL_MARGIN) wx -= 1.5;
+  if (me.pos[2] < b.min[2] + WALL_MARGIN) wz += 1.5;
+  if (me.pos[2] > b.max[2] - WALL_MARGIN) wz -= 1.5;
+  const wl = Math.hypot(wx, wz);
+  if (wl > 1e-9) { wx /= wl; wz /= wl; }
+  // World direction to the player's forward/right for this yaw.
+  const sy = Math.sin(aimYaw);
+  const cy = Math.cos(aimYaw);
+  const fwd = wx * -sy + wz * -cy;
+  const right = wx * cy + wz * -sy;
+
+  const e = sim.recipe.emitter;
+  // A charge gun fires on release: let go for one step once it is full.
+  const release = e.kind === 'charge' && fireWasDown && sim.chargeLeft <= 1e-9;
+  const held = aim !== null && !release;
+  const fire: FireInput = {
+    held,
+    pressed: held && !fireWasDown,
+    reload: sim.ammo === 0 && sim.reloadLeft === 0,
+  };
+  const move: MoveInput = { fwd, right, jump: false, dash: nearD < DASH_NEAR, yaw: aimYaw, pitch: aimPitch };
+  return { move, fire, aimYaw, aimPitch };
+}
+
+/** The bot's results as table rows for a report. */
+export function describeResult(r: BotResult): string {
+  const rooms = r.rooms.map((l) => `${l.room}:${l.cleared ? '' : 'x'}-${l.pipsLost}p/${l.seconds.toFixed(0)}s`).join(' ');
+  return `${r.gun} | seed ${r.seed} | reached ${r.roomReached} | cleared ${r.roomCleared} | ${r.died ? 'died' : 'alive'} | kills ${r.kills} | maxLive ${r.maxLiveShots} | maxOrbs ${r.maxOrbs} | ${r.simSeconds.toFixed(0)} s | ${rooms}${r.error ? ` | ERROR ${String(r.error)}` : ''}`;
+}
+
+export { BOSS_ROOM };

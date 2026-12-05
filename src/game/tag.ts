@@ -38,6 +38,8 @@ export interface Tag {
     killAll(): void;
     /** A copy of the run's state. */
     run(): RunState;
+    /** Takes every pip through the sim's hurt path, so the run goes to 'dead' and the death card shows. Switches to the run first. */
+    die(): void;
   };
 }
 

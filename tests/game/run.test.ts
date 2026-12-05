@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Run, type Phase } from '../../src/game/run';
-import { MIN_SPAWN_DIST, layoutFor, wavesFor, type Layout } from '../../src/game/rooms';
+import { MIN_SPAWN_DIST, OVERTIME_LIVE_CAP, layoutFor, wavesFor, type Layout } from '../../src/game/rooms';
 import { budgetForRoom } from '../../src/balance/budget';
 import { calibrate } from '../../src/balance/range';
 import { interpret } from '../../src/interpret/index';
@@ -282,6 +282,35 @@ describe('Run: waves', () => {
   }, 30_000);
 });
 
+describe('Run: overtime cap', () => {
+  it('overtime keeps at most OVERTIME_LIVE_CAP enemies alive and sends the rest as others die', async () => {
+    expect(OVERTIME_LIVE_CAP).toBe(32);
+    const total = (room: number) => wavesFor(room).reduce((n, e) => n + e.count, 0);
+    expect(total(20)).toBeGreaterThan(3 * OVERTIME_LIVE_CAP); // why the cap exists
+    expect(total(9)).toBeGreaterThan(OVERTIME_LIVE_CAP);
+    const r = rig();
+    await reach(r, 9);
+    const run = r.run;
+    const killsBefore = run.state.kills;
+    run.sim.player.invulnS = 1e9;
+    let most = 0;
+    while (run.fightClock() < 17) {
+      tick(run);
+      run.sim.player.invulnS = 1e9;
+      most = Math.max(most, enemies(run.sim).length);
+    }
+    expect(most).toBe(OVERTIME_LIVE_CAP);
+    expect(run.enemiesLeft()).toBe(total(9));
+    expect(r.hud.enemies).toBe(total(9));
+    clearRoom(run);
+    expect(run.state.kills - killsBefore).toBe(total(9));
+  }, 30_000);
+
+  it('scripted rooms 1-8 are never held back by the cap', () => {
+    for (let room = 1; room <= 7; room++) expect(wavesFor(room).reduce((n, e) => n + e.count, 0)).toBeLessThanOrEqual(OVERTIME_LIVE_CAP);
+  });
+});
+
 describe('Run: pips and death', () => {
   it('pips carry over between rooms, not refilled', async () => {
     const r = rig();
@@ -323,6 +352,22 @@ describe('Run: pips and death', () => {
     expect(ofKind(r.run.sim, 'shooter')).toHaveLength(0);
     expect(r.run.state.phase).toBe('dead');
     await expect(r.run.answer('x')).rejects.toThrow(/dead/);
+  });
+
+  it('tells the listener once when the run dies, with the final state (the death card)', async () => {
+    const dead: { phase: string; room: number; prompts: string[] }[] = [];
+    const hud = fakeHud();
+    const run = new Run({
+      hud, interpretDeps: {}, makeSim, interpret: fakeInterpreter().fn, calibrate: (x) => x,
+      on: { onDead: (st) => dead.push({ phase: st.phase, room: st.room, prompts: [...st.prompts] }) },
+    });
+    await run.start(SEED, 0);
+    await run.answer('a pistol');
+    const ev: SimEvent[] = [];
+    run.sim.hurtPlayer(5, ev);
+    run.onSimEvents(ev);
+    run.update();
+    expect(dead).toEqual([{ phase: 'dead', room: 1, prompts: ['a pistol'] }]);
   });
 
   it('a gun that finishes building after the player died is dropped', async () => {

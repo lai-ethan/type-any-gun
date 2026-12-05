@@ -23,6 +23,7 @@ import type { Recipe } from '../recipe/schema';
 import { DT, Sim } from '../sim/sim';
 import { spawnEnemy, type EnemyKind } from '../sim/enemies';
 import type { FireInput, PlayerState, SimEvent } from '../sim/types';
+import { cardElement } from './card';
 import { createHud } from './hud';
 import { Input, PITCH_LIMIT } from './input';
 import { PLAYER, stepPlayer, type MoveInput } from './player';
@@ -93,8 +94,21 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
       onBuild: () => { if (mode === 'run') assemble(); },
       onGun: (r) => { if (mode === 'run') showGun(r); },
       onRoom: (sim, layout) => { if (mode === 'run') enterSim(sim, layout, true); },
+      onDead: (state) => {
+        // The card replaces the plain death notice; the cursor comes back for its Save button.
+        deathCard = cardElement(state, Date.now());
+        if (mode === 'run') showDeathCard();
+      },
     },
   });
+  /** The card of the run that just ended, until a new run starts. */
+  let deathCard: HTMLElement | null = null;
+  function showDeathCard(): void {
+    if (!deathCard) return;
+    hud.setBanner(null);
+    hud.showCard(deathCard);
+    if (locked()) document.exitPointerLock();
+  }
   const range = new Range({
     hud, interpretDeps, makeSim,
     on: {
@@ -156,6 +170,8 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   }
 
   function restart(): void {
+    deathCard = null;
+    hud.hideCard();
     void run.start(newSeed(), Date.now());
   }
 
@@ -163,12 +179,14 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     hud.cancelAsk();
     if (mode === 'run') {
       mode = 'range';
+      hud.hideCard();
       range.enter(run.state.recipe, run.state.prompts);
       enterSim(range.sim, range.layout, true);
     } else {
       mode = 'run';
       run.showHud();
       enterSim(run.sim, run.layout, false);
+      if (dead()) showDeathCard();
       const label = run.prompt();
       if (label) void openBox(label);
     }
@@ -323,7 +341,8 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   window.addEventListener('blur', () => { focused = false; input.clear(); });
   window.addEventListener('focus', () => { focused = true; });
   document.addEventListener('pointerlockchange', () => { if (!locked()) input.clear(); });
-  window.addEventListener('mousedown', () => { if (!hud.asking && !locked()) lock(); });
+  // On the death card the cursor stays free for its Save button.
+  window.addEventListener('mousedown', () => { if (!hud.asking && !locked() && !dead()) lock(); });
   // Sound may only start inside a user gesture; capture so the text box's own handlers cannot hide it.
   window.addEventListener('pointerdown', () => audio.unlock(), { capture: true });
   window.addEventListener('keydown', () => audio.unlock(), { capture: true });
@@ -381,6 +400,13 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
         settle(cur, events);
       },
       run: () => ({ ...run.state, prompts: [...run.state.prompts] }),
+      die() {
+        if (mode !== 'run') toggleRange();
+        if (dead()) return;
+        const events: SimEvent[] = [];
+        run.sim.hurtPlayer(run.sim.player.pips, events);
+        settle(run, events);
+      },
     },
   };
 

@@ -140,7 +140,34 @@ describe('enemies: chaser and the player', () => {
     expect(s.player.pips).toBe(4);
   });
 
-  it('no enemy ends a step closer than player radius + its radius + 0.3 m', () => {
+  it('keeps the nearest surface of every enemy at least 1.0 m from the player (the camera axis)', () => {
+    expect(PLAYER_RADIUS + MIN_GAP).toBeGreaterThanOrEqual(1.0 - 1e-9);
+    const s = sim();
+    s.player.invulnS = 1e9;
+    spawnEnemy(s, 'chaser', [0, 0, -8], 1);
+    spawnEnemy(s, 'shield', [5, 0, -6], 1);
+    spawnEnemy(s, 'swarm', [0, 0, 8], 1);
+    spawnEnemy(s, 'boss', [-8, 0, 8], 1);
+    let closest = Infinity;
+    for (let i = 0; i < 600; i++) {
+      s.step(IDLE);
+      for (const t of s.targets) if (t.alive) closest = Math.min(closest, xzDist(t.pos, s.player.pos) - t.radius);
+    }
+    expect(closest).toBeGreaterThanOrEqual(1.0 - 1e-9);
+    expect(closest).toBeLessThan(1.1); // they do come right up to the gap
+  });
+
+  it('contact still lands from the keep-out distance for every kind that chases', () => {
+    for (const kind of ['chaser', 'shield', 'swarm', 'boss'] as const) {
+      const s = sim();
+      spawnEnemy(s, kind, [0, 0, -8], 1);
+      let hurt = false;
+      for (let i = 0; i < 600 && !hurt; i++) hurt = count(s.step(IDLE), 'playerHurt') > 0;
+      expect(hurt, kind).toBe(true);
+    }
+  });
+
+  it('no enemy ends a step closer than player radius + its radius + MIN_GAP', () => {
     const s = sim();
     s.player.invulnS = 1e9;
     spawnEnemy(s, 'chaser', [0, 0, -8], 1);

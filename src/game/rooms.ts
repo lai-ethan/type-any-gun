@@ -21,6 +21,13 @@ export const WALL_HEIGHT = 6;
 export const MIN_SPAWN_DIST = 8;
 /** Number of rooms in a run before overtime; the last one is the boss. */
 export const BOSS_ROOM = 8;
+/**
+ * In overtime (rooms after BOSS_ROOM) at most this many enemies are alive at
+ * once; wave entries that are due wait and arrive as others die. 32 is just
+ * above the busiest scripted room (27 in room 5), so overtime stays harder
+ * than the run without putting ~100 robots on screen by room 20.
+ */
+export const OVERTIME_LIVE_CAP = 32;
 
 const box = (x0: number, z0: number, x1: number, z1: number, h: number): AABB => ({ min: [x0, 0, z0], max: [x1, h, z1] });
 

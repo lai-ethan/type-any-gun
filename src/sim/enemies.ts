@@ -97,8 +97,12 @@ export const STEER_RATE = 6;
 export const MAX_ENEMY_SPEED = 20;
 /** Contact reaches this far past the closest an enemy may stand. */
 export const CONTACT_SLACK = 0.1;
-/** Horizontal clearance kept between an enemy's body and the player's. */
-export const MIN_GAP = 0.3;
+/**
+ * Horizontal clearance kept between an enemy's body and the player's. With
+ * PLAYER_RADIUS this keeps an enemy's nearest surface 1.0 m from the player's
+ * axis (the camera), so a chaser at its closest no longer fills the view.
+ */
+export const MIN_GAP = 0.6;
 /** Speed of the knockback after a contact hit, m/s, and how long the enemy stops chasing. */
 export const KNOCKBACK_SPEED = 15;
 export const KNOCKBACK_S = 0.5;
