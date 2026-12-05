@@ -1,6 +1,6 @@
 import { describe as group, expect, it } from 'vitest';
 import { describe } from '../../src/recipe/describe';
-import { EFFECT_KINDS, STARTER, TRIGGERS, type Recipe, type Rule } from '../../src/recipe/schema';
+import { EFFECT_KINDS, STARTER, TRIGGER_KINDS, type Recipe, type Rule } from '../../src/recipe/schema';
 
 const smallShotgun: Recipe = {
   ...STARTER,
@@ -17,7 +17,7 @@ const withEmitter = (e: Partial<Recipe['emitter']>): Recipe => ({ ...STARTER, em
 /** Eight rules with every effect kind cycled through, plus every price. */
 function worstCase(offset: number): Recipe {
   const rules: Rule[] = Array.from({ length: 8 }, (_, i) => ({
-    trigger: TRIGGERS[(i + offset) % TRIGGERS.length]!,
+    trigger: TRIGGER_KINDS[(i + offset) % TRIGGER_KINDS.length]!,
     effect: { kind: EFFECT_KINDS[(i * 3 + offset) % EFFECT_KINDS.length]!, power: 1, radius: 5, durationS: 5, count: 12 },
     everyS: 2.5,
   }));
@@ -50,6 +50,22 @@ group('describe', () => {
     expect(describe(withEmitter({ magazine: 4 }))).not.toMatch(/magazine/);
     expect(describe(withEmitter({ selfDamage: 0.5 }))).toMatch(/hurts you/);
     expect(describe(STARTER)).not.toMatch(/hurts you/);
+  });
+
+  it('uses the singular for a count of 1 and names split pieces', () => {
+    expect(describe(withEmitter({ kind: 'spread', count: 1 }))).toBe('Fires a spread of 1 shot.');
+    expect(describe(withEmitter({ kind: 'burst', count: 1 }))).toBe('Fires bursts of 1 shot.');
+    expect(describe(withEmitter({ kind: 'burst', count: 3 }))).toBe('Fires bursts of 3 shots.');
+    const split = (count: number): Recipe => ({ ...STARTER, rules: [
+      { trigger: 'onHit', effect: { kind: 'split', power: 1, radius: 0, durationS: 0, count }, everyS: 1 },
+    ] });
+    expect(describe(split(3))).toBe('Fires single shots; on hit, splits into 3 shots.');
+    expect(describe(split(1))).toBe('Fires single shots; on hit, splits into 1 shot.');
+    for (let count = 1; count <= 24; count++) {
+      for (const kind of ['single', 'burst', 'spread', 'charge', 'thrown'] as const) {
+        expect(describe(withEmitter({ kind, count }))).not.toMatch(/\b1 (\w+ )*shots/);
+      }
+    }
   });
 
   it('names flight behaviours other than straight', () => {

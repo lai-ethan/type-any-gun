@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { EFFECTS, FLIGHTS, TRIGGERS } from '../../src/recipe/parts';
-import { EFFECT_KINDS, FLIGHTS as FLIGHT_KINDS, TRIGGERS as TRIGGER_KINDS } from '../../src/recipe/schema';
+import { EFFECT_KINDS, FLIGHT_KINDS, TRIGGER_KINDS } from '../../src/recipe/schema';
 
 const sorted = (xs: readonly string[]) => [...xs].sort();
 

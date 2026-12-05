@@ -57,8 +57,8 @@ const GLYPH_MAX = 2;
 
 // Runtime allow-lists, one entry per member of each union.
 export const EMITTER_KINDS: readonly EmitterKind[] = ['single', 'burst', 'spread', 'beam', 'charge', 'thrown'];
-export const FLIGHTS: readonly Flight[] = ['straight', 'homing', 'bouncing', 'orbiting', 'boomerang', 'piercing'];
-export const TRIGGERS: readonly Trigger[] = ['onFire', 'onHit', 'onBounce', 'onKill', 'onExpire', 'onTimer', 'whileHeld',
+export const FLIGHT_KINDS: readonly Flight[] = ['straight', 'homing', 'bouncing', 'orbiting', 'boomerang', 'piercing'];
+export const TRIGGER_KINDS: readonly Trigger[] = ['onFire', 'onHit', 'onBounce', 'onKill', 'onExpire', 'onTimer', 'whileHeld',
   'onReload', 'onEmpty', 'whenLowHealth', 'whenAirborne', 'onDamaged'];
 export const EFFECT_KINDS: readonly EffectKind[] = ['spawn', 'explode', 'freeze', 'burn', 'shock', 'pull', 'push', 'swap',
   'shrink', 'grow', 'slowTime', 'split', 'teleport', 'heal', 'shield', 'zone', 'charm', 'damageBoost', 'rateBoost',
@@ -121,7 +121,7 @@ function normalizeProjectile(input: unknown): Projectile {
   const flight: Flight[] = [];
   if (Array.isArray(p.flight)) {
     for (const f of p.flight) {
-      if (FLIGHTS.includes(f as Flight) && !flight.includes(f as Flight)) flight.push(f as Flight);
+      if (FLIGHT_KINDS.includes(f as Flight) && !flight.includes(f as Flight)) flight.push(f as Flight);
     }
   }
   return {
@@ -142,7 +142,7 @@ function normalizeRule(input: unknown, depth: number): Rule | null {
   const trigger = input.trigger as Trigger;
   const e = input.effect;
   const kind = e.kind as EffectKind;
-  if (!TRIGGERS.includes(trigger) || !EFFECT_KINDS.includes(kind)) return null;
+  if (!TRIGGER_KINDS.includes(trigger) || !EFFECT_KINDS.includes(kind)) return null;
   const effect: Effect = {
     kind,
     power: num(e.power, EFFECT_DEFAULTS.power, LIMITS.power),

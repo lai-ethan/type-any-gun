@@ -6,9 +6,10 @@ import type { Effect, EmitterKind, Recipe, Rule, Trigger } from './schema';
 const MAX = 140;
 const ELLIPSIS = '…';
 
-const WHEN: Record<Trigger, string> = {
+/** onTimer is worded from the rule's everyS in ruleClause. */
+const WHEN: Record<Exclude<Trigger, 'onTimer'>, string> = {
   onFire: 'each shot', onHit: 'on hit', onBounce: 'on bounce', onKill: 'on kill',
-  onExpire: 'when a shot fades', onTimer: 'every', whileHeld: 'while held', onReload: 'on reload',
+  onExpire: 'when a shot fades', whileHeld: 'while held', onReload: 'on reload',
   onEmpty: 'when empty', whenLowHealth: 'at low health', whenAirborne: 'in the air', onDamaged: 'when you are hit',
 };
 
@@ -21,6 +22,11 @@ const CHILD_GUN: Record<EmitterKind, [string, string]> = {
 /** Numbers at most one decimal place, without a trailing ".0". */
 function n(x: number): string {
   return String(Math.round(x * 10) / 10);
+}
+
+/** "shot" for a count of 1, "shots" otherwise. */
+function shotWord(count: number): string {
+  return count === 1 ? 'shot' : 'shots';
 }
 
 function doing(e: Effect): string {
@@ -40,7 +46,7 @@ function doing(e: Effect): string {
     case 'shrink': return 'shrinks the target';
     case 'grow': return 'the shot grows';
     case 'slowTime': return 'slows time';
-    case 'split': return `splits into ${e.count}`;
+    case 'split': return `splits into ${e.count} ${shotWord(e.count)}`;
     case 'teleport': return 'teleports you there';
     case 'heal': return 'heals you';
     case 'shield': return 'shields you';
@@ -64,15 +70,17 @@ function ruleClause(rule: Rule): string {
 
 function fireClause(r: Recipe): string {
   const flights = r.projectile.flight.filter((f) => f !== 'straight');
-  const shots = flights.length > 0 ? `${flights.join(', ')} shots` : 'shots';
+  const kinds = flights.length > 0 ? `${flights.join(', ')} ` : '';
+  const shots = `${kinds}shots`;
   const { kind, count } = r.emitter;
+  const counted = `${count} ${kinds}${shotWord(count)}`;
   switch (kind) {
-    case 'single': return count > 1 ? `Fires ${count} ${shots} at a time` : `Fires single ${shots}`;
-    case 'burst': return `Fires bursts of ${count} ${shots}`;
-    case 'spread': return `Fires a spread of ${count} ${shots}`;
+    case 'single': return count > 1 ? `Fires ${counted} at a time` : `Fires single ${shots}`;
+    case 'burst': return `Fires bursts of ${counted}`;
+    case 'spread': return `Fires a spread of ${counted}`;
     case 'beam': return flights.length > 0 ? `Fires a ${flights.join(', ')} beam` : 'Fires a beam';
     case 'charge': return count > 1 ? `Fires ${count} charged ${shots}` : `Fires charged ${shots}`;
-    case 'thrown': return count > 1 ? `Throws ${count} ${shots}` : `Throws ${shots}`;
+    case 'thrown': return count > 1 ? `Throws ${counted}` : `Throws ${shots}`;
   }
 }
 
