@@ -19,6 +19,21 @@ export { LEXICON };
 export type Embedder = (texts: string[]) => Promise<number[][]>;
 export interface MatchOptions { previous?: Recipe; embed?: Embedder }
 
+/** The gun's damage, fire rate, shot size and speed: the numbers the tagger's knobs scale. */
+export interface KnobStats { damage: number; rate: number; size: number; speed: number }
+
+/**
+ * What the matcher made of the text. `coverage` is understood content words / content
+ * words (0-1; 1 when the text has none). The two optional fields are for mergeTags:
+ * `colourWord` is true when a word in the text set the gun's colour, and
+ * `archetypeStats` are the knob numbers before any word changed them (the weapon
+ * noun's values on STARTER, or the previous gun's in an edit).
+ */
+export interface MatchDetail {
+  recipe: Recipe; archetypeFound: boolean; coverage: number;
+  colourWord?: boolean; archetypeStats?: KnobStats;
+}
+
 /** Characters and tokens read from the prompt; the rest is ignored. */
 const MAX_CHARS = 1000;
 const MAX_TOKENS = 200;
@@ -61,6 +76,10 @@ const NUMBER_WORDS: Record<string, number> = {
   one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12,
   twenty: 20, fifty: 50, hundred: 100, dozen: 12, couple: 2, few: 3, several: 4,
 };
+/**
+ * Words that carry no idea of their own. Coverage counts content words: tokens that are
+ * not stop words, numbers, weapon words (GUN_WORDS) or shoot verbs.
+ */
 const STOPWORDS = words(`
   a an the that which who whom whose it its i im ive id me my mine myself you your yours we us our they them their this these those
   is are was were be been being am do does did doing done have has had having will would can could should shall may might must
@@ -287,10 +306,21 @@ function lookBack(toks: Tok[], pos: number, limit: number): string[] {
 
 /** Fresh gun or, with `previous`, a changed one. Never throws. */
 export async function matchRecipe(text: string, opts: MatchOptions = {}): Promise<Recipe> {
+  return (await matchDetailed(text, opts)).recipe;
+}
+
+/** matchRecipe plus what was understood: whether a weapon noun was found and the word coverage. Never throws. */
+export async function matchDetailed(text: string, opts: MatchOptions = {}): Promise<MatchDetail> {
   try {
-    return await matchAt(typeof text === 'string' ? text : '', 1, opts.previous, opts.embed);
+    const m = await matchAt(typeof text === 'string' ? text : '', 1, opts.previous, opts.embed);
+    return {
+      recipe: m.recipe, archetypeFound: m.archetypeFound,
+      coverage: m.content === 0 ? 1 : m.understood / m.content,
+      colourWord: m.colourWord, archetypeStats: m.archetypeStats,
+    };
   } catch {
-    return normalize(opts.previous ?? { ...STARTER, look: { ...STARTER.look, ...hashedColours(String(text)) } });
+    const recipe = normalize(opts.previous ?? { ...STARTER, look: { ...STARTER.look, ...hashedColours(String(text)) } });
+    return { recipe, archetypeFound: false, coverage: 0 };
   }
 }
 
@@ -336,8 +366,18 @@ async function embedHits(unknown: { tok: Tok; seg: number }[], embed: Embedder):
 /** Shot size and damage a spawned child must have: half its parent's final values. */
 interface ChildScale { size: number; damage: number }
 
+/** One level's reading. `content` and `understood` count words, children included. */
+interface Reading {
+  recipe: Recipe; archetypeFound: boolean; content: number; understood: number;
+  colourWord: boolean; archetypeStats: KnobStats;
+}
+
+const knobStats = (r: Recipe): KnobStats => ({
+  damage: r.projectile.damage, rate: r.emitter.rate, size: r.projectile.size, speed: r.projectile.speed,
+});
+
 async function matchAt(text: string, depth: number, previous: Recipe | undefined, embed: Embedder | undefined,
-  scale?: ChildScale): Promise<Recipe> {
+  scale?: ChildScale): Promise<Reading> {
   const raw = tokenize(text);
 
   // "fire" right after a subject or "to" is the verb, not the element.
@@ -385,6 +425,11 @@ async function matchAt(text: string, depth: number, previous: Recipe | undefined
       current = [];
     } else current.push(tok);
   }
+
+  // Content words for coverage, counted before conditions take theirs (a condition understands its words).
+  const isContent = (t: string): boolean => !t.startsWith(SPAWN) && !STOPWORDS.has(t) && !isNumber(t)
+    && !GUN_WORDS.some((w) => wordMatches(w, t, true));
+  const contentTotal = segments.reduce((n, seg) => n + seg.toks.filter((t) => isContent(t.t) && !SHOOT_VERBS.has(t.t)).length, 0);
 
   // Conditions: the first one in a clause sets its trigger; its words are removed.
   for (const seg of segments) {
@@ -442,11 +487,14 @@ async function matchAt(text: string, depth: number, previous: Recipe | undefined
   // Content words: not filler, not a number, not already understood.
   const content: { tok: Tok; seg: number }[] = [];
   segments.forEach((seg, s) => seg.toks.forEach((tok, pos) => {
-    if (!seg.used[pos] && !tok.t.startsWith(SPAWN) && !STOPWORDS.has(tok.t) && !isNumber(tok.t)
-      && !GUN_WORDS.some((w) => wordMatches(w, tok.t, true))) content.push({ tok, seg: s });
+    if (!seg.used[pos] && isContent(tok.t)) content.push({ tok, seg: s });
   }));
   const unknown = content.filter((c) => glyphFor(c.tok.t) === undefined).slice(0, EMBED_MAX_WORDS);
-  if (embed && unknown.length > 0) hits.push(...await embedHits(unknown, embed));
+  const embedded = embed && unknown.length > 0 ? await embedHits(unknown, embed) : [];
+  hits.push(...embedded);
+  const embeddedAt = new Set(embedded.map((h) => h.at));
+  const notUnderstood = content.filter((c) => !SHOOT_VERBS.has(c.tok.t) && glyphFor(c.tok.t) === undefined
+    && !embeddedAt.has(c.tok.i)).length;
   hits.sort((a, b) => a.at - b.at);
 
   // A condition in a clause with nothing to apply it to moves to a neighbouring clause.
@@ -473,6 +521,7 @@ async function matchAt(text: string, depth: number, previous: Recipe | undefined
     const flight = previous && a.projectile?.flight ? [...new Set([...base.projectile.flight, ...a.projectile.flight])] : a.projectile?.flight;
     base = applyEdit(base, { ...a, projectile: { ...a.projectile, flight } });
   }
+  const archetypeStats = knobStats(base);
 
   const emitter: Emitter = { ...base.emitter };
   const proj: Projectile = { ...base.projectile, flight: [...base.projectile.flight] };
@@ -568,17 +617,24 @@ async function matchAt(text: string, depth: number, previous: Recipe | undefined
   if (scale) out = applyEdit(out, { projectile: { size: scale.size, damage: scale.damage } });
 
   // Spawned child guns: built from their own words, half the parent's shot size and damage.
+  let contentWords = contentTotal;
+  let understood = contentTotal - notUnderstood;
   for (const [n, clause] of spawns.entries()) {
     const segIndex = segments.findIndex((s) => s.toks.some((t) => t.t === `${SPAWN}${n}`));
     const seg = segments[segIndex];
     const marker = seg?.toks.findIndex((t) => t.t === `${SPAWN}${n}`) ?? -1;
     if (seg && marker >= 0 && lookBack(seg.toks, marker, 2).some((w) => NEGATIONS.has(w))) continue;
-    const child = await matchAt(clause.childText, depth + 1, undefined, embed,
+    const reading = await matchAt(clause.childText, depth + 1, undefined, embed,
       { size: out.projectile.size * CHILD_SCALE, damage: out.projectile.damage * CHILD_SCALE });
+    contentWords += reading.content;
+    understood += reading.understood;
     const rule = fx('spawn', seg?.trigger ?? 'onHit', { count: clause.count });
-    rule.effect.child = child;
+    rule.effect.child = reading.recipe;
     if (seg?.everyS) rule.everyS = seg.everyS;
     out = applyEdit(out, { addRules: [rule] });
   }
-  return normalize(out);
+  return {
+    recipe: normalize(out), archetypeFound: archetype !== undefined, content: contentWords, understood,
+    colourWord: lookPatch.primary !== undefined, archetypeStats,
+  };
 }

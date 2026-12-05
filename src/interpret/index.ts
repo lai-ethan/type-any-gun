@@ -1,20 +1,28 @@
 // interpret(): the one call the game makes to turn typed text into a recipe. The
-// language model is the main path when it is loaded; the matcher is the fallback
-// whenever the model is missing, slow, or returns something unusable.
+// matcher always reads the text first. When it read the text confidently, its gun is
+// the answer; otherwise the language model (when loaded) picks a few tags that are
+// merged over the matcher's reading. Any model failure leaves the matcher's gun.
 
 import { describe } from '../recipe/describe';
 import { STARTER, normalize, type Recipe } from '../recipe/schema';
-import { matchRecipe, type Embedder } from './matcher';
+import { matchDetailed, type Embedder, type MatchDetail } from './matcher';
 import type { GunModel } from './model';
+import { mergeTags, parseTags, type TagRead } from './tags';
 
-export interface InterpretResult { recipe: Recipe; via: 'model' | 'matcher'; ms: number }
-export interface InterpretDeps { model?: GunModel; embed?: Embedder; timeoutMs?: number }
+/**
+ * `coverage` is the matcher's share of understood content words; `modelMs` is how long
+ * the model took, or null when it was not asked.
+ */
+export interface InterpretResult { recipe: Recipe; via: 'model' | 'matcher'; ms: number; coverage: number; modelMs: number | null }
+/**
+ * `confidentAt`: at or above this coverage, with a weapon noun found (or a previous gun
+ * to edit), the matcher answers alone. 0 turns that off, so every prompt goes to the model.
+ */
+export interface InterpretDeps { model?: GunModel; embed?: Embedder; timeoutMs?: number; confidentAt?: number }
 
-const DEFAULT_TIMEOUT_MS = 20000;
+const DEFAULT_TIMEOUT_MS = 8000;
+const DEFAULT_CONFIDENT_AT = 0.8;
 const MAX_TEXT = 300;
-
-/** Words that ask for the plain starter gun, so a plain answer from the model is a real answer. */
-const PLAIN_PISTOL = /\b(plain|basic|simple|normal|standard|regular|ordinary|starter|default|boring)\b.*\b(pistol|handgun|gun)\b|^\s*(an?\s+)?(pistol|handgun)\s*$/i;
 
 type Obj = Record<string, unknown>;
 const isObj = (x: unknown): x is Obj => typeof x === 'object' && x !== null && !Array.isArray(x);
@@ -35,21 +43,6 @@ function withDescriptions(r: Recipe): Recipe {
 
 const finish = (input: unknown): Recipe => withDescriptions(normalize(input));
 
-/** Fields the model leaves out of an edit keep the previous gun's values. */
-function overPrevious(out: Obj, previous: Recipe): Obj {
-  const part = (key: 'emitter' | 'projectile' | 'look') => ({ ...previous[key], ...(isObj(out[key]) ? out[key] : {}) });
-  return {
-    emitter: part('emitter'), projectile: part('projectile'), look: part('look'),
-    rules: Array.isArray(out.rules) ? out.rules : previous.rules,
-  };
-}
-
-function sameMechanicsAsStarter(r: Recipe): boolean {
-  return r.rules.length === 0
-    && JSON.stringify(r.emitter) === JSON.stringify(STARTER.emitter)
-    && JSON.stringify(r.projectile) === JSON.stringify(STARTER.projectile);
-}
-
 /** Rejects with an error once `ms` pass, aborting `controller` so the model can stop. */
 function timeout(ms: number, controller: AbortController): { promise: Promise<never>; clear: () => void } {
   let id: ReturnType<typeof setTimeout> | undefined;
@@ -59,42 +52,45 @@ function timeout(ms: number, controller: AbortController): { promise: Promise<ne
   return { promise, clear: () => clearTimeout(id) };
 }
 
-/** The model's recipe, or null when it failed to give a usable one. */
-async function fromModel(model: GunModel, text: string, previous: Recipe | undefined, timeoutMs: number): Promise<Recipe | null> {
+/** The model's tags (null when it failed to give usable ones) and how long it took. */
+async function askModel(model: GunModel, text: string, previous: Recipe | undefined, timeoutMs: number): Promise<{ tags: TagRead | null; ms: number }> {
+  const start = performance.now();
   const controller = new AbortController();
   const timer = timeout(timeoutMs, controller);
-  let raw: unknown;
   try {
-    raw = await Promise.race([model.generate(text, previous, controller.signal), timer.promise]);
+    const raw = await Promise.race([model.generate(text, previous, controller.signal), timer.promise]);
+    return { tags: parseTags(raw), ms: performance.now() - start };
   } catch {
-    return null;
+    return { tags: null, ms: performance.now() - start };
   } finally {
     timer.clear();
   }
-  if (typeof raw === 'string') {
-    try { raw = JSON.parse(raw); } catch { return null; }
-  }
-  if (!isObj(raw)) return null;
-  const recipe = finish(previous ? overPrevious(raw, previous) : raw);
-  if (sameMechanicsAsStarter(recipe) && !PLAIN_PISTOL.test(text)) return null;
-  return recipe;
 }
 
-async function run(input: unknown, previousInput: unknown, deps: InterpretDeps): Promise<Omit<InterpretResult, 'ms'>> {
-  const text = cut(typeof input === 'string' ? input : '', MAX_TEXT);
+type Outcome = Omit<InterpretResult, 'ms'>;
+
+const fromMatcher = (d: MatchDetail, modelMs: number | null = null): Outcome =>
+  ({ recipe: finish(d.recipe), via: 'matcher', coverage: d.coverage, modelMs });
+
+async function run(input: unknown, previousInput: unknown, deps: InterpretDeps): Promise<Outcome> {
+  const text = cut(typeof input === 'string' ? input.trim() : '', MAX_TEXT);
   const previous = isObj(previousInput) ? finish(previousInput) : undefined;
 
-  if (text.trim() === '') {
+  if (text === '') {
     // Nothing typed: a change keeps the current gun; a new gun is a plain pistol.
-    if (previous) return { recipe: previous, via: 'matcher' };
-    return { recipe: finish(await matchRecipe('pistol', { embed: deps.embed })), via: 'matcher' };
+    if (previous) return { recipe: previous, via: 'matcher', coverage: 1, modelMs: null };
+    const pistol = await matchDetailed('pistol', { embed: deps.embed });
+    return { ...fromMatcher(pistol), coverage: 1 };
   }
 
-  if (deps.model?.ready) {
-    const recipe = await fromModel(deps.model, text, previous, deps.timeoutMs ?? DEFAULT_TIMEOUT_MS);
-    if (recipe) return { recipe, via: 'model' };
-  }
-  return { recipe: finish(await matchRecipe(text, { previous, embed: deps.embed })), via: 'matcher' };
+  const detail = await matchDetailed(text, { previous, embed: deps.embed });
+  const confidentAt = deps.confidentAt ?? DEFAULT_CONFIDENT_AT;
+  const confident = confidentAt > 0 && detail.coverage >= confidentAt && (detail.archetypeFound || previous !== undefined);
+  if (!deps.model?.ready || confident) return fromMatcher(detail);
+
+  const { tags, ms } = await askModel(deps.model, text, previous, deps.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  if (!tags) return fromMatcher(detail, ms);
+  return { recipe: finish(mergeTags(detail, tags, previous)), via: 'model', coverage: detail.coverage, modelMs: ms };
 }
 
 /**
@@ -103,11 +99,11 @@ async function run(input: unknown, previousInput: unknown, deps: InterpretDeps):
  */
 export async function interpret(text: string, previous: Recipe | undefined, deps: InterpretDeps): Promise<InterpretResult> {
   const start = performance.now();
-  let result: Omit<InterpretResult, 'ms'>;
+  let result: Outcome;
   try {
     result = await run(text, previous, isObj(deps) ? deps : {});
   } catch {
-    result = { recipe: finish(isObj(previous) ? previous : STARTER), via: 'matcher' };
+    result = { recipe: finish(isObj(previous) ? previous : STARTER), via: 'matcher', coverage: 0, modelMs: null };
   }
   return { ...result, ms: performance.now() - start };
 }

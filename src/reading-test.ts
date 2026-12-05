@@ -1,11 +1,12 @@
 // The reading test page: runs the 50 gate prompts through candidate in-browser
 // models and through the matcher, and shows the readings side by side.
 // `reading-test.html?models=<id1>,<id2>` runs those models without any clicks;
-// progress and results are published on `window.__readingTest` for automation.
+// `&confidentAt=<number>` overrides interpret's threshold (0 sends every prompt to the model).
+// Progress and results are published on `window.__readingTest` for automation.
 
 import { GATE_PROMPTS, PROMPT_GROUPS, type GatePrompt, type PromptGroup } from '../tests/fixtures/prompts';
 import { interpret } from './interpret/index';
-import { matchRecipe } from './interpret/matcher';
+import { matchDetailed } from './interpret/matcher';
 import { listCandidateModels, loadModel, webgpuAvailable, type GunModel } from './interpret/model';
 import { describe } from './recipe/describe';
 import type { Recipe } from './recipe/schema';
@@ -13,8 +14,9 @@ import type { Recipe } from './recipe/schema';
 /** Slow models are measured, not cut off: well above the game's own timeout. */
 const MODEL_TIMEOUT_MS = 60000;
 
+/** `coverage` is the matcher's (2 decimals); `modelMs` is null when the model was not asked. */
 export interface Row {
-  id: number; group: PromptGroup; text: string; via: 'model' | 'matcher'; ms: number;
+  id: number; group: PromptGroup; text: string; via: 'model' | 'matcher'; ms: number; coverage: number; modelMs: number | null;
   description: string; ruleKinds: string[]; emitter: string; name: string;
 }
 export interface ModelResult {
@@ -40,9 +42,10 @@ export function median(values: number[]): number {
   return sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
 }
 
-export function rowFrom(prompt: GatePrompt, recipe: Recipe, via: Row['via'], ms: number): Row {
+export function rowFrom(prompt: GatePrompt, recipe: Recipe, via: Row['via'], ms: number, coverage: number, modelMs: number | null): Row {
   return {
     id: prompt.id, group: prompt.group, text: prompt.text, via, ms: Math.round(ms),
+    coverage: Math.round(coverage * 100) / 100, modelMs: modelMs === null ? null : Math.round(modelMs),
     description: recipe.description,
     ruleKinds: recipe.rules.map((r) => `${r.trigger}:${r.effect.kind}`),
     emitter: recipe.emitter.kind,
@@ -50,24 +53,45 @@ export function rowFrom(prompt: GatePrompt, recipe: Recipe, via: Row['via'], ms:
   };
 }
 
+/** Prompts the model was asked about, and its median and slowest time over those. */
+export function modelStats(rows: Row[]): { sent: number; medianMs: number; slowestMs: number } {
+  const times = rows.flatMap((r) => (r.modelMs === null ? [] : [r.modelMs]));
+  return { sent: times.length, medianMs: median(times), slowestMs: times.length ? Math.max(...times) : NaN };
+}
+
+/** The `confidentAt` query parameter as a number, or undefined when absent or not a number. */
+export function confidentAtFrom(search: string): number | undefined {
+  const raw = new URLSearchParams(search).get('confidentAt');
+  if (raw === null || raw.trim() === '') return undefined;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : undefined;
+}
+
 const seconds = (ms: number) => (Number.isFinite(ms) ? `${(ms / 1000).toFixed(1)} s` : 'n/a');
 const cell = (s: string) => s.replace(/\|/g, '\\|').replace(/\s*\n\s*/g, ' ');
 
-/** A model row's description, marked when the model failed and the matcher answered instead. */
+/** A model row's description, marked with how it was answered. */
 function modelCell(row: Row | undefined): string {
   if (!row) return '';
-  return row.via === 'model' ? row.description : `(fell back to matcher) ${row.description}`;
+  if (row.modelMs === null) return `(matcher alone) ${row.description}`;
+  if (row.via === 'matcher') return `(fell back to matcher after ${seconds(row.modelMs)}) ${row.description}`;
+  return `${row.description} (model ${seconds(row.modelMs)})`;
+}
+
+/** One model's summary: load, overall median, prompts sent to the model and its times, tokens, answers. */
+function summary(r: ModelResult): string {
+  const viaModel = r.rows.filter((row) => row.via === 'model').length;
+  const m = modelStats(r.rows);
+  return `load ${seconds(r.loadMs)}, median ${seconds(r.medianMs)}, sent to model ${m.sent}/${r.rows.length}, `
+    + `model median ${seconds(m.medianMs)}, model slowest ${seconds(m.slowestMs)}, prompt tokens ${r.promptTokens ?? 'n/a'}, `
+    + `answered by model ${viaModel}/${r.rows.length}`;
 }
 
 /** The whole comparison: a summary line per model, then one table per prompt group. */
 export function toMarkdown(results: ModelResult[], matcher: Row[]): string {
   const lines: string[] = ['# Reading test results', ''];
   for (const r of results) {
-    const viaModel = r.rows.filter((row) => row.via === 'model').length;
-    const tokens = r.promptTokens ?? 'n/a';
-    lines.push(`- **${r.model}**: load ${seconds(r.loadMs)}, median ${seconds(r.medianMs)}, `
-      + `prompt tokens ${tokens}, answered by model ${viaModel}/${r.rows.length}`
-      + (r.error ? `, error: ${cell(r.error)}` : ''));
+    lines.push(`- **${r.model}**: ${summary(r)}` + (r.error ? `, error: ${cell(r.error)}` : ''));
   }
   const byId = (rows: Row[]) => new Map(rows.map((row) => [row.id, row]));
   const matcherRows = byId(matcher);
@@ -77,7 +101,8 @@ export function toMarkdown(results: ModelResult[], matcher: Row[]): string {
     const head = ['id', 'prompt', 'matcher', ...results.map((r) => cell(r.model))];
     lines.push(`| ${head.join(' | ')} |`, `|${' --- |'.repeat(head.length)}`);
     for (const p of GATE_PROMPTS.filter((q) => q.group === group)) {
-      const cells = [String(p.id), cell(p.text), cell(matcherRows.get(p.id)?.description ?? ''),
+      const m = matcherRows.get(p.id);
+      const cells = [String(p.id), cell(p.text), cell(m ? `${m.description} (coverage ${m.coverage})` : ''),
         ...modelRows.map((rows) => cell(modelCell(rows.get(p.id))))];
       lines.push(`| ${cells.join(' | ')} |`);
     }
@@ -120,16 +145,14 @@ function render(): void {
       const c = row.insertCell();
       if (!r) return;
       c.textContent = r.description;
-      c.appendChild(document.createElement('small')).textContent = `${r.via} · ${r.ms} ms`;
-      // A model column answered by the matcher means the model failed on this prompt.
-      if (column > 0 && r.via === 'matcher') c.className = 'fallback';
+      const model = r.modelMs === null ? '' : ` · model ${r.modelMs} ms`;
+      c.appendChild(document.createElement('small')).textContent = `${r.via} · ${r.ms} ms · coverage ${r.coverage}${model}`;
+      // A model column answered by the matcher after asking the model means the model failed on this prompt.
+      if (column > 0 && r.via === 'matcher' && r.modelMs !== null) c.className = 'fallback';
     });
   }
-  el('summary').textContent = state.results.map((r) => {
-    const viaModel = r.rows.filter((row) => row.via === 'model').length;
-    return `${r.model}: load ${seconds(r.loadMs)}, median ${seconds(r.medianMs)}, prompt tokens `
-      + `${r.promptTokens ?? 'n/a'}, model answered ${viaModel}/${r.rows.length}${r.error ? `, error: ${r.error}` : ''}`;
-  }).join('\n');
+  el('summary').textContent = state.results
+    .map((r) => `${r.model}: ${summary(r)}${r.error ? `, error: ${r.error}` : ''}`).join('\n');
 }
 
 async function runMatcher(): Promise<void> {
@@ -138,10 +161,10 @@ async function runMatcher(): Promise<void> {
   for (const p of GATE_PROMPTS) {
     setStatus(`running matcher ${p.id}/${GATE_PROMPTS.length}`);
     const start = performance.now();
-    const recipe = await matchRecipe(p.text);
+    const { recipe, coverage } = await matchDetailed(p.text);
     recipe.description = describe(recipe);
     state.recipes.matcher[p.id] = recipe;
-    state.matcher.push(rowFrom(p, recipe, 'matcher', performance.now() - start));
+    state.matcher.push(rowFrom(p, recipe, 'matcher', performance.now() - start, coverage, null));
   }
   render();
 }
@@ -161,10 +184,10 @@ async function runModel(id: string): Promise<void> {
     for (const p of GATE_PROMPTS) {
       setStatus(`running ${id} ${p.id}/${GATE_PROMPTS.length}`);
       model.promptTokens = null;
-      const out = await interpret(p.text, undefined, { model, timeoutMs: MODEL_TIMEOUT_MS });
-      if (out.via === 'model' && typeof model.promptTokens === 'number') tokens.push(model.promptTokens);
+      const out = await interpret(p.text, undefined, { model, timeoutMs: MODEL_TIMEOUT_MS, confidentAt: confidentAtFrom(location.search) });
+      if (out.modelMs !== null && typeof model.promptTokens === 'number') tokens.push(model.promptTokens);
       state.recipes[id]![p.id] = out.recipe;
-      result.rows.push(rowFrom(p, out.recipe, out.via, out.ms));
+      result.rows.push(rowFrom(p, out.recipe, out.via, out.ms, out.coverage, out.modelMs));
       result.medianMs = median(result.rows.map((r) => r.ms));
       render();
     }

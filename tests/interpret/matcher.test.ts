@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ARCHETYPES, GLYPHS, LEXICON as TABLE } from '../../src/interpret/lexicon';
-import { CONDITIONS, LEXICON, matchRecipe, tokenize, type Embedder } from '../../src/interpret/matcher';
+import { CONDITIONS, LEXICON, matchDetailed, matchRecipe, tokenize, type Embedder } from '../../src/interpret/matcher';
 import {
   EFFECT_KINDS, EMITTER_KINDS, FLIGHT_KINDS, LIMITS, TRIGGER_KINDS, normalize, type Recipe, type Rule,
 } from '../../src/recipe/schema';
@@ -511,5 +511,46 @@ describe('src/interpret', () => {
       expect(src, file).not.toMatch(/from ['"]three/);
       expect(src, file).not.toMatch(/\b(?:document|window|Math\.random|Date\.now)\b/);
     }
+  });
+});
+
+describe('matchDetailed', () => {
+  it('"shotgun that freezes": archetype found, nearly everything understood', async () => {
+    const d = await matchDetailed('shotgun that freezes');
+    expect(d.archetypeFound).toBe(true);
+    expect(d.coverage).toBeGreaterThanOrEqual(0.8);
+  });
+
+  it('"fires a bubble and when it pops it releases fish that bite": coverage under 0.8', async () => {
+    const d = await matchDetailed('fires a bubble and when it pops it releases fish that bite');
+    expect(d.coverage).toBeLessThan(0.8);
+  });
+
+  it('gives the same recipe as matchRecipe', async () => {
+    for (const text of ['shotgun that freezes', 'a shotgun that fires smaller shotguns', 'zorp blim', '']) {
+      expect((await matchDetailed(text)).recipe).toEqual(await matchRecipe(text));
+    }
+  });
+
+  it('coverage is 1 for empty text and 0 when nothing is understood', async () => {
+    expect((await matchDetailed('')).coverage).toBe(1);
+    expect((await matchDetailed('the a of it')).coverage).toBe(1);
+    const none = await matchDetailed('zorp blim');
+    expect(none.coverage).toBe(0);
+    expect(none.archetypeFound).toBe(false);
+  });
+
+  it('counts glyph nouns, conditions and embedder hits as understood', async () => {
+    expect((await matchDetailed('shoots fish')).coverage).toBe(1);
+    expect((await matchDetailed('zorp when i jump')).coverage).toBe(0.5);
+    const embed: Embedder = async (texts) => texts.map((t) => (t === 'zorp' || t === 'freeze' ? [1, 0] : t === 'blim' ? [0, 0] : [0, 1]));
+    expect((await matchDetailed('zorp blim', { embed })).coverage).toBe(0.5);
+  });
+
+  it('reports a colour word and the archetype numbers', async () => {
+    const d = await matchDetailed('red shotgun');
+    expect(d.colourWord).toBe(true);
+    expect(d.archetypeStats).toEqual({ damage: 8, rate: 1.2, size: 0.1, speed: 50 });
+    expect((await matchDetailed('shotgun')).colourWord).toBe(false);
   });
 });

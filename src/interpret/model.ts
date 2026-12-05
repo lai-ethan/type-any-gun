@@ -4,11 +4,12 @@
 
 import type { ModelRecord } from '@mlc-ai/web-llm';
 import type { Recipe } from '../recipe/schema';
-import { LOOSE_SCHEMA, buildMessages } from './prompt';
+import { buildTagMessages } from './prompt';
+import { TAG_SCHEMA } from './tags';
 
 export interface GunModel {
   ready: boolean;
-  /** The parsed JSON reply, or the raw text when it does not parse. */
+  /** The tags as parsed JSON (see TAG_SCHEMA), or the raw text when it does not parse. */
   generate(text: string, previous?: Recipe, signal?: AbortSignal): Promise<unknown>;
   /** Prompt tokens of the last reply, when the engine reports usage; otherwise null. */
   promptTokens?: number | null;
@@ -27,9 +28,10 @@ export function webgpuAvailable(): boolean {
   return typeof navigator !== 'undefined' && Boolean((navigator as { gpu?: unknown }).gpu);
 }
 
-const TEMPERATURE = 0.7;
-const MAX_TOKENS = 700;
-/** System prompt and examples (about 1,800 tokens) plus the current gun and the reply. */
+const TEMPERATURE = 0.3;
+/** A full tag reply is about 60-100 tokens. */
+const MAX_TOKENS = 160;
+/** The tag prompt is about 900 tokens with its examples; models are still asked for 4k so the list stays the same. */
 const MIN_CONTEXT = 4096;
 const MAX_SIZE_MB = 2500;
 /** Base model licence Apache 2.0 or MIT. */
@@ -73,7 +75,7 @@ export async function loadModel(modelId: string, onProgress: (fraction: number, 
   const engine = await webllm.CreateMLCEngine(modelId, {
     initProgressCallback: (report) => onProgress(report.progress, report.text),
   });
-  // Qwen3 models think out loud unless told not to; the reply must be the recipe alone.
+  // Qwen3 models think out loud unless told not to; the reply must be the tags alone.
   const noThinking = /^qwen3/i.test(modelId) ? { extra_body: { enable_thinking: false } } : {};
 
   const model: GunModel = {
@@ -89,10 +91,10 @@ export async function loadModel(modelId: string, onProgress: (fraction: number, 
       signal?.addEventListener('abort', stop, { once: true });
       try {
         const reply = await engine.chat.completions.create({
-          messages: buildMessages(text, previous),
+          messages: buildTagMessages(text, previous),
           temperature: TEMPERATURE,
           max_tokens: MAX_TOKENS,
-          response_format: { type: 'json_object', schema: JSON.stringify(LOOSE_SCHEMA) },
+          response_format: { type: 'json_object', schema: JSON.stringify(TAG_SCHEMA) },
           ...noThinking,
         });
         model.promptTokens = reply.usage?.prompt_tokens ?? null;
