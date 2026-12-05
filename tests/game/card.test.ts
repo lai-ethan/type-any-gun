@@ -1,5 +1,5 @@
 import { describe as group, expect, it } from 'vitest';
-import { cardLines, formatTime, CARD_MAX_PROMPTS } from '../../src/game/card';
+import { CARD_H, CARD_MAX_PROMPTS, CARD_PANEL_TOP, CARD_W, cardLines, cardParts, formatTime, layoutCard, type CardBox, type Measure } from '../../src/game/card';
 import type { RunState } from '../../src/game/run';
 import { describe } from '../../src/recipe/describe';
 import { STARTER, normalize } from '../../src/recipe/schema';
@@ -35,6 +35,12 @@ group('cardLines', () => {
     const all = cardLines(state({ prompts: five }), 1_000);
     expect(all.filter((l) => l.startsWith('+')).length).toBe(CARD_MAX_PROMPTS - 1);
     expect(all.some((l) => l.endsWith('more'))).toBe(false);
+    // One over the limit: a "+1 more" line would hide only one, so all six show.
+    const six = cardLines(state({ prompts: prompts.slice(0, CARD_MAX_PROMPTS + 1) }), 1_000);
+    expect(six.filter((l) => l.startsWith('+ ')).length).toBe(CARD_MAX_PROMPTS);
+    expect(six.some((l) => l.endsWith('more'))).toBe(false);
+    const seven = cardLines(state({ prompts: prompts.slice(0, CARD_MAX_PROMPTS + 2) }), 1_000);
+    expect(seven).toContain('+2 more');
   });
 
   it('says BOSS for the boss room, 1 kill in the singular, and a run with no prompt yet', () => {
@@ -50,5 +56,59 @@ group('cardLines', () => {
     expect(formatTime(60_000)).toBe('1:00');
     expect(formatTime(3_725_000)).toBe('62:05');
     expect(formatTime(-5)).toBe('0:00');
+  });
+});
+
+/** A monospace stand-in for canvas measureText: 0.6 em a character (bold a little wider). */
+const mono: Measure = (t, px, bold) => Array.from(t).length * px * (bold ? 0.62 : 0.6);
+
+function checkLayout(boxes: CardBox[]): void {
+  const text = boxes.filter((b) => b.role !== 'stats' && b.role !== 'footer');
+  for (const b of boxes) {
+    expect(b.top, b.text).toBeGreaterThanOrEqual(0);
+    expect(b.top + b.lineH, b.text).toBeLessThanOrEqual(CARD_H);
+    expect(b.x + mono(b.text, b.size, b.bold), b.text).toBeLessThanOrEqual(CARD_W - 40);
+  }
+  // Text above the panel ends before it, and no two lines overlap.
+  for (const b of text) expect(b.top + b.lineH, b.text).toBeLessThanOrEqual(CARD_PANEL_TOP);
+  const sorted = [...boxes].sort((a, b) => a.top - b.top);
+  for (let i = 1; i < sorted.length; i++) expect(sorted[i]!.top).toBeGreaterThanOrEqual(sorted[i - 1]!.top + sorted[i - 1]!.lineH - 1e-9);
+}
+
+group('layoutCard', () => {
+  it('worst case (40-character name, 300-character prompts, cut list, long description) stays clear of the panel', () => {
+    const long = (w: string) => Array.from({ length: 60 }, () => w).join(' ').slice(0, 300);
+    const prompts = [long('first'), ...Array.from({ length: 9 }, (_, k) => long(`change${k}`))];
+    const recipe = normalize({ ...STARTER, look: { ...STARTER.look, name: 'W'.repeat(18) + ' ' + 'W'.repeat(21) } });
+    const p = cardParts(state({ prompts, recipe, room: 88, kills: 99999 }), 10_000_000);
+    const boxes = layoutCard({ ...p, description: long('describe').slice(0, 140) }, mono);
+    checkLayout(boxes);
+    expect(boxes.filter((b) => b.role === 'change')).toHaveLength(8); // four changes, two lines each
+    expect(boxes.some((b) => b.role === 'more')).toBe(true);
+  });
+
+  it('a long gun name shrinks onto one line, then two, before it is ever cut', () => {
+    const name = 'A Shotgun That Fires Smaller Shotguns';
+    const p = cardParts(state({ recipe: normalize({ ...STARTER, look: { ...STARTER.look, name } }) }), 1_000);
+    const names = layoutCard(p, mono).filter((b) => b.role === 'name');
+    expect(names.map((b) => b.text).join(' ')).toBe(name);
+    expect(names[0]!.size).toBeLessThan(64);
+    // A name too wide for one line at the smallest one-line size goes to two lines, whole.
+    const wide = 'WWWWWWWWWWWWWWWWWWWW WWWWWWWWWWWWWWWWWWW';
+    const two = layoutCard(cardParts(state({ recipe: normalize({ ...STARTER, look: { ...STARTER.look, name: wide } }) }), 1_000), mono).filter((b) => b.role === 'name');
+    expect(two).toHaveLength(2);
+    expect(two.map((b) => b.text).join(' ')).toBe(wide);
+  });
+
+  it('typical prompts are shown whole: a change wraps to a second line rather than being cut', () => {
+    const change = 'it also bounces off walls and splits into three smaller freezing bullets when it hits anything at all';
+    const p = cardParts(state({ prompts: ['freezing bouncy minigun', change] }), 1_000);
+    const boxes = layoutCard(p, mono);
+    checkLayout(boxes);
+    const lines = boxes.filter((b) => b.role === 'change');
+    expect(lines).toHaveLength(2);
+    expect(lines.map((b) => b.text).join(' ')).toBe(`+ ${change}`);
+    expect(boxes.some((b) => b.text.includes('…'))).toBe(false);
+    expect(boxes.find((b) => b.role === 'first')!.size).toBe(30); // nothing shrinks when it fits
   });
 });

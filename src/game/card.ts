@@ -12,7 +12,7 @@ import { promptLines, type RunState } from './run';
 
 export const CARD_W = 1200;
 export const CARD_H = 675;
-/** Prompt lists longer than this show the first, a "+N more" line and the last CARD_MAX_PROMPTS − 1. */
+/** Prompt lists longer than this + 1 show the first, a "+N more" line and the last CARD_MAX_PROMPTS − 1. */
 export const CARD_MAX_PROMPTS = 5;
 export const CARD_FOOTER = 'Type Any Gun';
 export const RESTART_HINT = 'Enter — type a new gun';
@@ -25,14 +25,15 @@ export function formatTime(ms: number): string {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
-interface CardParts { name: string; prompts: string[]; description: string; stats: string; footer: string }
+export interface CardParts { name: string; prompts: string[]; description: string; stats: string; footer: string }
 
-function parts(s: RunState, now: number): CardParts {
+/** The card's text, by part. */
+export function cardParts(s: RunState, now: number): CardParts {
   const all = promptLines(s.prompts, []);
   const keep = CARD_MAX_PROMPTS - 1;
-  const prompts = all.length > CARD_MAX_PROMPTS
-    ? [all[0]!, `+${all.length - 1 - keep} more`, ...all.slice(-keep)]
-    : all;
+  // Cut only when at least two would be hidden: a "+1 more" line would take the room of the one it hides.
+  const hidden = all.length - 1 - keep;
+  const prompts = hidden >= 2 ? [all[0]!, `+${hidden} more`, ...all.slice(-keep)] : all;
   const room = isBossRoom(s.room) ? `Room ${s.room} (boss)` : `Room ${s.room}`;
   const kills = `${s.kills} ${s.kills === 1 ? 'kill' : 'kills'}`;
   return {
@@ -46,7 +47,7 @@ function parts(s: RunState, now: number): CardParts {
 
 /** The card's text, top to bottom: name, prompts, description, room · kills · time, footer. */
 export function cardLines(s: RunState, now: number): string[] {
-  const p = parts(s, now);
+  const p = cardParts(s, now);
   return [p.name, ...p.prompts, p.description, p.stats, p.footer];
 }
 
@@ -70,37 +71,142 @@ function readable(hex: string): string {
   return `rgb(${rgb.join(', ')})`;
 }
 
-/** Words of `text` in lines no wider than `max` px; a line that still overflows is cut with an ellipsis. */
-function wrap(ctx: CanvasRenderingContext2D, text: string, max: number, maxLines: number): string[] {
+/** Width in px of `text` drawn at `px` (bold or not) in the card's font. */
+export type Measure = (text: string, px: number, bold: boolean) => number;
+
+export type CardRole = 'name' | 'first' | 'change' | 'more' | 'description' | 'stats' | 'footer';
+/** One line of text on the card: `top` is the top of its slot, `lineH` its height; the baseline is top + 0.8 × size. */
+export interface CardBox { role: CardRole; text: string; x: number; top: number; size: number; lineH: number; bold: boolean }
+
+const LEFT = 90;
+const WIDTH = CARD_W - LEFT - 70;
+const TOP = 50;
+/** The stats panel: the text above it must end GAP px before its top. */
+export const CARD_PANEL_TOP = CARD_H - 150;
+const PANEL_H = 80;
+const GAP = 16;
+const LINE = 1.3;
+
+/**
+ * Words of `text` in lines no wider than `max`; past `maxLines` the last line
+ * ends in an ellipsis, and a single word wider than `max` is cut to fit.
+ */
+function wrap(text: string, max: number, maxLines: number, fit: (t: string) => number): string[] {
   const words = text.split(/\s+/).filter(Boolean);
   const lines: string[] = [];
   let line = '';
   for (const w of words) {
     const next = line ? `${line} ${w}` : w;
-    if (ctx.measureText(next).width <= max || !line) line = next;
+    if (fit(next) <= max || !line) line = next;
     else { lines.push(line); line = w; }
   }
   if (line) lines.push(line);
   const out = lines.slice(0, maxLines);
   if (lines.length > maxLines) out[maxLines - 1] = `${out[maxLines - 1]}…`;
   return out.map((l) => {
-    if (ctx.measureText(l).width <= max) return l;
-    let t = l;
-    while (t.length > 1 && ctx.measureText(`${t}…`).width > max) t = t.slice(0, -1);
+    if (fit(l) <= max) return l;
+    let t = l.endsWith('…') ? l.slice(0, -1) : l;
+    while (t.length > 1 && fit(`${t}…`) > max) t = t.slice(0, -1);
     return `${t}…`;
   });
 }
 
+/** Lines of `text` at `px` if it fits in `maxLines` without cutting, else null. */
+function wrapWhole(text: string, px: number, bold: boolean, maxLines: number, measure: Measure): string[] | null {
+  const lines = wrap(text, WIDTH, Number.MAX_SAFE_INTEGER, (t) => measure(t, px, bold));
+  return lines.length <= maxLines && !lines.some((l) => l.endsWith('…') && !text.endsWith('…')) ? lines : null;
+}
+
+/** Title sizes tried, largest first: one line, then two lines, before ever cutting. */
+const TITLE_ONE = [64, 58, 52, 46];
+const TITLE_TWO = [52, 46, 40, 36];
+/** Body scales tried, largest first (prompts 30 px and description 22 px at 1). */
+const BODY_SCALES = [1, 0.9, 0.8, 0.72, 0.65, 0.58, 0.52];
+
+/**
+ * Where every line of the card goes, without a canvas. The title shrinks to fit
+ * one line, then two, and is cut only if it cannot fit two lines at 36 px. The
+ * prompts (the first up to 3 lines, each change up to 2) and the description
+ * (up to 2) shrink together until they end above the stats panel; at the
+ * smallest scale anything still too long is cut with an ellipsis, so the text
+ * never reaches the panel.
+ */
+export function layoutCard(p: CardParts, measure: Measure): CardBox[] {
+  const boxes: CardBox[] = [];
+  let y = TOP;
+
+  let title: { lines: string[]; size: number } | null = null;
+  for (const size of TITLE_ONE) {
+    const l = wrapWhole(p.name, size, true, 1, measure);
+    if (l) { title = { lines: l, size }; break; }
+  }
+  if (!title) {
+    for (const size of TITLE_TWO) {
+      const l = wrapWhole(p.name, size, true, 2, measure);
+      if (l) { title = { lines: l, size }; break; }
+    }
+  }
+  if (!title) {
+    const size = TITLE_TWO[TITLE_TWO.length - 1]!;
+    title = { lines: wrap(p.name, WIDTH, 2, (t) => measure(t, size, true)), size };
+  }
+  for (const text of title.lines) {
+    const lineH = Math.round(title.size * 1.15);
+    boxes.push({ role: 'name', text, x: LEFT, top: y, size: title.size, lineH, bold: true });
+    y += lineH;
+  }
+  y += 16;
+
+  const limit = CARD_PANEL_TOP - GAP;
+  let body: CardBox[] = [];
+  for (const k of BODY_SCALES) {
+    body = bodyBoxes(p, k, y, measure);
+    const last = body[body.length - 1];
+    if (!last || last.top + last.lineH <= limit) break;
+  }
+  boxes.push(...body);
+
+  const statsSize = 38;
+  boxes.push({ role: 'stats', text: wrap(p.stats, WIDTH, 1, (t) => measure(t, statsSize, true))[0] ?? '', x: LEFT, top: CARD_PANEL_TOP + (PANEL_H - statsSize * LINE) / 2, size: statsSize, lineH: Math.round(statsSize * LINE), bold: true });
+  boxes.push({ role: 'footer', text: p.footer, x: LEFT, top: CARD_H - 52, size: 20, lineH: 26, bold: false });
+  return boxes;
+}
+
+function bodyBoxes(p: CardParts, k: number, top: number, measure: Measure): CardBox[] {
+  const out: CardBox[] = [];
+  let y = top;
+  const promptSize = Math.round(30 * k);
+  const descSize = Math.round(22 * k);
+  const add = (role: CardRole, text: string, size: number, maxLines: number) => {
+    const lineH = Math.round(size * LINE);
+    for (const l of wrap(text, WIDTH, maxLines, (t) => measure(t, size, false))) {
+      out.push({ role, text: l, x: LEFT, top: y, size, lineH, bold: false });
+      y += lineH;
+    }
+  };
+  p.prompts.forEach((prompt, i) => {
+    const role: CardRole = i === 0 ? 'first' : /^\+\d+ more$/.test(prompt) ? 'more' : 'change';
+    add(role, prompt, promptSize, i === 0 ? 3 : role === 'more' ? 1 : 2);
+  });
+  y += Math.round(12 * k);
+  add('description', p.description, descSize, 2);
+  return out;
+}
+
 /** The card drawn on a new 1200 × 675 canvas. */
 export function renderCard(s: RunState, now: number): HTMLCanvasElement {
-  const p = parts(s, now);
+  const p = cardParts(s, now);
   const canvas = document.createElement('canvas');
   canvas.width = CARD_W;
   canvas.height = CARD_H;
   const ctx = canvas.getContext('2d');
   if (!ctx) return canvas;
-  const primary = readable(s.recipe.look.primary);
-  const secondary = readable(s.recipe.look.secondary);
+  const font = (px: number, bold: boolean) => `${bold ? 'bold ' : ''}${px}px ${FONT}`;
+  const measure: Measure = (t, px, bold) => { ctx.font = font(px, bold); return ctx.measureText(t).width; };
+  const colours: Record<CardRole, string> = {
+    name: readable(s.recipe.look.primary), first: TEXT, change: CHANGE, more: CHANGE,
+    description: MUTED, stats: readable(s.recipe.look.secondary), footer: MUTED,
+  };
 
   ctx.fillStyle = BG;
   ctx.fillRect(0, 0, CARD_W, CARD_H);
@@ -109,39 +215,16 @@ export function renderCard(s: RunState, now: number): HTMLCanvasElement {
   ctx.fillRect(0, 0, 28, CARD_H);
   ctx.fillStyle = s.recipe.look.secondary;
   ctx.fillRect(28, 0, 10, CARD_H);
-
-  const left = 90;
-  const width = CARD_W - left - 70;
-  ctx.textBaseline = 'alphabetic';
-
-  let y = 120;
-  ctx.font = `bold 64px ${FONT}`;
-  ctx.fillStyle = primary;
-  for (const l of wrap(ctx, p.name, width, 1)) { ctx.fillText(l, left, y); y += 70; }
-
-  y += 18;
-  ctx.font = `30px ${FONT}`;
-  p.prompts.forEach((prompt, i) => {
-    ctx.fillStyle = i === 0 ? TEXT : CHANGE;
-    for (const l of wrap(ctx, prompt, width, i === 0 ? 2 : 1)) { ctx.fillText(l, left, y); y += 40; }
-  });
-
-  y += 14;
-  ctx.font = `22px ${FONT}`;
-  ctx.fillStyle = MUTED;
-  for (const l of wrap(ctx, p.description, width, 2)) { ctx.fillText(l, left, y); y += 30; }
-
   // Stats panel along the bottom.
-  const panelY = CARD_H - 150;
   ctx.fillStyle = PANEL;
-  ctx.fillRect(left - 20, panelY, width + 40, 80);
-  ctx.font = `bold 38px ${FONT}`;
-  ctx.fillStyle = secondary;
-  ctx.fillText(wrap(ctx, p.stats, width, 1)[0] ?? '', left, panelY + 54);
+  ctx.fillRect(LEFT - 20, CARD_PANEL_TOP, WIDTH + 40, PANEL_H);
 
-  ctx.font = `20px ${FONT}`;
-  ctx.fillStyle = MUTED;
-  ctx.fillText(p.footer, left, CARD_H - 30);
+  ctx.textBaseline = 'alphabetic';
+  for (const b of layoutCard(p, measure)) {
+    ctx.font = font(b.size, b.bold);
+    ctx.fillStyle = colours[b.role];
+    ctx.fillText(b.text, b.x, b.top + (b.lineH + b.size * 0.7) / 2);
+  }
   return canvas;
 }
 
