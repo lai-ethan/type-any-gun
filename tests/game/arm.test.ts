@@ -1,0 +1,26 @@
+import { describe, expect, it } from 'vitest';
+import { arm, RANGE_ROOM } from '../../src/game/arm';
+import { budgetForRoom } from '../../src/balance/budget';
+import { measure, targetDps } from '../../src/balance/range';
+import { matchRecipe } from '../../src/interpret/matcher';
+
+describe('arm', () => {
+  it('calibrates a typed gun for the range (room 1) before it is equipped', async () => {
+    expect(RANGE_ROOM).toBe(1);
+    const typed = await matchRecipe('kills everything instantly');
+    const armed = arm(typed);
+    const target = targetDps(budgetForRoom(1));
+    expect(Math.abs(measure(armed).dps - target)).toBeLessThanOrEqual(0.25 * target);
+    // Still the slow heavy one-shot, and the description names the price it paid.
+    expect(armed.emitter.kind).toBe('charge');
+    expect(armed.projectile.damage).toBe(typed.projectile.damage);
+    expect(armed.description).not.toBe(typed.description);
+    expect(armed.description).toMatch(/charge/);
+  });
+
+  it('uses the given room budget and is deterministic', async () => {
+    const typed = await matchRecipe('pistol');
+    expect(arm(typed, 8)).toEqual(arm(typed, 8));
+    expect(measure(arm(typed, 8)).dps).toBeGreaterThan(measure(arm(typed)).dps);
+  });
+});

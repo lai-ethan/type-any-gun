@@ -17,6 +17,7 @@ import { DEFAULT_MODEL, loadModel, webgpuAvailable, type GunModel } from '../int
 import { STARTER, type Recipe } from '../recipe/schema';
 import { DT, Sim } from '../sim/sim';
 import type { FireInput, PlayerState, SimEvent, Vec3 } from '../sim/types';
+import { arm } from './arm';
 import { createHud } from './hud';
 import { Input, PITCH_LIMIT } from './input';
 import { PLAYER, stepPlayer, type MoveInput } from './player';
@@ -163,10 +164,12 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
       // The gun comes apart while it is rebuilt (the model takes seconds, the matcher none).
       gun.assemble(useModel ? MODEL_BUILD_S : MATCHER_BUILD_S);
       const result = await interpret(text, previous, { model: useModel });
-      equip(result.recipe);
+      // Calibrated on the range before it is equipped (the range prices guns as room 1).
+      equip(arm(result.recipe));
       built = true;
       prompts.push(text);
-      return result;
+      // Report the gun actually equipped, with the description the HUD shows.
+      return { ...result, recipe: sim.recipe };
     } finally {
       // A failed build puts the current gun back together.
       if (!built) gun.build(sim.recipe.look, sim.recipe.emitter);

@@ -152,9 +152,37 @@ describe('calibrate', () => {
     expect(measure(half(gun)).dps / full).toBeCloseTo(0.5, 7);
   });
 
-  it('targetDps is budget × 0.5', () => {
-    expect(targetDps(100)).toBe(50);
-    expect(targetDps(budgetForRoom(8))).toBe(137.5);
+  it('targetDps is budget × 0.7', () => {
+    expect(targetDps(100)).toBeCloseTo(70, 12);
+    expect(targetDps(budgetForRoom(8))).toBeCloseTo(192.5, 12);
+  });
+
+  it('a damage-capped cannon buys its dps with a shorter charge and stays a slow heavy shot', () => {
+    // What the matcher makes of "kills everything instantly": 100 damage, 3 s charge.
+    const cannon = withProjectile({ damage: 100 }, withEmitter({ kind: 'charge', chargeS: 3 }));
+    expect(measure(fitToBudget(cannon, 100)).dps).toBeLessThan(0.75 * targetDps(100));
+    const room1 = calibrate(cannon, budgetForRoom(1));
+    within(measure(room1).dps, targetDps(budgetForRoom(1)), 0.25);
+    expect(room1.emitter.kind).toBe('charge');
+    expect(room1.projectile.damage).toBe(100);
+    expect(room1.emitter.chargeS).toBeGreaterThan(0.5); // still a wind-up
+    expect(room1.emitter.chargeS).toBeLessThan(3);
+    // Room 8 asks far more: the charge shortens further, within LIMITS.
+    const room8 = calibrate(cannon, budgetForRoom(8));
+    expect(room8.emitter.chargeS).toBeLessThan(room1.emitter.chargeS);
+    expect(room8.emitter.chargeS).toBeGreaterThanOrEqual(LIMITS.chargeS[0]);
+    within(measure(room8).dps, targetDps(budgetForRoom(8)), 0.25);
+  });
+
+  it('a capped gun with no charge pays back reload, then magazine, within LIMITS', () => {
+    const slow = withProjectile({ damage: 100 }, withEmitter({ rate: 0.5, magazine: 1, reloadS: 6 }));
+    const r = calibrate(slow, budgetForRoom(8));
+    expect(r.emitter.reloadS).toBeLessThan(6);
+    expect(r.emitter.reloadS).toBeGreaterThanOrEqual(LIMITS.reloadS[0]);
+    expect(r.emitter.magazine).toBeGreaterThanOrEqual(1);
+    expect(r.emitter.magazine).toBeLessThanOrEqual(LIMITS.magazine[1]);
+    expect(r.emitter.rate).toBe(0.5);
+    expect(measure(r).dps).toBeGreaterThan(measure(fitToBudget(slow, budgetForRoom(8))).dps);
   });
 
   it('calibrate brings an overpowered and an underpowered gun within ±25% of target', () => {
