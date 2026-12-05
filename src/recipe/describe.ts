@@ -1,0 +1,107 @@
+// One plain line saying what a gun does, shown to the player. Deterministic,
+// never longer than MAX characters, and always states the gun's prices.
+
+import type { Effect, EmitterKind, Recipe, Rule, Trigger } from './schema';
+
+const MAX = 140;
+const ELLIPSIS = '…';
+
+const WHEN: Record<Trigger, string> = {
+  onFire: 'each shot', onHit: 'on hit', onBounce: 'on bounce', onKill: 'on kill',
+  onExpire: 'when a shot fades', onTimer: 'every', whileHeld: 'while held', onReload: 'on reload',
+  onEmpty: 'when empty', whenLowHealth: 'at low health', whenAirborne: 'in the air', onDamaged: 'when you are hit',
+};
+
+/** Singular and plural names for a spawned child gun, by its emitter. */
+const CHILD_GUN: Record<EmitterKind, [string, string]> = {
+  single: ['pistol', 'pistols'], burst: ['burst gun', 'burst guns'], spread: ['shotgun', 'shotguns'],
+  beam: ['beam gun', 'beam guns'], charge: ['cannon', 'cannons'], thrown: ['grenade', 'grenades'],
+};
+
+/** Numbers at most one decimal place, without a trailing ".0". */
+function n(x: number): string {
+  return String(Math.round(x * 10) / 10);
+}
+
+function doing(e: Effect): string {
+  switch (e.kind) {
+    case 'spawn': {
+      if (!e.child) return e.count === 1 ? 'spawns a shot' : `spawns ${e.count} shots`;
+      const [one, many] = CHILD_GUN[e.child.emitter.kind];
+      return e.count === 1 ? `spawns a mini ${one}` : `spawns ${e.count} mini ${many}`;
+    }
+    case 'explode': return 'explodes';
+    case 'freeze': return 'freezes the target';
+    case 'burn': return 'burns the target';
+    case 'shock': return 'shocks nearby enemies';
+    case 'pull': return 'pulls enemies in';
+    case 'push': return 'pushes enemies away';
+    case 'swap': return 'swaps places with the target';
+    case 'shrink': return 'shrinks the target';
+    case 'grow': return 'the shot grows';
+    case 'slowTime': return 'slows time';
+    case 'split': return `splits into ${e.count}`;
+    case 'teleport': return 'teleports you there';
+    case 'heal': return 'heals you';
+    case 'shield': return 'shields you';
+    case 'zone': return 'leaves a damaging zone';
+    case 'charm': return 'turns the target on its allies';
+    case 'damageBoost': return 'boosts your damage';
+    case 'rateBoost': return 'boosts fire rate';
+    case 'recoilJump': return 'launches you backward';
+    case 'ricochet': return 'ricochets to another enemy';
+    case 'leech': return 'heals you as you deal damage';
+    case 'mark': return 'marks the target';
+    case 'gravityFlip': return 'makes enemies float';
+    case 'confetti': return 'throws confetti';
+  }
+}
+
+function ruleClause(rule: Rule): string {
+  const when = rule.trigger === 'onTimer' ? `every ${n(rule.everyS)} s` : WHEN[rule.trigger];
+  return `${when}, ${doing(rule.effect)}`;
+}
+
+function fireClause(r: Recipe): string {
+  const flights = r.projectile.flight.filter((f) => f !== 'straight');
+  const shots = flights.length > 0 ? `${flights.join(', ')} shots` : 'shots';
+  const { kind, count } = r.emitter;
+  switch (kind) {
+    case 'single': return count > 1 ? `Fires ${count} ${shots} at a time` : `Fires single ${shots}`;
+    case 'burst': return `Fires bursts of ${count} ${shots}`;
+    case 'spread': return `Fires a spread of ${count} ${shots}`;
+    case 'beam': return flights.length > 0 ? `Fires a ${flights.join(', ')} beam` : 'Fires a beam';
+    case 'charge': return count > 1 ? `Fires ${count} charged ${shots}` : `Fires charged ${shots}`;
+    case 'thrown': return count > 1 ? `Throws ${count} ${shots}` : `Throws ${shots}`;
+  }
+}
+
+function prices(r: Recipe): string[] {
+  const out: string[] = [];
+  if (r.emitter.chargeS >= 1) out.push(`${n(r.emitter.chargeS)} s charge`);
+  if (r.emitter.magazine <= 3) out.push(`${r.emitter.magazine}-shot magazine`);
+  if (r.emitter.selfDamage > 0) out.push('hurts you');
+  return out;
+}
+
+/**
+ * "Fires a spread of 8 shots; on hit, spawns 3 mini shotguns. Price: 6 s charge, hurts you."
+ * Rule clauses that do not fit are dropped from the end and replaced by an ellipsis;
+ * the prices are never dropped.
+ */
+export function describe(r: Recipe): string {
+  const p = prices(r);
+  const tail = p.length > 0 ? ` Price: ${p.join(', ')}.` : '';
+  const clauses = [...new Set(r.rules.map(ruleClause))];
+
+  let body = fireClause(r);
+  let cut = false;
+  for (const clause of clauses) {
+    const next = `${body}; ${clause}`;
+    // Room for the ending: "." when everything fits, "…" when cut short.
+    if (next.length + 1 + tail.length > MAX) { cut = true; break; }
+    body = next;
+  }
+  const line = `${body}${cut ? ELLIPSIS : '.'}${tail}`;
+  return line.length <= MAX ? line : line.slice(0, MAX - 1) + ELLIPSIS;
+}

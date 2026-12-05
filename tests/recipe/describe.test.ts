@@ -1,0 +1,101 @@
+import { describe as group, expect, it } from 'vitest';
+import { describe } from '../../src/recipe/describe';
+import { EFFECT_KINDS, STARTER, TRIGGERS, type Recipe, type Rule } from '../../src/recipe/schema';
+
+const smallShotgun: Recipe = {
+  ...STARTER,
+  emitter: { ...STARTER.emitter, kind: 'spread', count: 5, spreadDeg: 30 },
+  projectile: { ...STARTER.projectile, size: 0.08 },
+};
+const shotgunOfShotguns: Recipe = {
+  ...STARTER,
+  emitter: { ...STARTER.emitter, kind: 'spread', count: 8, spreadDeg: 25 },
+  rules: [{ trigger: 'onHit', effect: { kind: 'spawn', power: 0.5, radius: 0, durationS: 0, count: 3, child: smallShotgun }, everyS: 1 }],
+};
+const withEmitter = (e: Partial<Recipe['emitter']>): Recipe => ({ ...STARTER, emitter: { ...STARTER.emitter, ...e } });
+
+/** Eight rules with every effect kind cycled through, plus every price. */
+function worstCase(offset: number): Recipe {
+  const rules: Rule[] = Array.from({ length: 8 }, (_, i) => ({
+    trigger: TRIGGERS[(i + offset) % TRIGGERS.length]!,
+    effect: { kind: EFFECT_KINDS[(i * 3 + offset) % EFFECT_KINDS.length]!, power: 1, radius: 5, durationS: 5, count: 12 },
+    everyS: 2.5,
+  }));
+  return {
+    ...STARTER,
+    emitter: { ...STARTER.emitter, kind: 'burst', count: 24, chargeS: 5.5, magazine: 2, selfDamage: 2 },
+    projectile: { ...STARTER.projectile, flight: ['homing', 'bouncing', 'orbiting', 'boomerang', 'piercing'] },
+    rules,
+  };
+}
+
+group('describe', () => {
+  it('names the shape of fire and the main effect', () => {
+    const d = describe(shotgunOfShotguns);
+    expect(d).toMatch(/spread/i);
+    expect(d).toMatch(/fires|spawns/i);
+    expect(d).toMatch(/spawns 3/);
+    expect(d.length).toBeLessThanOrEqual(140);
+  });
+
+  it('describes the starter plainly', () => {
+    expect(describe(STARTER)).toBe('Fires single shots.');
+  });
+
+  it('states prices', () => {
+    expect(describe(withEmitter({ chargeS: 6 }))).toMatch(/6 s charge/);
+    expect(describe(withEmitter({ chargeS: 1.5 }))).toMatch(/1\.5 s charge/);
+    expect(describe(withEmitter({ chargeS: 0.9 }))).not.toMatch(/charge/);
+    expect(describe(withEmitter({ magazine: 3 }))).toMatch(/3-shot magazine/);
+    expect(describe(withEmitter({ magazine: 4 }))).not.toMatch(/magazine/);
+    expect(describe(withEmitter({ selfDamage: 0.5 }))).toMatch(/hurts you/);
+    expect(describe(STARTER)).not.toMatch(/hurts you/);
+  });
+
+  it('names flight behaviours other than straight', () => {
+    const d = describe({ ...STARTER, projectile: { ...STARTER.projectile, flight: ['straight', 'homing', 'piercing'] } });
+    expect(d).toMatch(/homing/);
+    expect(d).toMatch(/piercing/);
+    expect(d).not.toMatch(/straight/);
+  });
+
+  it('says what each rule does and when', () => {
+    const r: Recipe = { ...STARTER, rules: [
+      { trigger: 'onKill', effect: { kind: 'explode', power: 1, radius: 3, durationS: 0, count: 1 }, everyS: 1 },
+      { trigger: 'onTimer', effect: { kind: 'heal', power: 1, radius: 0, durationS: 0, count: 1 }, everyS: 4 },
+    ] };
+    const d = describe(r);
+    expect(d).toMatch(/on kill, explodes/);
+    expect(d).toMatch(/every 4 s, heals you/);
+  });
+
+  it('stays within 140 characters and keeps the prices when crowded', () => {
+    for (let offset = 0; offset < 25; offset++) {
+      const d = describe(worstCase(offset));
+      expect(d.length).toBeLessThanOrEqual(140);
+      expect(d).toMatch(/5\.5 s charge/);
+      expect(d).toMatch(/2-shot magazine/);
+      expect(d).toMatch(/hurts you/);
+      expect(d).toMatch(/…/);
+    }
+  });
+
+  it('is deterministic', () => {
+    const r = worstCase(3);
+    expect(describe(r)).toBe(describe(structuredClone(r)));
+    expect(describe(shotgunOfShotguns)).toBe(describe(structuredClone(shotgunOfShotguns)));
+  });
+
+  it('does not repeat identical clauses', () => {
+    const rule: Rule = { trigger: 'onFire', effect: { kind: 'confetti', power: 0, radius: 0, durationS: 0, count: 1 }, everyS: 1 };
+    const d = describe({ ...STARTER, rules: [rule, rule, rule] });
+    expect(d.match(/confetti/g)).toHaveLength(1);
+  });
+
+  it('describes every effect kind', () => {
+    for (const kind of EFFECT_KINDS) {
+      const d = describe({ ...STARTER, rules: [{ trigger: 'onHit', effect: { kind, power: 1, radius: 3, durationS: 2, count: 2 }, everyS: 1 }] });
+      expect(d).toMatch(/^Fires single shots; on hit, \S/);
+    }
+  });
+});
