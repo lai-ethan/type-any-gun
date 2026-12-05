@@ -38,8 +38,10 @@ const words = (s: string): Set<string> => new Set(s.split(/\s+/).filter(Boolean)
 
 /** Verbs that introduce what the gun fires. */
 const SHOOT_VERBS = words('fires shoots shoot launches launch spits spit throws spawns spawn releases summons deploys');
-/** Before "fire", these make it the verb, not the element. */
-const FIRE_VERB_LEAD = words('that which it they to can will and also i you gun guns then cease open');
+/** Before "fire", these make it the verb, not the element ("ice and fire" stays the element). */
+const FIRE_VERB_LEAD = words('that which it they to can will cease open');
+/** Shoot verbs that never match a phrase by plural ("fires" is not "fire"); exact phrases like "fires faster" still match. */
+const VERB_ONLY = words('fires shoots shoot spits spit');
 /** Between a shoot verb and what it shoots. */
 const QUANTIFIERS = words('a an some more even many lots of other extra several few couple multiple its own');
 const SMALL_ADJ = words('smaller tiny tinier mini little littler baby miniature small micro smol lil');
@@ -89,7 +91,7 @@ export const CONDITIONS: readonly Condition[] = [
   { trigger: 'whenLowHealth', example: 'gets stronger when I am low on health',
     re: /\b(?:(?:when|while|if|whenever|once|as)\s+(?:i\s+am|im|i\s+get|my\s+health\s+is|health\s+is|my\s+hp\s+is|hp\s+is)\s+(?:\w+\s+)?(?:low|hurt|dying|injured|wounded|weak|bleeding|almost\s+dead|nearly\s+dead|close\s+to\s+death|about\s+to\s+die)(?:\s+on\s+(?:health|hp|life))?|low\s+(?:on\s+)?(?:health|hp|life)|at\s+low\s+health|near\s+death|(?:almost|nearly)\s+dead|last\s+stand|desperat\w*)\b/ },
   { trigger: 'whenAirborne', example: 'shoots fire when I jump',
-    re: /\b(?:(?:when|while|if|whenever|as)\s+(?:i\s+am\s+|im\s+|i\s+)?(?:jump|jumps|jumping|fly|flying|fall|falling|airborne|in\s+(?:the\s+)?(?:air|midair)|mid\s*air)|in\s+(?:the\s+)?(?:air|midair)|mid\s+air|midair|airborne|aerial)\b/ },
+    re: /\b(?:(?:when|while|if|whenever|as|every\s+time|each\s+time)\s+(?:i\s+am\s+|im\s+|i\s+)?(?:jump|jumps|jumping|fly|flying|fall|falling|airborne|in\s+(?:the\s+)?(?:air|midair)|mid\s*air)|in\s+(?:the\s+)?(?:air|midair)|mid\s+air|midair|airborne|aerial)\b/ },
   { trigger: 'onKill', example: 'explodes on kill',
     re: /\b(?:(?:on|after|per|upon|for|with)\s+(?:a\s+|each\s+|every\s+)?kills?|(?:each|every)\s+kill|(?:when|whenever|if|after|once)\s+(?:it|i|you|they|the\s+\w+|a\s+\w+)\s+(?:kills?|killed|gets\s+a\s+kill)|when\s+(?:an\s+)?enem(?:y|ies)\s+dies?|when\s+(?:something|someone)\s+dies|on\s+death|killing\s+blow)\b/ },
   { trigger: 'onTimer', example: 'heals me every 3 seconds',
@@ -136,7 +138,7 @@ export function tokenize(text: string): string[] {
 function wordMatches(p: string, t: string, last: boolean): boolean {
   if (p.endsWith('*')) return last && t.startsWith(p.slice(0, -1));
   if (t === p) return true;
-  if (!last) return false;
+  if (!last || VERB_ONLY.has(t)) return false;
   return t === `${p}s` || t === `${p}es` || (p.endsWith('y') && t === `${p.slice(0, -1)}ies`);
 }
 
@@ -307,8 +309,11 @@ async function embedHits(unknown: { tok: Tok; seg: number }[], embed: Embedder):
   try {
     let phrases = phraseVectors.get(embed);
     if (!phrases) {
-      phrases = embed(LEXICON_PHRASES.map((p) => p.text));
-      phraseVectors.set(embed, phrases);
+      const pending = embed(LEXICON_PHRASES.map((p) => p.text));
+      phrases = pending;
+      phraseVectors.set(embed, pending);
+      // A failed call is not cached: the next prompt tries the embedder again.
+      pending.catch(() => { if (phraseVectors.get(embed) === pending) phraseVectors.delete(embed); });
     }
     const [pv, uv] = await Promise.all([phrases, embed(unknown.map((u) => u.tok.t))]);
     const hits: Hit[] = [];
@@ -328,7 +333,11 @@ async function embedHits(unknown: { tok: Tok; seg: number }[], embed: Embedder):
   }
 }
 
-async function matchAt(text: string, depth: number, previous: Recipe | undefined, embed: Embedder | undefined): Promise<Recipe> {
+/** Shot size and damage a spawned child must have: half its parent's final values. */
+interface ChildScale { size: number; damage: number }
+
+async function matchAt(text: string, depth: number, previous: Recipe | undefined, embed: Embedder | undefined,
+  scale?: ChildScale): Promise<Recipe> {
   const raw = tokenize(text);
 
   // "fire" right after a subject or "to" is the verb, not the element.
@@ -555,6 +564,8 @@ async function matchAt(text: string, depth: number, previous: Recipe | undefined
 
   const edit: RecipeEdit = { emitter, projectile: proj, addRules, removeRuleIndexes: [...removeRuleIndexes], look };
   let out = applyEdit(base, edit);
+  // A child's size and damage are fixed before its own children are built, so each level is half the one above.
+  if (scale) out = applyEdit(out, { projectile: { size: scale.size, damage: scale.damage } });
 
   // Spawned child guns: built from their own words, half the parent's shot size and damage.
   for (const [n, clause] of spawns.entries()) {
@@ -562,8 +573,8 @@ async function matchAt(text: string, depth: number, previous: Recipe | undefined
     const seg = segments[segIndex];
     const marker = seg?.toks.findIndex((t) => t.t === `${SPAWN}${n}`) ?? -1;
     if (seg && marker >= 0 && lookBack(seg.toks, marker, 2).some((w) => NEGATIONS.has(w))) continue;
-    let child = await matchAt(clause.childText, depth + 1, undefined, embed);
-    child = applyEdit(child, { projectile: { size: out.projectile.size * CHILD_SCALE, damage: out.projectile.damage * CHILD_SCALE } });
+    const child = await matchAt(clause.childText, depth + 1, undefined, embed,
+      { size: out.projectile.size * CHILD_SCALE, damage: out.projectile.damage * CHILD_SCALE });
     const rule = fx('spawn', seg?.trigger ?? 'onHit', { count: clause.count });
     rule.effect.child = child;
     if (seg?.everyS) rule.everyS = seg.everyS;

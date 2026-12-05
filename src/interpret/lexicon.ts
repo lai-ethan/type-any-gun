@@ -237,7 +237,7 @@ export const LEXICON: LexiconEntry[] = [
   on(['gravity gun', 'tractor beam', 'telekinesis', 'telekinetic', 'psychic', 'the force'], 'pull', 'onHit', { power: 0.6 },
     { emitter: { kind: 'beam', rate: 10 }, addRules: [fx('push', 'onKill', { power: 0.8 })] }),
   on(['slows', 'slowing', 'slow down', 'slows down', 'slow enemies', 'slows enemies', 'slow motion', 'slowmo', 'slo mo', 'bullet time',
-    'time', 'time stop', 'stop time', 'stops time', 'freeze time', 'freezes time', 'chrono', 'chronal', 'temporal', 'matrix', 'time warp',
+    'slow time', 'slows time', 'time stop', 'stop time', 'stops time', 'freeze time', 'freezes time', 'chrono', 'chronal', 'temporal', 'matrix', 'time warp',
     'hourglass', 'clock', 'za warudo'], 'slowTime', 'onHit', {}, { look: colours('#ffe08a', '#6b4cff') }),
   on(['shrink', 'shrinks', 'shrinking', 'shrinker', 'miniaturize', 'miniaturizes', 'honey i shrunk', 'ant man', 'tiny enemies',
     'smaller enemies', 'make them small'], 'shrink', 'onHit'),

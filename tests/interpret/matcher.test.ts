@@ -271,6 +271,72 @@ describe('matchRecipe: structure rules', () => {
   });
 });
 
+describe('matchRecipe: review round 1 regressions', () => {
+  it('each nested child is half its own parent in shot size and damage', async () => {
+    const r = await matchRecipe('a sniper that fires smaller shotguns that fire smaller pistols');
+    const child = ruleOf(r, 'spawn')!.effect.child!;
+    const grandchild = ruleOf(child, 'spawn')!.effect.child!;
+    expect(child.emitter.kind).toBe('spread');
+    expect(grandchild.emitter.kind).toBe('single');
+    expect(child.projectile.damage).toBeCloseTo(r.projectile.damage * 0.5);
+    expect(child.projectile.size).toBeCloseTo(Math.max(LIMITS.size[0], r.projectile.size * 0.5));
+    expect(grandchild.projectile.damage).toBeCloseTo(child.projectile.damage * 0.5);
+    expect(grandchild.projectile.damage).toBeCloseTo(15);
+    expect(grandchild.projectile.size).toBeCloseTo(Math.max(LIMITS.size[0], child.projectile.size * 0.5));
+  });
+
+  it('a depth-3 child built from large shots keeps exact 0.5 size ratios', async () => {
+    const r = await matchRecipe('a huge cannon that fires smaller cannons that fire smaller cannons');
+    const child = ruleOf(r, 'spawn')!.effect.child!;
+    const grandchild = ruleOf(child, 'spawn')!.effect.child!;
+    expect(child.projectile.size / r.projectile.size).toBeCloseTo(0.5);
+    expect(grandchild.projectile.size / child.projectile.size).toBeCloseTo(0.5);
+    expect(grandchild.projectile.damage / child.projectile.damage).toBeCloseTo(0.5);
+  });
+
+  it('"fire" after "and" is the element, not a verb', async () => {
+    const a = await matchRecipe('ice and fire shotgun');
+    expect(a.emitter.kind).toBe('spread');
+    expect(kinds(a)).toEqual(expect.arrayContaining(['freeze', 'burn']));
+    expect(kinds(a)).not.toContain('spawn');
+    const b = await matchRecipe('poison and fire pistol');
+    expect(b.emitter.kind).toBe('single');
+    expect(b.look.name).toBe('Poison And Fire Pistol');
+    expect(b.rules.filter((x) => x.effect.kind === 'burn').length).toBeGreaterThanOrEqual(1);
+    expect(ruleOf(b, 'burn')!.effect.durationS).toBe(3); // the poison burn, merged with the fire burn
+    expect(kinds(b)).not.toContain('spawn');
+  });
+
+  it('the verb "fires" is not the element "fire"', async () => {
+    expect((await matchRecipe('a gun that fires cats')).rules).toEqual([]);
+    const r = await matchRecipe('a pistol that fires lightning');
+    expect(kinds(r)).toContain('shock');
+    expect(kinds(r)).not.toContain('burn');
+  });
+
+  it('"every time I jump" adds no fire, slow time or jump parts', async () => {
+    const r = await matchRecipe('a gun that fires every time I jump');
+    expect(kinds(r)).not.toContain('burn');
+    expect(kinds(r)).not.toContain('slowTime');
+    expect(kinds(r)).not.toContain('recoilJump');
+    expect(kinds(await matchRecipe('bullet time pistol'))).toContain('slowTime');
+    expect(kinds(await matchRecipe('a pistol that can slow time'))).toContain('slowTime');
+  });
+
+  it('an embedder that fails once is tried again on the next prompt', async () => {
+    let calls = 0;
+    const flaky: Embedder = async (texts) => {
+      calls++;
+      if (calls === 1) throw new Error('model still loading');
+      return texts.map((t) => (t === 'frosty' || t === 'freeze' ? [1, 0.1, 0] : [0, 0, 1]));
+    };
+    const first = await matchRecipe('a frosty pistol', { embed: flaky });
+    expect(kinds(first)).not.toContain('freeze');
+    const second = await matchRecipe('a frosty pistol', { embed: flaky });
+    expect(kinds(second)).toContain('freeze');
+  });
+});
+
 describe('matchRecipe: edits', () => {
   it('stat words scale the previous gun', async () => {
     const a = await matchRecipe('sniper');
