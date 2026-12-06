@@ -173,6 +173,25 @@ function sayCreature(o: Outcome): Outcome {
   return done ? { ...o, readback } : o;
 }
 
+/**
+ * A gun that IS a thing (look.object: "duck cannon" is a duck-shaped cannon that fires ducks) says so on the
+ * row of the thing's words, so the readback matches what is drawn in hand as well as what it fires.
+ */
+function sayObject(o: Outcome, previous: Recipe | undefined): Outcome {
+  const obj = o.recipe.look.object;
+  if (!obj || !o.readback || (previous && previous.look.object === obj)) return o;
+  const heads = obj.toLowerCase().split(/\s+/).map((w) => w.slice(0, 4));
+  let done = false;
+  const readback = o.readback.map((x) => {
+    if (done || (x.status !== 'applied' && x.status !== 'guess')) return x;
+    if (!x.text.toLowerCase().split(/\s+/).some((w) => heads.some((h) => w.startsWith(h)))) return x;
+    done = true;
+    if (/the gun itself/.test(x.became)) return x;
+    return { ...x, became: `${x.became}; the gun itself is shaped like ${/^[aeiou]/.test(obj) ? 'an' : 'a'} ${obj}` };
+  });
+  return done ? { ...o, readback } : o;
+}
+
 async function run(input: unknown, previousInput: unknown, deps: InterpretDeps): Promise<Outcome> {
   const text = cut(typeof input === 'string' ? input.trim() : '', MAX_TEXT);
   const previous = isObj(previousInput) ? finish(previousInput) : undefined;
@@ -210,7 +229,7 @@ export async function interpret(text: string, previous: Recipe | undefined, deps
     const t = cut(typeof text === 'string' ? text.trim() : '', MAX_TEXT);
     if (t !== '') result = await withReadback(result, t, isObj(previous) ? finish(previous) : undefined, d);
     if (t !== '' && isObj(previous)) result = sayReplaced(result, t, finish(previous));
-    if (t !== '') result = sayCreature(result);
+    if (t !== '') result = sayObject(sayCreature(result), isObj(previous) ? finish(previous) : undefined);
     delete result.detail;
   } catch {
     result = { recipe: finish(isObj(previous) ? previous : STARTER), via: 'matcher', coverage: 0, modelMs: null, unreadWords: [], readNotes: [] };
