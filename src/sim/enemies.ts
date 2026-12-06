@@ -33,7 +33,9 @@ import { flightHitWall } from './flight';
 import { DT, type Sim } from './sim';
 import { sweepSphereSphere } from './collide';
 import { NAV_BAND_TOP, NAV_MIN_S, NAV_REFRESH_S, buildGrid, cellOf, floorAt, flowDir, pathClear, refreshField, sightClear } from './nav';
-import { worldOf, type Drop, type DropKind, type Hazard, type SimMods, type Telegraph, type World } from './world';
+import { addDrop, worldOf, type Drop, type DropKind, type Hazard, type SimMods, type Telegraph, type World } from './world';
+import { active, buff, buffsOf, maxPips, perksOf, power as buffPower } from './buffs';
+import { decoyPoint } from './companions';
 import type { EnemyAI, EnemyRank, EnemyVariant, Shot, ShotFate, SimEvent, Target, Vec3 } from './types';
 
 export type BaseKind = Exclude<Target['kind'], 'dummy'>;
@@ -282,6 +284,39 @@ export const BARREL_DAMAGE = 120;
 /** Pickups: chance per normal kill, life, pickup reach; elites always drop, mini-bosses drop both kinds. */
 export const DROP_PIP_CHANCE = 0.05;
 export const DROP_OVERCHARGE_CHANCE = 0.04;
+/** Chance per normal kill of one of the timed powerups (shield ... score, nuke), picked evenly. */
+export const DROP_POWERUP_CHANCE = 0.04;
+/** The powerups an enemy may drop beside pips and overcharge. */
+export const POWERUP_DROPS: readonly DropKind[] = ['shield', 'speed', 'damage', 'rapid', 'ammo', 'magnet', 'star', 'slow', 'score', 'nuke'];
+/** A barrel that goes off drops a pickup this often. */
+export const DROP_BARREL_CHANCE = 0.25;
+/** The luck effect multiplies drop chances by up to this (at power 1). */
+export const LUCK_MAX = 4;
+/** Timed pickups: seconds. */
+export const PICKUP_S = 8;
+export const PICKUP_LONG_S = 15;
+export const STAR_S = 4;
+export const NUKE_DAMAGE = 60;
+export const NUKE_BOSS_DAMAGE = 20;
+/** A magnet pulls pickups within this many metres at MAGNET_SPEED m/s. */
+export const MAGNET_RADIUS = 10;
+export const MAGNET_SPEED = 12;
+/** Enemy statuses from the gun (extra-effects.ts): slow = speed × (1 − SLOW_FRACTION × power); big = × BIG_SPEED. */
+export const SLOW_FRACTION = 0.6;
+export const BIG_SPEED = 0.7;
+export const CRITTER_SPEED = 0.5;
+/** Dancing enemies turn this fast, rad/s. */
+export const DANCE_SPIN = 9;
+/** thorns: damage to an enemy whose contact hit lands, at power 0 and 1. */
+export const THORNS_DAMAGE: readonly [number, number] = [20, 60];
+/** Low gravity for everyone: enemies walk at this share of their speed, shells fall at gravityMul. */
+export const GRAVITY_WORLD_SPEED = 0.85;
+/** A volatile corpse (corpseExplode) bursts this hard for enemies (never the player). */
+export const CORPSE_DAMAGE = 30;
+/** chainOnDeath passes statuses this far. */
+export const CHAIN_DEATH_RADIUS = 4;
+/** A bounty pays this many score points (read by the run from the pickup feed) and a pip. */
+export const BOUNTY_SCORE = 250;
 export const DROP_LIFE_S = 15;
 export const PICKUP_REACH = 1.3;
 /** Most pips a pickup can take the player to. */
@@ -349,11 +384,37 @@ export function spawnBarrel(sim: Sim, x: number, z: number): number {
 }
 
 /** A room's extras (the run calls this once per room's sim). */
-export function setupRoom(sim: Sim, opts: { hazards?: readonly Hazard[]; barrels?: readonly Vec3[]; mods?: Partial<SimMods> }): void {
+export function setupRoom(sim: Sim, opts: {
+  hazards?: readonly Hazard[]; barrels?: readonly Vec3[]; mods?: Partial<SimMods>;
+  /** Pickups the room places on its highest ledges (risky spots reward movement): at most 3. */
+  pickups?: number;
+}): void {
   const w = worldOf(sim);
   w.hazards = (opts.hazards ?? []).map((h) => ({ kind: h.kind, min: [h.min[0], h.min[1]], max: [h.max[0], h.max[1]] }));
   for (const b of opts.barrels ?? []) spawnBarrel(sim, b[0], b[2]);
   Object.assign(w.mods, opts.mods ?? {});
+  placePickups(sim, w, Math.min(3, Math.max(0, opts.pickups ?? 0)));
+}
+
+/** The kinds a room places, in turn: a heart only every third one, so ledges are mostly powerups. */
+const PLACED: readonly DropKind[] = ['shield', 'speed', 'pip', 'damage', 'rapid', 'magnet', 'star', 'ammo', 'score', 'slow'];
+
+/**
+ * Puts `n` pickups on top of the room's highest solids (ledges, crates, a dais: reaching them takes a
+ * jump), else on the floor at a hazard (a risky spot), else at the arena's corners. Kinds come from the
+ * world's seeded rng.
+ */
+function placePickups(sim: Sim, w: World, n: number): void {
+  if (n <= 0) return;
+  const spots: Vec3[] = [];
+  const tops = [...sim.cfg.solids].filter((b) => b.max[0] - b.min[0] >= 0.8 && b.max[2] - b.min[2] >= 0.8 && b.max[1] < sim.cfg.bounds.max[1] - 2.5)
+    .sort((a, b) => b.max[1] - a.max[1] || a.min[0] - b.min[0] || a.min[2] - b.min[2]);
+  for (const b of tops) spots.push([(b.min[0] + b.max[0]) / 2, b.max[1] + 0.5, (b.min[2] + b.max[2]) / 2]);
+  for (const h of w.hazards) spots.push([(h.min[0] + h.max[0]) / 2, 0.5, (h.min[1] + h.max[1]) / 2]);
+  const bd = sim.cfg.bounds;
+  spots.push([bd.min[0] + 2, 0.5, bd.min[2] + 2], [bd.max[0] - 2, 0.5, bd.max[2] - 2], [bd.min[0] + 2, 0.5, bd.max[2] - 2]);
+  const start = Math.floor(w.pickRng.next() * PLACED.length);
+  for (let i = 0; i < n && i < spots.length; i++) addDrop(w, PLACED[(start + i * 3) % PLACED.length]!, spots[i]!, true);
 }
 
 function spawnOne(sim: Sim, kind: SpawnKind, x: number, floor: number, z: number, room: number, rank?: EnemyRank): number {
@@ -401,8 +462,24 @@ function newAI(sim: Sim, kind: SpawnKind, room: number, rank: EnemyRank | undefi
 // ---------------------------------------------------------------- the step
 
 /** One step of every enemy, hostile orb and room extra (Sim.stepEnemies). Plain dummies are never touched. */
+/**
+ * What the enemies chase and shoot at this step: the player, or a decoy companion, or (while the
+ * player is invisible) where the player was when they vanished. Contact still needs the real player.
+ */
+const focus: { pos: Vec3; vel: Vec3 } = { pos: [0, 0, 0], vel: [0, 0, 0] };
+const ZERO: Vec3 = [0, 0, 0];
+
+function setFocus(sim: Sim): void {
+  const decoy = decoyPoint(sim);
+  if (decoy) { focus.pos = decoy; focus.vel = ZERO; return; }
+  if (active(sim, 'invis')) { focus.pos = buffsOf(sim).lastSeen; focus.vel = ZERO; return; }
+  focus.pos = sim.player.pos;
+  focus.vel = sim.player.vel;
+}
+
 export function stepEnemies(sim: Sim, events: SimEvent[]): void {
   const w = worldOf(sim);
+  setFocus(sim);
   w.feed.length = 0;
   const targets = sim.targets;
   let wr = 0;
@@ -418,6 +495,7 @@ export function stepEnemies(sim: Sim, events: SimEvent[]): void {
       if (t.variant === 'barrel' && !t.alive && !w.spent.has(t.id)) {
         w.spent.add(t.id);
         w.blasts.push({ pos: [t.pos[0], t.pos[1], t.pos[2]], radius: BARREL_BLAST, leftS: 0, damage: BARREL_DAMAGE });
+        if (w.pickRng.next() < DROP_BARREL_CHANCE * dropFactor(sim, w)) addDrop(w, randomPowerup(w), dropAt(sim, t.pos[0], t.pos[2]));
       }
     } else if (t.alive) { targets[wr++] = t; enemies++; }
     else living += onDeath(sim, w, t, living, events);
@@ -471,6 +549,17 @@ function refreshNav(sim: Sim, w: World): void {
   if (since >= NAV_REFRESH_S - EPS || (since >= NAV_MIN_S - EPS && cellOf(g, p[0], p[2]) !== g.goal)) refreshField(g, p[0], p[2], sim.time);
 }
 
+/** Speed factor from the gun's statuses: slow, big, critter; and low gravity for everyone. */
+function statusSpeed(sim: Sim, t: Target): number {
+  const st = t.status;
+  let f = 1;
+  if (st.slow! > 0) f *= 1 - SLOW_FRACTION * Math.min(1, t.statusPower.slow ?? 0.5);
+  if (st.big! > 0) f *= BIG_SPEED;
+  if (st.critter! > 0) f *= CRITTER_SPEED;
+  if (active(sim, 'gravityWorld')) f *= GRAVITY_WORLD_SPEED;
+  return f;
+}
+
 function stunned(t: Target): boolean {
   return t.status.freeze! > 0 || t.status.float! > 0;
 }
@@ -505,21 +594,25 @@ function stepEnemy(sim: Sim, w: World, t: Target, edt: number, events: SimEvent[
     const st = t.status;
     for (const k of SHRUGGED) if (st[k]! > 0) st[k] = Math.max(1e-6, st[k]! - (STUN_SHRUG - 1) * DT);
   }
-  if (stunned(t)) {
+  if (stunned(t) || t.status.dance! > 0) {
     v[0] = 0; v[1] = 0; v[2] = 0;
     if (ai.act === ACT_GO) ai.act = ACT_IDLE;
+    // Dancing: spins on the spot (the renderer reads status.dance for the dance pose).
+    if (t.status.dance! > 0) turnToward(t.facing, -t.facing[2], t.facing[0], DANCE_SPIN * edt);
     return;
   }
   const dt = edt;
   const charmed = t.status.charm! > 0;
+  // Scared or turned into a critter: runs from the player and never attacks.
+  const scared = t.status.fear! > 0 || t.status.critter! > 0;
   const pos = t.pos;
-  const pl = sim.player.pos;
+  const pl = focus.pos;
   const pdx = pl[0] - pos[0];
   const pdz = pl[2] - pos[2];
   const d = Math.hypot(pdx, pdz);
   const ux = d > EPS ? pdx / d : 0;
   const uz = d > EPS ? pdz / d : 0;
-  const speed = ENEMY_STATS[kind].speed * (ai.speedMul ?? 1) * w.mods.enemySpeed;
+  const speed = ENEMY_STATS[kind].speed * (ai.speedMul ?? 1) * w.mods.enemySpeed * statusSpeed(sim, t);
   const fireMul = ai.fireMul ?? 1;
   const reach = minDist(t);
 
@@ -545,6 +638,12 @@ function stepEnemy(sim: Sim, w: World, t: Target, edt: number, events: SimEvent[
 
   if (ai.recoilS > 0) {
     ai.recoilS -= dt; // knocked back: let the impulse play out
+  } else if (scared) {
+    const rp = sim.player.pos;
+    const ax = pos[0] - rp[0];
+    const az = pos[2] - rp[2];
+    const al = Math.hypot(ax, az);
+    if (al > EPS) { wx = ax / al; wz = az / al; fx = wx; fz = wz; }
   } else if (charmed) {
     other = nearestOther(sim, t);
     if (other) {
@@ -632,7 +731,7 @@ function stepEnemy(sim: Sim, w: World, t: Target, edt: number, events: SimEvent[
         band(BOMBER_MIN, BOMBER_MAX, d <= BOMBER_MAX + 2);
         ai.fireS -= dt;
         if (ai.fireS <= EPS) {
-          if (d <= BOMBER_MAX + 4) { ai.fireS += BOMBER_FIRE_S / fireMul; lob(sim, t, events); }
+          if (d <= BOMBER_MAX + 4 && !blinded(sim)) { ai.fireS += BOMBER_FIRE_S / fireMul; lob(sim, t, events); }
           else ai.fireS = 0.5;
         }
         break;
@@ -727,6 +826,7 @@ function stepEnemy(sim: Sim, w: World, t: Target, edt: number, events: SimEvent[
   }
 
   // Act.
+  if (scared) { ai.contactS = 0; return; }
   if (charmed) {
     if (other && touching(t, other)) dealDamage(sim, other, CHARM_DPS * dt, events, false);
     return;
@@ -736,15 +836,26 @@ function stepEnemy(sim: Sim, w: World, t: Target, edt: number, events: SimEvent[
     ai.contactS += dt;
     if (ai.contactS >= CONTACT_WINDUP_S[kind] - EPS && hitPlayer(sim, events)) {
       ai.contactS = 0;
+      if (active(sim, 'thorns')) {
+        const tp = buffPower(sim, 'thorns');
+        dealDamage(sim, t, THORNS_DAMAGE[0] + (THORNS_DAMAGE[1] - THORNS_DAMAGE[0]) * tp, events, true);
+        events.push({ t: 'effect', kind: 'thorns', pos: [t.pos[0], t.pos[1], t.pos[2]], radius: 0 });
+      }
       if (ai.act === ACT_GO) { ai.act = ACT_IDLE; ai.fireS = kind === 'charger' ? CHARGE_COOLDOWN_S : LUNGE_COOLDOWN_S; }
       knockBack(sim, t, ai);
     }
   }
 }
 
-/** Line of sight from the enemy's centre to the player's chest. */
+/** Invisible: nobody sees the player (a decoy is seen wherever it stands). */
+function blinded(sim: Sim): boolean {
+  return active(sim, 'invis') && !decoyPoint(sim);
+}
+
+/** Line of sight from the enemy's centre to the player's chest (or the decoy). */
 function canSee(sim: Sim, t: Target): boolean {
-  const p = sim.player.pos;
+  if (blinded(sim)) return false;
+  const p = focus.pos;
   return sightClear(sim.cfg.solids, t.pos[0], t.pos[1], t.pos[2], p[0], p[1] + AIM_HEIGHT, p[2]);
 }
 
@@ -882,10 +993,19 @@ function knockBack(sim: Sim, t: Target, ai: EnemyAI): void {
 export function hitPlayer(sim: Sim, events: SimEvent[]): boolean {
   const p = sim.player;
   if (p.invulnS > 0 || worldOf(sim).mods.harmless) return false;
+  const b = buffsOf(sim);
+  if (b.armor > 0) {
+    b.armor--;
+    p.invulnS = PLAYER_INVULN_S;
+    events.push({ t: 'playerHurt', pips: p.pips, absorbed: true });
+    if (b.armor === 0 && !(p.shieldS > 0)) sim.trigger(sim.recipe, 'onShieldBreak', sim.muzzlePos(), p.aim, 1, events);
+    return true;
+  }
   if (p.shieldS > 0) {
     p.shieldS = 0;
     p.invulnS = PLAYER_INVULN_S;
     events.push({ t: 'playerHurt', pips: p.pips, absorbed: true });
+    sim.trigger(sim.recipe, 'onShieldBreak', sim.muzzlePos(), p.aim, 1, events);
     return true;
   }
   sim.hurtPlayer(1, events);
@@ -966,7 +1086,7 @@ function fireAt(sim: Sim, t: Target, x: number, y: number, z: number, speed: num
  * be: the player's horizontal velocity × flight time × `lead` ahead.
  */
 function fireAimed(sim: Sim, t: Target, speed: number, radius: number, lead: number, count: number, spread: number, events: SimEvent[]): void {
-  const p = sim.player;
+  const p = focus;
   const d = Math.hypot(p.pos[0] - t.pos[0], p.pos[2] - t.pos[2]);
   const T = d / speed;
   const ax = p.pos[0] + p.vel[0] * T * lead;
@@ -987,7 +1107,7 @@ function fireAimed(sim: Sim, t: Target, speed: number, radius: number, lead: num
 
 /** A bomber's shell: a ballistic arc landing in BOMB_FLIGHT_S where the player is heading. */
 function lob(sim: Sim, t: Target, events: SimEvent[]): void {
-  const p = sim.player;
+  const p = focus;
   const T = BOMB_FLIGHT_S;
   const tx = p.pos[0] + p.vel[0] * T * 0.7;
   const tz = p.pos[2] + p.vel[2] * T * 0.7;
@@ -1132,17 +1252,81 @@ function onDeath(sim: Sim, w: World, t: Target, living: number, events: SimEvent
   if (w.mods.explosive && kind !== 'swarm' && kind !== 'splitling') {
     w.blasts.push({ pos: [pos[0], pos[1], pos[2]], radius: EXPLODE_RADIUS, leftS: EXPLODE_FUSE_S, damage: 0 });
   }
+  deathEffects(sim, w, t, events);
   let drop: DropKind | null = null;
   let second: DropKind | null = null;
-  if (t.rank === 'miniboss') { drop = 'pip'; second = 'overcharge'; }
-  else if (t.rank === 'elite') drop = w.rng.next() < 0.5 ? 'pip' : 'overcharge';
-  else if (kind !== 'swarm' && kind !== 'splitling') {
-    const r = w.rng.next();
-    drop = r < DROP_PIP_CHANCE ? 'pip' : r < DROP_PIP_CHANCE + DROP_OVERCHARGE_CHANCE ? 'overcharge' : null;
-  }
-  if (drop) w.drops.push({ id: w.nextDropId++, kind: drop, pos: dropAt(sim, pos[0], pos[2]), ageS: 0 });
-  if (second) w.drops.push({ id: w.nextDropId++, kind: second, pos: dropAt(sim, pos[0] + 1, pos[2]), ageS: 0 });
+  // Elites and minibosses always drop (unless the room turns drops off: dropChance 0).
+  if (w.mods.dropChance <= 0) drop = null;
+  else if (t.rank === 'miniboss') { drop = 'pip'; second = w.pickRng.next() < 0.5 ? 'overcharge' : randomPowerup(w); }
+  else if (t.rank === 'elite') drop = w.rng.next() < 0.5 ? 'pip' : w.pickRng.next() < 0.5 ? 'overcharge' : randomPowerup(w);
+  else if (kind !== 'swarm' && kind !== 'splitling') drop = rollDrop(sim, w);
+  if (drop) addDrop(w, drop, dropAt(sim, pos[0], pos[2]));
+  if (second) addDrop(w, second, dropAt(sim, pos[0] + 1, pos[2]));
   return added;
+}
+
+/** One powerup kind from the world's rng (overcharge included). */
+function randomPowerup(w: World): DropKind {
+  const k = Math.floor(w.pickRng.next() * (POWERUP_DROPS.length + 1));
+  return POWERUP_DROPS[k] ?? 'overcharge';
+}
+
+/** How much more often enemies drop pickups: the room's dropChance × the luck buff. */
+function dropFactor(sim: Sim, w: World): number {
+  const luck = active(sim, 'luck') ? 1 + (LUCK_MAX - 1) * buffPower(sim, 'luck') : 1;
+  return Math.max(0, w.mods.dropChance) * luck;
+}
+
+/** A normal enemy's drop: a pip, overcharge or another powerup by chance (× dropFactor), or nothing. */
+function rollDrop(sim: Sim, w: World): DropKind | null {
+  const f = dropFactor(sim, w);
+  const r = w.rng.next();
+  const pip = DROP_PIP_CHANCE * f;
+  const over = DROP_OVERCHARGE_CHANCE * f;
+  const pow = DROP_POWERUP_CHANCE * f;
+  if (r < pip) return 'pip';
+  if (r < pip + over) return 'overcharge';
+  if (r < pip + over + pow) return randomPowerup(w);
+  return null;
+}
+
+/**
+ * What the gun's statuses do when `t` dies (extra-effects.ts sets them): a volatile corpse bursts
+ * (enemies only, never the player); a contagious one passes its statuses to enemies within
+ * CHAIN_DEATH_RADIUS; a bounty pays score (a `pickup` feed item, kind 'bounty') and a pip.
+ */
+function deathEffects(sim: Sim, w: World, t: Target, events: SimEvent[]): void {
+  const st = t.status;
+  const sp = t.statusPower;
+  const pos = t.pos;
+  if (st.volatile! > 0) {
+    const r = sp.volatile ?? 3;
+    events.push({ t: 'effect', kind: 'corpseExplode', pos: [pos[0], pos[1], pos[2]], radius: r });
+    for (const o of sim.targets) {
+      if (o === t || !o.alive || o.kind === 'dummy') continue;
+      const rr = r + o.radius;
+      if ((o.pos[0] - pos[0]) ** 2 + (o.pos[1] - pos[1]) ** 2 + (o.pos[2] - pos[2]) ** 2 <= rr * rr) dealDamage(sim, o, CORPSE_DAMAGE * (sp.volatileP ?? 1), events, true);
+    }
+  }
+  if (st.contagious! > 0) {
+    events.push({ t: 'effect', kind: 'chainOnDeath', pos: [pos[0], pos[1], pos[2]], radius: CHAIN_DEATH_RADIUS });
+    for (const o of sim.targets) {
+      if (o === t || !o.alive || o.kind === 'dummy') continue;
+      if (Math.hypot(o.pos[0] - pos[0], o.pos[2] - pos[2]) > CHAIN_DEATH_RADIUS + o.radius) continue;
+      for (const k of ['burn', 'freeze', 'mark', 'slow', 'charm', 'dance', 'fear', 'volatile'] as const) {
+        if (!(st[k]! > 0)) continue;
+        o.status[k] = Math.max(o.status[k] ?? 0, st[k]!);
+        if (sp[k] !== undefined) o.statusPower[k] = Math.max(o.statusPower[k] ?? 0, sp[k]!);
+        if (k === 'volatile') { o.statusPower.volatileP = sp.volatileP ?? 1; }
+      }
+    }
+  }
+  if (st.bounty! > 0) {
+    const pl = sim.player;
+    if (pl.pips > 0 && pl.pips < maxPips(sim)) pl.pips++;
+    w.feed.push({ t: 'pickup', pos: [pos[0], pos[1], pos[2]], kind: 'bounty', value: BOUNTY_SCORE });
+    events.push({ t: 'pickup', kind: 'bounty', pos: [pos[0], pos[1], pos[2]] });
+  }
 }
 
 /** Drops keep this far inside the bounds and outside solids (xz), so the player can reach them. */
@@ -1362,7 +1546,7 @@ function stepOrbs(sim: Sim, w: World, edt: number, events: SimEvent[]): void {
     o.age += edt;
     const p = o.pos;
     const v = o.vel;
-    const g = o.gravity ?? 0;
+    const g = (o.gravity ?? 0) * (sim.player.mods?.gravityMul ?? 1);
     const r = o.radius;
     const speed = Math.hypot(v[0], v[1], v[2]);
     const n = Math.max(1, Math.ceil((speed * edt) / ORB_SUBSTEP_M));
@@ -1387,7 +1571,7 @@ function stepOrbs(sim: Sim, w: World, edt: number, events: SimEvent[]): void {
         if (dx * dx + dy * dy + dz * dz <= r * r) { gone = true; burst = true; break; }
       }
       if (gone) break;
-      const hr = r + PLAYER_RADIUS;
+      const hr = r + PLAYER_RADIUS * (sim.player.mods?.size ?? 1);
       if (capsuleD2(sim, p[0], p[1], p[2]) <= hr * hr) {
         gone = true;
         if (o.blast) burst = true;
@@ -1453,11 +1637,14 @@ function stepRoom(sim: Sim, w: World, events: SimEvent[]): void {
   }
   if (w.drops.length > 0) {
     let k = 0;
+    const magnet = active(sim, 'magnet');
     for (const d of w.drops) {
       d.ageS += DT;
-      if (d.ageS >= DROP_LIFE_S) continue;
-      if (Math.hypot(d.pos[0] - p[0], d.pos[2] - p[2]) <= PICKUP_REACH && Math.abs(d.pos[1] - (p[1] + 0.5)) < 2) {
-        pickUp(sim, w, d);
+      // Placed pickups wait for the player; dropped ones fade.
+      if (d.ageS >= DROP_LIFE_S && !d.placed) continue;
+      if (magnet) pullDrop(d, p);
+      if (Math.hypot(d.pos[0] - p[0], d.pos[2] - p[2]) <= PICKUP_REACH && Math.abs(d.pos[1] - (p[1] + 0.5)) < 2 && !w.mods.harmless) {
+        pickUp(sim, w, d, events);
         continue;
       }
       w.drops[k++] = d;
@@ -1470,20 +1657,72 @@ function stepRoom(sim: Sim, w: World, events: SimEvent[]): void {
   }
 }
 
-/** The player takes drop `d`: a pip (if alive and below MAX_PIPS) or overcharge; a `pickup` notice. */
-function pickUp(sim: Sim, w: World, d: Drop): void {
-  const pl = sim.player;
-  let value = 0;
-  if (d.kind === 'pip') {
-    if (pl.pips > 0 && pl.pips < MAX_PIPS) { pl.pips++; value = 1; }
-  } else {
-    sim.damageBoostS = Math.max(sim.damageBoostS, OVERCHARGE_S);
-    sim.damageBoostMult = Math.max(sim.damageBoostMult, OVERCHARGE_DAMAGE);
-    sim.rateBoostS = Math.max(sim.rateBoostS, OVERCHARGE_S);
-    sim.rateBoostMult = Math.max(sim.rateBoostMult, OVERCHARGE_RATE);
-    value = 1;
-  }
+/** A magnet slides a pickup toward the player's chest within MAGNET_RADIUS. */
+function pullDrop(d: Drop, p: Vec3): void {
+  const dx = p[0] - d.pos[0];
+  const dy = p[1] + 0.5 - d.pos[1];
+  const dz = p[2] - d.pos[2];
+  const l = Math.hypot(dx, dy, dz);
+  if (l > MAGNET_RADIUS || l < 1e-6) return;
+  const step = Math.min(l, MAGNET_SPEED * DT);
+  d.pos[0] += (dx / l) * step; d.pos[1] += (dy / l) * step; d.pos[2] += (dz / l) * step;
+}
+
+/** The player takes drop `d` (applyPickup), with a `pickup` notice and event. */
+function pickUp(sim: Sim, w: World, d: Drop, events: SimEvent[] | null): void {
+  const value = applyPickup(sim, d.kind, events);
   w.feed.push({ t: 'pickup', pos: [d.pos[0], d.pos[1], d.pos[2]], kind: d.kind, value });
+  events?.push({ t: 'pickup', kind: d.kind, pos: [d.pos[0], d.pos[1], d.pos[2]] });
+}
+
+/** True for a pickup whose effect is timed (banked at a fight's end instead of wasted). */
+export function timedPickup(kind: DropKind): boolean {
+  return kind !== 'pip' && kind !== 'nuke' && kind !== 'shield';
+}
+
+/**
+ * What pickup `kind` does to the player and the room (see world.ts DropKind). Timed ones use the
+ * shared buff table (buffs.ts), so a speed pickup and a speed boost from the gun stack by its rules.
+ * Returns 1 when it did something (a heart at full health does nothing).
+ */
+export function applyPickup(sim: Sim, kind: DropKind, events: SimEvent[] | null): number {
+  const pl = sim.player;
+  switch (kind) {
+    case 'pip':
+      if (pl.pips > 0 && pl.pips < maxPips(sim)) { pl.pips++; return 1; }
+      return 0;
+    case 'shield': pl.shieldS = Math.max(pl.shieldS, PICKUP_LONG_S); return 1;
+    case 'speed': buff(sim, 'speed', PICKUP_S, 1); return 1;
+    case 'damage':
+      sim.damageBoostS = Math.max(sim.damageBoostS, PICKUP_S);
+      sim.damageBoostMult = Math.max(sim.damageBoostMult, 2);
+      return 1;
+    case 'rapid':
+      sim.rateBoostS = Math.max(sim.rateBoostS, PICKUP_S);
+      sim.rateBoostMult = Math.max(sim.rateBoostMult, 1.6);
+      return 1;
+    case 'ammo': buff(sim, 'infiniteAmmo', PICKUP_S, 1); sim.ammo = sim.recipe.emitter.magazine; return 1;
+    case 'magnet': buff(sim, 'magnet', PICKUP_LONG_S, 1); return 1;
+    case 'star': pl.invulnS = Math.max(pl.invulnS, STAR_S); return 1;
+    case 'slow':
+      sim.slowTimeS = Math.max(sim.slowTimeS, 4);
+      if (sim.timeScale > 0.3) sim.timeScale = 0.3;
+      return 1;
+    case 'score': buff(sim, 'score', PICKUP_LONG_S, 1); return 1;
+    case 'nuke':
+      for (const t of sim.targets) {
+        if (!t.alive || t.kind === 'dummy') continue;
+        dealDamage(sim, t, t.kind === 'boss' || t.rank === 'miniboss' ? NUKE_BOSS_DAMAGE : NUKE_DAMAGE, events ?? [], true);
+      }
+      events?.push({ t: 'effect', kind: 'explode', pos: [pl.pos[0], pl.pos[1] + 1, pl.pos[2]], radius: 30 });
+      return 1;
+    case 'overcharge':
+      sim.damageBoostS = Math.max(sim.damageBoostS, OVERCHARGE_S);
+      sim.damageBoostMult = Math.max(sim.damageBoostMult, OVERCHARGE_DAMAGE);
+      sim.rateBoostS = Math.max(sim.rateBoostS, OVERCHARGE_S);
+      sim.rateBoostMult = Math.max(sim.rateBoostMult, OVERCHARGE_RATE);
+      return 1;
+  }
 }
 
 /**
@@ -1511,7 +1750,13 @@ export function endFight(sim: Sim): number {
   sim.orbs.length = 0;
   w.blasts.length = 0;
   const n = w.drops.length;
-  for (const d of w.drops) pickUp(sim, w, d);
+  // Hearts and shields now; timed pickups wait for the next fight (collected at the clear, they would run out unused).
+  for (const d of w.drops) {
+    if (timedPickup(d.kind)) {
+      perksOf(sim).banked.push(d.kind);
+      w.feed.push({ t: 'pickup', pos: [d.pos[0], d.pos[1], d.pos[2]], kind: d.kind, value: 0 });
+    } else pickUp(sim, w, d, null);
+  }
   w.drops.length = 0;
   return n;
 }

@@ -1,4 +1,4 @@
-// What each of the 25 effect kinds does when a rule fires. effects.ts decides
+// What each of the original 25 effect kinds does (the rest: extra-effects.ts) when a rule fires. effects.ts decides
 // which rules run (dispatch, depth limits, the per-event budget) and steps the
 // timed state; this module applies one effect at a time. p = effect.power (0-1).
 //
@@ -18,6 +18,8 @@
 // onKill, burn and zone kills fire nothing.
 
 import { LIMITS, type Effect, type EffectKind, type Recipe } from '../recipe/schema';
+import { maxPips } from './buffs';
+import { runExtraEffect } from './extra-effects';
 import { FLIGHT_AIRDROP } from './flight';
 import { EYE_HEIGHT, type Sim } from './sim';
 import { isEnemyTarget, type Shot, type ShotFx, type SimEvent, type Target, type TriggerCtx, type Vec3 } from './types';
@@ -117,7 +119,7 @@ export function runEffect(sim: Sim, recipe: Recipe, e: Effect, ctx: TriggerCtx, 
       return;
     case 'heal':
       emit(events, e.kind, ctx.pos, 0);
-      if (sim.healCooldownS <= EPS && sim.player.pips < MAX_PIPS) {
+      if (sim.healCooldownS <= EPS && sim.player.pips < maxPips(sim)) {
         sim.player.pips++;
         sim.healCooldownS = HEAL_COOLDOWN_S;
       }
@@ -141,6 +143,7 @@ export function runEffect(sim: Sim, recipe: Recipe, e: Effect, ctx: TriggerCtx, 
       leech(sim, p, ctx.damage ?? 0);
       return;
     case 'confetti': emit(events, e.kind, ctx.pos, 0); return;
+    default: runExtraEffect(sim, recipe, e, ctx, events); return;
   }
 }
 
@@ -359,7 +362,7 @@ function leech(sim: Sim, p: number, damage: number): void {
   sim.leechCredit += (damage * p) / LEECH_DAMAGE_PER_PIP;
   while (sim.leechCredit >= 1 - EPS) {
     sim.leechCredit -= 1;
-    if (sim.player.pips < MAX_PIPS) sim.player.pips++;
+    if (sim.player.pips < maxPips(sim)) sim.player.pips++;
   }
 }
 

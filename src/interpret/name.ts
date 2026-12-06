@@ -42,6 +42,15 @@ const EFFECT_ADJ: Record<EffectKind, string> = {
   teleport: 'Teleporting', heal: 'Healing', shield: 'Shielding', zone: 'Lingering', charm: 'Charming', damageBoost: 'Raging',
   rateBoost: 'Frenzied', recoilJump: 'Jumping', ricochet: 'Ricochet', leech: 'Vampiric', mark: 'Marking',
   gravityFlip: 'Floating', confetti: 'Party',
+  speedBoost: 'Swift', jumpBoost: 'Bounding', lowGravitySelf: 'Featherweight', glide: 'Gliding', jetpack: 'Jetpack',
+  dashReset: 'Dashing', dashBoost: 'Dashing', ammoRefill: 'Bottomless', reloadBoost: 'Quickload', maxPipUp: 'Hearty',
+  extraLife: 'Phoenix', invisibility: 'Ghost', growSelf: 'Titan', shrinkSelf: 'Tiny', invulnerable: 'Invincible',
+  magnet: 'Magnet', scoreMult: 'Golden', thorns: 'Thorned', armor: 'Armored', rampDamage: 'Escalating',
+  rocketJump: 'Rocket-Jump', grapple: 'Grappling', blink: 'Blinking', dropPickup: 'Lucky', luck: 'Lucky',
+  slowEnemies: 'Sluggish', stunDance: 'Disco', polymorph: 'Polymorph', fear: 'Terror', corpseExplode: 'Volatile',
+  chainOnDeath: 'Contagious', gravityWorld: 'Lunar', freezeTime: 'Timestop', reveal: 'Seeing', enlarge: 'Bloating',
+  launchEnemy: 'Launching', yank: 'Hooking', bounty: 'Bounty', summonDrone: 'Drone', summonPet: 'Beast',
+  summonTurret: 'Turret', summonOrbs: 'Orbital', summonDecoy: 'Decoy',
 };
 const FLIGHT_ADJ: Record<Flight, string> = {
   straight: 'Straight', homing: 'Homing', bouncing: 'Bouncing', orbiting: 'Orbiting', boomerang: 'Boomerang', piercing: 'Piercing', sticky: 'Sticky',

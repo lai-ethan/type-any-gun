@@ -17,10 +17,12 @@
 // `makeRoom(n)` first, which removes the oldest shots (no onExpire) and emits
 // `cull`. A shot removed mid-step is flagged `dead` and dropped by the shot loop.
 
-import { LIMITS, STARTER, normalize, type Recipe, type Trigger } from '../recipe/schema';
+import { AKIMBO_RATE, LIMITS, STARTER, normalize, type Recipe, type Trigger } from '../recipe/schema';
+import { GROW_DAMAGE, active, maxPips, power } from './buffs';
+import { stepCompanions } from './companions';
 import { sweepSphereAABBInto, sweepSphereExit, sweepSphereSphere } from './collide';
 import { MAX_PIPS, dealDamage } from './effect-handlers';
-import { fireTrigger, stepStatuses, targetDamageTaken } from './effects';
+import { afterStep, fireTrigger, stepStatuses, targetDamageTaken } from './effects';
 import { PLAYER_INVULN_S, blockShot, critMultiplier, headHit, headZone, hitPlayer, shieldBlocks, stepEnemies, sweepPlayerShot } from './enemies';
 import {
   FLIGHT_AIRDROP, FLIGHT_ORBITING, canHitTarget, flightHitTarget, flightHitWall, ignoresSolids, ignoresWalls, initFlight, stepFlight,
@@ -46,6 +48,16 @@ export const THROW_UP_SPEED = 4;
 export const THROWN_MIN_GRAVITY = 1;
 /** Projectile gravity 1 accelerates a shot down at this many m/s². */
 export const GRAVITY = 9.8;
+/** extraLife brings the player back with this many pips, safe for REVIVE_INVULN_S. */
+export const REVIVE_PIPS = 3;
+export const REVIVE_INVULN_S = 2;
+/** Akimbo (emitter.hands 2): each hand sits this far beside the eye line. */
+export const AKIMBO_SIDE_M = 0.3;
+/** aimAssist 1 bends shots toward heads within this many degrees of the aim, up to this range. */
+export const AIM_ASSIST_DEG = 15;
+export const AIM_ASSIST_RANGE_M = 60;
+/** critBonus 1 adds this fraction to the crit multiplier's effect (× (1 + critBonus × share)). */
+export const CRIT_BONUS_SHARE = 0.5;
 /** Upper limit on contacts resolved per shot per step (bouncing/piercing keep a shot alive after a contact). */
 const MAX_CONTACTS_PER_STEP = 4;
 /** Rules of a shot ending on a wall run this far off its surface, so released shots start clear of it. */
@@ -127,8 +139,12 @@ export class Sim {
   /** `zone` areas, oldest first (at most MAX_ZONES). */
   zones: Zone[] = [];
   /** Time-based rule timers for the equipped recipe; effects.ts owns and resets them. */
-  ruleTimers: { recipe: Recipe | null; onTimer: number[]; whileHeld: number; lowHealth: number; airborne: number } =
-    { recipe: null, onTimer: [], whileHeld: 0, lowHealth: 0, airborne: 0 };
+  ruleTimers: { recipe: Recipe | null; onTimer: number[]; whileHeld: number; lowHealth: number; airborne: number; state: Partial<Record<Trigger, number>> } =
+    { recipe: null, onTimer: [], whileHeld: 0, lowHealth: 0, airborne: 0, state: {} };
+  /** Aiming down sights this step (FireInput.ads): a scoped gun (emitter.zoom) tightens its spread. */
+  ads = false;
+  /** Akimbo (emitter.hands 2): which hand fires next (0 right, 1 left). */
+  private hand = 0;
 
   /** Seconds until the gun may fire again; may go slightly negative to keep fractional rates exact. */
   private cooldown = 0;
@@ -232,10 +248,13 @@ export class Sim {
   step(input: FireInput): SimEvent[] {
     const events: SimEvent[] = [];
     this.triggerDown = input.held || input.pressed;
+    this.ads = !!input.ads;
     this.stepGun(input, events);
     this.stepStatuses(events);
+    stepCompanions(this, events);
     this.stepEnemies(events);
     this.stepShots(events);
+    afterStep(this, events);
     this.time += DT;
     return events;
   }
@@ -293,6 +312,13 @@ export class Sim {
     p.pips = Math.max(0, p.pips - amount);
     p.invulnS = PLAYER_INVULN_S;
     events.push({ t: 'playerHurt', pips: p.pips });
+    // extraLife: a spare life brings the player back on the spot with REVIVE_PIPS and a moment of safety.
+    if (p.pips === 0 && (p.perks?.lives ?? 0) > 0) {
+      p.perks!.lives--;
+      p.pips = Math.min(maxPips(this), REVIVE_PIPS);
+      p.invulnS = REVIVE_INVULN_S;
+      events.push({ t: 'revive', pips: p.pips });
+    }
     this.trigger(this.recipe, 'onDamaged', this.muzzlePos(), p.aim, 1, events);
   }
 
@@ -427,7 +453,8 @@ export class Sim {
     // Shots not aimed at a point (circling the player, falling from the sky) never crit.
     // (The flags are read here, not at module level: flight.ts and this module import each other.)
     const crit = !s.hostile && (s.flightFlags & (FLIGHT_ORBITING | FLIGHT_AIRDROP)) === 0 && headHit(tg, s.pos, s.radius);
-    const damage = s.damage * (s.hostile ? 1 : this.damageBoostMult) * targetDamageTaken(tg) * (crit ? critMultiplier(tg) : 1);
+    const critMul = crit ? critMultiplier(tg) * (1 + (s.recipe.emitter.critBonus ?? 0) * CRIT_BONUS_SHARE) : 1;
+    const damage = s.damage * (s.hostile ? 1 : this.damageBoostMult * this.playerDamageMult()) * targetDamageTaken(tg) * critMul;
     tg.hp -= damage;
     const i = s.hitIds.indexOf(tg.id);
     if (i < 0) {
@@ -441,6 +468,7 @@ export class Sim {
     if (crit) hit.crit = true;
     events.push(hit);
     this.trigger(s.recipe, 'onHit', pos, s.vel, s.depth, events, tg, s, damage);
+    if (crit) this.trigger(s.recipe, 'onHeadshot', pos, s.vel, s.depth, events, tg, s, damage);
     if (tg.hp <= 0 && tg.alive) {
       tg.hp = 0;
       tg.alive = false;
@@ -533,8 +561,10 @@ export class Sim {
   /** One trigger pull: spends a round, fires (or starts a burst), owes self-damage, reloads when empty. */
   private pull(events: SimEvent[]): void {
     const e = this.recipe.emitter;
-    this.ammo--;
-    this.cooldown += 1 / (e.rate * this.rateBoostMult * this.desperationFactor());
+    // The infinite-ammo pickup: rounds are not spent while it runs.
+    if (!active(this, 'infiniteAmmo')) this.ammo--;
+    this.cooldown += 1 / (e.rate * this.rateBoostMult * this.desperationFactor() * ((e.hands ?? 1) > 1 ? AKIMBO_RATE : 1));
+    this.pullStarts = true;
     if (e.kind === 'burst') {
       this.launch(1, events);
       this.burstLeft = e.count - 1;
@@ -559,7 +589,8 @@ export class Sim {
   }
 
   private startReload(events: SimEvent[]): void {
-    const s = this.recipe.emitter.reloadS;
+    // reloadBoost: up to half the reload time while it runs.
+    const s = this.recipe.emitter.reloadS * (1 - 0.5 * power(this, 'reload'));
     this.reloadLeft = s;
     this.charging = false;
     if (this.recipe.emitter.kind === 'charge') this.chargeLeft = this.recipe.emitter.chargeS;
@@ -582,15 +613,76 @@ export class Sim {
   /** Fires `n` shots at once from the muzzle, spread within the emitter's spreadDeg. Emits one `fire`. */
   private launch(n: number, events: SimEvent[]): void {
     const r = this.recipe;
-    events.push({ t: 'fire', kick: r.emitter.kick });
+    const e = r.emitter;
+    events.push({ t: 'fire', kick: e.kick });
     this.makeRoom(n, events);
     const hurt = this.desperationFactor();
+    const aim = this.assistedAim();
+    // A scope held up (FireInput.ads) tightens the spread by its zoom.
+    const spread = this.ads && (e.zoom ?? 1) > 1 ? e.spreadDeg / e.zoom! : e.spreadDeg;
+    const muzzle = this.muzzlePos();
+    if ((e.hands ?? 1) > 1) {
+      // Akimbo: the hands take turns, AKIMBO_SIDE_M either side of the eye line.
+      const side = this.hand === 0 ? AKIMBO_SIDE_M : -AKIMBO_SIDE_M;
+      const a = this.player.aim;
+      const l = Math.hypot(a[0], a[2]) || 1;
+      muzzle[0] += (-a[2] / l) * side;
+      muzzle[2] += (a[0] / l) * side;
+      this.hand = 1 - this.hand;
+    }
+    const first = this.pullStarts;
+    this.pullStarts = false;
+    let lead: Shot | undefined;
     for (let i = 0; i < n; i++) {
-      this.spreadDir(this.player.aim, r.emitter.spreadDeg, this.dir);
-      const shot = this.spawnShot(r, this.muzzlePos(), this.dir, 1, false, events, i, n);
+      this.spreadDir(aim, spread, this.dir);
+      const shot = this.spawnShot(r, muzzle, this.dir, 1, false, events, i, n);
       shot.damage *= hurt;
+      lead ??= shot;
       this.trigger(r, 'onFire', shot.pos, this.dir, 1, events, undefined, shot);
     }
+    // The pull's own triggers, on its first shot: every Nth pull, the magazine's first and last round.
+    if (first && lead && r.rules.length > 0) {
+      const at = lead.pos;
+      this.trigger(r, 'everyNthShot', at, aim, 1, events, undefined, lead);
+      if (this.ammo === e.magazine - 1) this.trigger(r, 'onFirstShot', at, aim, 1, events, undefined, lead);
+      if (this.ammo === 0) this.trigger(r, 'onLastShot', at, aim, 1, events, undefined, lead);
+    }
+  }
+
+  /** The player's own damage multiplier from run perks (rampDamage) and growSelf. */
+  playerDamageMult(): number {
+    const ramp = this.player.perks?.ramp ?? 1;
+    return active(this, 'grow') ? ramp * GROW_DAMAGE : ramp;
+  }
+
+  /** True between a pull and its first launch (a burst's later shots are not the pull's). */
+  private pullStarts = false;
+  private readonly assisted: Vec3 = [0, 0, -1];
+
+  /**
+   * The aim, bent toward the nearest enemy head inside the emitter's aimAssist cone
+   * (AIM_ASSIST_DEG × aimAssist) when it has one; else the aim itself.
+   */
+  private assistedAim(): Vec3 {
+    const a = this.player.aim;
+    const k = this.recipe.emitter.aimAssist ?? 0;
+    if (k <= 0) return a;
+    const eye = this.muzzlePos();
+    const cosMax = Math.cos((AIM_ASSIST_DEG * k * Math.PI) / 180);
+    let best = cosMax;
+    let found = false;
+    for (const t of this.targets) {
+      if (!t.alive) continue;
+      headZone(t, this.head);
+      const dx = this.head[0] - eye[0];
+      const dy = this.head[1] - eye[1];
+      const dz = this.head[2] - eye[2];
+      const l = Math.hypot(dx, dy, dz);
+      if (l < 1e-6 || l > AIM_ASSIST_RANGE_M) continue;
+      const c = (dx * a[0] + dy * a[1] + dz * a[2]) / l;
+      if (c > best) { best = c; found = true; this.assisted[0] = dx / l; this.assisted[1] = dy / l; this.assisted[2] = dz / l; }
+    }
+    return found ? this.assisted : a;
   }
 
   /** Eye position plus MUZZLE_OFFSET along aim, into a scratch vector (copy to keep). */
@@ -796,6 +888,8 @@ export class Sim {
     const pos: Vec3 = [s.pos[0], s.pos[1], s.pos[2]];
     events.push({ t: 'expire', pos });
     if (s.recipe.rules.length === 0) return;
+    // onMiss: one of the gun's own shots ended without touching anything.
+    if (!s.hostile && s.depth === 1 && s.hitIds.length === 0) this.trigger(s.recipe, 'onMiss', pos, s.vel, s.depth, events, undefined, s);
     const v = s.vel;
     if (!wall) {
       this.trigger(s.recipe, 'onExpire', pos, v, s.depth, events, undefined, s);

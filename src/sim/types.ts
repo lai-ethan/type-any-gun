@@ -125,9 +125,60 @@ export interface ShotFx {
 /** A damaging area left by the `zone` effect (Task 8). */
 export interface Zone { pos: Vec3; radius: number; dps: number; secondsLeft: number }
 
-export interface PlayerState { pos: Vec3; vel: Vec3; aim: Vec3; pips: number; airborne: boolean; shieldS: number; invulnS: number }
+export interface PlayerState {
+  pos: Vec3; vel: Vec3; aim: Vec3; pips: number; airborne: boolean; shieldS: number; invulnS: number;
+  /**
+   * Movement modifiers the sim's effects set (sim/buffs.ts) and game/player.ts stepPlayer reads.
+   * The sim's player always has one; game/player.ts syncToSim shares it with the game's player.
+   */
+  mods?: PlayerMods;
+  /** What the player's movement did this step (game/player.ts syncToSim writes it; the movement triggers read it). */
+  motion?: MotionFlags;
+  /** What carries from room to room for the whole run (game/run.ts copies it into each new sim). */
+  perks?: Perks;
+}
 
-export interface FireInput { held: boolean; pressed: boolean; reload: boolean }
+/** Multipliers on game/player.ts PLAYER values; 1 (or 0 / false) is unchanged. */
+export interface PlayerMods {
+  speedMul: number; jumpMul: number; gravityMul: number; dashMul: number;
+  /** Extra jumps in the air. */
+  airJumps: number;
+  /** Holding jump while falling glides (fall speed capped). */
+  glide: boolean;
+  /** Upward thrust while jump is held in the air, m/s² (0 = none); fuel is the player's own (player.ts). */
+  jetpack: number;
+  /** Bumped by dashReset: the dash cooldown ends when it changes. */
+  dashResets: number;
+  /** Player body scale (growSelf / shrinkSelf): enemy hits use it; the renderer scales the view. */
+  size: number;
+}
+
+export function neutralMods(): PlayerMods {
+  return { speedMul: 1, jumpMul: 1, gravityMul: 1, dashMul: 1, airJumps: 0, glide: false, jetpack: 0, dashResets: 0, size: 1 };
+}
+
+export interface MotionFlags {
+  dashed: boolean; jumped: boolean; landed: boolean; slid: boolean; sliding: boolean;
+  /** Horizontal speed, m/s. */
+  speed: number;
+}
+
+/** Run-long gains: bonus max pips (maxPipUp), spare lives (extraLife), stacked damage (rampDamage), banked pickups. */
+export interface Perks {
+  bonusPips: number; lives: number; ramp: number;
+  /** Timed pickups collected as a fight ended (world.ts endFight): applied when the next fight starts. */
+  banked: string[];
+}
+
+export function freshPerks(): Perks {
+  return { bonusPips: 0, lives: 0, ramp: 1, banked: [] };
+}
+
+/**
+ * One step's input. `ads` (optional): aiming down sights (right mouse); a scoped gun (Emitter.zoom)
+ * fires a tighter spread while it is held.
+ */
+export interface FireInput { held: boolean; pressed: boolean; reload: boolean; ads?: boolean }
 
 export type SimEvent =
   | { t: 'fire'; kick: number } | { t: 'spawn'; shot: number } | { t: 'hit'; target: number; pos: Vec3; damage: number; color?: string; crit?: true }
@@ -149,7 +200,11 @@ export type SimEvent =
   // killed enemy stays there until the next step).
   | { t: 'enemySpawn'; target: number; kind: string; pos: Vec3; rank?: EnemyRank }
   | { t: 'enemyWindup'; target: number; kind: string; s: number }
-  | { t: 'bossSummon'; target: number; count: number } | { t: 'bossPhase'; target: number; phase: number };
+  | { t: 'bossSummon'; target: number; count: number } | { t: 'bossPhase'; target: number; phase: number }
+  // pickup: the player collected pickup `kind` (world.ts DropKind) at `pos`. revive: an extra life was spent
+  // (the player is back at `pips`). companion: a companion (`kind`, companions.ts) arrived or left.
+  | { t: 'pickup'; kind: string; pos: Vec3 } | { t: 'revive'; pips: number }
+  | { t: 'companion'; kind: string; pos: Vec3; gone?: true };
 
 /** What a contact or flight handler decides for a shot. */
 export type ShotFate = 'keep' | 'remove';

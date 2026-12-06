@@ -6,7 +6,7 @@
 
 import { describe } from '../recipe/describe';
 import { EFFECTS, FLIGHTS, TRIGGERS } from '../recipe/parts';
-import { LIMITS, normalize, type Emitter, type Recipe, type Rule } from '../recipe/schema';
+import { AKIMBO_RATE, LIMITS, normalize, type Emitter, type Recipe, type Rule } from '../recipe/schema';
 import { BURST_GAP_S } from '../sim/sim';
 
 /** Fraction of the budget below which a gun is raised. */
@@ -64,7 +64,8 @@ function halfCopy(r: Recipe): Recipe {
 export function pullRate(e: Emitter): number {
   // A burst blocks the next pull until its last shot is out.
   const burst = e.kind === 'burst' ? (atLeast(e.count, 1) - 1) * BURST_GAP_S : 0;
-  const gap = Math.max(1 / atLeast(e.rate, RATE_MIN), burst);
+  const akimbo = (e.hands ?? 1) > 1 ? AKIMBO_RATE : 1;
+  const gap = Math.max(1 / (atLeast(e.rate, RATE_MIN) * akimbo), burst);
   const charge = e.kind === 'charge' ? atLeast(e.chargeS, 0) : 0;
   const mag = atLeast(e.magazine, 1);
   return mag / ((mag - 1) * (gap + charge) + charge + Math.max(atLeast(e.reloadS, 0), gap));
@@ -99,7 +100,7 @@ function shotsCost(r: Recipe, depth: number, shotsPerS: number, spreadDeg: numbe
     if (t?.per !== 'shot') return 0;
     // A hit or kill needs the shot to land.
     const lands = rule.trigger === 'onHit' || rule.trigger === 'onKill' ? hits : 1;
-    return ruleCost(r, rule, depth, t.freq * shotsPerS * lands);
+    return ruleCost(r, rule, depth, (t.freq * shotsPerS * lands) / everyNth(rule));
   });
   // A shot that does not pierce either hits or expires, never both: an onHit rule and an
   // onExpire rule with the same effect (an explosive's pair) go off once a shot, priced
@@ -108,6 +109,11 @@ function shotsCost(r: Recipe, depth: number, shotsPerS: number, spreadDeg: numbe
   for (const [h, x] of paired) { total += Math.max(each[h]!, each[x]!); each[h] = 0; each[x] = 0; }
   for (const c of each) total += c;
   return total;
+}
+
+/** A rule that fires on every n-th event fires 1/n as often (everyNthShot defaults to every 3rd). */
+function everyNth(rule: Rule): number {
+  return Math.max(1, rule.n ?? (rule.trigger === 'everyNthShot' ? 3 : 1));
 }
 
 /** Index pairs [onHit, onExpire] of rules with the same effect (kind and every parameter), each rule in one pair at most. */
@@ -190,12 +196,34 @@ export function cost(r: Recipe): number {
     const perS = t.per === 'reload'
       ? (t.freq * pulls) / atLeast(e.magazine, 1)
       : rule.trigger === 'onTimer' ? t.freq / atLeast(rule.everyS, LIMITS.everyS[0]) : t.freq;
-    total += ruleCost(r, rule, 1, perS);
+    total += ruleCost(r, rule, 1, perS / everyNth(rule));
   }
   const hurt = 1 + DESPERATION_SHARE * Math.min(1, atLeast(e.desperation ?? 0, 0));
-  total *= hurt * hurt;
+  total *= hurt * hurt * passiveFactor(e);
   total -= SELF_DAMAGE_CREDIT * Math.min(atLeast(e.selfDamage, 0) * pulls, SELF_DAMAGE_MAX_PIPS_PER_S);
   return Math.max(0, total);
+}
+
+/** Handling passives price: aim assist lands more shots, a crit bonus hits harder, a scope is mostly comfort. */
+export const AIM_ASSIST_PRICE = 0.3;
+export const CRIT_BONUS_PRICE = 0.15;
+export const ZOOM_PRICE = 0.02;
+function passiveFactor(e: Emitter): number {
+  return (1 + AIM_ASSIST_PRICE * Math.min(1, atLeast(e.aimAssist ?? 0, 0)))
+    * (1 + CRIT_BONUS_PRICE * Math.min(2, atLeast(e.critBonus ?? 0, 0)))
+    * (1 + ZOOM_PRICE * Math.max(0, (e.zoom ?? 1) - 1));
+}
+
+/**
+ * The share (0-1) of cost(r) spent on utility effects (EffectPart.utility: movement, defence,
+ * economy, crowd control): power the test range cannot see. Counts the gun's own rules (per shot
+ * and gun level); children's utility rules are rare and left to the damage they do.
+ */
+export function utilityShare(r: Recipe): number {
+  const total = cost(r);
+  if (total <= 0) return 0;
+  const bare = cost({ ...r, rules: r.rules.filter((x) => !EFFECTS[x.effect.kind]?.utility) });
+  return Math.min(1, Math.max(0, (total - bare) / total));
 }
 
 // ---------------------------------------------------------------- fitting

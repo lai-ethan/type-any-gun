@@ -357,6 +357,8 @@ describe('Run: pips and death', () => {
       const r = rig();
       await reach(r, 8);
       r.run.sim.player.pips = before;
+      // Only the boss's own pip: no drops (an elite's heart would add one by chance).
+      worldOf(r.run.sim).mods.dropChance = 0;
       clearRoom(r.run);
       expect(r.run.sim.player.pips).toBe(after);
       await r.run.answer('x');

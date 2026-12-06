@@ -19,7 +19,7 @@
 //
 // Arena size is never assumed: every limit comes from the `bounds` passed in.
 
-import type { AABB, PlayerState } from '../sim/types';
+import { neutralMods, type AABB, type PlayerMods, type PlayerState } from '../sim/types';
 
 export interface MoveInput {
   fwd: number; right: number;
@@ -115,7 +115,17 @@ export const PLAYER = {
   fovKickDeg: 10,
   /** How deep a landing dips the eye at most, m. */
   landDipM: 0.16,
+
+  /** Gliding (PlayerMods.glide, jump held while falling): fall speed at most, m/s. */
+  glideFallSpeed: 2.5,
+  /** Jetpack (PlayerMods.jetpack): seconds of thrust in a full tank; it refills on the ground at this many per second. */
+  jetFuelS: 1.5,
+  jetRefillPerS: 1,
+  /** Jetpack climb speed at most, m/s. */
+  jetMaxRise: 6,
 } as const;
+
+const NEUTRAL: PlayerMods = neutralMods();
 
 export type MoveEvent =
   | { t: 'step'; speed01: number }
@@ -145,6 +155,14 @@ export interface PlayerMotion {
   slideS: number;
   slideBoostCooldown: number;
   bobPhase: number;
+  /** Air jumps used since the ground (PlayerMods.airJumps). */
+  airJumpsUsed: number;
+  /** Jetpack fuel, seconds (PlayerMods.jetpack). */
+  jetFuel: number;
+  /** The PlayerMods.dashResets count last seen: a change ends the dash cooldown. */
+  dashResetsSeen: number;
+  /** True while the jetpack thrusts or the player glides (renderer and sound). */
+  flying: boolean;
 
   // ---- read by the renderer (all smooth, updated each step)
   /** Horizontal speed / PLAYER.speed, clamped to 0..1. */
@@ -183,6 +201,7 @@ function newMotion(): PlayerMotion {
     coyote: 0, jumpBuffer: 0, jumpHeld: false, jumpRising: false,
     dashLeft: 0, dashCooldown: 0, dashDx: 0, dashDz: 0, dashEntry: 0, dashGraceS: 0,
     sliding: false, slideS: 0, slideBoostCooldown: 0, bobPhase: 0,
+    airJumpsUsed: 0, jetFuel: PLAYER.jetFuelS, dashResetsSeen: 0, flying: false,
     speed01: 0, hSpeed: 0, fovKick: 0, dashT: 0, dashReady01: 1, landImpulse: 0, strafeTilt: 0,
     bob: 0, bobSide: 0, crouch: 0, stepSmooth: 0, eyeOffset: 0, events: [],
   };
@@ -205,15 +224,31 @@ export function resetMotion(p: PlayerState): void {
 
 /**
  * Copies the player into the sim's player before a sim step: position, velocity,
- * aim, airborne, and the dash's invulnerability (as a floor under `invulnS`).
+ * aim, airborne, and the dash's invulnerability (as a floor under `invulnS`). The
+ * step's movement edges (dash, jump, landing, slide) and speed go to `sp.motion`
+ * for the gun's movement triggers, and the sim's PlayerMods (speed boosts, jumps,
+ * gravity, jetpack: src/sim/buffs.ts) come back to `me.mods` for the next stepPlayer.
+ * The game and the headless bot both call this, so both get the same mods.
  */
 export function syncToSim(me: PlayerState, sp: PlayerState): void {
   sp.pos[0] = me.pos[0]; sp.pos[1] = me.pos[1]; sp.pos[2] = me.pos[2];
   sp.vel[0] = me.vel[0]; sp.vel[1] = me.vel[1]; sp.vel[2] = me.vel[2];
   sp.aim[0] = me.aim[0]; sp.aim[1] = me.aim[1]; sp.aim[2] = me.aim[2];
   sp.airborne = me.airborne;
-  const grace = motionOf(me).dashGraceS;
+  const mo = motionOf(me);
+  const grace = mo.dashGraceS;
   if (grace > sp.invulnS) sp.invulnS = grace;
+  const f = sp.motion ?? (sp.motion = { dashed: false, jumped: false, landed: false, slid: false, sliding: false, speed: 0 });
+  f.dashed = false; f.jumped = false; f.landed = false; f.slid = false;
+  for (const e of mo.events) {
+    if (e.t === 'dash') f.dashed = true;
+    else if (e.t === 'jump') f.jumped = true;
+    else if (e.t === 'land') f.landed = true;
+    else if (e.t === 'slide') f.slid = true;
+  }
+  f.sliding = mo.sliding;
+  f.speed = mo.hSpeed;
+  if (sp.mods) me.mods = sp.mods;
 }
 
 const EPS = 1e-9;
@@ -328,6 +363,13 @@ export function stepPlayer(p: PlayerState, m: MoveInput, solids: readonly AABB[]
   const ev = mo.events;
   ev.length = 0;
   const P = PLAYER;
+  // The gun's and the pickups' movement mods (src/sim/buffs.ts), read from the sim through syncToSim.
+  const M = p.mods ?? NEUTRAL;
+  const runSpeed = P.speed * M.speedMul;
+  const maxSpeed = P.maxSpeed * M.speedMul;
+  const jumpSpeed = P.jumpSpeed * M.jumpMul;
+  const gravity = P.gravity * M.gravityMul;
+  if (M.dashResets !== mo.dashResetsSeen) { mo.dashResetsSeen = M.dashResets; mo.dashCooldown = 0; }
   mo.dashCooldown = Math.max(0, mo.dashCooldown - dt);
   mo.dashGraceS = Math.max(0, mo.dashGraceS - dt);
   mo.slideBoostCooldown = Math.max(0, mo.slideBoostCooldown - dt);
@@ -351,15 +393,22 @@ export function stepPlayer(p: PlayerState, m: MoveInput, solids: readonly AABB[]
   // Upward speed while marked grounded comes from an effect (recoil jump): treat it as air.
   const wasAirborne = p.airborne;
   let grounded = !p.airborne && p.vel[1] <= 0;
-  if (grounded) mo.coyote = P.coyoteS;
+  if (grounded) {
+    mo.coyote = P.coyoteS;
+    mo.airJumpsUsed = 0;
+    mo.jetFuel = Math.min(P.jetFuelS, mo.jetFuel + P.jetRefillPerS * dt);
+  }
 
   // ---- jump: press edge buffered; coyote time after leaving an edge
   const pressed = m.jump && !mo.jumpHeld;
   mo.jumpHeld = m.jump;
   if (pressed) mo.jumpBuffer = P.jumpBufferS;
   let jumped = false;
-  if (mo.jumpBuffer > 0 && (grounded || mo.coyote > 0) && p.vel[1] <= P.jumpSpeed) {
-    p.vel[1] = P.jumpSpeed;
+  // An air jump (double jump): a fresh press in the air, past coyote time, with jumps left.
+  const airJump = pressed && !grounded && mo.coyote <= 0 && mo.airJumpsUsed < M.airJumps;
+  if ((mo.jumpBuffer > 0 && (grounded || mo.coyote > 0) && p.vel[1] <= jumpSpeed) || airJump) {
+    if (airJump) mo.airJumpsUsed++;
+    p.vel[1] = jumpSpeed;
     mo.jumpBuffer = 0;
     mo.coyote = 0;
     mo.jumpRising = true;
@@ -367,9 +416,9 @@ export function stepPlayer(p: PlayerState, m: MoveInput, solids: readonly AABB[]
     grounded = false;
     // Hop momentum: horizontal speed is kept (no ground friction this step), up to the cap.
     const h = Math.hypot(p.vel[0], p.vel[2]);
-    if (h > P.maxSpeed) setHSpeed(p, P.maxSpeed);
+    if (h > maxSpeed) setHSpeed(p, maxSpeed);
     if (mo.sliding) { mo.sliding = false; ev.push({ t: 'slideEnd' }); }
-    ev.push({ t: 'jump', speed: Math.min(h, P.maxSpeed) });
+    ev.push({ t: 'jump', speed: Math.min(h, maxSpeed) });
   }
   // Variable height: letting go while rising cuts the jump once.
   if (mo.jumpRising && !m.jump && p.vel[1] > 0) {
@@ -409,7 +458,7 @@ export function stepPlayer(p: PlayerState, m: MoveInput, solids: readonly AABB[]
   }
 
   // ---- horizontal velocity
-  const topSpeed = crouch && !mo.sliding ? P.crouchSpeed : P.speed;
+  const topSpeed = (crouch && !mo.sliding ? P.crouchSpeed : P.speed) * M.speedMul;
   const tx = wx * topSpeed;
   const tz = wz * topSpeed;
   if (grounded) {
@@ -450,7 +499,7 @@ export function stepPlayer(p: PlayerState, m: MoveInput, solids: readonly AABB[]
     if (before > topSpeed && along > -0.2) {
       // Faster than a run and not braking: turning keeps the speed, strafing adds a little.
       const after = Math.hypot(p.vel[0], p.vel[2]);
-      setHSpeed(p, Math.min(P.maxSpeed, Math.max(before, after) + P.airStrafeGain * side * dt));
+      setHSpeed(p, Math.min(maxSpeed, Math.max(before, after) + P.airStrafeGain * side * dt));
     }
   } else {
     const k = Math.exp(-P.airDrag * dt);
@@ -463,13 +512,27 @@ export function stepPlayer(p: PlayerState, m: MoveInput, solids: readonly AABB[]
   if (mo.dashLeft > EPS) {
     // The last step of a dash is partly dash, so the dash covers exactly dashSpeed × dashS.
     const f = Math.min(1, mo.dashLeft / dt);
-    p.vel[0] = mo.dashDx * P.dashSpeed * f + p.vel[0] * (1 - f);
-    p.vel[2] = mo.dashDz * P.dashSpeed * f + p.vel[2] * (1 - f);
+    p.vel[0] = mo.dashDx * P.dashSpeed * M.dashMul * f + p.vel[0] * (1 - f);
+    p.vel[2] = mo.dashDz * P.dashSpeed * M.dashMul * f + p.vel[2] * (1 - f);
     mo.dashLeft = Math.max(0, mo.dashLeft - dt);
     dashEnded = mo.dashLeft <= EPS;
   } else {
     hs = Math.hypot(p.vel[0], p.vel[2]);
-    if (hs > P.maxSpeed) setHSpeed(p, P.maxSpeed);
+    if (hs > maxSpeed) setHSpeed(p, maxSpeed);
+  }
+
+  // ---- jetpack and glide (jump held in the air, not on a jump's own rise)
+  mo.flying = false;
+  let gliding = false;
+  if (!grounded && m.jump && !jumped) {
+    if (M.jetpack > 0 && mo.jetFuel > 0 && !mo.jumpRising) {
+      mo.jetFuel = Math.max(0, mo.jetFuel - dt);
+      p.vel[1] = Math.min(P.jetMaxRise, p.vel[1] + (M.jetpack + gravity) * dt);
+      mo.flying = true;
+    } else if (M.glide && p.vel[1] <= 0) {
+      gliding = true;
+      mo.flying = true;
+    }
   }
 
   // ---- move and collide: on the ground a low step is walked up; in the air a ledge just
@@ -484,18 +547,19 @@ export function stepPlayer(p: PlayerState, m: MoveInput, solids: readonly AABB[]
   // The eye follows a step up smoothly instead of popping.
   if (lifted > 0) mo.stepSmooth = Math.max(-P.stepUpM, mo.stepSmooth - lifted);
   // Exact for constant gravity, so the jump apex does not depend on dt.
-  const dy = p.vel[1] * dt - 0.5 * P.gravity * dt * dt;
-  p.vel[1] -= P.gravity * dt;
+  const dy = gliding ? Math.max(-P.glideFallSpeed * dt, p.vel[1] * dt - 0.5 * gravity * dt * dt) : p.vel[1] * dt - 0.5 * gravity * dt * dt;
+  p.vel[1] -= gravity * dt;
+  if (gliding && p.vel[1] < -P.glideFallSpeed) p.vel[1] = -P.glideFallSpeed;
   p.airborne = !moveVertical(p, dy, solids, bounds);
   if (dashEnded) {
     // The dash ends in a run at dashCarry × speed (more if the input was faster): momentum.
-    const exit = Math.max(P.speed * P.dashCarry, Math.min(P.maxSpeed, mo.dashEntry));
+    const exit = Math.max(runSpeed * P.dashCarry, Math.min(maxSpeed, mo.dashEntry));
     if (p.vel[0] !== 0 || mo.dashDx === 0) p.vel[0] = mo.dashDx * exit;
     if (p.vel[2] !== 0 || mo.dashDz === 0) p.vel[2] = mo.dashDz * exit;
   }
 
   if (wasAirborne && !p.airborne) {
-    const impact = Math.max(0, -(vyBefore - P.gravity * dt));
+    const impact = Math.max(0, -(vyBefore - gravity * dt));
     mo.landImpulse = Math.max(mo.landImpulse, clamp01(impact / 14));
     ev.push({ t: 'land', impact });
   }

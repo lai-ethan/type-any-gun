@@ -60,11 +60,23 @@ export const EFFECT_TINT: Record<EffectKind, string> = {
   teleport: '#e15cff', heal: '#5cff8a', shield: '#5cc8ff', zone: '#c8ff3a', charm: '#ff8ad8', damageBoost: '#ff3a3a',
   rateBoost: '#ffea3a', recoilJump: '#ffffff', ricochet: '#d0d0d0', leech: '#b0003a', mark: '#ff2a6a',
   gravityFlip: '#9a7aff', confetti: '#ffffff',
+  speedBoost: '#5cffd8', jumpBoost: '#9affc8', lowGravitySelf: '#b8a7ff', glide: '#d8f0ff', jetpack: '#ff9a3a',
+  dashReset: '#5cd8ff', dashBoost: '#5cb0ff', ammoRefill: '#ffd25c', reloadBoost: '#ffe48a', maxPipUp: '#ff5c8a',
+  extraLife: '#ffd700', invisibility: '#a0a0c8', growSelf: '#ffb05c', shrinkSelf: '#b0ff5c', invulnerable: '#fff6a0',
+  magnet: '#7a5cff', scoreMult: '#ffd700', thorns: '#7aff3a', armor: '#a8b8c8', rampDamage: '#ff5c3a',
+  rocketJump: '#ff7a1a', grapple: '#c8c8c8', blink: '#e15cff', dropPickup: '#5cff8a', luck: '#3aff7a',
+  slowEnemies: '#5c8cff', stunDance: '#ff5ce1', polymorph: '#ffe75c', fear: '#6a3aff', corpseExplode: '#ff4a12',
+  chainOnDeath: '#c9ff3a', gravityWorld: '#9a7aff', freezeTime: '#c8f0ff', reveal: '#ff2a6a', enlarge: '#ffb05c',
+  launchEnemy: '#9a7aff', yank: '#7a5cff', bounty: '#ffd700', summonDrone: '#7df9ff', summonPet: '#ffb86c',
+  summonTurret: '#c8c8c8', summonOrbs: '#c9a7ff', summonDecoy: '#ff8ad8',
 };
 /** Effects felt by the player: they also tint the screen edge. */
 const SCREEN_TINT: Partial<Record<EffectKind, number>> = {
   heal: 0.35, shield: 0.3, slowTime: 0.45, damageBoost: 0.3, rateBoost: 0.3, teleport: 0.4, swap: 0.4,
   gravityFlip: 0.4, recoilJump: 0.2, leech: 0.25,
+  speedBoost: 0.25, jumpBoost: 0.2, lowGravitySelf: 0.25, jetpack: 0.2, dashReset: 0.2, ammoRefill: 0.2, maxPipUp: 0.4,
+  extraLife: 0.4, invisibility: 0.35, invulnerable: 0.35, armor: 0.25, rocketJump: 0.2, blink: 0.4, freezeTime: 0.5,
+  gravityWorld: 0.3, reveal: 0.25, thorns: 0.2, scoreMult: 0.2,
 };
 const CONFETTI = ['#ff4d6d', '#ffd23f', '#3bceac', '#4d96ff', '#c77dff', '#ffffff'];
 

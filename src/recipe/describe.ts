@@ -12,7 +12,23 @@ const WHEN: Record<Exclude<Trigger, 'onTimer'>, string> = {
   onFire: 'each shot', onHit: 'on hit', onBounce: 'on bounce', onKill: 'on kill',
   onExpire: 'where it lands', whileHeld: 'while held', onReload: 'on reload',
   onEmpty: 'when empty', whenLowHealth: 'at low health', whenAirborne: 'in the air', onDamaged: 'when you are hit',
+  onDash: 'when you dash', onJump: 'when you jump', onLand: 'when you land', onSlide: 'when you slide',
+  whileMoving: 'while you move', whileStill: 'while you stand still', whileSliding: 'while you slide',
+  onHeadshot: 'on a headshot', onMultiKill: 'on a multi-kill', onRoomStart: 'at the start of each room',
+  onPickup: 'when you pick something up', onEnemyDeathNear: 'when an enemy dies near you', whenFullHealth: 'at full health',
+  onShieldBreak: 'when your shield breaks', everyNthShot: 'every 3rd shot', onLastShot: 'on the last shot',
+  onFirstShot: 'on the first shot after a reload', onMiss: 'on a miss', always: 'always',
 };
+
+/** Pickup names by dropPickup count (sim/world.ts PICKUP_KINDS order). */
+export const PICKUP_NAMES: readonly string[] = ['heart', 'shield', 'speed', 'double damage', 'rapid fire', 'infinite ammo',
+  'magnet', 'star', 'time slow', 'double score', 'nuke', 'overcharge'];
+
+/** "a heart" for dropPickup with count k (1-12). */
+function pickupName(count: number): string {
+  const name = PICKUP_NAMES[Math.min(PICKUP_NAMES.length, Math.max(1, count)) - 1]!;
+  return name === 'heart' ? 'drops a heart' : `drops a ${name} pickup`;
+}
 
 /** Singular and plural names for a spawned child gun, by its emitter. */
 const CHILD_GUN: Record<EmitterKind, [string, string]> = {
@@ -74,12 +90,63 @@ function doing(e: Effect, parent: Recipe): string {
     case 'mark': return 'marks';
     case 'gravityFlip': return 'makes enemies float';
     case 'confetti': return 'throws confetti';
+    case 'speedBoost': return 'makes you faster';
+    case 'jumpBoost': return 'gives you higher jumps and air jumps';
+    case 'lowGravitySelf': return 'gives you low gravity';
+    case 'glide': return 'lets you glide';
+    case 'jetpack': return 'gives you a jetpack';
+    case 'dashReset': return 'resets your dash';
+    case 'dashBoost': return 'boosts your dash';
+    case 'ammoRefill': return 'refills ammo';
+    case 'reloadBoost': return 'speeds up reloads';
+    case 'maxPipUp': return 'adds a max health pip';
+    case 'extraLife': return 'gives you an extra life';
+    case 'invisibility': return 'makes you invisible';
+    case 'growSelf': return 'makes you big';
+    case 'shrinkSelf': return 'makes you tiny';
+    case 'invulnerable': return 'makes you invulnerable';
+    case 'magnet': return 'pulls pickups to you';
+    case 'scoreMult': return 'doubles score';
+    case 'thorns': return 'hurts enemies that touch you';
+    case 'armor': return 'gives you armor';
+    case 'rampDamage': return 'stacks more damage';
+    case 'rocketJump': return 'rocket-jumps you';
+    case 'grapple': return 'grapples you there';
+    case 'blink': return 'blinks you forward';
+    case 'dropPickup': return pickupName(e.count);
+    case 'luck': return 'makes enemies drop more pickups';
+    case 'slowEnemies': return 'slows enemies';
+    case 'stunDance': return 'makes enemies dance';
+    case 'polymorph': return 'turns enemies into critters';
+    case 'fear': return 'scares enemies away';
+    case 'corpseExplode': return 'makes enemies explode when they die';
+    case 'chainOnDeath': return 'spreads statuses when enemies die';
+    case 'gravityWorld': return 'lowers gravity for everyone';
+    case 'freezeTime': return 'stops time';
+    case 'reveal': return 'reveals enemies through walls';
+    case 'enlarge': return 'makes enemies huge';
+    case 'launchEnemy': return 'launches enemies into the air';
+    case 'yank': return 'yanks enemies to you';
+    case 'bounty': return 'puts a bounty on an enemy';
+    case 'summonDrone': return e.count === 1 ? 'summons a drone' : `summons ${e.count} drones`;
+    case 'summonPet': return e.count === 1 ? 'summons a pet' : `summons ${e.count} pets`;
+    case 'summonTurret': return e.count === 1 ? 'places a turret' : `places ${e.count} turrets`;
+    case 'summonOrbs': return 'summons shield orbs';
+    case 'summonDecoy': return 'leaves a decoy';
   }
 }
 
 /** The words for when a rule fires; onTimer from its everyS. */
 function whenOf(rule: Rule): string {
-  return rule.trigger === 'onTimer' ? `every ${n(rule.everyS)} s` : WHEN[rule.trigger];
+  if (rule.trigger === 'onTimer') return `every ${n(rule.everyS)} s`;
+  if (rule.trigger === 'everyNthShot') return `every ${ordinal(rule.n ?? 3)} shot`;
+  if (rule.n !== undefined && rule.n > 1) return `${WHEN[rule.trigger]} (every ${ordinal(rule.n)} time)`;
+  return WHEN[rule.trigger];
+}
+
+function ordinal(k: number): string {
+  const s = k % 100 >= 11 && k % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][k % 10] ?? 'th';
+  return `${k}${s}`;
 }
 
 /** Flight words in the fire clause ("homing, bouncing shots"); straight says nothing. */
@@ -122,6 +189,17 @@ function prices(r: Recipe): string[] {
   else if (e.magazine <= 3) out.push(slow ? `only ${e.magazine} shots, then a slow ${s} s reload` : `only ${e.magazine} shots before reloading`);
   else if (slow) out.push(`reloads slowly (${s} s)`);
   if (e.selfDamage > 0) out.push('hurts you to fire');
+  return out;
+}
+
+/** The handling passives (Emitter.aimAssist, zoom, hands, critBonus), each as a short clause. */
+function handling(r: Recipe): string[] {
+  const e = r.emitter;
+  const out: string[] = [];
+  if ((e.hands ?? 1) > 1) out.push('one in each hand');
+  if ((e.aimAssist ?? 0) > 0) out.push('auto-aims at heads');
+  if ((e.zoom ?? 1) > 1) out.push(`${n(e.zoom!)}x scope`);
+  if ((e.critBonus ?? 0) > 0) out.push('bigger headshots');
   return out;
 }
 
@@ -172,6 +250,11 @@ function compose(r: Recipe, fire: string, tail: string): { line: string; cut: bo
   let said = 0;
   if ((r.emitter.desperation ?? 0) > 0) {
     const next = join(body, 'fires faster and harder as you lose health');
+    if (room(next)) { body = next; said++; } else cut = true;
+  }
+  for (const clause of handling(r)) {
+    if (cut) break;
+    const next = join(body, clause);
     if (room(next)) { body = next; said++; } else cut = true;
   }
   for (const [when, whats] of groups(r)) {

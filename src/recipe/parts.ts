@@ -16,6 +16,12 @@ export interface EffectPart {
   kind: EffectKind; meaning: string; cost: number; defaults: Partial<Effect>; shotShare?: number; maxPerS?: number;
   /** Acts on everything within `radius`: the balance code scales the cost with the area reached. */
   area?: boolean;
+  /**
+   * Power the test range cannot see (movement, defence, economy, crowd control that deals no damage):
+   * calibration lowers the damage it aims for by the share of the gun's cost these take, never below
+   * balance/range.ts UTILITY_FLOOR of it, so a utility gun is neither free power nor a gun with no damage.
+   */
+  utility?: boolean;
 }
 /**
  * How often a trigger fires, for the balance code. `per` says what `freq` counts:
@@ -58,6 +64,52 @@ export const EFFECTS: Record<EffectKind, EffectPart> = {
   mark: { kind: 'mark', meaning: 'Marks the target so it takes up to 50% more damage for 5 s.', cost: 29, defaults: {}, maxPerS: 0.6 },
   gravityFlip: { kind: 'gravityFlip', meaning: 'Makes enemies within radius float helplessly for 3 s.', cost: 21, defaults: {}, area: true, maxPerS: 1 },
   confetti: { kind: 'confetti', meaning: 'A harmless burst of confetti, for looks only.', cost: 0, defaults: {} },
+  // ── On the player ──
+  speedBoost: { kind: 'speedBoost', meaning: 'Makes the player run up to 1.6x faster for a few seconds.', cost: 60, defaults: { durationS: 3 }, maxPerS: 0.34, utility: true },
+  jumpBoost: { kind: 'jumpBoost', meaning: 'Higher jumps and extra jumps in the air for a few seconds.', cost: 30, defaults: { durationS: 3 }, maxPerS: 0.34, utility: true },
+  lowGravitySelf: { kind: 'lowGravitySelf', meaning: 'The player falls slowly (low gravity) for a few seconds.', cost: 20, defaults: { durationS: 3 }, maxPerS: 0.34, utility: true },
+  glide: { kind: 'glide', meaning: 'Holding jump in the air glides down slowly.', cost: 20, defaults: { durationS: 3 }, maxPerS: 0.34, utility: true },
+  jetpack: { kind: 'jetpack', meaning: 'Holding jump in the air flies upward until the fuel runs out.', cost: 45, defaults: { durationS: 3 }, maxPerS: 0.34, utility: true },
+  dashReset: { kind: 'dashReset', meaning: 'The dash is ready again at once.', cost: 25, defaults: {}, maxPerS: 1, utility: true },
+  dashBoost: { kind: 'dashBoost', meaning: 'Dashes go further and recharge faster for a few seconds.', cost: 30, defaults: { durationS: 3 }, maxPerS: 0.34, utility: true },
+  ammoRefill: { kind: 'ammoRefill', meaning: 'Puts rounds back in the magazine.', cost: 15, defaults: {}, maxPerS: 2 },
+  reloadBoost: { kind: 'reloadBoost', meaning: 'Reloads go faster for a few seconds.', cost: 25, defaults: { durationS: 3 }, maxPerS: 0.34 },
+  maxPipUp: { kind: 'maxPipUp', meaning: 'One more health pip for the rest of the run (at most 3 more).', cost: 400, defaults: {}, maxPerS: 0.02, utility: true },
+  extraLife: { kind: 'extraLife', meaning: 'An extra life: the next death revives the player at one pip.', cost: 600, defaults: {}, maxPerS: 0.02, utility: true },
+  invisibility: { kind: 'invisibility', meaning: 'Enemies lose track of the player for a few seconds.', cost: 90, defaults: { durationS: 2 }, maxPerS: 0.2, utility: true },
+  growSelf: { kind: 'growSelf', meaning: 'The player grows big and hits 25% harder for a few seconds.', cost: 25, defaults: { durationS: 3 }, maxPerS: 0.34 },
+  shrinkSelf: { kind: 'shrinkSelf', meaning: 'The player shrinks and is harder to hit for a few seconds.', cost: 40, defaults: { durationS: 3 }, maxPerS: 0.34, utility: true },
+  invulnerable: { kind: 'invulnerable', meaning: 'The player cannot be hurt for a moment.', cost: 150, defaults: {}, maxPerS: 0.2, utility: true },
+  magnet: { kind: 'magnet', meaning: 'Pickups fly to the player for a few seconds.', cost: 10, defaults: { durationS: 3, radius: 8 }, maxPerS: 0.34, utility: true },
+  scoreMult: { kind: 'scoreMult', meaning: 'Kills score double for a few seconds.', cost: 15, defaults: { durationS: 3 }, maxPerS: 0.34, utility: true },
+  thorns: { kind: 'thorns', meaning: 'Enemies that touch the player take damage back.', cost: 40, defaults: { durationS: 3 }, maxPerS: 0.34, utility: true },
+  armor: { kind: 'armor', meaning: 'An armour pip that takes the next enemy hit (at most 2).', cost: 120, defaults: {}, maxPerS: 0.1, utility: true },
+  rampDamage: { kind: 'rampDamage', meaning: 'The gun hits harder for the rest of the run, stacking up to double.', cost: 30, defaults: {}, maxPerS: 0.5 },
+  rocketJump: { kind: 'rocketJump', meaning: 'A blast near the player launches them without hurting them.', cost: 5, defaults: { radius: 4 }, maxPerS: 1, utility: true },
+  grapple: { kind: 'grapple', meaning: 'Pulls the player to where it happens.', cost: 10, defaults: {}, maxPerS: 1, utility: true },
+  blink: { kind: 'blink', meaning: 'The player blinks a few metres along their aim.', cost: 10, defaults: {}, maxPerS: 1, utility: true },
+  // ── On enemies and the world ──
+  dropPickup: { kind: 'dropPickup', meaning: 'Drops a pickup (count picks which: 1 heart, 2 shield, ...).', cost: 60, defaults: { count: 1 }, maxPerS: 0.3, utility: true },
+  luck: { kind: 'luck', meaning: 'Enemies drop pickups much more often for a few seconds.', cost: 30, defaults: { durationS: 3 }, maxPerS: 0.34, utility: true },
+  slowEnemies: { kind: 'slowEnemies', meaning: 'Slows enemies within radius to half speed for a few seconds.', cost: 25, defaults: { radius: 6, durationS: 3 }, area: true, maxPerS: 1, utility: true },
+  stunDance: { kind: 'stunDance', meaning: 'Enemies stop and dance on the spot, harmless, for a while.', cost: 30, defaults: {}, maxPerS: 0.75, utility: true },
+  polymorph: { kind: 'polymorph', meaning: 'Turns the target into a small harmless critter for a while.', cost: 45, defaults: {}, maxPerS: 0.5, utility: true },
+  fear: { kind: 'fear', meaning: 'Enemies run away from the player for a while.', cost: 25, defaults: {}, maxPerS: 0.75, utility: true },
+  corpseExplode: { kind: 'corpseExplode', meaning: 'Enemies it touches explode when they die.', cost: 40, defaults: { radius: 3 }, maxPerS: 1, utility: true },
+  chainOnDeath: { kind: 'chainOnDeath', meaning: 'When the target dies its statuses pass to enemies near it.', cost: 20, defaults: { radius: 4 }, maxPerS: 1, utility: true },
+  gravityWorld: { kind: 'gravityWorld', meaning: 'Low gravity for everyone: floaty jumps, slow shells, sluggish enemies.', cost: 20, defaults: { durationS: 4 }, maxPerS: 0.25, utility: true },
+  freezeTime: { kind: 'freezeTime', meaning: 'Stops time for enemies and their shots while the player moves.', cost: 120, defaults: {}, maxPerS: 0.2, utility: true },
+  reveal: { kind: 'reveal', meaning: 'Shows every enemy through walls for a while.', cost: 5, defaults: { durationS: 4 }, maxPerS: 0.25, utility: true },
+  enlarge: { kind: 'enlarge', meaning: 'Makes the target big and slow (easier to hit) for a while.', cost: 15, defaults: {}, maxPerS: 0.75, utility: true },
+  launchEnemy: { kind: 'launchEnemy', meaning: 'Launches the target high into the air, helpless.', cost: 20, defaults: {}, maxPerS: 1, utility: true },
+  yank: { kind: 'yank', meaning: 'Yanks the target to just in front of the player.', cost: 12, defaults: {}, maxPerS: 1, utility: true },
+  bounty: { kind: 'bounty', meaning: 'Puts a bounty on an enemy: killing it gives score and a pip.', cost: 20, defaults: {}, maxPerS: 0.2, utility: true },
+  // ── Companions (power sets their damage; at most 4 at once) ──
+  summonDrone: { kind: 'summonDrone', meaning: 'Summons a drone that follows the player and shoots enemies.', cost: 60, defaults: { durationS: 10 }, maxPerS: 0.25 },
+  summonPet: { kind: 'summonPet', meaning: 'Summons a pet that runs at enemies and bites them.', cost: 50, defaults: { durationS: 10 }, maxPerS: 0.25 },
+  summonTurret: { kind: 'summonTurret', meaning: 'Places a turret that stays and shoots enemies.', cost: 50, defaults: { durationS: 10 }, maxPerS: 0.25 },
+  summonOrbs: { kind: 'summonOrbs', meaning: 'Orbs circle the player, block enemy shots and burn what they touch.', cost: 40, defaults: { durationS: 10 }, maxPerS: 0.25 },
+  summonDecoy: { kind: 'summonDecoy', meaning: 'Leaves a decoy that enemies chase and shoot instead.', cost: 40, defaults: { durationS: 5 }, maxPerS: 0.25, utility: true },
 };
 
 /**
@@ -79,6 +131,25 @@ export const TRIGGERS: Record<Trigger, TriggerPart> = {
   whenLowHealth: { trigger: 'whenLowHealth', meaning: 'Only while the player is low on health.', freq: 0.5, per: 'second' },
   whenAirborne: { trigger: 'whenAirborne', meaning: 'Only while the player is in the air.', freq: 0.4, per: 'second' },
   onDamaged: { trigger: 'onDamaged', meaning: 'When the player takes damage.', freq: 0.1, per: 'second' },
+  onDash: { trigger: 'onDash', meaning: 'When the player dashes.', freq: 0.3, per: 'second' },
+  onJump: { trigger: 'onJump', meaning: 'When the player jumps.', freq: 0.4, per: 'second' },
+  onLand: { trigger: 'onLand', meaning: 'When the player lands.', freq: 0.4, per: 'second' },
+  onSlide: { trigger: 'onSlide', meaning: 'When the player starts a slide.', freq: 0.2, per: 'second' },
+  whileMoving: { trigger: 'whileMoving', meaning: 'Only while the player is moving.', freq: 1.5, per: 'second' },
+  whileStill: { trigger: 'whileStill', meaning: 'Only while the player stands still.', freq: 0.5, per: 'second' },
+  whileSliding: { trigger: 'whileSliding', meaning: 'Only while the player slides.', freq: 0.3, per: 'second' },
+  onHeadshot: { trigger: 'onHeadshot', meaning: 'When a shot hits an enemy\'s weak point.', freq: 0.15, per: 'shot' },
+  onMultiKill: { trigger: 'onMultiKill', meaning: 'When two or more enemies die within a second.', freq: 0.05, per: 'second' },
+  onRoomStart: { trigger: 'onRoomStart', meaning: 'When a fight starts.', freq: 0.02, per: 'second' },
+  onPickup: { trigger: 'onPickup', meaning: 'When the player picks something up.', freq: 0.03, per: 'second' },
+  onEnemyDeathNear: { trigger: 'onEnemyDeathNear', meaning: 'When an enemy dies near the player.', freq: 0.1, per: 'second' },
+  whenFullHealth: { trigger: 'whenFullHealth', meaning: 'Only while the player is at full health.', freq: 0.8, per: 'second' },
+  onShieldBreak: { trigger: 'onShieldBreak', meaning: 'When the player\'s shield or armour takes a hit.', freq: 0.03, per: 'second' },
+  everyNthShot: { trigger: 'everyNthShot', meaning: 'Every n-th shot the gun fires.', freq: 1, per: 'shot' },
+  onLastShot: { trigger: 'onLastShot', meaning: 'The last shot in the magazine.', freq: 1, per: 'reload' },
+  onFirstShot: { trigger: 'onFirstShot', meaning: 'The first shot after a reload.', freq: 1, per: 'reload' },
+  onMiss: { trigger: 'onMiss', meaning: 'When a shot ends without hitting anything.', freq: 0.3, per: 'shot' },
+  always: { trigger: 'always', meaning: 'All the time while the gun is held.', freq: 2, per: 'second' },
 };
 
 export const FLIGHTS: Record<Flight, FlightPart> = {

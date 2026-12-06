@@ -6,8 +6,8 @@ const sorted = (xs: readonly string[]) => [...xs].sort();
 
 describe('parts catalogue', () => {
   it('covers every kind exactly once', () => {
-    expect(EFFECT_KINDS).toHaveLength(25);
-    expect(TRIGGER_KINDS).toHaveLength(12);
+    expect(EFFECT_KINDS).toHaveLength(68);
+    expect(TRIGGER_KINDS).toHaveLength(31);
     expect(FLIGHT_KINDS).toHaveLength(10);
     expect(sorted(Object.keys(EFFECTS))).toEqual(sorted(EFFECT_KINDS));
     expect(sorted(Object.keys(TRIGGERS))).toEqual(sorted(TRIGGER_KINDS));

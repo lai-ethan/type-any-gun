@@ -15,10 +15,12 @@
 //     explosion, ...); the rest are dropped silently.
 //   - Shot count is capped by Sim.makeRoom before any shots are added.
 
-import { LIMITS, type Recipe, type Trigger } from '../recipe/schema';
-import { FLOAT_LIFT, SHRINK_SCALE, dealDamage, runEffect, targetDamageTaken } from './effect-handlers';
+import { LIMITS, type Recipe, type Rule, type Trigger } from '../recipe/schema';
+import { active, maxPips, stepBuffs } from './buffs';
+import { FLOAT_LIFT, SHRINK_SCALE, SLOW_TIME_SCALE, dealDamage, runEffect, targetDamageTaken } from './effect-handlers';
+import { BIG_SCALE, CRITTER_SCALE } from './extra-effects';
 import { DT, shotLife, type Sim } from './sim';
-import type { SimEvent, Target, TriggerCtx } from './types';
+import { isEnemyTarget, type SimEvent, type Target, type TriggerCtx } from './types';
 
 export { targetDamageTaken };
 
@@ -31,6 +33,16 @@ export const LOW_HEALTH_PERIOD_S = 0.5;
 export const LOW_HEALTH_PIPS = 2;
 /** whenAirborne fires this often while player.airborne. */
 export const AIRBORNE_PERIOD_S = 0.5;
+/** whileMoving / whileStill / whileSliding / whenFullHealth / always fire this often while they hold. */
+export const STATE_PERIOD_S = 0.5;
+/** whileMoving: horizontal speed above this, m/s; whileStill: below STILL_SPEED. */
+export const MOVING_SPEED = 2;
+export const STILL_SPEED = 0.5;
+/** onMultiKill: this many kills within MULTI_KILL_S seconds (then the count starts over). */
+export const MULTI_KILL = 2;
+export const MULTI_KILL_S = 1;
+/** onEnemyDeathNear: an enemy dies within this many metres of the player. */
+export const DEATH_NEAR_M = 6;
 
 const EPS = 1e-9;
 
@@ -38,6 +50,20 @@ const EPS = 1e-9;
 // between originating events.
 let nest = 0;
 let budget = 0;
+
+/** Per sim: how many times each rule with an `n` (every Nth time) has been reached. */
+const ruleCounts = new WeakMap<object, WeakMap<Rule, number>>();
+
+/** True on the rule's every n-th call (rules without n: always). */
+function nth(sim: Sim, rule: Rule): boolean {
+  const n = rule.n ?? (rule.trigger === 'everyNthShot' ? 3 : 0);
+  if (n <= 1) return true;
+  let m = ruleCounts.get(sim);
+  if (!m) { m = new WeakMap(); ruleCounts.set(sim, m); }
+  const c = (m.get(rule) ?? 0) + 1;
+  m.set(rule, c % n);
+  return c % n === 0;
+}
 
 /** Runs every rule of `recipe` whose trigger is `trigger`, in rule order. */
 export function fireTrigger(sim: Sim, recipe: Recipe, trigger: Trigger, ctx: TriggerCtx, events: SimEvent[]): void {
@@ -55,6 +81,7 @@ function dispatch(sim: Sim, recipe: Recipe, trigger: Trigger, ctx: TriggerCtx, e
       if (rule.trigger !== trigger || (only >= 0 && i !== only)) continue;
       const kind = rule.effect.kind;
       if ((kind === 'spawn' || kind === 'split') && ctx.depth >= LIMITS.maxDepth) continue;
+      if (!nth(sim, rule)) continue;
       if (budget <= 0) return;
       budget--;
       runEffect(sim, recipe, rule.effect, ctx, events);
@@ -92,6 +119,10 @@ function stepPlayer(sim: Sim): void {
     sim.slowTimeS -= DT;
     if (sim.slowTimeS <= EPS) { sim.slowTimeS = 0; sim.timeScale = 1; }
   }
+  stepBuffs(sim, DT);
+  // freezeTime stops enemies outright; slowTime slows them.
+  if (active(sim, 'freezeTime')) sim.timeScale = 0;
+  else if (sim.timeScale === 0) sim.timeScale = sim.slowTimeS > 0 ? SLOW_TIME_SCALE : 1;
   if (sim.healCooldownS > 0) sim.healCooldownS = Math.max(0, sim.healCooldownS - DT);
   const p = sim.player;
   if (p.shieldS > 0) {
@@ -135,6 +166,13 @@ function stepTarget(sim: Sim, tg: Target, events: SimEvent[]): void {
     tg.pos[1] -= sp.float ?? FLOAT_LIFT;
     delete sp.float;
   }
+  if (st.dance !== undefined) tick(st, 'dance');
+  if (st.fear !== undefined) tick(st, 'fear');
+  if (st.bounty !== undefined) tick(st, 'bounty');
+  if (st.contagious !== undefined) tick(st, 'contagious');
+  if (st.volatile !== undefined && tick(st, 'volatile')) { delete sp.volatile; delete sp.volatileP; }
+  if (st.critter !== undefined && tick(st, 'critter')) tg.radius /= CRITTER_SCALE;
+  if (st.big !== undefined && tick(st, 'big')) tg.radius /= BIG_SCALE;
 }
 
 /** Each zone damages living targets within its radius by dps × DT, then counts down; expired zones are removed. */
@@ -187,11 +225,14 @@ function stepTimedTriggers(sim: Sim, events: SimEvent[]): void {
     T.whileHeld = 0;
     T.lowHealth = 0;
     T.airborne = 0;
+    T.state = {};
   }
-  if (rules.length === 0) return;
+  const mo = sim.player.motion;
+  if (rules.length === 0) { if (mo) clearEdges(mo); return; }
   let held = false;
   let low = false;
   let air = false;
+  const want = new Set<Trigger>();
   for (let i = 0; i < rules.length; i++) {
     const rule = rules[i]!;
     switch (rule.trigger) {
@@ -205,12 +246,90 @@ function stepTimedTriggers(sim: Sim, events: SimEvent[]): void {
       case 'whileHeld': held = true; break;
       case 'whenLowHealth': low = true; break;
       case 'whenAirborne': air = true; break;
-      default: break;
+      default: want.add(rule.trigger); break;
     }
   }
   if (held) T.whileHeld = gate(sim, r, 'whileHeld', sim.triggerDown, T.whileHeld, WHILE_HELD_PERIOD_S, events);
   if (low) T.lowHealth = gate(sim, r, 'whenLowHealth', sim.player.pips <= LOW_HEALTH_PIPS, T.lowHealth, LOW_HEALTH_PERIOD_S, events);
   if (air) T.airborne = gate(sim, r, 'whenAirborne', sim.player.airborne, T.airborne, AIRBORNE_PERIOD_S, events);
+  if (want.size === 0) { if (mo) clearEdges(mo); return; }
+  // Movement edges come from the game's player controller (game/player.ts syncToSim) and the bot alike.
+  const p = sim.player;
+  const speed = mo ? mo.speed : Math.hypot(p.vel[0], p.vel[2]);
+  if (mo) {
+    if (mo.dashed && want.has('onDash')) dispatch(sim, r, 'onDash', feetCtx(sim), events, -1);
+    if (mo.jumped && want.has('onJump')) dispatch(sim, r, 'onJump', feetCtx(sim), events, -1);
+    if (mo.landed && want.has('onLand')) dispatch(sim, r, 'onLand', feetCtx(sim), events, -1);
+    if (mo.slid && want.has('onSlide')) dispatch(sim, r, 'onSlide', feetCtx(sim), events, -1);
+    clearEdges(mo);
+  }
+  const st = T.state;
+  const cond = (t: Trigger, c: boolean): void => {
+    if (want.has(t)) st[t] = gate(sim, r, t, c, st[t] ?? 0, STATE_PERIOD_S, events, t === 'whileSliding' || t === 'whileMoving' ? feetCtx(sim) : undefined);
+  };
+  cond('whileMoving', speed > MOVING_SPEED);
+  cond('whileStill', speed < STILL_SPEED && !p.airborne);
+  cond('whileSliding', !!mo?.sliding);
+  cond('whenFullHealth', p.pips >= maxPips(sim));
+  cond('always', true);
+}
+
+function clearEdges(mo: NonNullable<Sim['player']['motion']>): void {
+  mo.dashed = false; mo.jumped = false; mo.landed = false; mo.slid = false;
+}
+
+/** Event context at the player's feet, along the aim (dash mines, landing shockwaves, slide trails). */
+function feetCtx(sim: Sim): TriggerCtx {
+  const p = sim.player;
+  const a = p.aim;
+  return { pos: [p.pos[0], p.pos[1] + 0.3, p.pos[2]], dir: [a[0], a[1], a[2]], depth: 1 };
+}
+
+/** Per sim: kill times for onMultiKill, and whether onRoomStart has fired. */
+interface EventState { kills: number[]; roomStarted: boolean }
+const eventStates = new WeakMap<object, EventState>();
+
+/**
+ * After the shots move (Sim.step): the event triggers read off the step's events. onMultiKill
+ * (MULTI_KILL kills within MULTI_KILL_S), onEnemyDeathNear (a kill within DEATH_NEAR_M of the
+ * player), onPickup (a pickup collected) and onRoomStart (the first step with a living enemy).
+ */
+export function afterStep(sim: Sim, events: SimEvent[]): void {
+  const r = sim.recipe;
+  let es = eventStates.get(sim);
+  if (!es) { es = { kills: [], roomStarted: false }; eventStates.set(sim, es); }
+  if (!es.roomStarted && sim.targets.some((t) => t.alive && isEnemyTarget(t))) {
+    es.roomStarted = true;
+    if (r.rules.length > 0) dispatch(sim, r, 'onRoomStart', gunCtx(sim), events, -1);
+  }
+  if (r.rules.length === 0) return;
+  let multi = false, near = false, pick = false;
+  for (const rule of r.rules) {
+    if (rule.trigger === 'onMultiKill') multi = true;
+    else if (rule.trigger === 'onEnemyDeathNear') near = true;
+    else if (rule.trigger === 'onPickup') pick = true;
+  }
+  if (!multi && !near && !pick) return;
+  const n = events.length;
+  const p = sim.player.pos;
+  for (let i = 0; i < n; i++) {
+    const ev = events[i]!;
+    if (ev.t === 'kill') {
+      const tg = sim.targets.find((t) => t.id === ev.target);
+      if (tg && !isEnemyTarget(tg)) continue;
+      if (multi) {
+        const k = es.kills.filter((t) => sim.time - t <= MULTI_KILL_S);
+        k.push(sim.time);
+        if (k.length >= MULTI_KILL) { es.kills = []; dispatch(sim, r, 'onMultiKill', { ...gunCtx(sim), pos: [ev.pos[0], ev.pos[1], ev.pos[2]] }, events, -1); }
+        else es.kills = k;
+      }
+      if (near && (ev.pos[0] - p[0]) ** 2 + (ev.pos[2] - p[2]) ** 2 <= DEATH_NEAR_M * DEATH_NEAR_M) {
+        dispatch(sim, r, 'onEnemyDeathNear', { ...gunCtx(sim), pos: [ev.pos[0], ev.pos[1], ev.pos[2]], target: tg }, events, -1);
+      }
+    } else if (ev.t === 'pickup' && pick) {
+      dispatch(sim, r, 'onPickup', gunCtx(sim), events, -1);
+    }
+  }
 }
 
 /**
@@ -218,12 +337,12 @@ function stepTimedTriggers(sim: Sim, events: SimEvent[]): void {
  * has run out, then waits `period`. Returns the new cooldown. Like the gun's
  * cooldown it keeps fractional overshoot while firing and banks nothing idle.
  */
-function gate(sim: Sim, r: Recipe, trigger: Trigger, cond: boolean, cooldown: number, period: number, events: SimEvent[]): number {
+function gate(sim: Sim, r: Recipe, trigger: Trigger, cond: boolean, cooldown: number, period: number, events: SimEvent[], ctx?: TriggerCtx): number {
   let c = cooldown;
   const fire = cond && c <= EPS;
   if (fire) {
     c += period;
-    dispatch(sim, r, trigger, gunCtx(sim), events, -1);
+    dispatch(sim, r, trigger, ctx ?? gunCtx(sim), events, -1);
   }
   c -= DT;
   if (!fire && c < 0) c = 0;

@@ -19,8 +19,21 @@ export type HazardKind = 'lava' | 'spikes';
 /** A floor rectangle in xz (y = 0). */
 export interface Hazard { kind: HazardKind; min: [number, number]; max: [number, number] }
 
-export type DropKind = 'pip' | 'overcharge';
-export interface Drop { id: number; kind: DropKind; pos: Vec3; ageS: number }
+/**
+ * Pickups: pip (a heart: +1 pip), shield (blocks the next hit, 15 s), speed (run faster, 8 s), damage (×2 damage,
+ * 8 s), rapid (×1.6 fire rate, 8 s), ammo (no ammo used, 8 s), magnet (pickups fly to you, 15 s), star
+ * (invulnerable, 4 s), slow (time slows for enemies, 4 s), score (kills score double, 15 s), nuke (60 damage
+ * to every enemy, bosses 20), overcharge (damage ×1.5 and fire rate ×1.4, 8 s). Order = PICKUP_KINDS and the
+ * dropPickup effect's count (1 = pip ... 12 = overcharge).
+ */
+export type DropKind = 'pip' | 'shield' | 'speed' | 'damage' | 'rapid' | 'ammo' | 'magnet' | 'star' | 'slow' | 'score' | 'nuke'
+  | 'overcharge';
+export const PICKUP_KINDS: readonly DropKind[] = ['pip', 'shield', 'speed', 'damage', 'rapid', 'ammo', 'magnet', 'star', 'slow',
+  'score', 'nuke', 'overcharge'];
+/** Most pickups on the floor at once; a new one past this replaces the oldest. */
+export const MAX_DROPS = 12;
+/** `placed`: put there by the room (setupRoom), not dropped by an enemy. */
+export interface Drop { id: number; kind: DropKind; pos: Vec3; ageS: number; placed?: boolean }
 
 /**
  * Something about to happen, for the renderer to show:
@@ -57,6 +70,8 @@ export interface SimMods {
   explosive: boolean;
   /** Upward acceleration added to the airborne player, m/s² (low gravity). */
   lift: number;
+  /** Multiplies every enemy drop chance (typed "more powerups", "enemies drop hearts"; the luck effect adds to it). */
+  dropChance: number;
   /**
    * No enemy hit lands on the player (hazards, orbs, shells, blasts, contact): the run
    * sets it whenever it is not fighting, since the sim keeps stepping while a gun builds.
@@ -84,21 +99,32 @@ export interface World {
   tellPool: Telegraph[];
   tellTo: Vec3[];
   rng: Rng;
+  /** Pickups' own random stream (which powerup, barrel drops, placed kinds), so adding pickups leaves the enemies' rolls as they were. */
+  pickRng: Rng;
   nav: NavGrid | null;
   nextDropId: number;
 }
 
 const worlds = new WeakMap<object, World>();
 
+/** Adds a pickup, replacing the oldest past MAX_DROPS. */
+export function addDrop(w: World, kind: DropKind, pos: Vec3, placed = false): Drop {
+  if (w.drops.length >= MAX_DROPS) w.drops.shift();
+  const d: Drop = { id: w.nextDropId++, kind, pos: [pos[0], pos[1], pos[2]], ageS: 0 };
+  if (placed) d.placed = true;
+  w.drops.push(d);
+  return d;
+}
+
 export function worldOf(sim: Sim): World {
   let w = worlds.get(sim);
   if (!w) {
     w = {
       hazards: [], drops: [], blasts: [], spawns: [], telegraphs: [], feed: [],
-      mods: { enemySpeed: 1, explosive: false, lift: 0, harmless: false },
+      mods: { enemySpeed: 1, explosive: false, lift: 0, harmless: false, dropChance: 1 },
       spikesUp: false, spent: new Set(), handled: new Set(), due: [], tellPool: [], tellTo: [],
       // Its own stream, so enemy choices never shift the gun's spread draws.
-      rng: makeRng((sim.cfg.seed ^ 0x5eed1e55) >>> 0), nav: null, nextDropId: 1,
+      rng: makeRng((sim.cfg.seed ^ 0x5eed1e55) >>> 0), pickRng: makeRng((sim.cfg.seed ^ 0x9d2c5680) >>> 0), nav: null, nextDropId: 1,
     };
     worlds.set(sim, w);
   }

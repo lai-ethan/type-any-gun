@@ -6,10 +6,26 @@ export type EmitterKind = 'single' | 'burst' | 'spread' | 'beam' | 'charge' | 't
 export type Flight = 'straight' | 'homing' | 'bouncing' | 'orbiting' | 'boomerang' | 'piercing' | 'sticky'
   | 'phasing' | 'accelerating' | 'airdrop';
 export type Trigger = 'onFire' | 'onHit' | 'onBounce' | 'onKill' | 'onExpire' | 'onTimer' | 'whileHeld'
-  | 'onReload' | 'onEmpty' | 'whenLowHealth' | 'whenAirborne' | 'onDamaged';
+  | 'onReload' | 'onEmpty' | 'whenLowHealth' | 'whenAirborne' | 'onDamaged'
+  // The player's own movement (sim/types.ts PlayerState.motion, set by game/player.ts syncToSim).
+  | 'onDash' | 'onJump' | 'onLand' | 'onSlide' | 'whileMoving' | 'whileStill' | 'whileSliding'
+  // Combat and run events.
+  | 'onHeadshot' | 'onMultiKill' | 'onRoomStart' | 'onPickup' | 'onEnemyDeathNear' | 'whenFullHealth' | 'onShieldBreak'
+  | 'everyNthShot' | 'onLastShot' | 'onFirstShot' | 'onMiss'
+  // Always on while the gun is equipped (refreshed twice a second): passives such as "makes me faster".
+  | 'always';
 export type EffectKind = 'spawn' | 'explode' | 'freeze' | 'burn' | 'shock' | 'pull' | 'push' | 'swap' | 'shrink'
   | 'grow' | 'slowTime' | 'split' | 'teleport' | 'heal' | 'shield' | 'zone' | 'charm' | 'damageBoost' | 'rateBoost'
-  | 'recoilJump' | 'ricochet' | 'leech' | 'mark' | 'gravityFlip' | 'confetti';
+  | 'recoilJump' | 'ricochet' | 'leech' | 'mark' | 'gravityFlip' | 'confetti'
+  // On the player (sim.player.mods and friends; see sim/effect-handlers.ts).
+  | 'speedBoost' | 'jumpBoost' | 'lowGravitySelf' | 'glide' | 'jetpack' | 'dashReset' | 'dashBoost' | 'ammoRefill'
+  | 'reloadBoost' | 'maxPipUp' | 'extraLife' | 'invisibility' | 'growSelf' | 'shrinkSelf' | 'invulnerable' | 'magnet'
+  | 'scoreMult' | 'thorns' | 'armor' | 'rampDamage' | 'rocketJump' | 'grapple' | 'blink'
+  // On enemies and the world.
+  | 'dropPickup' | 'luck' | 'slowEnemies' | 'stunDance' | 'polymorph' | 'fear' | 'corpseExplode' | 'chainOnDeath'
+  | 'gravityWorld' | 'freezeTime' | 'reveal' | 'enlarge' | 'launchEnemy' | 'yank' | 'bounty'
+  // Companions (sim/companions.ts).
+  | 'summonDrone' | 'summonPet' | 'summonTurret' | 'summonOrbs' | 'summonDecoy';
 
 export interface Emitter {
   kind: EmitterKind; rate: number; count: number; spreadDeg: number;
@@ -20,6 +36,14 @@ export interface Emitter {
    * build emitters by hand; normalize always sets it (0 when absent).
    */
   desperation?: number;
+  /** 0-1: shots leave the muzzle bent toward the nearest enemy's head within a cone of 15° × aimAssist. Absent = 0. */
+  aimAssist?: number;
+  /** 1-4: aiming down sights (FireInput.ads) zooms the view this much and tightens the spread. Absent = 1 (no scope). */
+  zoom?: number;
+  /** 1 or 2: two guns, one per hand, firing alternately (each pull is from the other hand, at 1.8× the rate). Absent = 1. */
+  hands?: number;
+  /** 0-2: weak-point hits deal (1 + critBonus) × the usual crit multiplier. Absent = 0. */
+  critBonus?: number;
 }
 export interface Projectile {
   shape: 'sphere' | 'cube' | 'shard' | 'disc' | 'glyph'; glyph: string;
@@ -29,7 +53,14 @@ export interface Effect {
   kind: EffectKind; power: number; radius: number; durationS: number;
   count: number; child?: Recipe;
 }
-export interface Rule { trigger: Trigger; effect: Effect; everyS: number }
+/**
+ * `n` (2-20, optional): the rule fires only on every n-th time its trigger happens ("every 3 kills",
+ * "every third shot"); everyNthShot uses n (default 3) for its shots.
+ */
+/** Akimbo (emitter.hands 2) fires this much faster: the hands take turns. */
+export const AKIMBO_RATE = 1.25;
+
+export interface Rule { trigger: Trigger; effect: Effect; everyS: number; n?: number }
 export interface Look {
   name: string; primary: string; secondary: string;
   sound: 'thump' | 'zap' | 'pew' | 'boom' | 'whir' | 'chime'; recoil: 'snap' | 'heavy' | 'float' | 'none';
@@ -57,7 +88,7 @@ export const LIMITS = {
   rate: [0.2, 20], count: [1, 24], spreadDeg: [0, 60], magazine: [1, 200],
   reloadS: [0.2, 8], chargeS: [CHARGE_MIN_S, 6], kick: [0, 1], selfDamage: [0, 2], desperation: [0, 1], speed: [2, 120], size: [0.05, 3],
   gravity: [0, 2], lifeS: [0.1, 10], damage: [0, 100], power: [0, 1], radius: [0, 12], durationS: [0, 10],
-  effectCount: [1, 12], everyS: [0.2, 10], maxRules: 8, maxDepth: 3, maxLive: 400,
+  effectCount: [1, 12], everyS: [0.2, 10], ruleN: [2, 20], aimAssist: [0, 1], zoom: [1, 4], hands: [1, 2], critBonus: [0, 2], maxRules: 8, maxDepth: 3, maxLive: 400,
 } as const;
 
 export const STARTER: Recipe = {
@@ -80,10 +111,21 @@ export const EMITTER_KINDS: readonly EmitterKind[] = ['single', 'burst', 'spread
 export const FLIGHT_KINDS: readonly Flight[] = ['straight', 'homing', 'bouncing', 'orbiting', 'boomerang', 'piercing', 'sticky',
   'phasing', 'accelerating', 'airdrop'];
 export const TRIGGER_KINDS: readonly Trigger[] = ['onFire', 'onHit', 'onBounce', 'onKill', 'onExpire', 'onTimer', 'whileHeld',
-  'onReload', 'onEmpty', 'whenLowHealth', 'whenAirborne', 'onDamaged'];
+  'onReload', 'onEmpty', 'whenLowHealth', 'whenAirborne', 'onDamaged',
+  'onDash', 'onJump', 'onLand', 'onSlide', 'whileMoving', 'whileStill', 'whileSliding',
+  'onHeadshot', 'onMultiKill', 'onRoomStart', 'onPickup', 'onEnemyDeathNear', 'whenFullHealth', 'onShieldBreak',
+  'everyNthShot', 'onLastShot', 'onFirstShot', 'onMiss', 'always'];
 export const EFFECT_KINDS: readonly EffectKind[] = ['spawn', 'explode', 'freeze', 'burn', 'shock', 'pull', 'push', 'swap',
   'shrink', 'grow', 'slowTime', 'split', 'teleport', 'heal', 'shield', 'zone', 'charm', 'damageBoost', 'rateBoost',
-  'recoilJump', 'ricochet', 'leech', 'mark', 'gravityFlip', 'confetti'];
+  'recoilJump', 'ricochet', 'leech', 'mark', 'gravityFlip', 'confetti',
+  'speedBoost', 'jumpBoost', 'lowGravitySelf', 'glide', 'jetpack', 'dashReset', 'dashBoost', 'ammoRefill',
+  'reloadBoost', 'maxPipUp', 'extraLife', 'invisibility', 'growSelf', 'shrinkSelf', 'invulnerable', 'magnet',
+  'scoreMult', 'thorns', 'armor', 'rampDamage', 'rocketJump', 'grapple', 'blink',
+  'dropPickup', 'luck', 'slowEnemies', 'stunDance', 'polymorph', 'fear', 'corpseExplode', 'chainOnDeath',
+  'gravityWorld', 'freezeTime', 'reveal', 'enlarge', 'launchEnemy', 'yank', 'bounty',
+  'summonDrone', 'summonPet', 'summonTurret', 'summonOrbs', 'summonDecoy'];
+/** The effects that summon a companion (sim/companions.ts). */
+export const SUMMON_KINDS: readonly EffectKind[] = ['summonDrone', 'summonPet', 'summonTurret', 'summonOrbs', 'summonDecoy'];
 export const SHAPE_KINDS: readonly Projectile['shape'][] = ['sphere', 'cube', 'shard', 'disc', 'glyph'];
 export const SOUND_KINDS: readonly Look['sound'][] = ['thump', 'zap', 'pew', 'boom', 'whir', 'chime'];
 export const RECOIL_KINDS: readonly Look['recoil'][] = ['snap', 'heavy', 'float', 'none'];
@@ -137,7 +179,19 @@ function normalizeEmitter(input: unknown): Emitter {
     kick: num(e.kick, d.kick, LIMITS.kick),
     selfDamage: num(e.selfDamage, d.selfDamage, LIMITS.selfDamage),
     desperation: num(e.desperation, 0, LIMITS.desperation),
+    // Handling passives are written only when they do something, so older recipes keep their shape.
+    ...passive('aimAssist', e.aimAssist, 0, LIMITS.aimAssist),
+    ...passive('zoom', e.zoom, 1, LIMITS.zoom),
+    ...passive('hands', e.hands, 1, LIMITS.hands, true),
+    ...passive('critBonus', e.critBonus, 0, LIMITS.critBonus),
   };
+}
+
+/** `{ [key]: value }` clamped to `lim`, or `{}` when the value is missing or the neutral `none`. */
+function passive(key: string, x: unknown, none: number, lim: readonly [number, number], integer = false): Record<string, number> {
+  if (typeof x !== 'number' || !Number.isFinite(x)) return {};
+  const v = num(x, none, lim, integer);
+  return v === none ? {} : { [key]: v };
 }
 
 /** The damage range of a shot fired by an emitter of `kind`: a charge emitter's goes to CHARGE_DAMAGE_MAX. */
@@ -184,7 +238,10 @@ function normalizeRule(input: unknown, depth: number): Rule | null {
   if (kind === 'spawn' && isObj(e.child) && depth < LIMITS.maxDepth) {
     effect.child = normalizeRecipe(e.child, depth + 1);
   }
-  return { trigger, effect, everyS: num(input.everyS, EVERY_S_DEFAULT, LIMITS.everyS) };
+  const rule: Rule = { trigger, effect, everyS: num(input.everyS, EVERY_S_DEFAULT, LIMITS.everyS) };
+  if (typeof input.n === 'number' && Number.isFinite(input.n) && input.n >= 2) rule.n = num(input.n, 3, LIMITS.ruleN, true);
+  else if (trigger === 'everyNthShot') rule.n = 3;
+  return rule;
 }
 
 function normalizeLook(input: unknown): Look {
