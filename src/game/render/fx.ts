@@ -25,7 +25,7 @@
 // else here is pooled too. Nothing allocates per frame.
 
 import * as THREE from 'three';
-import type { EffectKind, Emitter, Look } from '../../recipe/schema';
+import type { EffectKind, Emitter, Look, Recipe } from '../../recipe/schema';
 import type { AABB, SimEvent, Vec3, Zone } from '../../sim/types';
 import { MAX_ZONES } from '../../sim/effect-handlers';
 import {
@@ -34,6 +34,10 @@ import {
 import { sharedFx, updateSharedFx, type Particles, type SharedFx } from './particles';
 import { colorOf } from './scene';
 import { impactSurface } from './surface';
+import { gunFamily } from './gunfamily';
+import { impactFx, type ImpactFx } from './impacts';
+import { overLava } from './impactpool';
+import { MuzzleFx } from './muzzlefx';
 
 const RINGS = 24;
 const NUMBERS = 24;
@@ -181,6 +185,10 @@ export class Fx {
   private liveHoles = 0;
   private shotSpeed = 60;
 
+  /** Impacts by what was hit (impacts.ts) and the muzzle by gun family (muzzlefx.ts). */
+  readonly impacts: ImpactFx;
+  private readonly muzzleFx: MuzzleFx;
+
   private trauma = 0;
   private stopLeft = 0;
   /** Camera punch on a kill (rad of pitch), easing back. */
@@ -202,6 +210,8 @@ export class Fx {
     this.shared = sharedFx(scene);
     this.sparks = this.shared.sparks;
     this.smoke = this.shared.smoke;
+    this.impacts = impactFx(scene);
+    this.muzzleFx = new MuzzleFx(this.shared, camera, this.light);
 
     const ringGeo = new THREE.RingGeometry(0.82, 1, 48).rotateX(-Math.PI / 2);
     const shellGeo = new THREE.IcosahedronGeometry(1, 2);
@@ -411,7 +421,7 @@ export class Fx {
   }
 
   /** The gun now in hand: colours for sparks, its kick, and the muzzle to flash at. */
-  setGun(look: Look, emitter: Emitter, muzzle: THREE.Object3D, shotSpeed = 60): void {
+  setGun(look: Look, emitter: Emitter, muzzle: THREE.Object3D, shotSpeed = 60, recipe?: Pick<Recipe, 'rules'>): void {
     this.look = look;
     this.emitter = emitter;
     this.shotSpeed = shotSpeed;
@@ -424,6 +434,7 @@ export class Fx {
     this.light.color.copy(colorOf(look.secondary)).lerp(colorOf('#ffd8a0'), 0.4);
     // Beams barely flash; big kickers flash big.
     this.flashSize = emitter.kind === 'beam' ? 0.07 : 0.1 + 0.26 * emitter.kick + 0.012 * Math.min(8, emitter.count);
+    this.muzzleFx.setGun(muzzle, gunFamily(look, emitter, recipe), colorOf(look.secondary), emitter.kick, emitter.count);
   }
 
   /** Render time scale: below 1 during a kill's hit-stop (effects, robots and the gun play slowed). The sim is never slowed. */
@@ -441,9 +452,9 @@ export class Fx {
     const secondary = colorOf(this.look?.secondary ?? '#ffffff');
     switch (e.t) {
       case 'fire': {
-        this.flashT = 0.06;
+        // The muzzle flash, light, casing and barrel smoke by gun family (muzzlefx.ts).
+        this.muzzleFx.fire(e.kick);
         this.trauma = fireTrauma(this.trauma, e.kick, this.emitter?.rate ?? 1);
-        this.muzzleSparks(secondary, 5 + Math.round(e.kick * 10));
         break;
       }
       case 'hit': {
@@ -477,8 +488,9 @@ export class Fx {
         break;
       case 'expire':
         this.burst(e.pos, primary, 6, 0.3, 1.2, 0.4, 0.08, -0.5, false);
-        if (this.shotSpeed >= HOLE_SPEED && this.emitter?.kind !== 'beam' && this.emitter?.kind !== 'thrown') this.hole(e.pos, primary);
-        else this.impact(e.pos, 0.22, primary);
+        if (this.emitter?.kind === 'beam') this.impacts.beamEnd(e.pos, primary);
+        else if (this.shotSpeed >= HOLE_SPEED && this.emitter?.kind !== 'thrown') { this.hole(e.pos, primary); this.impacts.surface(e.pos, 'bullet', primary, false); }
+        else this.impacts.surface(e.pos, (this.emitter?.kick ?? 0) > 0.6 ? 'heavy' : 'energy', primary);
         break;
       case 'effect':
         this.effect(e.kind, e.pos, e.radius);
@@ -506,6 +518,8 @@ export class Fx {
     this.stopLeft = Math.max(0, this.stopLeft - realDt);
     this.camera.getWorldPosition(this.shared.chunks.eye);
     updateSharedFx(this.shared, dt);
+    this.impacts.update(dt);
+    this.muzzleFx.update(dt);
     this.updateHoles(dt);
     this.updatePuffs(dt);
     this.updateDecals(dt);
@@ -661,6 +675,9 @@ export class Fx {
 
   /** Extra looks for freeze (frost shards), burn (flames and smoke) and shock (forked bolts). */
   private elemental(kind: EffectKind, pos: Vec3, radius: number, col: THREE.Color): void {
+    if (kind === 'freeze') this.impacts.ice(pos, radius);
+    else if (kind === 'burn') this.impacts.fire(pos, radius);
+    else if (kind === 'shock') this.impacts.shock(pos, radius, col);
     if (kind === 'freeze') {
       this.c2.setRGB(0.85, 0.97, 1);
       for (let i = 0; i < 10; i++) {
@@ -813,6 +830,8 @@ export class Fx {
     const hit = impactSurface(pos, arena.bounds, arena.solids, Math.max(0.35, reach));
     if (!hit) return;
     const n = hit.normal;
+    // Lava swallows it: no mark, no dust on a pool (impactpool.overLava).
+    if (n[1] > 0.5 && overLava(hit.point[0], hit.point[2])) return;
     const i = this.nextDecal;
     this.nextDecal = (i + 1) % DECALS;
     if (this.decalLife[i]! <= 0) this.liveDecals++;
@@ -859,6 +878,7 @@ export class Fx {
     const hit = impactSurface(pos, arena.bounds, arena.solids, 0.45);
     if (!hit) return;
     const n = hit.normal;
+    if (n[1] > 0.5 && overLava(hit.point[0], hit.point[2])) return;
     const i = this.nextHole;
     this.nextHole = (i + 1) % HOLES;
     if (this.holeLife[i]! <= 0) this.liveHoles++;
@@ -996,36 +1016,6 @@ export class Fx {
       const sp = rand(vMin, vMax);
       this.sparks.spawn(pos[0], pos[1], pos[2], this.v.x * sp, this.v.y * sp, this.v.z * sp, c,
         life * rand(0.6, 1.2), size * rand(0.7, 1.3), gravity, 2);
-    }
-  }
-
-  private muzzleSparks(c: THREE.Color, n: number): void {
-    if (!this.muzzle) return;
-    this.muzzle.updateWorldMatrix(true, false);
-    this.muzzle.getWorldPosition(this.w);
-    this.camera.getWorldDirection(this.v);
-    const fwd = this.v;
-    const x = this.w.x, y = this.w.y, z = this.w.z;
-    const beam = this.emitter?.kind === 'beam';
-    for (let i = 0; i < n; i++) {
-      const sp = rand(3, beam ? 6 : 12);
-      this.sparks.spawn(x, y, z,
-        fwd.x * sp + rand(-1.5, 1.5), fwd.y * sp + rand(-1.5, 1.5), fwd.z * sp + rand(-1.5, 1.5),
-        c, rand(0.06, 0.16), rand(0.02, 0.04), 0, 4);
-    }
-    if (beam) return;
-    // A wisp of smoke, and a shell casing thrown out to the right and up.
-    this.c2.setRGB(0.75, 0.75, 0.78);
-    this.smoke.spawn(x, y, z, fwd.x * 1.2, fwd.y * 1.2 + 0.4, fwd.z * 1.2, this.c2, 0.35, 0.06, -0.3, 3, 4);
-    if (this.emitter && this.emitter.kind !== 'thrown' && this.emitter.kind !== 'charge') {
-      // A casing flicked out to the right and up; it tumbles, bounces on the floor and lies there a moment.
-      this.u.set(1, 0, 0).applyQuaternion(this.camera.quaternion);
-      const shell = this.emitter.kind === 'spread';
-      if (shell) this.c2.setRGB(0.85, 0.12, 0.1);
-      else this.c2.setRGB(1, 0.78, 0.28);
-      const w = shell ? 0.022 : 0.014, l = shell ? 0.06 : 0.04;
-      this.shared.chunks.spawn(x - fwd.x * 0.25, y - fwd.y * 0.25 - 0.02, z - fwd.z * 0.25,
-        this.u.x * rand(2, 3.5) + fwd.x * 0.5, rand(2.2, 3.6), this.u.z * rand(2, 3.5) + fwd.z * 0.5, w, w, l, this.c2, rand(1.4, 2));
     }
   }
 

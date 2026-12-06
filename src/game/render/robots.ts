@@ -1583,7 +1583,9 @@ export class RobotLayer {
         const e = u * u;
         for (let i = 0; i < r.legs.length; i++) {
           r.legs[i]!.rotation.x += ((i % 2 ? -0.9 : 0.9) - r.legs[i]!.rotation.x) * Math.min(1, dt * 10);
-          r.knees[i]!.rotation.x += (-1.6 - r.knees[i]!.rotation.x) * Math.min(1, dt * 10);
+          // Not every rig has a knee per leg (walkers with stiff legs).
+          const knee = r.knees[i];
+          if (knee) knee.rotation.x += (-1.6 - knee.rotation.x) * Math.min(1, dt * 10);
         }
         P.position.y = -r.hover * 0.55 * e;
         P.rotation.x += (0.45 - P.rotation.x) * Math.min(1, dt * 6);
