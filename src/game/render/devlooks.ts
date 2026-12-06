@@ -69,6 +69,40 @@ w.__toMap = async (): Promise<string> => {
   return [...document.querySelectorAll('.scr-panel')].map((p) => p.className).join(',');
 };
 /** Hides the pause card (it opens whenever the page has no focus). */
+/** A contact sheet: each noun in hand and then in flight, tiled with its typed word, shown over the page. */
+w.__sheet = async (nouns: string[], cols = 6): Promise<string[]> => {
+  const c = document.querySelector('canvas')!;
+  const tw = Math.floor(innerWidth / cols), th = Math.floor(tw * 9 / 16);
+  const rows = Math.ceil((nouns.length * 2) / cols);
+  const sheet = document.createElement('canvas');
+  sheet.width = tw * cols; sheet.height = th * rows;
+  const g = sheet.getContext('2d')!;
+  g.fillStyle = '#111'; g.fillRect(0, 0, sheet.width, sheet.height);
+  const names: string[] = [];
+  const d = w.__tag!.debug;
+  const tile = (k: number, label: string) => {
+    const x = (k % cols) * tw, y = Math.floor(k / cols) * th;
+    g.drawImage(c, x, y, tw - 2, th - 2);
+    g.fillStyle = 'rgba(0,0,0,.6)'; g.fillRect(x, y, tw - 2, 16);
+    g.fillStyle = '#fff'; g.font = '12px monospace'; g.fillText(label, x + 4, y + 12);
+  };
+  for (let i = 0; i < nouns.length; i++) {
+    let name = '?';
+    try { name = await (w.__gun as (t: string) => Promise<string>)(nouns[i]!); } catch (e) { name = String(e); }
+    names.push(`${nouns[i]} -> ${name}`);
+    d.play(false);
+    d.frames(40);
+    tile(i * 2, `${nouns[i]} (hand)`);
+    d.input({ fire: true }); d.frames(16); d.input(null); d.frames(10);
+    tile(i * 2 + 1, `${nouns[i]} (flight)`);
+  }
+  let img = document.getElementById('__snapimg') as HTMLImageElement | null;
+  if (!img) { (w.__snap as () => number)(); img = document.getElementById('__snapimg') as HTMLImageElement; }
+  img.src = sheet.toDataURL('image/jpeg', 0.9);
+  img.style.cssText = 'position:fixed;left:0;top:0;width:100vw;height:auto;z-index:99999;pointer-events:none;background:#111';
+  img.style.display = 'block';
+  return names;
+};
 w.__nopause = (): void => {
   // Hide the pause panel only: the .scr host is reused by the next screen.
   document.querySelectorAll<HTMLElement>('.scr-p-pause').forEach((e) => { e.style.display = 'none'; });

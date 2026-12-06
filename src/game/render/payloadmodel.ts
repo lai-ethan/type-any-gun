@@ -371,10 +371,11 @@ function alive(d: PayloadDesc, out: Out, D: string): void {
 /** Liquid: a stream of droplets along the flight, fat at the head, thinning behind. */
 function liquidStream(out: Out, M: string, A: string, glow: boolean): void {
   const g = glow || undefined;
-  out.push({ s: 'ball', w: 0.9, h: 0.9, d: 1.1, z: 0.9, c: M, glow: g });
-  out.push({ s: 'ball', w: 0.7, h: 0.7, d: 0.8, z: 0.15, c: A, glow: g });
-  out.push({ s: 'ball', w: 0.5, h: 0.5, d: 0.6, z: -0.45, c: M, glow: g });
-  out.push({ s: 'ball', w: 0.32, h: 0.32, d: 0.4, z: -0.95, c: A, glow: g });
+  // The beads overlap, so stretched along a hose's flight they stay one body of liquid.
+  out.push({ s: 'ball', w: 0.9, h: 0.9, d: 1.3, z: 0.75, c: M, glow: g });
+  out.push({ s: 'ball', w: 0.72, h: 0.72, d: 1.1, z: 0.1, c: A, glow: g });
+  out.push({ s: 'ball', w: 0.55, h: 0.55, d: 0.95, z: -0.45, c: M, glow: g });
+  out.push({ s: 'ball', w: 0.4, h: 0.4, d: 0.8, z: -0.9, c: A, glow: g });
   out.push({ s: 'ball', w: 0.25, h: 0.25, d: 0.25, x: 0.2, y: 0.25, z: 1.0, c: '#ffffff', glow: true });
 }
 

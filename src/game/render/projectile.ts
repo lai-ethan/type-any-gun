@@ -96,13 +96,17 @@ export function speedStretch(speed: number): number {
   return 1 + Math.min(1.2, speed * 0.012);
 }
 
+/** Longest a stream drop is drawn (m), and how far past the next drop it reaches (its tapered ends overlap). */
+export const STREAM_DROP_MAX_M = 3.2;
+export const STREAM_OVERLAP = 1.15;
+
 /**
- * How long (m) one drop of a stream is drawn: most of the way to the next drop (`speed` / `rate` behind), so
- * the stream reads as one pour; 0 when nothing flows.
+ * How long (m) one drop of a stream is drawn: a little past the next drop (`speed` / `rate` behind), so the
+ * tapered drops overlap and the stream reads as one unbroken pour; 0 when nothing flows.
  */
 export function streamDropLength(speed: number, rate: number): number {
   if (!(speed > 0) || !(rate > 0)) return 0;
-  return Math.min(1.6, 0.8 * (speed / rate));
+  return Math.min(STREAM_DROP_MAX_M, STREAM_OVERLAP * (speed / rate));
 }
 
 /** A glowing head's brightness pulse (0.75..1.25), offset per shot so a volley shimmers. */

@@ -59,6 +59,9 @@ const FAST_TRACER = 60;
 /** A model shot's halo: at least this big on screen (radians of radius), from this far from the eye (m). */
 const HALO_MIN_ANGLE = 0.016;
 const HALO_NEAR_M = 2.5;
+/** A hose's pour is at least this thick (m) at the eye, and this much more per metre away. */
+const STREAM_MIN_THICK_M = 0.03;
+const STREAM_THICK_PER_M = 0.012;
 
 const playerLooks = new WeakMap<object, ShotLook>();
 /** A player's shot look: a plain plasma ball is drawn as the gun's payload model instead. */
@@ -282,6 +285,10 @@ export class ShotLayer implements ShotDrawer {
   private readonly dir = new THREE.Vector3();
   private readonly back = new THREE.Vector3();
   private readonly fwd = new THREE.Vector3(0, 0, 1);
+  /** Whether the shot being drawn is still closing its muzzle gap (this.slot holds its gap). */
+  private fromGunNow = false;
+  private readonly seen = new THREE.Vector3();
+  private readonly e2v = new THREE.Vector3();
   private readonly c = new THREE.Color();
   private readonly c2 = new THREE.Color();
   private readonly white = new THREE.Color(1, 1, 1);
@@ -438,6 +445,7 @@ export class ShotLayer implements ShotDrawer {
       const flight = s.hostile ? 0 : s.flightFlags & FLIGHT_LOOKS;
       const flags = s.hostile ? 0 : s.flightFlags;
       const fromGun = (flight & FLIGHT_AIRDROP) === 0 && this.blendFromMuzzle(s, speed);
+      this.fromGunNow = fromGun;
       // Right against the eye a shot is drawn smaller, so it never fills the view as it leaves the barrel.
       const eyeDist = this.p.distanceTo(this.eye);
       const rad = s.radius * nearScale(eyeDist);
@@ -795,12 +803,25 @@ export class ShotLayer implements ShotDrawer {
         break;
       }
       case 'stream': {
-        // Liquid: a run of droplets pointing along its flight, longer the faster it goes.
-        this.q.setFromUnitVectors(this.fwd, this.dir);
+        // Liquid: a run of droplets pointing along its flight, longer the faster it goes. While a drop
+        // is still closing its muzzle gap it points along the path it is seen to take (from the hose
+        // in to the crosshair), not straight down the line of sight, where it would show end-on as a dot.
+        if (this.fromGunNow) {
+          const i = this.slot * 3, dt = 0.01;
+          const db = (muzzleBlend(a + dt, speed * (a + dt)) - muzzleBlend(a, speed * a)) / dt;
+          this.seen.copy(this.dir).multiplyScalar(speed).add(this.e2v.set(this.gap[i]! * db, this.gap[i + 1]! * db, this.gap[i + 2]! * db));
+          if (this.seen.lengthSq() > 1e-8) this.q.setFromUnitVectors(this.fwd, this.seen.normalize());
+          else this.q.setFromUnitVectors(this.fwd, this.dir);
+        } else this.q.setFromUnitVectors(this.fwd, this.dir);
         const st = speedStretch(speed);
         sz = R * (0.8 + 0.4 * st); sx = sy = R * (1 - 0.1 * Math.sin(a * 20 + s.id));
         // Poured from a hose: each drop reaches most of the way to the next, one unbroken pour.
-        if (s.recipe.emitter.kind === 'stream') { sz = Math.max(sz, streamDropLength(speed, s.recipe.emitter.rate) / 2); sx = sy = R * 1.15; }
+        if (s.recipe.emitter.kind === 'stream') {
+          sz = Math.max(sz, streamDropLength(speed, s.recipe.emitter.rate) / 2);
+          // Near the muzzle the drops are shrunk (nearScale) so they never blot the view, but a pour
+          // must still leave the hose: never thinner than a few centimetres there.
+          sx = sy = Math.max(R * 1.15, STREAM_MIN_THICK_M + STREAM_THICK_PER_M * eyeDist);
+        }
         break;
       }
       case 'scurry': {
