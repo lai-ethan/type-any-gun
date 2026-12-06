@@ -52,6 +52,8 @@ export const KILL_STREAK_N = 3;
 export const ON_CROUCH: Trigger = 'onCrouch';
 /** Twice a second while crouched on the ground (sliding counts), at the feet. */
 export const WHILE_CROUCHING: Trigger = 'whileCrouching';
+/** Twice a second while aiming down sights (FireInput.ads), from the gun. */
+export const WHILE_AIMING: Trigger = 'whileAiming';
 /** Every Nth kill of a kill streak (see KILL_STREAK_N), at the kill. */
 export const ON_KILL_STREAK: Trigger = 'onKillStreak';
 /** Rules whose n is a streak length, not a count of dispatches (nth() leaves them alone). */
@@ -297,6 +299,7 @@ function stepTimedTriggers(sim: Sim, events: SimEvent[]): void {
   cond('whileStill', speed < STILL_SPEED && !p.airborne);
   cond('whileSliding', !!mo?.sliding);
   cond(WHILE_CROUCHING, !!mo?.crouching);
+  cond(WHILE_AIMING, sim.ads);
   cond('whenFullHealth', p.pips >= maxPips(sim));
   cond('always', true);
 }

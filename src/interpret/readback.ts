@@ -201,7 +201,7 @@ const TRIGGER_WORDS: Record<string, string> = {
   onMultiKill: 'on a multi-kill', onPickup: 'on a pickup', everyNthShot: 'every few shots', onEmpty: 'when empty', onHeadshot: 'on a headshot',
   whenAirborne: 'in the air', whileMoving: 'while moving', whileStill: 'standing still', onBounce: 'on a bounce', onMiss: 'on a miss',
   onLastShot: 'on the last shot', onFirstShot: 'on the first shot', onEnemyDeathNear: 'when enemies die near you', onShieldBreak: 'when your shield breaks',
-  onCrouch: 'when you crouch', whileCrouching: 'while crouching', onKillStreak: 'on a kill streak',
+  onCrouch: 'when you crouch', whileCrouching: 'while crouching', whileAiming: 'while aiming', onKillStreak: 'on a kill streak',
 };
 
 /** What reading `full` instead of `without` changed, in a few words. */

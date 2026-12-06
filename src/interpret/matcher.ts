@@ -302,6 +302,9 @@ export const CONDITIONS: readonly Condition[] = [
   // Crouching without a slide (the slide phrases above take "crouch slide").
   { trigger: 'whileCrouching', example: 'heals me while crouching',
     re: /\b(?:(?:while|as\s+long\s+as)\s+(?:i\s+am\s+|im\s+|i\s+|you\s+are\s+|you\s+)?(?:crouch|crouches|crouching|crouched|ducking|duck|sneaking|sneak)|(?:when|if|whenever)\s+(?:i\s+am\s+|im\s+|you\s+are\s+)?(?:crouching|crouched|ducking|sneaking)|(?:when|while)\s+crouched)\b/ },
+  // Aiming down sights (right mouse): "while aiming", "when I aim", "while scoped in", "while ADS".
+  { trigger: 'whileAiming', example: 'makes me faster while aiming',
+    re: /\b(?:(?:while|when|whenever|as\s+long\s+as|if)\s+(?:i\s+am\s+|im\s+|i\s+|you\s+are\s+|you\s+)?(?:aiming|aim|ads(?:ing)?|scoped(?:\s+in)?|scoping(?:\s+in)?|zoomed(?:\s+in)?|zooming(?:\s+in)?)(?:\s+down\s+(?:the\s+)?sights?)?|(?:while|when)\s+(?:aiming|aimed|scoped(?:\s+in)?)\s+down\s+(?:the\s+)?sights?)\b(?!\s+(?:at|for|toward|towards))/ },
   { trigger: 'onCrouch', example: 'explodes when I crouch',
     re: /\b(?:(?:when|whenever|as|after|if|every\s+time|each\s+time)\s+(?:i|you)\s+(?:crouch|crouches|duck|ducks|crouch\s+down|duck\s+down)|on\s+(?:a\s+|each\s+)?crouch|(?:each|every)\s+crouch)\b/ },
   { trigger: 'whileMoving', example: 'burns enemies while I am moving',
@@ -414,7 +417,7 @@ const CONDITION_WORDS = words(`reload reloads reloading reloaded health lower st
   killstreak killstreaks spree moving running walking still standing headshot
   headshots shield shields breaks pickup powerup powerups misses missed kill kills killed hit hits room wave start beginning every
   shot shots bullets bullet empty magazine ammo trigger hold held holding airborne damage hurt dying seconds bounce bounces lightning
-  strikes airstrike between`);
+  strikes airstrike between aim aiming aimed ads scoped scoping zoomed zooming sights`);
 /**
  * Words the matcher only knows inside a weapon phrase ("pump shotgun", "bolt action"): alone they are
  * things ("a bike pump", "a lightning bolt") for the concept engine to read.
@@ -590,14 +593,14 @@ const PASSIVES: ReadonlySet<string> = new Set(['aimAssist', 'zoom', 'hands', 'cr
 const SHOTLESS: ReadonlySet<Trigger> = new Set<Trigger>(['onDash', 'onJump', 'onDoubleJump', 'onLand', 'onSlide', 'whileMoving', 'whileStill',
   'whileSliding', 'onMultiKill', 'onRoomStart', 'onPickup', 'onEnemyDeathNear', 'whenFullHealth', 'onShieldBreak', 'onDamaged',
   'onReload', 'onEmpty', 'onTimer', 'whenLowHealth', 'whenAirborne', 'onKill', 'onHeadshot', 'everyNthShot', 'onLastShot',
-  'onFirstShot', 'onMiss', 'onCrouch', 'whileCrouching', 'onKillStreak']);
+  'onFirstShot', 'onMiss', 'onCrouch', 'whileCrouching', 'onKillStreak', 'whileAiming']);
 /** Names for a gun read from its shot count alone ("shoots 3 at once" → "Triple Gun"). */
 const COUNT_NAMES: Record<number, string> = { 2: 'Twin', 3: 'Triple', 4: 'Quad', 5: 'Penta', 6: 'Hexa' };
 /** Names for a gun whose only part is "shoots while I …". */
 const TRIGGER_NAMES: Partial<Record<Trigger, string>> = {
   onDash: 'Dashing', onJump: 'Jumping', onLand: 'Landing', onSlide: 'Sliding', whileSliding: 'Sliding', onKill: 'Vengeful',
   onReload: 'Reloading', onDamaged: 'Retaliating', whileMoving: 'Running', whileStill: 'Sentry', whenAirborne: 'Aerial',
-  onRoomStart: 'Opening', onTimer: 'Ticking', whenLowHealth: 'Desperate', onCrouch: 'Crouching', whileCrouching: 'Crouching',
+  onRoomStart: 'Opening', onTimer: 'Ticking', whenLowHealth: 'Desperate', onCrouch: 'Crouching', whileCrouching: 'Crouching', whileAiming: 'Steady',
   onKillStreak: 'Streak',
 };
 /** Shots a "shoots while I dash" clause (a shoot verb and a condition, nothing else) releases. */

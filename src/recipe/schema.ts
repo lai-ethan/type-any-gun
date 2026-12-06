@@ -19,6 +19,8 @@ export type Trigger = 'onFire' | 'onHit' | 'onBounce' | 'onKill' | 'onExpire' | 
   // Crouching (game/player.ts crouch without a slide) and a run of kills without being hit (rule.n, default 3).
   // The sim fires these (sim/effects.ts): on the crouch press, twice a second while crouched, on every nth kill unhit.
   | 'onCrouch' | 'whileCrouching' | 'onKillStreak'
+  // Aiming down sights (FireInput.ads, right mouse): twice a second while the sights are up.
+  | 'whileAiming'
   // Always on while the gun is equipped (refreshed twice a second): passives such as "makes me faster".
   | 'always';
 export type EffectKind = 'spawn' | 'explode' | 'freeze' | 'burn' | 'shock' | 'pull' | 'push' | 'swap' | 'shrink'
@@ -234,7 +236,7 @@ export const TRIGGER_KINDS: readonly Trigger[] = ['onFire', 'onHit', 'onBounce',
   'onReload', 'onEmpty', 'whenLowHealth', 'whenAirborne', 'onDamaged',
   'onDash', 'onJump', 'onDoubleJump', 'onLand', 'onSlide', 'whileMoving', 'whileStill', 'whileSliding',
   'onHeadshot', 'onMultiKill', 'onRoomStart', 'onPickup', 'onEnemyDeathNear', 'whenFullHealth', 'onShieldBreak',
-  'everyNthShot', 'onLastShot', 'onFirstShot', 'onMiss', 'onCrouch', 'whileCrouching', 'onKillStreak', 'always'];
+  'everyNthShot', 'onLastShot', 'onFirstShot', 'onMiss', 'onCrouch', 'whileCrouching', 'onKillStreak', 'whileAiming', 'always'];
 export const EFFECT_KINDS: readonly EffectKind[] = ['spawn', 'explode', 'freeze', 'burn', 'shock', 'pull', 'push', 'swap',
   'shrink', 'grow', 'slowTime', 'split', 'teleport', 'heal', 'shield', 'zone', 'charm', 'damageBoost', 'rateBoost',
   'recoilJump', 'ricochet', 'leech', 'mark', 'gravityFlip', 'confetti',

@@ -8,8 +8,8 @@
 //   - similes ("kicks like a mule", "hits like a truck"): the likeness says HOW the verb is done; the
 //     animal or thing is not added to the gun. A kick like a mule is a heavy kick: recoil and knockback.
 //   - idioms: "fan the hammer" is rapid fire; "shoots holes" is piercing.
-//   - conditions the gun cannot switch on: aiming ("when I aim") — "becomes a sniper when I aim" is a
-//     scope (it zooms and steadies the gun while aiming); anything else is said to apply all the time.
+//   - aiming ("when I aim"): "becomes a sniper when I aim" is a scope (it zooms and steadies the gun while
+//     aiming); anything else is said plainly as "while aiming" (the whileAiming trigger reads it).
 //   - drawbacks with no mechanic ("jams if it overheats"): said as not built, and free.
 //   - a shot's adjectives that would make a companion ("fires a loyal corgi"): the corgi is the shot.
 //
@@ -130,10 +130,8 @@ export function readIntent(text0: string, known: (w: string) => boolean = () => 
     notes.push({ words: wordsOf(m), note: 'read as a scope: aiming (right mouse) zooms in and steadies the gun', kind: 'read' });
     return ' with a scope ';
   });
-  t = t.replace(AIM_RE, (m) => {
-    notes.push({ words: wordsOf(m), note: 'not built: "when I aim" (nothing can switch on aiming yet), so the rest is always on', kind: 'notBuilt' });
-    return ' ';
-  });
+  // Anything else while aiming switches on only while the sights are up (the whileAiming trigger).
+  t = t.replace(AIM_RE, () => ' while aiming ');
 
   // Idioms.
   t = t.replace(HAMMER_RE, (m) => {

@@ -165,6 +165,7 @@ export const TRIGGERS: Record<Trigger, TriggerPart> = {
   onCrouch: { trigger: 'onCrouch', meaning: 'When the player crouches.', freq: 0.2, per: 'second' },
   whileCrouching: { trigger: 'whileCrouching', meaning: 'Only while the player crouches.', freq: 0.3, per: 'second' },
   onKillStreak: { trigger: 'onKillStreak', meaning: 'When the player kills n enemies (default 3) without being hit.', freq: 0.05, per: 'second' },
+  whileAiming: { trigger: 'whileAiming', meaning: 'Only while the player aims down the sights.', freq: 0.3, per: 'second' },
   always: { trigger: 'always', meaning: 'All the time while the gun is held.', freq: 2, per: 'second' },
 };
 

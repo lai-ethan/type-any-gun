@@ -19,7 +19,7 @@ const WHEN: Record<Exclude<Trigger, 'onTimer'>, string> = {
   onPickup: 'when you pick something up', onEnemyDeathNear: 'when an enemy dies near you', whenFullHealth: 'at full health',
   onShieldBreak: 'when your shield breaks', everyNthShot: 'every 3rd shot', onLastShot: 'on the last shot',
   onFirstShot: 'on the first shot after a reload', onMiss: 'on a miss', always: 'always',
-  onCrouch: 'when you crouch', whileCrouching: 'while you crouch', onKillStreak: 'on a kill streak',
+  onCrouch: 'when you crouch', whileCrouching: 'while you crouch', whileAiming: 'while you aim', onKillStreak: 'on a kill streak',
 };
 
 /** Pickup names by dropPickup count (sim/world.ts PICKUP_KINDS order). */

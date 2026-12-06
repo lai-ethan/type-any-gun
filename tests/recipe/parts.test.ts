@@ -7,7 +7,7 @@ const sorted = (xs: readonly string[]) => [...xs].sort();
 describe('parts catalogue', () => {
   it('covers every kind exactly once', () => {
     expect(EFFECT_KINDS).toHaveLength(79);
-    expect(TRIGGER_KINDS).toHaveLength(35); // onCrouch, whileCrouching, onKillStreak (read, not yet fired by the sim)
+    expect(TRIGGER_KINDS).toHaveLength(36); // onCrouch, whileCrouching, onKillStreak (read, not yet fired by the sim)
     expect(FLIGHT_KINDS).toHaveLength(11);
     expect(sorted(Object.keys(EFFECTS))).toEqual(sorted(EFFECT_KINDS));
     expect(sorted(Object.keys(TRIGGERS))).toEqual(sorted(TRIGGER_KINDS));
