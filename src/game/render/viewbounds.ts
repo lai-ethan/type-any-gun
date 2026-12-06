@@ -21,6 +21,13 @@ export const VIEW_FOV = 80;
 const NEAR = 0.05;
 /** Most of the screen's width a gun may cover. */
 export const MAX_VIEW_WIDTH = 0.22;
+/** Most of the screen's area (its on-screen box, 0..1) a gun may cover. */
+export const MAX_VIEW_AREA = 0.18;
+
+/** The fraction of the screen an extent's on-screen box covers. */
+export function viewArea(x: ViewExtent): number {
+  return Math.max(0, x.maxX - x.minX) * Math.max(0, x.maxY - x.minY) / 4;
+}
 
 /** The local half-extents of a part's shape (gunparts.ts PartSpec sizes). */
 function halfExtents(p: PartSpec, out: THREE.Vector3): THREE.Vector3 {
