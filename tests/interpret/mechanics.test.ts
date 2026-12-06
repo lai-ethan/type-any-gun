@@ -160,7 +160,15 @@ describe('blades, swords and other objects do what they are', () => {
     expect(has(r, 'onHit', 'burn')).toBe(true);
   });
 
-  it.each(['shoots swords', 'sword gun', 'shoots scythes', 'katana gun'])('%s: a wide short arc that pierces', async (p) => {
+  it.each(['shoots swords', 'shoots scythes'])('%s: thrown blades that cut through, not a swing', async (p) => {
+    const r = await matchRecipe(p);
+    expect(r.emitter.kind).not.toBe('melee');
+    expect(r.projectile.flight).toContain('piercing');
+    expect(r.projectile.lifeS).toBeGreaterThan(0.4);
+    expect(has(r, 'onHit', 'burn')).toBe(true);
+  });
+
+  it.each(['sword gun', 'katana gun'])('%s: a wide short arc that pierces', async (p) => {
     const r = await matchRecipe(p);
     expect(r.projectile.flight).toContain('piercing');
     expect(r.emitter.count).toBeGreaterThanOrEqual(3);

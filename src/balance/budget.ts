@@ -192,7 +192,10 @@ function ruleCost(r: Recipe, rule: Rule, depth: number, perS: number): number {
 export function cost(r: Recipe): number {
   const e = r.emitter;
   const pulls = pullRate(e);
-  let total = shotsCost(r, 1, pulls * atLeast(e.count, 0), e.spreadDeg);
+  // A swing lands every blade it sweeps on what is in reach, however wide its arc: priced as all landing,
+  // times MELEE_PRICE for having to walk up to swing.
+  const melee = e.kind === 'melee';
+  let total = shotsCost(r, 1, pulls * atLeast(e.count, 0), melee ? 0 : e.spreadDeg) * (melee ? MELEE_PRICE : 1);
   for (const rule of r.rules) {
     const t = TRIGGERS[rule.trigger];
     if (!t || t.per === 'shot') continue;
@@ -206,6 +209,9 @@ export function cost(r: Recipe): number {
   total -= SELF_DAMAGE_CREDIT * Math.min(atLeast(e.selfDamage, 0) * pulls, SELF_DAMAGE_MAX_PIPS_PER_S);
   return Math.max(0, total);
 }
+
+/** A melee gun's price share: it has to be up close (MELEE_REACH_M) to hit at all. */
+export const MELEE_PRICE = 0.7;
 
 /** Handling passives price: aim assist lands more shots, a crit bonus hits harder, a scope is mostly comfort. */
 export const AIM_ASSIST_PRICE = 0.3;

@@ -16,9 +16,9 @@
 import { describe } from '../recipe/describe';
 import { FLIGHTS } from '../recipe/parts';
 import { CHARGE_MIN_S, LIMITS, damageLimits, normalize, type Effect, type Emitter, type Recipe } from '../recipe/schema';
-import { DT, EYE_HEIGHT, GRAVITY, Sim, THROWN_MIN_GRAVITY, THROW_UP_SPEED } from '../sim/sim';
+import { DT, EYE_HEIGHT, GRAVITY, MELEE_REACH_M, Sim, THROWN_MIN_GRAVITY, THROW_UP_SPEED } from '../sim/sim';
 import type { FireInput, Vec3 } from '../sim/types';
-import { DESPERATION_SHARE, fitToBudget, pullRate } from './budget';
+import { DESPERATION_SHARE, fitToBudget, pullRate, utilityShare } from './budget';
 
 export interface Measure { dps: number; coverage: number; selfPips: number; maxLive: number; ms: number }
 
@@ -43,6 +43,14 @@ export const MAX_MEASURES = 3;
 const MAX_RATE_GAIN = 3;
 /** A gun that measures no damage gets at least this projectile damage. */
 const MIN_DAMAGE = 8;
+/** How far from its dummy the bot swings a melee gun (inside MELEE_REACH_M). */
+const MELEE_STAND_M = MELEE_REACH_M * 0.6;
+/**
+ * The gun's own shots deal at least this share of the dps aimed at (damage × count × pulls a
+ * second): a gun whose damage is all in its rules (an airstrike, a big explosion) still hits
+ * with every shot, never for 0.6 a bullet. What the floor adds, the rules give back.
+ */
+export const OWN_SHOT_SHARE = 0.25;
 /** One round never scales by more than this factor (or less than its inverse). */
 const MAX_FACTOR = 20;
 const DEFAULT_SEED = 1;
@@ -88,7 +96,19 @@ export function rangeTargetDps(r: Recipe, budget: number): number {
   const d = Math.min(1, Math.max(0, r.emitter.desperation ?? 0));
   const hurt = 1 + DESPERATION_SHARE * d;
   const walls = r.projectile.flight.includes('phasing') ? FLIGHTS.phasing.mult : 1;
-  return targetDps(budget) / (hurt * hurt * walls);
+  return (targetDps(budget) * utilityDiscount(r)) / (hurt * hurt * walls);
+}
+
+/**
+ * Utility (movement, defence, crowd control: budget.utilityShare) is power the range cannot
+ * see. Calibration would otherwise hand a gun full of it the same damage as a gun of pure
+ * damage, so utility came free: the dps aimed at drops by UTILITY_DISCOUNT of the share of
+ * the gun's cost spent on it, never below 1 − UTILITY_DISCOUNT_MAX.
+ */
+export const UTILITY_DISCOUNT = 0.5;
+export const UTILITY_DISCOUNT_MAX = 0.3;
+export function utilityDiscount(r: Recipe): number {
+  return 1 - Math.min(UTILITY_DISCOUNT_MAX, UTILITY_DISCOUNT * utilityShare(r));
 }
 
 /** No clock: the balance code never reads one. Callers that want Measure.ms pass their own. */
@@ -151,6 +171,7 @@ export function measure(r: Recipe, seed = DEFAULT_SEED, now: () => number = noCl
   for (const pos of DUMMIES) sim.addTarget({ kind: 'dummy', pos, hp: DUMMY_HP, radius: DUMMY_RADIUS });
 
   const charge = sim.recipe.emitter.kind === 'charge';
+  const melee = sim.recipe.emitter.kind === 'melee';
   const input: FireInput = { held: true, pressed: true, reload: false };
   const eye: Vec3 = [0, 0, 0];
   let aimIndex = 0;
@@ -163,6 +184,12 @@ export function measure(r: Recipe, seed = DEFAULT_SEED, now: () => number = noCl
 
   for (let i = 0; i < steps; i++) {
     const p = sim.player;
+    // A melee gun is swung from beside its dummy (MELEE_STAND_M away), as a player walks up to swing.
+    if (melee) {
+      const to = sim.targets[aimIndex]!.pos;
+      const l = Math.hypot(to[0], to[2]);
+      p.pos[0] = to[0] * (1 - MELEE_STAND_M / l); p.pos[1] = 0; p.pos[2] = to[2] * (1 - MELEE_STAND_M / l);
+    }
     // Swap, teleport and friends move the player: aim from wherever it is now.
     eye[0] = p.pos[0]; eye[1] = p.pos[1] + EYE_HEIGHT; eye[2] = p.pos[2];
     aimAt(sim.recipe, eye, sim.targets[aimIndex]!.pos, p.aim);
@@ -240,6 +267,28 @@ const finish = (r: Recipe): Recipe => {
   const out = normalize(r);
   return { ...out, description: describe(out) };
 };
+
+/** Damage per shot that meets OWN_SHOT_SHARE of `target` dps, for `r`'s emitter. */
+export function shotFloor(r: Recipe, target: number): number {
+  const pulls = pullRate(r.emitter) * Math.max(1, r.emitter.count);
+  return Math.min(damageLimits(r.emitter.kind)[1], (OWN_SHOT_SHARE * target) / Math.max(1e-9, pulls));
+}
+
+/**
+ * `r` with its own shot's damage raised to shotFloor and every other damage (rules and
+ * children) scaled down by the share that adds, or `r` itself when the floor does not bind.
+ */
+function withShotFloor(r: Recipe, target: number): Recipe {
+  const floor = shotFloor(r, target);
+  const d = r.projectile.damage;
+  if (d >= floor || r.rules.length === 0) return r;
+  // The own shot's share of the dps grows from d/floor × OWN_SHOT_SHARE to OWN_SHOT_SHARE: the rest shrinks to keep the sum.
+  const before = (d / floor) * OWN_SHOT_SHARE;
+  const rest = Math.max(1e-9, 1 - before);
+  const k = Math.max(0.1, (1 - OWN_SHOT_SHARE) / rest);
+  const rules = scaleDamage({ ...r, projectile: { ...r.projectile, damage: 0 } }, k).recipe.rules;
+  return { ...r, rules, projectile: { ...r.projectile, damage: floor } };
+}
 
 /** Bisection steps for price changes: far below anything a player could notice. */
 const PRICE_STEPS = 40;
@@ -319,7 +368,7 @@ export function calibrate(r: Recipe, budget: number, now: () => number = noClock
   const rateCap = MAX_RATE_GAIN * normalize(r).emitter.rate;
   const charge0 = normalize(r).emitter.chargeS;
   const chargeKeep = Math.max(CHARGE_MIN_S, Math.min(charge0, CHARGE_KEEP_S));
-  let out = fitToBudget(r, budget);
+  let out = finish(withShotFloor(fitToBudget(r, budget), target));
   let dps = measure(out, DEFAULT_SEED, now).dps;
   let runs = 1;
   let best = out;
@@ -344,6 +393,9 @@ export function calibrate(r: Recipe, budget: number, now: () => number = noClock
         exact = false;
       }
     }
+    // The own-shot floor: raised shots, the rules scaled down by what that adds (measured next).
+    const floored = withShotFloor(next, target);
+    if (floored !== next) { next = floored; exact = false; }
     if (!exact && runs >= MAX_MEASURES) break; // never keep a round nobody measured
     out = finish(next);
     if (exact) dps *= f;

@@ -1098,7 +1098,10 @@ async function matchAt(fullText: string, depth: number, previous: Recipe | undef
       madeIn.set(hit.seg, (madeIn.get(hit.seg) ?? 0) + 1);
       continue;
     }
-    for (const [key, value] of Object.entries(a.emitter ?? {}) as [keyof Emitter, Emitter[keyof Emitter]][]) {
+    // A melee word that does not set how the gun fires ("cleaver longbow"): its swing's numbers (a wide arc of
+    // short-lived blades) stay off the gun; its rules and look still apply.
+    const swingOff = a.emitter?.kind === 'melee' && hit !== kindHit;
+    for (const [key, value] of Object.entries(swingOff ? {} : a.emitter ?? {}) as [keyof Emitter, Emitter[keyof Emitter]][]) {
       if (key === 'kind') { if (hit === kindHit) emitter.kind = value as Emitter['kind']; continue; }
       if (PASSIVES.has(key)) {
         const cur = (emitter as unknown as Record<string, number | undefined>)[key];
@@ -1118,7 +1121,9 @@ async function matchAt(fullText: string, depth: number, previous: Recipe | undef
     if (hit.entry.trade !== undefined && !seg.trigger) emitter.rate = Math.max(LIMITS.rate[0], emitter.rate * Math.pow(hit.entry.trade, hit.intensity));
     // "full auto sniper": automatic whatever the noun (a condition makes it a boost instead, above).
     if (hit.entry.atLeast?.rate !== undefined && !seg.trigger) emitter.rate = Math.max(emitter.rate, hit.entry.atLeast.rate);
-    for (const [key, value] of Object.entries(a.projectile ?? {}) as [keyof Projectile, Projectile[keyof Projectile]][]) {
+    // A thrown blade keeps what it does in flight (it cuts through, a chainsaw bounces) but not a swing's numbers.
+    const shotParts = swingOff ? { flight: a.projectile?.flight ?? [], ...(a.projectile?.shape ? { shape: a.projectile.shape } : {}) } : a.projectile ?? {};
+    for (const [key, value] of Object.entries(shotParts) as [keyof Projectile, Projectile[keyof Projectile]][]) {
       if (key === 'flight') { for (const f of value as Flight[]) flights.add(f); continue; }
       if (key === 'shape') { proj.shape = value as Projectile['shape']; continue; }
       if (key === 'glyph') { proj.glyph = value as string; continue; }
