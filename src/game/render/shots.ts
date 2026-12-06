@@ -2,8 +2,9 @@
 // by its own recipe (so a child gun's shots look like the child), in the style
 // shotstyle.ts reads from it: plasma balls in glow shells, bombs with lit fuses,
 // finned rockets with exhaust, spinning saw blades, glowing crystals, tumbling
-// blocks, and glyph cards (the recipe's characters from a canvas atlas: letters
-// take the shot colour, emoji keep their own). Every moving shot leaves a
+// blocks, and themed nouns as small blocky 3D models (shotmodels.ts: a chicken
+// flaps, a banana tumbles, a shuriken spins; anything unmodelled is a faceted
+// gem, never a letter on a card). Every moving shot leaves a
 // tapered tracer (a beam gun's is long and in its primary colour), and some
 // leave particles: smoke and fire behind rockets, fuse sparks, flames, frost or
 // sparks by what the shot does on hit (budgeted per frame).
@@ -15,8 +16,15 @@
 // tightens and blinks faster as it falls, under a sky beam, and bursts on impact.
 // `onCue` hears an airdrop start to fall and land, and a phasing shot enter a solid.
 //
-// One InstancedMesh per piece (capacity LIMITS.maxLive each); glyphs use one
-// instanced billboard mesh. sync() allocates nothing.
+// Flight cues on top (projectile.ts): homing, orbiting, boomerang and bouncing
+// shots and themed models leave a curling ribbon trail (a bounded point history);
+// a bouncing shot squashes on each bounce; a boomerang spins flat; a piercing
+// shot is a thin fast lance with after-images; a stuck sticky shot blinks; a
+// beam has a core, a sheath and a flare at its head. When a themed, crystal,
+// block or bubble shot ends it pops (impacts.ts) in its own colours.
+//
+// One InstancedMesh per piece (capacity LIMITS.maxLive each); models one pair
+// per model (shotmesh.ts). sync() allocates nothing.
 
 import * as THREE from 'three';
 import { LIMITS } from '../../recipe/schema';
@@ -28,6 +36,15 @@ import { colorOf, type ShotDrawer } from './scene';
 import { sharedFx, type SharedFx } from './particles';
 import { shotLookOf, type ShotLook } from './shotstyle';
 import { BLEND_M, beamLength, endOnWidth, muzzleBlend, nearScale } from './muzzleblend';
+import { FLIGHT_BOOMERANG, FLIGHT_BOUNCING, FLIGHT_HOMING, FLIGHT_ORBITING, FLIGHT_PIERCING, FLIGHT_STICKY } from '../../sim/flight';
+import { modelDrawRadius, shotModelFor, type ShotModel } from './shotmodels';
+import './shotmodeltable';
+import { ModelLayer } from './shotmesh';
+import {
+  BOUNCE_SQUASH_S, PIERCE_ECHOES, TRAIL_MAX_M, TRAIL_POINTS, TrailHistory, boomerangSpin, bounceSquash, headPulse, pierceEchoBright, pierceEchoScale, pierceGap,
+  speedStretch, stickyOn,
+} from './projectile';
+import { impactFx, type ImpactFx } from './impacts';
 
 const CAP = LIMITS.maxLive;
 const HOSTILE = '#ff3030';
@@ -35,173 +52,6 @@ const HOSTILE_STREAK = '#ff9a30';
 /** A gun shot at least this fast (m/s) draws a long, bright bullet streak. */
 const FAST_TRACER = 60;
 
-
-// Glyph atlas: GRID × GRID cells of CELL_PX on one canvas.
-const GRID = 16;
-const CELL_PX = 64;
-/** Drawn for a glyph shot whose recipe has no glyph. */
-const DEFAULT_GLYPH = '✶';
-const EMOJI = /\p{Extended_Pictographic}/u;
-
-const GLYPH_VERT = /* glsl */ `
-attribute vec3 aOffset;
-attribute float aSize;
-attribute float aSpin;
-attribute vec2 aCell;
-attribute vec4 aColor;
-uniform float uCell;
-varying vec2 vUv;
-varying vec4 vColor;
-void main() {
-  vec4 mv = modelViewMatrix * vec4(aOffset, 1.0);
-  float c = cos(aSpin);
-  float s = sin(aSpin);
-  vec2 p = position.xy;
-  mv.xy += vec2(c * p.x - s * p.y, s * p.x + c * p.y) * aSize;
-  gl_Position = projectionMatrix * mv;
-  vUv = aCell + uv * uCell;
-  vColor = aColor;
-}`;
-
-const GLYPH_FRAG = /* glsl */ `
-uniform sampler2D uAtlas;
-varying vec2 vUv;
-varying vec4 vColor;
-void main() {
-  vec4 t = texture2D(uAtlas, vUv);
-  if (t.a < 0.15) discard;
-  gl_FragColor = vec4(mix(t.rgb, t.rgb * vColor.rgb, vColor.a), t.a);
-  #include <colorspace_fragment>
-}`;
-
-/** Characters drawn into atlas cells on first use; when full, the oldest cell is redrawn. */
-class GlyphAtlas {
-  readonly texture: THREE.CanvasTexture;
-  private readonly ctx: CanvasRenderingContext2D;
-  private readonly cells = new Map<string, number>();
-  private readonly order: string[] = [];
-  /** Per glyph: 1 when it should take the shot colour (not an emoji). */
-  readonly tint = new Map<string, number>();
-
-  constructor() {
-    const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = GRID * CELL_PX;
-    this.ctx = canvas.getContext('2d')!;
-    this.texture = new THREE.CanvasTexture(canvas);
-    this.texture.colorSpace = THREE.SRGBColorSpace;
-    this.texture.generateMipmaps = false;
-    this.texture.minFilter = THREE.LinearFilter;
-  }
-
-  /** The atlas cell index for `g`, drawing it if needed. */
-  cell(g: string): number {
-    const known = this.cells.get(g);
-    if (known !== undefined) return known;
-    let i: number;
-    if (this.order.length < GRID * GRID) {
-      i = this.order.length;
-    } else {
-      const old = this.order.shift()!;
-      i = this.cells.get(old)!;
-      this.cells.delete(old);
-    }
-    this.order.push(g);
-    this.cells.set(g, i);
-    this.draw(g, i);
-    return i;
-  }
-
-  private draw(g: string, i: number): void {
-    const x = (i % GRID) * CELL_PX;
-    const y = Math.floor(i / GRID) * CELL_PX;
-    const c = this.ctx;
-    c.clearRect(x, y, CELL_PX, CELL_PX);
-    const emoji = EMOJI.test(g);
-    const chars = Array.from(g).length;
-    const px = Math.round(CELL_PX * (chars > 1 && !emoji ? 0.5 : 0.72));
-    c.font = `bold ${px}px system-ui, "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif`;
-    c.textAlign = 'center';
-    c.textBaseline = 'middle';
-    const cx = x + CELL_PX / 2;
-    const cy = y + CELL_PX / 2 + px * 0.04;
-    if (!emoji) {
-      c.lineWidth = CELL_PX * 0.09;
-      c.strokeStyle = 'rgba(0,0,0,0.85)';
-      c.strokeText(g, cx, cy, CELL_PX - 4);
-    }
-    c.fillStyle = '#ffffff';
-    c.fillText(g, cx, cy, CELL_PX - 4);
-    this.tint.set(g, emoji ? 0 : 1);
-    this.texture.needsUpdate = true;
-  }
-}
-
-class GlyphLayer {
-  private readonly geo = new THREE.InstancedBufferGeometry();
-  private readonly offset = new Float32Array(CAP * 3);
-  private readonly size = new Float32Array(CAP);
-  private readonly spin = new Float32Array(CAP);
-  private readonly cellUv = new Float32Array(CAP * 2);
-  private readonly color = new Float32Array(CAP * 4);
-  private readonly attrs: THREE.InstancedBufferAttribute[] = [];
-  private readonly atlas = new GlyphAtlas();
-  private n = 0;
-
-  constructor(scene: THREE.Scene) {
-    const plane = new THREE.PlaneGeometry(1, 1);
-    this.geo.index = plane.index;
-    this.geo.setAttribute('position', plane.getAttribute('position'));
-    this.geo.setAttribute('uv', plane.getAttribute('uv'));
-    const add = (name: string, arr: Float32Array, k: number) => {
-      const a = new THREE.InstancedBufferAttribute(arr, k);
-      a.setUsage(THREE.DynamicDrawUsage);
-      this.geo.setAttribute(name, a);
-      this.attrs.push(a);
-    };
-    add('aOffset', this.offset, 3);
-    add('aSize', this.size, 1);
-    add('aSpin', this.spin, 1);
-    add('aCell', this.cellUv, 2);
-    add('aColor', this.color, 4);
-    this.geo.instanceCount = 0;
-    const mat = new THREE.ShaderMaterial({
-      vertexShader: GLYPH_VERT,
-      fragmentShader: GLYPH_FRAG,
-      uniforms: { uAtlas: { value: this.atlas.texture }, uCell: { value: 1 / GRID } },
-      transparent: true,
-      side: THREE.DoubleSide,
-    });
-    const mesh = new THREE.Mesh(this.geo, mat);
-    mesh.frustumCulled = false;
-    scene.add(mesh);
-  }
-
-  begin(): void { this.n = 0; }
-
-  add(s: Shot, at: THREE.Vector3, radius: number, color: THREE.Color): void {
-    if (this.n >= CAP) return;
-    const i = this.n++;
-    const g = s.recipe.projectile.glyph || DEFAULT_GLYPH;
-    const cell = this.atlas.cell(g);
-    this.offset[i * 3] = at.x;
-    this.offset[i * 3 + 1] = at.y;
-    this.offset[i * 3 + 2] = at.z;
-    // The card is a little larger than the hit sphere so the character reads.
-    this.size[i] = radius * 2.6;
-    this.spin[i] = Math.sin(s.age * 6 + s.id) * 0.35;
-    this.cellUv[i * 2] = (cell % GRID) / GRID;
-    this.cellUv[i * 2 + 1] = 1 - (Math.floor(cell / GRID) + 1) / GRID;
-    this.color[i * 4] = color.r;
-    this.color[i * 4 + 1] = color.g;
-    this.color[i * 4 + 2] = color.b;
-    this.color[i * 4 + 3] = this.atlas.tint.get(g) ?? 1;
-  }
-
-  end(): void {
-    this.geo.instanceCount = this.n;
-    if (this.n > 0) for (const a of this.attrs) a.needsUpdate = true;
-  }
-}
 
 /** One instanced mesh per drawn piece, capacity CAP; hidden while empty. */
 function instanced(scene: THREE.Scene, geo: THREE.BufferGeometry, mat: THREE.Material, order = 0): THREE.InstancedMesh {
@@ -288,6 +138,16 @@ const SLOTS = 2048;
 /** Flight looks tracked per shot (airdrop and phasing cues), at most this many at once. */
 const TRACK_CAP = 256;
 const FLIGHT_LOOKS = FLIGHT_PHASING | FLIGHT_ACCELERATING | FLIGHT_AIRDROP;
+/** Flights that curl: their shots leave a ribbon along the path they really took. */
+const FLIGHT_CURLS = FLIGHT_HOMING | FLIGHT_ORBITING | FLIGHT_BOOMERANG | FLIGHT_BOUNCING;
+/** Ribbon segments drawn per frame across all shots. */
+const RIBBON_CAP = CAP * 3;
+/** What a shot pops into when it ends. */
+const POP_NONE = 0, POP_MODEL = 1, POP_BITS = 2;
+/** The themed model per recipe (recipes are not mutated once built). */
+const modelOf = new WeakMap<object, ShotModel>();
+const X_AXIS = new THREE.Vector3(1, 0, 0);
+const Y_AXIS = new THREE.Vector3(0, 1, 0);
 /** An airdrop shot that vanishes within this height of the floor under it has landed (or struck something low). */
 const AIRDROP_LAND_M = 4;
 
@@ -325,7 +185,36 @@ export class ShotLayer implements ShotDrawer {
   private readonly skyBeam: THREE.InstancedMesh;
   private readonly all: THREE.InstancedMesh[];
   private readonly n = new Map<THREE.InstancedMesh, number>();
-  private readonly glyphs: GlyphLayer;
+  private readonly models: ModelLayer;
+  private readonly ribbon: THREE.InstancedMesh;
+  private readonly impacts: ImpactFx;
+  private readonly history = new TrailHistory(SLOTS);
+  // Per shot by id & (SLOTS - 1): the id seen, its last flight direction, its last bounce
+  // (time and the bounce normal), and what to pop when it ends (kind, model, colours, size).
+  private readonly seenId = new Int32Array(SLOTS).fill(-1);
+  private readonly seenFrame = new Int32Array(SLOTS);
+  private readonly lastDir = new Float32Array(SLOTS * 3);
+  private readonly lastPos = new Float32Array(SLOTS * 3);
+  private readonly bounceAt = new Float32Array(SLOTS).fill(-9);
+  private readonly bounceN = new Float32Array(SLOTS * 3);
+  private readonly popKind = new Uint8Array(SLOTS);
+  private readonly popModel: (ShotModel | null)[] = new Array<ShotModel | null>(SLOTS).fill(null);
+  private readonly popCol = new Float32Array(SLOTS * 6);
+  private readonly popSize = new Float32Array(SLOTS);
+  private readonly liveA = new Int32Array(SLOTS);
+  private readonly liveB = new Int32Array(SLOTS);
+  private nLivePrev = 0;
+  private nRibbon = 0;
+  private nLive = 0;
+  private flipLive = false;
+  /** The current shot's bounce squash (applied by put / putModel), off while trails are drawn. */
+  private sqOn = false;
+  private readonly sqm = new THREE.Matrix4();
+  private readonly pt = [0, 0, 0];
+  private readonly trailC = new THREE.Color();
+  private readonly popA = new THREE.Color();
+  private readonly popB = new THREE.Color();
+  private readonly popPos: Vec3 = [0, 0, 0];
   private readonly fx: SharedFx;
   private frame = 0;
   private budget = 0;
@@ -418,7 +307,17 @@ export class ShotLayer implements ShotDrawer {
     this.all = [this.plasmaCore, this.plasmaGlow, this.bomb, this.fuse, this.rocket, this.flame, this.blade, this.bladeGlow,
       this.crystal, this.block, this.tracerCore, this.tracerGlow, this.mine, this.band, this.rock, this.funnel, this.drone, this.bubble,
       this.ghost, this.ghostShell, this.streak, this.marker, this.skyBeam];
-    this.glyphs = new GlyphLayer(scene);
+    this.models = new ModelLayer(scene, CAP, 0);
+    // Ribbon segments: unit boxes from z = 0 to 1, laid between trail points.
+    this.ribbon = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1).translate(0, 0, 0.5), additive(0.55), RIBBON_CAP);
+    this.ribbon.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.ribbon.setColorAt(0, colorOf('#ffffff'));
+    this.ribbon.instanceColor!.setUsage(THREE.DynamicDrawUsage);
+    this.ribbon.count = 0;
+    this.ribbon.frustumCulled = false;
+    this.ribbon.renderOrder = 5;
+    scene.add(this.ribbon);
+    this.impacts = impactFx(scene);
   }
 
   /**
@@ -454,9 +353,29 @@ export class ShotLayer implements ShotDrawer {
   private put(mesh: THREE.InstancedMesh, color: THREE.Color): void {
     const k = this.n.get(mesh) ?? 0;
     if (k >= CAP) return;
+    if (this.sqOn) this.squash();
     mesh.setMatrixAt(k, this.m);
     mesh.setColorAt(k, color);
     this.n.set(mesh, k + 1);
+  }
+
+  /** Applies the current shot's bounce squash to this.m, about the shot's centre this.p. */
+  private squash(): void {
+    const e = this.m.elements;
+    e[12] -= this.p.x; e[13] -= this.p.y; e[14] -= this.p.z;
+    this.m.premultiply(this.sqm);
+    e[12] += this.p.x; e[13] += this.p.y; e[14] += this.p.z;
+  }
+
+  /** Sets this.sqm to squash by `k` along unit normal (nx, ny, nz) and bulge by `b` across it. */
+  private setSquash(nx: number, ny: number, nz: number, k: number, b: number): void {
+    const d = k - b;
+    this.sqm.set(
+      b + d * nx * nx, d * nx * ny, d * nx * nz, 0,
+      d * ny * nx, b + d * ny * ny, d * ny * nz, 0,
+      d * nz * nx, d * nz * ny, b + d * nz * nz, 0,
+      0, 0, 0, 1,
+    );
   }
 
   /**
@@ -468,8 +387,13 @@ export class ShotLayer implements ShotDrawer {
     this.hasMuzzle = !!muzzle;
     if (muzzle) this.muzzleW.copy(muzzle);
     for (const mesh of this.all) this.n.set(mesh, 0);
-    this.glyphs.begin();
+    this.models.begin();
+    this.nRibbon = 0;
     this.frame++;
+    // This frame's live shot slots; last frame's are checked for shots that ended.
+    this.flipLive = !this.flipLive;
+    this.nLivePrev = this.nLive;
+    this.nLive = 0;
     this.budget = TRAIL_BUDGET;
     this.time = performance.now() / 1000;
 
@@ -488,27 +412,33 @@ export class ShotLayer implements ShotDrawer {
       // A gun's own shot is drawn from the barrel at first (muzzleblend.ts); `fromGun` while it is.
       // An airdrop shot starts in the sky, not at the barrel.
       const flight = s.hostile ? 0 : s.flightFlags & FLIGHT_LOOKS;
+      const flags = s.hostile ? 0 : s.flightFlags;
       const fromGun = (flight & FLIGHT_AIRDROP) === 0 && this.blendFromMuzzle(s, speed);
       // Right against the eye a shot is drawn smaller, so it never fills the view as it leaves the barrel.
-      const rad = s.radius * nearScale(this.p.distanceTo(this.eye));
+      const eyeDist = this.p.distanceTo(this.eye);
+      const rad = s.radius * nearScale(eyeDist);
+      const k = this.track(s, speed, flags);
       // A phasing shot inside a solid flickers: its body shows on alternate beats.
       const inside = (flight & FLIGHT_PHASING) !== 0 && insideSolid(this.solids, this.p.x, this.p.y, this.p.z);
       const hideBody = inside && !phaseVisible(this.time, s.id);
 
+      const model = look.style === 'glyph' ? this.modelFor(s) : null;
       if (!hideBody) switch (look.style) {
         case 'glyph':
-          this.glyphs.add(s, this.p, rad, color);
+          this.drawModel(s, model!, rad, eyeDist, speed, flags, color);
           break;
         case 'plasma':
         case 'beam': {
-          // Core: near-white, a little stretched along the flight; glow: the shot colour, bigger, pulsing.
+          // Core: near-white, stretched along the flight by speed; glow: the shot colour, bigger, pulsing.
+          // A beam's head is its end flare: a hotter, flickering bloom where the beam is reaching.
+          const beamHead = look.style === 'beam';
           this.q.setFromUnitVectors(this.fwd, this.dir);
-          const stretch = 1 + Math.min(1.5, speed * 0.012);
+          const stretch = speedStretch(speed);
           this.sc.set(rad * 0.75, rad * 0.75, rad * 0.75 * stretch);
           this.m.compose(this.p, this.q, this.sc);
           this.put(this.plasmaCore, this.white.setRGB(1, 1, 1).lerp(color, 0.25));
-          const pulse = rad * (1.6 + 0.2 * Math.sin(s.age * 30 + s.id));
-          this.sc.set(pulse, pulse, pulse * stretch);
+          const pulse = rad * (beamHead ? 2.1 + 0.6 * Math.random() : 1.6 * headPulse(this.time, s.id, 4));
+          this.sc.set(pulse, pulse, pulse * (beamHead ? 1 : stretch));
           this.m.compose(this.p, this.q, this.sc);
           this.put(this.plasmaGlow, color);
           break;
@@ -658,9 +588,19 @@ export class ShotLayer implements ShotDrawer {
           break;
       }
 
+      if (!s.hostile) this.notePop(k, look.style, model, color, rad);
+      // Flight cues drawn on the body (squashed with it on a bounce).
+      if (flags !== 0 && !hideBody) this.flightBody(s, flags, speed, rad, color, look.style === 'glyph' || look.style === 'blade');
+      this.sqOn = false;
+
+      // A curling flight or a themed model leaves a ribbon along the path it really took;
+      // everything else a straight tracer.
+      const curls = !s.hostile && ((flags & FLIGHT_CURLS) !== 0 || look.style === 'glyph');
+      if (curls) this.ribbonFor(k, rad, model, color, speed);
+
       // Tracer: from the shot back along its path (back toward the barrel while it leaves the gun),
       // no longer than the path so far; thinned when seen end-on so it never blooms over the crosshair.
-      if (speed > 3) {
+      if (speed > 3 && !curls) {
         const beam = look.style === 'beam';
         // Fast, bullet-like shots get a long, hot streak (hitscan feel); slow ones a short tail.
         const fast = !beam && !s.hostile && speed >= FAST_TRACER;
@@ -687,6 +627,13 @@ export class ShotLayer implements ShotDrawer {
           this.sc.set(w * 3, w * 3, len * 1.1);
           this.m.compose(this.p, this.q, this.sc);
           this.put(this.tracerGlow, fast ? this.white.copy(second).multiplyScalar(1.8) : beam ? color : second);
+          if (beam) {
+            // The beam's sheath: a wide faint skin round the core, breathing.
+            const sw = w * (5 + Math.sin(this.time * 18 + s.id));
+            this.sc.set(sw, sw, len);
+            this.m.compose(this.p, this.q, this.sc);
+            this.put(this.tracerGlow, this.white.copy(color).multiplyScalar(0.35));
+          }
         }
       }
 
@@ -697,8 +644,211 @@ export class ShotLayer implements ShotDrawer {
     }
 
     this.untrack();
+    this.ended();
     for (const mesh of this.all) this.finish(mesh, this.n.get(mesh) ?? 0);
-    this.glyphs.end();
+    this.models.end();
+    this.ribbon.count = this.nRibbon;
+    this.ribbon.visible = this.nRibbon > 0;
+    if (this.nRibbon > 0) { this.ribbon.instanceMatrix.needsUpdate = true; this.ribbon.instanceColor!.needsUpdate = true; }
+  }
+
+
+  /** The shot's slot: notes it live this frame, spots a bounce (a sharp turn of a bouncing shot) and sets its squash. */
+  private track(s: Shot, speed: number, flags: number): number {
+    const k = s.id & (SLOTS - 1);
+    const live = this.flipLive ? this.liveA : this.liveB;
+    if (this.nLive < SLOTS) live[this.nLive++] = k;
+    const k3 = k * 3;
+    if (this.seenId[k] !== s.id) {
+      this.seenId[k] = s.id;
+      this.history.reset(k);
+      this.bounceAt[k] = -9;
+      this.popKind[k] = POP_NONE;
+    } else if ((flags & FLIGHT_BOUNCING) !== 0 && speed > 1) {
+      const d = this.lastDir[k3]! * this.dir.x + this.lastDir[k3 + 1]! * this.dir.y + this.lastDir[k3 + 2]! * this.dir.z;
+      if (d < 0.35) {
+        this.bounceAt[k] = this.time;
+        let nx = this.dir.x - this.lastDir[k3]!, ny = this.dir.y - this.lastDir[k3 + 1]!, nz = this.dir.z - this.lastDir[k3 + 2]!;
+        const l = Math.hypot(nx, ny, nz) || 1;
+        nx /= l; ny /= l; nz /= l;
+        this.bounceN[k3] = nx; this.bounceN[k3 + 1] = ny; this.bounceN[k3 + 2] = nz;
+      }
+    }
+    this.lastDir[k3] = this.dir.x; this.lastDir[k3 + 1] = this.dir.y; this.lastDir[k3 + 2] = this.dir.z;
+    this.lastPos[k3] = this.p.x; this.lastPos[k3 + 1] = this.p.y; this.lastPos[k3 + 2] = this.p.z;
+    this.seenFrame[k] = this.frame;
+    const t = this.time - this.bounceAt[k]!;
+    this.sqOn = t >= 0 && t < BOUNCE_SQUASH_S;
+    if (this.sqOn) {
+      const sq = bounceSquash(t);
+      this.setSquash(this.bounceN[k3]!, this.bounceN[k3 + 1]!, this.bounceN[k3 + 2]!, sq, 1 / Math.sqrt(sq));
+    }
+    return k;
+  }
+
+  /** The themed model for a shot's recipe (cached per recipe). */
+  private modelFor(s: Shot): ShotModel {
+    let m = modelOf.get(s.recipe);
+    if (!m) { m = shotModelFor(s.recipe.projectile.glyph); modelOf.set(s.recipe, m); }
+    return m;
+  }
+
+  /**
+   * A themed shot as its model, sized to read far away (shotmodels.modelDrawRadius), with its
+   * secondary motion: facing, tumbling, spinning flat, flapping, wobbling or rolling (a
+   * boomerang always spins flat). Remembers what to pop into when it ends.
+   */
+  private drawModel(s: Shot, model: ShotModel, rad: number, eyeDist: number, speed: number, flags: number, color: THREE.Color): void {
+    const R = modelDrawRadius(s.radius, eyeDist) * (s.radius > 0 ? Math.min(1, rad / s.radius) : 1);
+    const rate = model.rate ?? 6;
+    const a = s.age;
+    const yaw = Math.atan2(this.dir.x, this.dir.z);
+    const pitch = -Math.asin(Math.max(-1, Math.min(1, this.dir.y)));
+    let sx = R, sy = R, sz = R;
+    this.p2.copy(this.p);
+    const motion = (flags & FLIGHT_BOOMERANG) !== 0 ? 'spin' : model.motion;
+    switch (motion) {
+      case 'face':
+        this.q.setFromUnitVectors(this.fwd, this.dir).multiply(this.q2.setFromAxisAngle(this.fwd, a * rate + s.id));
+        break;
+      case 'tumble':
+        this.q.setFromEuler(this.e.set(pitch, yaw, 0, 'YXZ')).multiply(this.q2.setFromAxisAngle(X_AXIS, a * rate + s.id));
+        break;
+      case 'spin': {
+        const spin = (flags & FLIGHT_BOOMERANG) !== 0 ? boomerangSpin(s.radius) : rate;
+        // Flat, spinning, tipped back toward the shooter so the face reads (tilt in the flight's yaw frame).
+        this.q.setFromAxisAngle(Y_AXIS, yaw).multiply(this.q2.setFromAxisAngle(X_AXIS, -0.45 - 0.1 * Math.sin(s.id)));
+        this.q.multiply(this.q2.setFromAxisAngle(Y_AXIS, a * spin + s.id));
+        break;
+      }
+      case 'flap': {
+        const beat = Math.sin(a * rate * 2.2 + s.id);
+        this.q.setFromEuler(this.e.set(pitch * 0.6 - 0.15 * beat, yaw, 0.22 * Math.sin(a * rate * 0.7 + s.id), 'YXZ'));
+        this.p2.y += beat * 0.1 * R;
+        sy = R * (1 + 0.06 * beat);
+        break;
+      }
+      case 'wobble': {
+        const w = 1 + 0.09 * Math.sin(a * rate * 2 + s.id);
+        this.q.setFromEuler(this.e.set(pitch, yaw, 0.15 * Math.sin(a * rate + s.id), 'YXZ'));
+        sx = R * w; sy = R / w; sz = R * (2 - w);
+        break;
+      }
+      case 'roll':
+        this.q.setFromEuler(this.e.set(pitch, yaw, 0, 'YXZ')).multiply(this.q2.setFromAxisAngle(X_AXIS, (a * speed) / Math.max(0.1, R) + s.id));
+        break;
+    }
+    this.sc.set(sx, sy, sz);
+    this.m.compose(this.p2, this.q, this.sc);
+    if (this.sqOn) this.squash();
+    this.models.add(model, this.m, color, 1, headPulse(this.time, s.id, 3));
+  }
+
+  /** Remembers what a player's shot pops into when it ends (themed models, crystals, blocks, bubbles). */
+  private notePop(k: number, style: string, model: ShotModel | null, color: THREE.Color, rad: number): void {
+    const kind = style === 'glyph' ? POP_MODEL : style === 'crystal' || style === 'block' || style === 'bubble' ? POP_BITS : POP_NONE;
+    this.popKind[k] = kind;
+    if (kind === POP_NONE) return;
+    this.popModel[k] = model;
+    const t = model?.trail && model.trail !== 'p' ? colorOf(model.trail) : color;
+    const k6 = k * 6;
+    this.popCol[k6] = t.r; this.popCol[k6 + 1] = t.g; this.popCol[k6 + 2] = t.b;
+    this.popCol[k6 + 3] = color.r; this.popCol[k6 + 4] = color.g; this.popCol[k6 + 5] = color.b;
+    this.popSize[k] = rad;
+  }
+
+  /** Shots drawn last frame and not this one have ended: themed and solid shots pop where they were. */
+  private ended(): void {
+    const prev = this.flipLive ? this.liveB : this.liveA;
+    for (let i = 0; i < this.nLivePrev; i++) {
+      const k = prev[i]!;
+      if (this.seenFrame[k] === this.frame) continue;
+      const kind = this.popKind[k]!;
+      if (kind === POP_NONE) continue;
+      this.popKind[k] = POP_NONE;
+      const k3 = k * 3, k6 = k * 6;
+      this.popPos[0] = this.lastPos[k3]!; this.popPos[1] = this.lastPos[k3 + 1]!; this.popPos[2] = this.lastPos[k3 + 2]!;
+      this.popA.setRGB(this.popCol[k6]!, this.popCol[k6 + 1]!, this.popCol[k6 + 2]!);
+      this.popB.setRGB(this.popCol[k6 + 3]!, this.popCol[k6 + 4]!, this.popCol[k6 + 5]!);
+      this.impacts.pop(this.popPos, this.popA, this.popB, this.popSize[k]! * (kind === POP_MODEL ? 2.2 : 1.2));
+    }
+  }
+
+  /**
+   * Flight cues on the body: a piercing lance with after-images, a stuck sticky shot's blink,
+   * a boomerang's spinning halo, an orbiting shot's tilted ring.
+   */
+  private flightBody(s: Shot, flags: number, speed: number, rad: number, color: THREE.Color, spinsOwn: boolean): void {
+    if (flags & FLIGHT_PIERCING) {
+      // A thin hot lance along the flight, and after-images trailing it.
+      this.q.setFromUnitVectors(this.fwd, this.dir);
+      const st = speedStretch(speed);
+      this.sc.set(rad * 0.3, rad * 0.3, rad * 3.2 * st);
+      this.m.compose(this.p, this.q, this.sc);
+      this.put(this.plasmaCore, this.white.setRGB(1, 1, 1).lerp(color, 0.15));
+      const gap = pierceGap(speed, rad);
+      for (let e = 1; e <= PIERCE_ECHOES; e++) {
+        this.p2.copy(this.p).addScaledVector(this.dir, -gap * e);
+        const k = pierceEchoScale(e);
+        this.sc.set(rad * 0.9 * k, rad * 0.9 * k, rad * 2.4 * st * k);
+        this.m.compose(this.p2, this.q, this.sc);
+        this.put(this.ghost, this.white.copy(color).multiplyScalar(pierceEchoBright(e)));
+      }
+    }
+    if ((flags & FLIGHT_STICKY) && s.stuck && shotLookOf(s.recipe).style !== 'mine') {
+      if (stickyOn(s.age, s.recipe.projectile.lifeS)) {
+        this.q.identity();
+        this.sc.set(rad * 1.7, rad * 1.7, rad * 1.7);
+        this.m.compose(this.p, this.q, this.sc);
+        this.put(this.band, this.white.setRGB(1, 0.2, 0.12));
+        this.sc.setScalar(rad * 1.3);
+        this.m.compose(this.p, this.q, this.sc);
+        this.put(this.plasmaGlow, this.white.setRGB(1, 0.15, 0.08));
+      }
+    }
+    if ((flags & FLIGHT_BOOMERANG) && !spinsOwn) {
+      this.q.setFromEuler(this.e.set(0.2, s.age * boomerangSpin(s.radius), 0));
+      this.sc.set(rad * 1.8, rad * 1.8, rad * 1.8);
+      this.m.compose(this.p, this.q, this.sc);
+      this.put(this.bladeGlow, color);
+    }
+    if (flags & FLIGHT_ORBITING) {
+      this.q.setFromEuler(this.e.set(1.1, s.age * 3 + s.id, 0.4));
+      this.sc.set(rad * 1.6, rad * 1.6, rad * 1.6);
+      this.m.compose(this.p, this.q, this.sc);
+      this.put(this.band, this.white.copy(color).lerp(this.c2.setRGB(1, 1, 1), 0.4));
+      this.c2.copy(colorOf(s.recipe.look.secondary));
+    }
+  }
+
+  /** A tapering ribbon from the shot back through its point history (curls with a homing, orbiting or boomerang flight). */
+  private ribbonFor(k: number, rad: number, model: ShotModel | null, color: THREE.Color, speed: number): void {
+    this.history.push(k, this.p.x, this.p.y, this.p.z);
+    const n = this.history.count(k);
+    if (n < 1 || speed < 0.5) return;
+    const tc = model?.trail && model.trail !== 'p' ? this.trailC.copy(colorOf(model.trail)) : this.trailC.copy(color).lerp(this.white.setRGB(1, 1, 1), 0.25);
+    const w0 = Math.max(0.02, rad * 0.45);
+    let px = this.p.x, py = this.p.y, pz = this.p.z;
+    let total = 0;
+    for (let i = 0; i < n && this.nRibbon < RIBBON_CAP; i++) {
+      this.history.point(k, i, this.pt);
+      const dx = this.pt[0]! - px, dy = this.pt[1]! - py, dz = this.pt[2]! - pz;
+      const len = Math.sqrt(dx * dx + dy * dy + dz * dz);
+      if (len < 1e-3) continue;
+      const use = Math.min(len, TRAIL_MAX_M - total);
+      if (use <= 0) break;
+      total += use;
+      const f = 1 - i / TRAIL_POINTS;
+      this.back.set(dx / len, dy / len, dz / len);
+      this.q.setFromUnitVectors(this.fwd, this.back);
+      this.p2.set(px, py, pz);
+      this.sc.set(w0 * f, w0 * f, use);
+      this.m.compose(this.p2, this.q, this.sc);
+      this.ribbon.setMatrixAt(this.nRibbon, this.m);
+      this.ribbon.setColorAt(this.nRibbon, this.white.copy(tc).multiplyScalar(0.1 + 0.6 * f * f));
+      this.nRibbon++;
+      px = this.pt[0]!; py = this.pt[1]!; pz = this.pt[2]!;
+    }
   }
 
   /** The flight looks for one shot (this.p, this.dir set); tracks it for its cues. */
