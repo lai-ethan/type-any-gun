@@ -9,9 +9,15 @@ import * as THREE from 'three';
 import type { AABB } from '../../sim/types';
 import { boxFaceUV, seeded, wallSpots, type RoomTheme } from './theme';
 import { worldTextures } from './textures';
+import { floorRects, type Rect } from './pits';
 
 export interface WorldBuild {
   group: THREE.Group;
+  /** The floor's mesh (its geometry is swapped when the room's hazard pits are known). */
+  floor: THREE.Mesh;
+  /** The floor sheet's extent (x, z), including the strip under the walls. */
+  floorMin: [number, number];
+  floorMax: [number, number];
   /** Positions for the scene's lamp lights (four, near the arena corners, high up). */
   lampSpots: THREE.Vector3[];
 }
@@ -40,6 +46,34 @@ function plainBox(w: number, h: number, d: number, x: number, y: number, z: numb
   return m;
 }
 
+/**
+ * The floor's top face at height `y`, from `min` to `max` (x, z), with
+ * rectangular holes cut out of it (hazard pits: hazards.ts draws what is in
+ * them). World-space UVs at `tile` metres a repeat, so the pieces join seamlessly.
+ */
+export function floorGeometry(min: [number, number], max: [number, number], y: number, holes: readonly Rect[], tile: number): THREE.BufferGeometry {
+  const rects = floorRects({ min, max }, holes);
+  const pos: number[] = [], uv: number[] = [], nor: number[] = [], idx: number[] = [];
+  for (const r of rects) {
+    const i = pos.length / 3;
+    const [x0, z0] = r.min, [x1, z1] = r.max;
+    pos.push(x0, y, z0, x0, y, z1, x1, y, z1, x1, y, z0);
+    uv.push(x0 / tile, z0 / tile, x0 / tile, z1 / tile, x1 / tile, z1 / tile, x1 / tile, z0 / tile);
+    nor.push(0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0);
+    idx.push(i, i + 1, i + 2, i, i + 2, i + 3);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(idx);
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+/** Floor texture repeat, metres. */
+export const FLOOR_TILE = 4;
+
 const tmpColor = new THREE.Color();
 /** `hex` lightened (f > 0) or darkened (f < 0) by |f|. */
 function shade(hex: number, f: number): THREE.Color {
@@ -64,12 +98,14 @@ export function buildWorld(bounds: AABB, wallHeight: number, solids: readonly AA
   const trimMat = lambert(theme.wallTrim, tex.metal);
   const crateMat = lambert(theme.block, tex.crate);
   const towerMat = lambert(shade(theme.wall, 0.25), tex.metal);
-  const hazardMat = lambert(0xffd23f, tex.hazard);
+  const plinthMat = lambert(shade(theme.wallTrim, 0.1), tex.metal);
   const accentMat = glow(theme.accent, 1.3);
   const darkMat = lambert(shade(theme.wallTrim, -0.2));
 
-  // Floor, a big tile sheet.
-  group.add(worldBox([b.min[0] - t, y0 - t, b.min[2] - t], [b.max[0] + t, y0, b.max[2] + t], floorMat, 4));
+  // Floor, a big tile sheet (its top face only: GameScene recuts it round hazard pits).
+  const floor = new THREE.Mesh(floorGeometry([b.min[0] - t, b.min[2] - t], [b.max[0] + t, b.max[2] + t], y0, [], FLOOR_TILE), floorMat);
+  floor.userData.floor = true;
+  group.add(floor);
   // A painted centre ring and lane lines, flat on the floor.
   const cx = (b.min[0] + b.max[0]) / 2, cz = (b.min[2] + b.max[2]) / 2;
   const span = Math.min(b.max[0] - b.min[0], b.max[2] - b.min[2]);
@@ -101,7 +137,7 @@ export function buildWorld(bounds: AABB, wallHeight: number, solids: readonly AA
     group.add(worldBox(lmn, lmx, trimMat, 2));
   }
 
-  // Cover: low blocks are crates with a hazard band, tall ones metal towers with glowing top edges.
+  // Cover: low blocks are crates, tall ones metal towers on a steel plinth with glowing top edges.
   for (const s of solids) {
     const sh = s.max[1] - s.min[1];
     const sx = s.max[0] - s.min[0], sz = s.max[2] - s.min[2];
@@ -119,7 +155,8 @@ export function buildWorld(bounds: AABB, wallHeight: number, solids: readonly AA
     }
     group.add(worldBox(s.min as V3, s.max as V3, towerMat, 2));
     const o = 0.04;
-    group.add(worldBox([s.min[0] - o, s.min[1], s.min[2] - o], [s.max[0] + o, s.min[1] + 0.35, s.max[2] + o], hazardMat, 0.5));
+    // A dark steel plinth round the foot (was a yellow-and-black stripe on every tower: toy-like, and it read as a hazard).
+    group.add(worldBox([s.min[0] - o, s.min[1], s.min[2] - o], [s.max[0] + o, s.min[1] + 0.35, s.max[2] + o], plinthMat, 1));
     // Glowing edge strips round the top.
     const top = s.max[1];
     group.add(plainBox(sx + 0.1, 0.08, 0.1, mx, top - 0.04, s.min[2] - 0.0, accentMat));
@@ -218,20 +255,37 @@ export function buildWorld(bounds: AABB, wallHeight: number, solids: readonly AA
   }
   group.add(hills);
 
+  // Clouds: flat slabs, unlit but shaded by hand (bright top, mid sides, a darker
+  // underside) and tinted toward the horizon so they sit in the sky instead of
+  // glaring pure white. The material stays white: darkness (scene.ts) dims it.
   const CLOUDS = 26;
-  const clouds = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false }), CLOUDS);
+  const cloudGeo = new THREE.BoxGeometry(1, 1, 1);
+  {
+    const n = cloudGeo.getAttribute('normal');
+    const col: number[] = [];
+    for (let i = 0; i < n.count; i++) {
+      const ny = n.getY(i);
+      const k = ny > 0.5 ? 1 : ny < -0.5 ? 0.74 : 0.88 + 0.04 * n.getX(i);
+      col.push(k, k, k);
+    }
+    cloudGeo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  }
+  const clouds = new THREE.InstancedMesh(cloudGeo, new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true, fog: false }), CLOUDS);
+  const cloudTint = new THREE.Color(0xffffff).lerp(new THREE.Color(theme.skyHorizon), 0.3);
+  const cloudC = new THREE.Color();
   for (let i = 0; i < CLOUDS; i++) {
     const a = rnd() * Math.PI * 2;
     const d = 40 + rnd() * 90;
     const cluster = i % 3;
     p.set(cx + Math.cos(a) * d + cluster * 3, 45 + rnd() * 25, cz + Math.sin(a) * d);
-    sc.set(10 + rnd() * 14, 2.5 + rnd() * 2.5, 6 + rnd() * 8);
-    q.identity();
+    sc.set(10 + rnd() * 14, 1.6 + rnd() * 1.8, 6 + rnd() * 8);
+    q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), (rnd() - 0.5) * 0.5);
     m.compose(p, q, sc);
     clouds.setMatrixAt(i, m);
+    clouds.setColorAt(i, cloudC.copy(cloudTint).multiplyScalar(0.9 + rnd() * 0.1));
   }
   clouds.userData.drift = true;
   group.add(clouds);
 
-  return { group, lampSpots };
+  return { group, lampSpots, floor, floorMin: [b.min[0] - t, b.min[2] - t], floorMax: [b.max[0] + t, b.max[2] + t] };
 }

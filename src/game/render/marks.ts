@@ -1,6 +1,7 @@
-// The room's extras that the sim keeps beside itself (sim/world.ts, worldOf):
-//   hazards     glowing lava tiles; spike beds whose spikes rise while `spikesUp`
-//   drops       pickups that bob and spin (pip: a red cross, overcharge: a yellow diamond)
+// The room's extras that the sim keeps beside itself (sim/world.ts, worldOf);
+// floor hazards are hazards.ts (HazardLayer):
+//   drops       pickups that bob and spin over a soft glow on the floor (pip: a red
+//               cross, overcharge: an amber diamond), lit, with an emissive floor
 //   telegraphs  warnings, each its own shape so none can be mistaken for another:
 //               spawn     a floor ring round a filled disc and a beam of light rising
 //               sniper    a red laser with a wide glow that thickens as it charges,
@@ -11,11 +12,10 @@
 //               bomb      a filled blast disc with a fixed rim and a ring closing in
 //               fuse      a sphere pulsing faster over a red ring
 //               heal      a thick green beam with beads flowing to the healed enemy
-// Everything is pooled; hazards are rebuilt only when the hazard list changes (the
-// old meshes and their geometry are disposed; materials are shared fields).
+// Everything is pooled.
 
 import * as THREE from 'three';
-import type { Hazard, Telegraph, World } from '../../sim/world';
+import type { Telegraph, World } from '../../sim/world';
 
 const DROPS = 24;
 const RINGS = 48;
@@ -32,24 +32,15 @@ const TELL_COLOR: Record<Telegraph['kind'], number> = {
 const BOX = new THREE.BoxGeometry(1, 1, 1);
 
 export class MarksLayer {
-  private readonly hazardGroup = new THREE.Group();
-  private hazardsOf: readonly Hazard[] | null = null;
-  private spikes: THREE.InstancedMesh | null = null;
-  private spikeCount = 0;
-  private readonly lavaMat: THREE.MeshBasicMaterial;
-  private readonly lavaTex: THREE.CanvasTexture;
-  private spikeLift = 0;
-
-  private readonly drops: { g: THREE.Group; pip: THREE.Object3D; over: THREE.Object3D }[] = [];
+  private readonly drops: { g: THREE.Group; pip: THREE.Object3D; over: THREE.Object3D; glow: THREE.Mesh }[] = [];
+  private readonly pipGlow: THREE.MeshBasicMaterial;
+  private readonly overGlow: THREE.MeshBasicMaterial;
   private readonly rings: { m: THREE.Mesh; mat: THREE.MeshBasicMaterial }[] = [];
   private readonly lines: { m: THREE.Mesh; mat: THREE.MeshBasicMaterial }[] = [];
   private readonly fuses: { m: THREE.Mesh; mat: THREE.MeshBasicMaterial }[] = [];
   private readonly discs: { m: THREE.Mesh; mat: THREE.MeshBasicMaterial }[] = [];
   private readonly chevrons: { m: THREE.Mesh; mat: THREE.MeshBasicMaterial }[] = [];
   private readonly beads: { m: THREE.Mesh; mat: THREE.MeshBasicMaterial }[] = [];
-  private readonly hazardBaseMat = new THREE.MeshLambertMaterial({ color: 0x3a3a44 });
-  private readonly spikeMat = new THREE.MeshLambertMaterial({ color: 0xd8dce4, flatShading: true });
-  private readonly spikeGeo = new THREE.ConeGeometry(0.15, 0.6, 4).translate(0, 0.3, 0);
   private readonly q = new THREE.Quaternion();
   private time = 0;
   private readonly a = new THREE.Vector3();
@@ -57,37 +48,35 @@ export class MarksLayer {
   private readonly z = new THREE.Vector3(0, 0, 1);
 
   constructor(scene: THREE.Scene) {
-    scene.add(this.hazardGroup);
-    const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = 32;
-    const c = canvas.getContext('2d')!;
-    for (let y = 0; y < 32; y++) for (let x = 0; x < 32; x++) {
-      const v = Math.sin(x * 0.5) + Math.sin(y * 0.4 + x * 0.2) + Math.sin((x + y) * 0.3);
-      c.fillStyle = v > 1 ? '#fff2a0' : v > 0 ? '#ffa020' : v > -1 ? '#ff5a10' : '#c02008';
-      c.fillRect(x, y, 1, 1);
-    }
-    this.lavaTex = new THREE.CanvasTexture(canvas);
-    this.lavaTex.colorSpace = THREE.SRGBColorSpace;
-    this.lavaTex.wrapS = this.lavaTex.wrapT = THREE.RepeatWrapping;
-    this.lavaTex.magFilter = THREE.NearestFilter;
-    this.lavaMat = new THREE.MeshBasicMaterial({ map: this.lavaTex });
-
-    const pipMat = new THREE.MeshBasicMaterial({ color: 0xff3a4a });
-    const overMat = new THREE.MeshBasicMaterial({ color: 0xffe03a });
+    // Pickups: lit (so they have shading and sit in the room's light) with an
+    // emissive floor so they still read in shadow; a soft glow pooled on the
+    // floor under each, which stays put while the pickup bobs.
+    const pipMat = new THREE.MeshLambertMaterial({ color: 0xe8414f, emissive: 0x6a0c16, flatShading: true });
+    const overMat = new THREE.MeshLambertMaterial({ color: 0xf2c23a, emissive: 0x5a3c06, flatShading: true });
+    const glowGeo = new THREE.PlaneGeometry(1.5, 1.5).rotateX(-Math.PI / 2);
+    const glowTex = radialGlow();
+    const glowMat = (c: number) => new THREE.MeshBasicMaterial({
+      color: c, map: glowTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
+      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+    });
+    this.pipGlow = glowMat(0xff3a4a);
+    this.overGlow = glowMat(0xffc030);
     const ringGeo = new THREE.RingGeometry(0.85, 1, 32).rotateX(-Math.PI / 2);
     for (let i = 0; i < DROPS; i++) {
       const g = new THREE.Group();
       const pip = new THREE.Group();
-      const h = new THREE.Mesh(BOX, pipMat); h.scale.set(0.5, 0.16, 0.16); pip.add(h);
-      const v = new THREE.Mesh(BOX, pipMat); v.scale.set(0.16, 0.5, 0.16); pip.add(v);
-      const over = new THREE.Mesh(new THREE.OctahedronGeometry(0.28, 0), overMat);
-      const halo = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.6, depthWrite: false }));
-      halo.scale.setScalar(0.5);
-      halo.position.y = -0.55;
-      g.add(pip, over, halo);
+      const h = new THREE.Mesh(BOX, pipMat); h.scale.set(0.46, 0.15, 0.15); pip.add(h);
+      const v = new THREE.Mesh(BOX, pipMat); v.scale.set(0.15, 0.46, 0.15); pip.add(v);
+      const over = new THREE.Mesh(new THREE.OctahedronGeometry(0.26, 0), overMat);
+      over.scale.y = 1.25;
+      g.add(pip, over);
       g.visible = false;
       scene.add(g);
-      this.drops.push({ g, pip, over });
+      const glow = new THREE.Mesh(glowGeo, this.pipGlow);
+      glow.visible = false;
+      glow.renderOrder = 1;
+      scene.add(glow);
+      this.drops.push({ g, pip, over, glow });
     }
     for (let i = 0; i < RINGS; i++) {
       const mat = new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
@@ -133,81 +122,26 @@ export class MarksLayer {
     }
   }
 
-  /** Drops the hazard meshes (a new room). */
-  clear(): void {
-    this.buildHazards([]);
-  }
-
-  private buildHazards(list: readonly Hazard[]): void {
-    this.hazardsOf = list;
-    for (const c of [...this.hazardGroup.children]) {
-      this.hazardGroup.remove(c);
-      const mesh = c as THREE.Mesh;
-      // Lava planes own their geometry; boxes and spikes share theirs; materials are fields.
-      if (mesh.geometry && mesh.geometry !== BOX && mesh.geometry !== this.spikeGeo) mesh.geometry.dispose();
-    }
-    this.spikes?.dispose();
-    this.spikes = null;
-    const spikeSpots: [number, number][] = [];
-    const baseMat = this.hazardBaseMat;
-    for (const h of list) {
-      const w = h.max[0] - h.min[0], d = h.max[1] - h.min[1];
-      const cx = (h.min[0] + h.max[0]) / 2, cz = (h.min[1] + h.max[1]) / 2;
-      if (h.kind === 'lava') {
-        const geo = new THREE.PlaneGeometry(w, d, 1, 1).rotateX(-Math.PI / 2);
-        const uv = geo.getAttribute('uv');
-        for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * w / 2, uv.getY(i) * d / 2);
-        const m = new THREE.Mesh(geo, this.lavaMat);
-        m.position.set(cx, 0.02, cz);
-        this.hazardGroup.add(m);
-        // A dark rim.
-        const rim = new THREE.Mesh(BOX, baseMat);
-        rim.scale.set(w + 0.3, 0.03, d + 0.3);
-        rim.position.set(cx, 0.005, cz);
-        this.hazardGroup.add(rim);
-      } else {
-        const plate = new THREE.Mesh(BOX, baseMat);
-        plate.scale.set(w, 0.05, d);
-        plate.position.set(cx, 0.025, cz);
-        this.hazardGroup.add(plate);
-        for (let x = h.min[0] + 0.35; x < h.max[0]; x += 0.7) for (let z = h.min[1] + 0.35; z < h.max[1]; z += 0.7) spikeSpots.push([x, z]);
-      }
-    }
-    if (spikeSpots.length > 0) {
-      const spikes = new THREE.InstancedMesh(this.spikeGeo, this.spikeMat, spikeSpots.length);
-      const m = new THREE.Matrix4();
-      spikeSpots.forEach(([x, z], i) => spikes.setMatrixAt(i, m.makeTranslation(x, 0, z)));
-      this.spikes = spikes;
-      this.spikeCount = spikeSpots.length;
-      this.hazardGroup.add(spikes);
-    }
-  }
-
   sync(world: World | null, dt: number): void {
     this.time += dt;
-    const hazards = world?.hazards ?? [];
-    if (hazards !== this.hazardsOf && (hazards.length > 0 || (this.hazardsOf?.length ?? 0) > 0)) this.buildHazards(hazards);
-    this.lavaTex.offset.set(Math.sin(this.time * 0.3) * 0.3, this.time * 0.08);
-    if (this.spikes) {
-      const target = world?.spikesUp ? 0 : -0.55;
-      this.spikeLift += (target - this.spikeLift) * Math.min(1, dt * (world?.spikesUp ? 25 : 6));
-      this.spikes.position.y = this.spikeLift;
-      this.spikes.visible = this.spikeCount > 0;
-    }
 
     // Pickups.
     const drops = world?.drops ?? [];
     for (let i = 0; i < DROPS; i++) {
       const d = this.drops[i]!;
       const dr = i < drops.length ? drops[i]! : null;
-      d.g.visible = !!dr;
+      d.g.visible = d.glow.visible = !!dr;
       if (!dr) continue;
       d.pip.visible = dr.kind === 'pip';
       d.over.visible = dr.kind !== 'pip';
-      d.g.position.set(dr.pos[0], dr.pos[1] + 0.6 + Math.sin(this.time * 3 + dr.id) * 0.12, dr.pos[2]);
+      const bob = Math.sin(this.time * 3 + dr.id);
+      d.g.position.set(dr.pos[0], dr.pos[1] + 0.6 + bob * 0.12, dr.pos[2]);
       d.g.rotation.y = this.time * 2.5 + dr.id;
+      d.glow.material = dr.kind === 'pip' ? this.pipGlow : this.overGlow;
+      d.glow.position.set(dr.pos[0], dr.pos[1] + 0.01, dr.pos[2]);
+      d.glow.scale.setScalar(1 - bob * 0.08); // a touch wider as the pickup dips
       // Blink in the last 3 s of its life (DROP_LIFE_S is 15).
-      if (dr.ageS > 12) d.g.visible = Math.sin(this.time * 20) > 0;
+      if (dr.ageS > 12) d.g.visible = d.glow.visible = Math.sin(this.time * 20) > 0;
     }
 
     // Warnings.
@@ -361,4 +295,20 @@ export class MarksLayer {
     ln.mat.color.setHex(col);
     ln.mat.opacity = op;
   }
+}
+
+/** A soft round glow (white centre fading to nothing), for additive floor pools. */
+function radialGlow(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 32;
+  const c = canvas.getContext('2d')!;
+  const g = c.createRadialGradient(16, 16, 0, 16, 16, 16);
+  g.addColorStop(0, 'rgba(255,255,255,0.55)');
+  g.addColorStop(0.45, 'rgba(255,255,255,0.22)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  c.fillStyle = g;
+  c.fillRect(0, 0, 32, 32);
+  const t = new THREE.CanvasTexture(canvas);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
 }

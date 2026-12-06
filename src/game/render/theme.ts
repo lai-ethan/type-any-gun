@@ -24,6 +24,8 @@ export interface RoomTheme {
   hemiGround: number;
   /** Colour of the four corner lamps' light. */
   lamp: number;
+  /** Molten lava's hot colour (the cracks between crust plates), tuned to sit in this palette. */
+  lava: number;
 }
 
 /** Bright, readable palettes: open skies, one strong accent each. Index 0 is the practice range. */
@@ -31,42 +33,42 @@ export const THEMES: readonly RoomTheme[] = [
   {
     name: 'range', skyTop: 0x3f8ee8, skyHorizon: 0xbfe3ff, fog: 0xbfe3ff,
     floor: 0xc9ccd2, floorAlt: 0xaeb3bd, wall: 0x8d96a8, wallTrim: 0x4a5266, block: 0xe0a040,
-    accent: 0x36d1ff, sun: 0xfff4e0, sunIntensity: 2.4, hemiSky: 0xd8ecff, hemiGround: 0x6a6258, lamp: 0x9fe8ff,
+    accent: 0x36d1ff, sun: 0xfff4e0, sunIntensity: 2.4, hemiSky: 0xd8ecff, hemiGround: 0x6a6258, lamp: 0x9fe8ff, lava: 0xff6a1e,
   },
   {
     name: 'dust', skyTop: 0x4b9cf0, skyHorizon: 0xffe2b8, fog: 0xffe2b8,
     floor: 0xe2c08c, floorAlt: 0xcfa874, wall: 0xc98d5a, wallTrim: 0x7a4a2e, block: 0x8fb4d8,
-    accent: 0xff7a2a, sun: 0xfff0d0, sunIntensity: 2.6, hemiSky: 0xffe8c8, hemiGround: 0x8a6040, lamp: 0xffb060,
+    accent: 0xff7a2a, sun: 0xfff0d0, sunIntensity: 2.6, hemiSky: 0xffe8c8, hemiGround: 0x8a6040, lamp: 0xffb060, lava: 0xff7424,
   },
   {
     name: 'mint', skyTop: 0x2f9fd8, skyHorizon: 0xc8fff0, fog: 0xc8fff0,
     floor: 0xb8e0c8, floorAlt: 0x98c8b0, wall: 0x5aa890, wallTrim: 0x24584c, block: 0xf06a8a,
-    accent: 0x3affb0, sun: 0xf8fff0, sunIntensity: 2.3, hemiSky: 0xd8fff0, hemiGround: 0x406858, lamp: 0x8affd0,
+    accent: 0x3affb0, sun: 0xf8fff0, sunIntensity: 2.3, hemiSky: 0xd8fff0, hemiGround: 0x406858, lamp: 0x8affd0, lava: 0xff6a2a,
   },
   {
     name: 'dusk', skyTop: 0x4a3fa8, skyHorizon: 0xff9a7a, fog: 0xf0907a,
     floor: 0xb8a8c8, floorAlt: 0x9a8aae, wall: 0x6a5a9a, wallTrim: 0x2e2650, block: 0xffc040,
-    accent: 0xff4fa8, sun: 0xffc8a0, sunIntensity: 2.1, hemiSky: 0xffc0c0, hemiGround: 0x4a3a60, lamp: 0xff80c0,
+    accent: 0xff4fa8, sun: 0xffc8a0, sunIntensity: 2.1, hemiSky: 0xffc0c0, hemiGround: 0x4a3a60, lamp: 0xff80c0, lava: 0xff4a3a,
   },
   {
     name: 'snow', skyTop: 0x5aa8f0, skyHorizon: 0xeaf6ff, fog: 0xeaf6ff,
     floor: 0xf0f4f8, floorAlt: 0xd8e0ea, wall: 0x9ab0c8, wallTrim: 0x3a4a62, block: 0xe84a3a,
-    accent: 0x4ab8ff, sun: 0xffffff, sunIntensity: 2.2, hemiSky: 0xeaf4ff, hemiGround: 0x8090a8, lamp: 0xa0d8ff,
+    accent: 0x4ab8ff, sun: 0xffffff, sunIntensity: 2.2, hemiSky: 0xeaf4ff, hemiGround: 0x8090a8, lamp: 0xa0d8ff, lava: 0xff6420,
   },
   {
     name: 'toxic', skyTop: 0x3a8a6a, skyHorizon: 0xd8f0a0, fog: 0xc8e090,
     floor: 0x9aa088, floorAlt: 0x80876e, wall: 0x5a6a50, wallTrim: 0x262e20, block: 0xffd23f,
-    accent: 0xb6ff2a, sun: 0xf8ffd8, sunIntensity: 2.2, hemiSky: 0xe8ffc0, hemiGround: 0x404a30, lamp: 0xd0ff60,
+    accent: 0xb6ff2a, sun: 0xf8ffd8, sunIntensity: 2.2, hemiSky: 0xe8ffc0, hemiGround: 0x404a30, lamp: 0xd0ff60, lava: 0xffa01a,
   },
   {
     name: 'lava', skyTop: 0x6a2a3a, skyHorizon: 0xffa060, fog: 0xe88050,
     floor: 0x8a7a78, floorAlt: 0x6e605e, wall: 0x5a4442, wallTrim: 0x24181a, block: 0x60c0ff,
-    accent: 0xff5a1a, sun: 0xffd0a0, sunIntensity: 2.0, hemiSky: 0xffb080, hemiGround: 0x502820, lamp: 0xff8040,
+    accent: 0xff5a1a, sun: 0xffd0a0, sunIntensity: 2.0, hemiSky: 0xffb080, hemiGround: 0x502820, lamp: 0xff8040, lava: 0xff5a12,
   },
   {
     name: 'neon', skyTop: 0x22205a, skyHorizon: 0x8a6ae0, fog: 0x7a62c8,
     floor: 0x8a90b0, floorAlt: 0x6e7496, wall: 0x46507a, wallTrim: 0x1a1e38, block: 0x2ae8d0,
-    accent: 0xff3af0, sun: 0xe0d8ff, sunIntensity: 1.8, hemiSky: 0xc0b0ff, hemiGround: 0x30284a, lamp: 0xff70f0,
+    accent: 0xff3af0, sun: 0xe0d8ff, sunIntensity: 1.8, hemiSky: 0xc0b0ff, hemiGround: 0x30284a, lamp: 0xff70f0, lava: 0xff3a6a,
   },
 ];
 
@@ -74,7 +76,7 @@ export const THEMES: readonly RoomTheme[] = [
 export const BOSS_THEME: RoomTheme = {
   name: 'boss', skyTop: 0x3a0a1a, skyHorizon: 0xff5a3a, fog: 0xd04a3a,
   floor: 0x7a6a70, floorAlt: 0x5e5058, wall: 0x4a3038, wallTrim: 0x1a0a10, block: 0xffb020,
-  accent: 0xff2a4a, sun: 0xffb090, sunIntensity: 2.0, hemiSky: 0xff9080, hemiGround: 0x401820, lamp: 0xff4060,
+  accent: 0xff2a4a, sun: 0xffb090, sunIntensity: 2.0, hemiSky: 0xff9080, hemiGround: 0x401820, lamp: 0xff4060, lava: 0xff3a1e,
 };
 
 /**

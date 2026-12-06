@@ -24,7 +24,8 @@ import { MarksLayer } from './marks';
 import { sharedFx, type SharedFx } from './particles';
 import { RobotLayer } from './robots';
 import { enemyOutline, layoutSeed, roomTheme, type RoomTheme } from './theme';
-import { buildWorld } from './world';
+import { buildWorld, floorGeometry, FLOOR_TILE, type WorldBuild } from './world';
+import { HazardLayer } from './hazards';
 
 /** Draws the sim's live shots each frame (ShotLayer). */
 export interface ShotDrawer { sync(shots: Shot[]): void }
@@ -75,9 +76,11 @@ class TargetLayer {
   private readonly post = new THREE.BoxGeometry(1, 1, 1);
   private readonly board = new THREE.CylinderGeometry(1, 1, 0.12, 12).rotateX(Math.PI / 2);
   private readonly boardMat = new THREE.MeshLambertMaterial({ color: 0xffffff, map: bullseye() });
-  private readonly drum = new THREE.CylinderGeometry(1, 1, 2, 10);
-  private readonly bandMat = new THREE.MeshLambertMaterial({ color: 0xffd23f });
-  private readonly capMat = new THREE.MeshBasicMaterial({ color: 0xffa020 });
+  private readonly drum = new THREE.CylinderGeometry(1, 1, 2, 12);
+  private readonly hoopMat = new THREE.MeshLambertMaterial({ color: 0x3a2c2a, flatShading: true });
+  private readonly lidMat = new THREE.MeshLambertMaterial({ color: 0x4a4648, flatShading: true });
+  private readonly seamMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xff6a24).multiplyScalar(0.9) });
+  private readonly barrelBody = new THREE.Color(0xa8382c);
   private readonly full = new THREE.Color(0xf0d890);
   private readonly empty = new THREE.Color(0xc03020);
   private readonly frozen = new THREE.Color(0x80c8ff);
@@ -111,15 +114,27 @@ class TargetLayer {
         const mat = new THREE.MeshLambertMaterial({ flatShading: true });
         const group = new THREE.Group();
         if (barrel) {
-          // An explosive barrel: red drum, hazard band, glowing cap.
+          // An explosive drum: oxide-red body, two dark rolling hoops, a dark lid with a
+          // filler bung, and a thin hot seam glowing under the lid (what marks it as live).
           group.add(new THREE.Mesh(this.drum, mat));
-          const band = new THREE.Mesh(this.drum, this.bandMat);
-          band.scale.set(1.04, 0.2, 1.04);
-          group.add(band);
-          const cap = new THREE.Mesh(this.post, this.capMat);
-          cap.scale.set(0.5, 0.08, 0.5);
-          cap.position.y = 0.95;
-          group.add(cap);
+          for (const y of [-0.45, 0.45]) {
+            const hoop = new THREE.Mesh(this.drum, this.hoopMat);
+            hoop.scale.set(1.05, 0.06, 1.05);
+            hoop.position.y = y;
+            group.add(hoop);
+          }
+          const seam = new THREE.Mesh(this.drum, this.seamMat);
+          seam.scale.set(1.012, 0.03, 1.012);
+          seam.position.y = 0.82;
+          group.add(seam);
+          const lid = new THREE.Mesh(this.drum, this.lidMat);
+          lid.scale.set(0.9, 0.025, 0.9);
+          lid.position.y = 1.0;
+          group.add(lid);
+          const bung = new THREE.Mesh(this.post, this.lidMat);
+          bung.scale.set(0.24, 0.1, 0.24);
+          bung.position.set(0.45, 1.04, 0.1);
+          group.add(bung);
         } else {
           group.add(new THREE.Mesh(this.post, mat));
           group.add(new THREE.Mesh(this.board, this.boardMat));
@@ -139,7 +154,7 @@ class TargetLayer {
         group.scale.set(r * 0.9, r, r * 0.9);
         const fl = this.flash.get(tg.id) ?? 0;
         if (fl > 0) { mat.color.set(0xffffff); this.flash.set(tg.id, fl - dt); }
-        else mat.color.setHex(0xd8302a).lerp(this.charred, 1 - Math.max(0, tg.hp / tg.maxHp));
+        else mat.color.copy(this.barrelBody).lerp(this.charred, 1 - Math.max(0, tg.hp / tg.maxHp));
         continue;
       }
       // A post from the floor to the top of the hit sphere, as wide as the sphere, the board facing the player side.
@@ -306,6 +321,9 @@ export class GameScene {
   private readonly fog: THREE.Fog;
   private readonly shared: SharedFx;
   private readonly marks: MarksLayer;
+  private readonly hazards: HazardLayer;
+  private built: WorldBuild | null = null;
+  private floorY = 0;
   private fovKick = 0;
   private warmed = false;
   private dark = false;
@@ -349,6 +367,9 @@ export class GameScene {
     this.targets.robots.setOutlineColor(enemyOutline(this.theme));
     this.orbs = new OrbLayer(this.scene);
     this.marks = new MarksLayer(this.scene);
+    this.hazards = new HazardLayer(this.scene, this.renderer);
+    this.hazards.setTheme(this.theme);
+    this.hazards.setArena(layout.solids, layout.bounds.min[1]);
     this.shieldFlash = new ShieldFlash(this.camera);
     this.resize();
     window.addEventListener('resize', () => this.resize());
@@ -360,6 +381,8 @@ export class GameScene {
     const theme = roomTheme(room, room > 0 && isBossRoom(room));
     this.theme = theme;
     const w = buildWorld(layout.bounds, layout.wallHeight, layout.solids, theme, layoutSeed(layout.name ?? 'arena', room));
+    this.built = w;
+    this.floorY = layout.bounds.min[1];
     this.clouds = w.group.children.find((o) => o.userData.drift) ?? null;
     const u = this.skyMat.uniforms;
     (u.uTop!.value as THREE.Color).setHex(theme.skyTop);
@@ -429,7 +452,9 @@ export class GameScene {
     this.arena = this.buildArena(layout);
     this.scene.add(this.arena);
     this.targets.clear();
-    this.marks.clear();
+    this.hazards.setTheme(this.theme);
+    this.hazards.setArena(layout.solids, layout.bounds.min[1]);
+    this.hazards.clear();
     this.targets.robots.floorY = layout.bounds.min[1];
   }
 
@@ -528,6 +553,12 @@ export class GameScene {
     this.camera.rotation.set(pitch, yaw, roll);
     if (this.dark) this.lamps[1]!.position.set(eye[0], eye[1] + 0.6, eye[2]);
     this.marks.sync(world, dt);
+    if (this.hazards.sync(world, dt) && this.built) {
+      // Cut the floor round the lava pits (or close it again).
+      const w = this.built;
+      w.floor.geometry.dispose();
+      w.floor.geometry = floorGeometry(w.floorMin, w.floorMax, this.floorY, this.hazards.lavaRects, FLOOR_TILE);
+    }
     this.sky.position.copy(this.camera.position);
     if (this.clouds) this.clouds.rotation.y += dt * 0.004;
     this.targets.sync(targets, dt, this.camera.position);
