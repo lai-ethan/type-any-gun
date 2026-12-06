@@ -317,6 +317,17 @@ export function adsZoomStep(cur: number, ads: boolean, zoom: number | undefined,
   return Math.abs(next - target) < 1e-3 ? target : next;
 }
 
+/**
+ * The overlay aiming down sights shows: 'sniper' (a sniper's full scope: dark outside a clear circle),
+ * 'ring' (a bolt-action rifle, or any gun with a typed scope: a light ring and reticle ticks that leave the
+ * whole view readable), or 'none'.
+ */
+export function scopeOverlay(r: Pick<Recipe, 'look'>, family: string): 'sniper' | 'ring' | 'none' {
+  if (family === 'sniper') return 'sniper';
+  if (r.look.frame === 'bolt' || r.look.frame === 'sniper' || (r.look.attach ?? []).includes('scope')) return 'ring';
+  return 'none';
+}
+
 /** The camera's field of view for a base, a speed kick (degrees) and a zoom. */
 export function zoomedFov(base: number, kick: number, zoom: number): number {
   return (base + kick) / Math.max(1, zoom);

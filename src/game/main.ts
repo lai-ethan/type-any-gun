@@ -33,7 +33,7 @@ import { cardElement } from './card';
 import { createHud, emptyFrame } from './hud';
 import {
   ARROW_ENEMIES, adsZoomStep, buffLine, comboMilestone, coneRadiusPx, coolHeat, crosshairGap, crosshairShape, fireHeat, hurtAngle, killLine, lobLandingNdcY,
-  modelStatusLine, reloadProgress, screenPoint, toastFor, type ModelState, type ScreenPoint,
+  modelStatusLine, reloadProgress, scopeOverlay, screenPoint, toastFor, type ModelState, type ScreenPoint,
 } from './hudmodel';
 import { Input, PITCH_LIMIT } from './input';
 import { NEUTRAL_BODY, PLAYER, motionOf, refillDash, resetMotion, setBody, stepPlayer, syncToSim, type BodyMods, type MoveInput } from './player';
@@ -877,7 +877,10 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     gun.setAds(aiming, scoped);
     gun.setShieldRearm(sim.shieldRearmS);
     gun.setGuard(sim.guardUp, sim.guardHits, sim.shieldRearmS);
-    scopeEl.classList.toggle('on', scoped && gun.ads > 0.85 && !debugView);
+    // A bolt-action or a typed scope: a light ring while aimed in (scopeOverlay), never darkening the view.
+    const overlay = scopeOverlay(sim.recipe, gun.family);
+    scopeEl.classList.toggle('on', overlay !== 'none' && gun.ads > 0.85 && !debugView);
+    scopeEl.classList.toggle('ring', overlay === 'ring');
     document.body.classList.toggle('ads', gun.ads > 0.5);
     // Running buffs and boosts, seconds left.
     const timers: { name: string; s: number }[] = activeBuffs(sim);

@@ -97,6 +97,12 @@
     #scope::before, #scope::after { content: ''; position: absolute; background: rgba(0,0,0,0.85); }
     #scope::before { left: 50%; top: calc(50% - min(36vh, 36vw)); width: 2px; height: calc(2 * min(36vh, 36vw)); margin-left: -1px; }
     #scope::after { top: 50%; left: calc(50% - min(36vh, 36vw)); height: 2px; width: calc(2 * min(36vh, 36vw)); margin-top: -1px; }
+    /* A bolt-action or typed scope (.ring): only a thin lens ring and four short ticks, the whole view left clear. */
+    #scope.ring { background: none; --lens: min(30vh, 30vw); }
+    #scope.ring::before { left: 50%; top: 50%; width: calc(2 * var(--lens)); height: calc(2 * var(--lens)); margin: calc(-1 * var(--lens)) 0 0 calc(-1 * var(--lens));
+      background: linear-gradient(180deg, rgba(235,245,255,0.6) 0 12%, transparent 12% 88%, rgba(235,245,255,0.6) 88% 100%) center / 2px 100% no-repeat; border-radius: 50%; border: 2px solid rgba(235,245,255,0.5); box-shadow: 0 0 0 1px rgba(0,0,0,0.35), inset 0 0 0 1px rgba(0,0,0,0.35); }
+    #scope.ring::after { left: calc(50% - var(--lens)); top: 50%; width: calc(2 * var(--lens)); height: 2px; margin-top: -1px;
+      background: linear-gradient(90deg, rgba(235,245,255,0.6) 0 12%, transparent 12% 88%, rgba(235,245,255,0.6) 88% 100%); }
     .hud-crosshair.flash { animation: hud-cross-flash 0.22s ease-out; }
     @keyframes hud-cross-flash { 0% { --ink: #ff3a3a; filter: drop-shadow(0 0 6px #ff3a3a); } 100% { filter: none; } }
     /* Hit marker: four diagonal bars that pop on a hit; a red X on a kill, gold on a crit. */
