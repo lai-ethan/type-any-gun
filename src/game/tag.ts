@@ -1,6 +1,7 @@
 // window.__tag: the game's surface for automated checks (main.ts fills it in),
 // and the debug input override it applies each step.
 
+import type { FrameMeasure } from './render/measure';
 import type { InterpretResult } from '../interpret/index';
 import { ENEMY_KINDS, spawnEnemy, type SpawnKind } from '../sim/enemies';
 import type { Sim } from '../sim/sim';
@@ -97,6 +98,14 @@ export interface Tag {
     view(v: readonly [number, number, number, number, number] | null): void;
     /** The glare guard's last reading (render/glare.ts): strong cover summed and the worst single effect, 0..1 of the screen; cuts so far. */
     glare(): { strong: number; worst: number; cuts: number };
+    /**
+     * Pixel measurement (render/measure.ts): renders the current frame off screen and reads it back. With
+     * `frames`, steps that many frames (debug.frames(1, dt) each) and measures every one: the peak effect and
+     * gun cover, and the longest run (ms) of effect cover over `cap` (default 0.15).
+     */
+    measure(opts?: { frames?: number; dt?: number; alpha?: number; width?: number; cap?: number }): {
+      last: FrameMeasure; series: { fx: number; view: number }[]; peakFx: number; overFxMs: number; peakView: number;
+    };
     /** Gives XP / a pilot level / a chip (to the save, written) and scrap / a perk (to the run in progress). */
     grant(g: Grant): void;
     /** Jumps the run to a node of `type` in the current act (a combat room starts; a cache, workshop or rest opens its screen); a challenge takes `objective`. */

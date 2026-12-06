@@ -749,6 +749,7 @@ export class RobotLayer {
     this.shadows.count = 0;
     this.shadows.frustumCulled = false;
     this.shadows.renderOrder = 1;
+    this.shadows.userData.measure = 'world';
     scene.add(this.shadows);
     this.farMarks = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.5, 0).scale(1, 1.4, 1), new THREE.MeshBasicMaterial({ color: 0xffffff }), MAX_ENEMIES + 1);
     this.farMarks.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -771,6 +772,11 @@ export class RobotLayer {
   }
 
   get count(): number { return this.rigs.size; }
+
+  /** Every drawn robot's root, for debug.measure (render/measure.ts). */
+  measureRoots(out: { id: number; kind: string; root: THREE.Object3D }[]): void {
+    for (const r of this.rigs.values()) if (r.id >= 0 && r.dying < 0) out.push({ id: r.id, kind: r.real, root: r.root });
+  }
 
   private dark = false;
   /** Darkness: eye halos on every robot. */

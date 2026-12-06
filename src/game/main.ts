@@ -66,6 +66,7 @@ import { CamFeel } from './render/camfeel';
 import { SpeedLines } from './render/speedlines';
 import { CompanionLayer } from './render/companions3d';
 import { BeaconLayer } from './render/beacon';
+import { measureFrame, type FrameMeasure } from './render/measure';
 import { companionsOf } from '../sim/companions';
 
 /** Sim steps per frame at most; a longer stall is dropped rather than caught up. */
@@ -1023,6 +1024,27 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
       headZones(on) { view.setHeadZones(on); },
       view(v) { debugView = v ? [v[0], v[1], v[2], v[3], v[4]] : null; },
       glare() { const g = fx.glare; return { strong: g.last.strong, worst: g.last.worst, cuts: g.cuts }; },
+      measure(opts = {}) {
+        const one = (): FrameMeasure => measureFrame({
+          renderer: view.renderer, scene: view.scene, camera: view.camera, gun: gun.root,
+          enemies: view.measureTargets(), cssHeight: view.renderer.domElement.clientHeight || window.innerHeight,
+        }, opts.alpha ?? 0.35, opts.width ?? 160);
+        const n = Math.max(0, Math.floor(opts.frames ?? 0));
+        if (n === 0) return { last: one(), series: [], peakFx: 0, overFxMs: 0, peakView: 0 };
+        const dt = opts.dt ?? DT;
+        const series: { fx: number; view: number }[] = [];
+        let run = 0, overFxMs = 0, peakFx = 0, peakView = 0;
+        let last = one();
+        for (let i = 0; i < n; i++) {
+          frames(1, dt);
+          last = one();
+          series.push({ fx: +last.fx.toFixed(3), view: +last.view.toFixed(3) });
+          peakFx = Math.max(peakFx, last.fx); peakView = Math.max(peakView, last.view);
+          run = last.fx > (opts.cap ?? 0.15) ? run + dt * 1000 : 0;
+          overFxMs = Math.max(overFxMs, run);
+        }
+        return { last, series, peakFx, overFxMs, peakView };
+      },
       grant(g) {
         if (g.xp !== undefined || g.level !== undefined || g.chip !== undefined) { save = grantSave(save, g); persist(); }
         if (g.scrap !== undefined || g.perk !== undefined) run.debugGrant(g);

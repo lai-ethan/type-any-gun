@@ -517,6 +517,13 @@ export class GameScene {
     this.shieldFlash.onEvent(e);
   }
 
+  /** Robot and dummy roots, for debug.measure (render/measure.ts). */
+  measureTargets(): { id: number; kind: string; root: THREE.Object3D }[] {
+    const out: { id: number; kind: string; root: THREE.Object3D }[] = [];
+    this.targets.robots.measureRoots(out);
+    return out;
+  }
+
   /** Robots currently drawn (alive or dying), for checks. */
   get robotCount(): number {
     return this.targets.robots.count;
