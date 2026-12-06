@@ -39,12 +39,8 @@ const SHIELD_PENALTY = 12;
 const BACK_OFF = 2.6;
 /** Stay this far from the arena's walls when circling. */
 const WALL_MARGIN = 3;
-/**
- * The bot pushes the stick this far (0..1): 0.9 × PLAYER.speed ≈ 7.7 m/s. At full
- * stick the faster movement (8.5 m/s, dash grace) made it dodge well enough to clear
- * the boss room untouched on some seeds; the difficulty checks were set for a plainer player.
- */
-export const MOVE_SCALE = 0.9;
+/** The bot pushes the stick this far (0..1): full stick, as a player would. */
+export const MOVE_SCALE = 1;
 
 export interface RoomLog {
   room: number;

@@ -379,7 +379,7 @@ describe('stepPlayer: dash', () => {
     expect(Math.abs(p.pos[2])).toBeLessThan(1e-6);
   });
 
-  it('gives 0.2 s of invulnerability through syncToSim, never shortening the sim\'s own', () => {
+  it('gives PLAYER.dashGraceS (0.12 s) of invulnerability through syncToSim, never shortening the sim\'s own', () => {
     const p = player();
     const sp = player();
     run(p, { dash: true }, 1);

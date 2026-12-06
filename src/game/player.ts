@@ -81,7 +81,7 @@ export const PLAYER = {
   /** Seconds from the start of one dash until the next may start. */
   dashCooldownS: 1,
   /** Invulnerable this long from the start of a dash (main.ts writes it into the sim). */
-  dashGraceS: 0.2,
+  dashGraceS: 0.12,
   /** Horizontal speed kept when a dash ends: at least this multiple of `speed`. */
   dashCarry: 1.2,
 
