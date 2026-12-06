@@ -550,3 +550,15 @@ describe('clipPrompts (the HUD corner and the death card)', () => {
   }, 30_000);
 });
 
+
+describe('read notes under the description', () => {
+  it('the HUD shows how words outside the lexicon were read, hidden while building and cleared on a new run', async () => {
+    const r = rig({ realInterpret: true });
+    await r.run.start(SEED, 0);
+    await r.run.answer('a frigid zesty pistol');
+    expect(r.hud.readNotes).toEqual(expect.arrayContaining(['frigid → ice']));
+    expect(r.hud.readNotes.some((n) => n.startsWith('zesty →') && n.endsWith('(guess)'))).toBe(true);
+    await r.run.start(SEED, 0);
+    expect(r.hud.readNotes).toEqual([]);
+  });
+});

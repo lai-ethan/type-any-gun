@@ -132,7 +132,7 @@ describe('mergeTags', () => {
 
   it('stops at the rule cap', async () => {
     const seven = normalize({ ...STARTER, rules: ['freeze', 'burn', 'shock', 'push', 'pull', 'mark', 'charm'].map((k) => ({ trigger: 'onHit', effect: { kind: k } })) });
-    const base: MatchDetail = { recipe: seven, archetypeFound: true, coverage: 0.2 };
+    const base: MatchDetail = { recipe: seven, archetypeFound: true, coverage: 0.2, unreadWords: [], readNotes: [] };
     expect(mergeTags(base, THREE_RULES).rules).toHaveLength(LIMITS.maxRules);
   });
 
@@ -277,7 +277,7 @@ describe('mergeTags', () => {
     expect(base.defaultName).toBe('Zorp Blaster');
     const renamed = { ...base, recipe: normalize({ ...base.recipe, look: { ...base.recipe.look, name: 'My Gun' } }) };
     expect(mergeTags(renamed, tags({ name: 'Bubble Trouble' })).look.name).toBe('My Gun');
-    const unknown: MatchDetail = { recipe: base.recipe, archetypeFound: false, coverage: 0 };
+    const unknown: MatchDetail = { recipe: base.recipe, archetypeFound: false, coverage: 0, unreadWords: [], readNotes: [] };
     expect(mergeTags(unknown, tags({ name: 'Bubble Trouble' })).look.name).toBe(base.recipe.look.name);
   });
 
@@ -290,7 +290,8 @@ describe('mergeTags', () => {
 
   it('with previous: emitter, knobs and look stay; rules, one flight and child are added', async () => {
     const previous = (await matchDetailed('shotgun')).recipe;
-    const base = { ...(await matchDetailed('make it weird', { previous })), coverage: 0.2 };
+    // Tags merge onto the matcher's reading without its guesses (interpret asks for that when the model answers).
+    const base = { ...(await matchDetailed('make it weird', { previous, guess: false })), coverage: 0.2 };
     expect(base.nestingCue).toBe(true);
     const r = mergeTags(base, tags({
       emitter: 'beam', power: 5, rate: 1, name: 'New Name', emoji: '🐟', color: 'pink',
@@ -317,7 +318,7 @@ describe('mergeTags', () => {
   });
 
   it('works on a hand-built detail without the optional fields', () => {
-    const detail: MatchDetail = { recipe: normalize(STARTER), archetypeFound: false, coverage: 0 };
+    const detail: MatchDetail = { recipe: normalize(STARTER), archetypeFound: false, coverage: 0, unreadWords: [], readNotes: [] };
     const r = mergeTags(detail, tags({ emitter: 'beam', power: 5, color: 'gold', child: 'smaller' }));
     expect(r.emitter.kind).toBe('beam');
     expect(r.rules).toEqual([]); // no nesting cue known

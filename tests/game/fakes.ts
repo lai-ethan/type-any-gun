@@ -8,12 +8,12 @@ import { STARTER, normalize, type Recipe } from '../../src/recipe/schema';
 import { Sim } from '../../src/sim/sim';
 
 export interface FakeHud extends Hud {
-  room: string; lines: string[]; description: string; enemies: number | null; banner: string | null; pips: number;
+  room: string; lines: string[]; description: string; readNotes: string[]; enemies: number | null; banner: string | null; pips: number;
 }
 
 export function fakeHud(): FakeHud {
   const h: FakeHud = {
-    room: '', lines: [], description: '', enemies: null, banner: null, pips: -1,
+    room: '', lines: [], description: '', readNotes: [], enemies: null, banner: null, pips: -1,
     asking: false,
     askForGun: async () => null,
     cancelAsk() {},
@@ -22,6 +22,7 @@ export function fakeHud(): FakeHud {
     setRoom(text) { h.room = text; },
     setAmmo() {},
     setDescription(s) { h.description = s; },
+    setReadNotes(notes) { h.readNotes = [...notes]; },
     setModelStatus() {},
     setPaused() {},
     showCard() {},
@@ -49,7 +50,7 @@ export function fakeInterpreter(): FakeInterpreter {
       const base = previous ?? STARTER;
       const rules = text.includes('explod') ? [...base.rules, EXPLODE] : base.rules;
       const recipe = normalize({ ...base, rules, look: { ...base.look, name: text || base.look.name } });
-      return { recipe, via: 'matcher', ms: 0, coverage: 1, modelMs: null };
+      return { recipe, via: 'matcher', ms: 0, coverage: 1, modelMs: null, unreadWords: [], readNotes: [] };
     },
   };
   return f;

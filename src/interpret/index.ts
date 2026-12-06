@@ -12,7 +12,13 @@ import { mergeTags, parseTags, withDescriptions, type TagRead } from './tags';
  * `coverage` is the matcher's share of understood content words; `modelMs` is how long
  * the model took, or null when it was not asked.
  */
-export interface InterpretResult { recipe: Recipe; via: 'model' | 'matcher'; ms: number; coverage: number; modelMs: number | null }
+export interface InterpretResult {
+  recipe: Recipe; via: 'model' | 'matcher'; ms: number; coverage: number; modelMs: number | null;
+  /** Words nothing read: always empty (the matcher's coverage ladder, then the model, read every word). */
+  unreadWords: string[];
+  /** How words outside the lexicon were read, for the HUD's muted line under the description. */
+  readNotes: string[];
+}
 /**
  * `confidentAt`: at or above this coverage the matcher answers alone, weapon noun or not
  * (the model is never asked just for a name). 0 turns that off, so every prompt goes to the model.
@@ -60,7 +66,7 @@ async function askModel(model: GunModel, text: string, previous: Recipe | undefi
 type Outcome = Omit<InterpretResult, 'ms'>;
 
 const fromMatcher = (d: MatchDetail, modelMs: number | null = null): Outcome =>
-  ({ recipe: finish(d.recipe), via: 'matcher', coverage: d.coverage, modelMs });
+  ({ recipe: finish(d.recipe), via: 'matcher', coverage: d.coverage, modelMs, unreadWords: d.unreadWords, readNotes: d.readNotes });
 
 async function run(input: unknown, previousInput: unknown, deps: InterpretDeps): Promise<Outcome> {
   const text = cut(typeof input === 'string' ? input.trim() : '', MAX_TEXT);
@@ -68,7 +74,7 @@ async function run(input: unknown, previousInput: unknown, deps: InterpretDeps):
 
   if (text === '') {
     // Nothing typed: a change keeps the current gun; a new gun is a plain pistol.
-    if (previous) return { recipe: previous, via: 'matcher', coverage: 1, modelMs: null };
+    if (previous) return { recipe: previous, via: 'matcher', coverage: 1, modelMs: null, unreadWords: [], readNotes: [] };
     const pistol = await matchDetailed('pistol', { embed: deps.embed });
     return { ...fromMatcher(pistol), coverage: 1 };
   }
@@ -80,7 +86,10 @@ async function run(input: unknown, previousInput: unknown, deps: InterpretDeps):
 
   const { tags, ms } = await askModel(deps.model, text, previous, deps.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   if (!tags) return fromMatcher(detail, ms);
-  return { recipe: finish(mergeTags(detail, tags, previous)), via: 'model', coverage: detail.coverage, modelMs: ms };
+  // The model's tags are the ladder's rung before a guess: they read what the matcher only guessed at.
+  const plain = await matchDetailed(text, { previous, embed: deps.embed, guess: false });
+  const readNotes = [...plain.readNotes.filter((n) => !n.endsWith('→ a theme')), 'the rest read by the model'];
+  return { recipe: finish(mergeTags(plain, tags, previous)), via: 'model', coverage: plain.coverage, modelMs: ms, unreadWords: [], readNotes };
 }
 
 /**
@@ -93,7 +102,7 @@ export async function interpret(text: string, previous: Recipe | undefined, deps
   try {
     result = await run(text, previous, isObj(deps) ? deps : {});
   } catch {
-    result = { recipe: finish(isObj(previous) ? previous : STARTER), via: 'matcher', coverage: 0, modelMs: null };
+    result = { recipe: finish(isObj(previous) ? previous : STARTER), via: 'matcher', coverage: 0, modelMs: null, unreadWords: [], readNotes: [] };
   }
   return { ...result, ms: performance.now() - start };
 }

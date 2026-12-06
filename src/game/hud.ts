@@ -39,6 +39,8 @@ export interface Hud {
   setBanner(text: string | null): void;
   setAmmo(a: number, mag: number): void;
   setDescription(s: string): void;
+  /** One muted line under the description: how words outside the lexicon were read ("frigid → ice"); empty hides it. */
+  setReadNotes(notes: readonly string[]): void;
   setModelStatus(s: string): void;
   /** Shows or hides the pause notice (null hides it). */
   setPaused(message: string | null): void;
@@ -212,6 +214,8 @@ export function createHud(root: HTMLElement): GameHud {
   const corner = div(root, 'hud-corner');
   const prompts = div(corner, 'hud-prompts');
   const description = div(corner, 'hud-description');
+  const readNotes = div(corner, 'hud-readnotes');
+  readNotes.hidden = true;
   const health = div(root, 'hud-health');
   const pipEls = Array.from({ length: MAX_PIPS }, () => div(health, 'hud-pip'));
   const shieldChip = div(health, 'hud-chip hud-chip-shield');
@@ -580,6 +584,11 @@ export function createHud(root: HTMLElement): GameHud {
     },
     setAmmo(a, mag) { text(ammoNow, String(a)); text(ammoMag, `/${mag}`); },
     setDescription(s) { text(description, s); },
+    setReadNotes(notes) {
+      const line = notes.join(' · ');
+      readNotes.hidden = line === '';
+      text(readNotes, line);
+    },
     setModelStatus(s) { text(model, s); },
     setPaused(message) {
       paused.hidden = message === null;

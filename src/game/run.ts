@@ -133,6 +133,8 @@ export class Run {
   private readonly deps: RunDeps;
   /** The prompt being built, if any. */
   private pending: string | null = null;
+  /** How the last gun's words outside the lexicon were read (InterpretResult.readNotes), for the HUD. */
+  private readNotes: readonly string[] = [];
   private waves: WaveEntry[] = [];
   /** Wave entries due so far (spawned, or queued behind the overtime cap). */
   private nextWave = 0;
@@ -170,6 +172,7 @@ export class Run {
     this.generation++;
     this.pending = null;
     this.state = this.fresh(seed, startedAt);
+    this.readNotes = [];
     this.loadRoom(1);
     this.showHud();
     this.ask(FIRST_GUN_LABEL);
@@ -209,7 +212,7 @@ export class Run {
     const current = this.state.recipe;
     if (from === 'typing' && t === '') {
       this.ask(FIRST_GUN_LABEL);
-      return { recipe: current, via: 'matcher', ms: 0, coverage: 1, modelMs: null };
+      return { recipe: current, via: 'matcher', ms: 0, coverage: 1, modelMs: null, unreadWords: [], readNotes: [] };
     }
     const gen = this.generation;
     const room = from === 'typing' ? this.state.room : this.state.room + 1;
@@ -238,6 +241,7 @@ export class Run {
     if (gen !== this.generation || this.state.phase !== 'building') return { ...result, recipe };
 
     this.pending = null;
+    this.readNotes = result.readNotes ?? [];
     if (t !== '') this.state.prompts.push(t);
     if (from === 'cleared') this.loadRoom(room);
     this.sim.setRecipe(recipe);
@@ -501,5 +505,6 @@ export class Run {
     const { hud } = this.deps;
     hud.setPrompts(clipPrompts(promptLines(this.state.prompts, this.pending === null ? [] : [this.pending])));
     hud.setDescription(gunDescription(this.sim.recipe, this.state.phase === 'building'));
+    hud.setReadNotes(this.state.phase === 'building' ? [] : this.readNotes);
   }
 }

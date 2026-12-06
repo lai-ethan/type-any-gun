@@ -17,12 +17,14 @@ import {
   AIRSTRIKE, AIRSTRIKE_SHELLS, ARCHETYPES, DESPERATE, GLYPHS, GUN_WORDS, LEXICON, ORBIT, THEME_EFFECTS, THEME_GLYPHS, THEME_LOOKS, WALLS, fx,
   type LexiconEntry,
 } from './lexicon';
+import { buildIndex, guessFor, readWord } from './ladder';
 import { NAMER_WORDS, shortName, singular, type NameParts } from './name';
 
 export { LEXICON, NAMER_WORDS };
 
 export type Embedder = (texts: string[]) => Promise<number[][]>;
-export interface MatchOptions { previous?: Recipe; embed?: Embedder }
+/** `guess: false` leaves words nothing read unguessed (the model's tags read them instead; see interpret). */
+export interface MatchOptions { previous?: Recipe; embed?: Embedder; guess?: boolean }
 
 /** The gun's damage, fire rate, shot size and speed: the numbers the tagger's knobs scale. */
 export interface KnobStats { damage: number; rate: number; size: number; speed: number }
@@ -40,6 +42,8 @@ export interface KnobStats { damage: number; rate: number; size: number; speed: 
  *   matcher's fallback theme (see THEME_EFFECTS); tags replace them.
  * - `kindWord`: a word in the text (a weapon noun or a part such as "bomb" or "beam")
  *   set how the gun fires; the tags never change it.
+ * - `unreadWords`, `readNotes`: see below; coverage counts the ladder's synonyms, stems
+ *   and typos as understood, never its guesses.
  * - `readParts`: the matcher read at least one part of a gun (a phrase, a child, a shot
  *   count, a wall or desperation phrase, a name) from the text. In an edit the tags then
  *   add nothing: what the change says, the matcher built.
@@ -48,6 +52,10 @@ export interface MatchDetail {
   recipe: Recipe; archetypeFound: boolean; coverage: number;
   colourWord?: boolean; archetypeStats?: KnobStats; nestingCue?: boolean; defaultName?: string; themed?: boolean;
   kindWord?: boolean; readParts?: boolean;
+  /** Words nothing read. Always empty: the coverage ladder reads every word (kept so callers can check). */
+  unreadWords: string[];
+  /** How words outside the lexicon were read ("frigid → ice", "zesty → homing (guess)") and parts the rule cap dropped. */
+  readNotes: string[];
 }
 
 /** Words and phrases that say shots release other shots or things. */
@@ -324,6 +332,13 @@ const PHRASES: Phrase[] = [...phrasesOf(ARCHETYPES, true), ...phrasesOf(LEXICON,
   .map(({ p }) => p);
 /** Things that are shot (payloads with a noun: "rocket", "bomb", "mines"). */
 const PAYLOAD_PHRASES: Phrase[] = PHRASES.filter((p) => p.entry.noun !== undefined);
+/** Lexicon phrases (not weapon nouns) by their text, for the coverage ladder. */
+const PHRASE_BY_TEXT: ReadonlyMap<string, Phrase> = new Map(phrasesOf(LEXICON, false).map((p) => [p.words.join(' '), p] as const).reverse());
+const LADDER_INDEX = buildIndex(LEXICON.flatMap((e) => e.phrases));
+/** Words read for how they shape other words (negations, intensifiers, likeness, parts): never guessed at. */
+const STRUCTURE_WORDS: ReadonlySet<string> = new Set([...NEGATIONS, ...INTENSIFIERS, ...DIMINISHERS, ...LIKENESS, ...SMALL_ADJ, ...QUANTIFIERS, ...PART_NOUNS]);
+/** At most this many read notes. */
+const MAX_NOTES = 6;
 const WEAPON_PHRASES: Phrase[] = [
   ...PHRASES.filter((p) => p.archetype),
   ...GUN_WORDS.map((w) => ({ words: [w], entry: { phrases: [w], apply: {} }, archetype: false })),
@@ -468,6 +483,8 @@ function isIncrease(value: number, starter: number): boolean {
 interface Hit {
   entry: LexiconEntry; archetype: boolean; seg: number; at: number; len: number; typed: string[];
   negated: boolean; intensity: number; countAfter?: number;
+  /** The coverage ladder's guess (rung 5): not a part the text named. */
+  guess?: boolean;
 }
 interface SpawnClause { childText: string; count: number }
 interface Segment { toks: Tok[]; trigger?: Trigger; everyS?: number; n?: number; used: boolean[]; verb?: boolean }
@@ -485,6 +502,16 @@ function lookBack(toks: Tok[], pos: number, limit: number, used?: boolean[]): st
     if (!FILLERS.has(toks[k]!.t)) out.push(toks[k]!.t);
   }
   return out;
+}
+
+/** A hit for one word the coverage ladder read as phrase `ph` (negation and intensity read as for a phrase). */
+function ladderHit(ph: Phrase, seg: Segment, s: number, pos: number, typed: string[]): Hit {
+  const back = lookBack(seg.toks, pos, 2, seg.used);
+  return {
+    entry: ph.entry, archetype: false, seg: s, at: seg.toks[pos]!.i, len: 1, typed,
+    negated: back.some((w) => NEGATIONS.has(w)),
+    intensity: INTENSIFIERS.has(back[0] ?? '') ? 2 : DIMINISHERS.has(back[0] ?? '') ? 0.5 : 1,
+  };
 }
 
 // ── Names ────────────────────────────────────────────────────────────────────
@@ -538,20 +565,20 @@ export async function matchRecipe(text: string, opts: MatchOptions = {}): Promis
 /** matchRecipe plus what was understood: whether a weapon noun was found and the word coverage. Never throws. */
 export async function matchDetailed(text: string, opts: MatchOptions = {}): Promise<MatchDetail> {
   try {
-    const m = await matchAt(typeof text === 'string' ? text : '', 1, opts.previous, opts.embed);
+    const m = await matchAt(typeof text === 'string' ? text : '', 1, opts.previous, opts.embed, undefined, opts.guess !== false);
     const t = typeof text === 'string' ? text : '';
     return {
       recipe: m.recipe, archetypeFound: m.archetypeFound,
       coverage: m.content === 0 ? 1 : m.understood / m.content,
       colourWord: m.colourWord, archetypeStats: m.archetypeStats, ...(m.themed ? { themed: true } : {}),
       ...(m.kindWord ? { kindWord: true } : {}), ...(m.readParts ? { readParts: true } : {}),
-      nestingCue: hasNestingCue(t),
+      nestingCue: hasNestingCue(t), unreadWords: [], readNotes: [...new Set(m.notes)].slice(0, MAX_NOTES),
       // The name matchAt gave the fresh gun (after normalize): mergeTags replaces only this one.
       ...(opts.previous ? {} : { defaultName: m.recipe.look.name }),
     };
   } catch {
     const recipe = normalize(opts.previous ?? { ...STARTER, look: { ...STARTER.look, ...hashedColours(String(text)) } });
-    return { recipe, archetypeFound: false, coverage: 0 };
+    return { recipe, archetypeFound: false, coverage: 0, unreadWords: [], readNotes: [] };
   }
 }
 
@@ -601,6 +628,8 @@ interface ChildScale { size: number; damage: number }
 interface Reading {
   recipe: Recipe; archetypeFound: boolean; content: number; understood: number;
   colourWord: boolean; archetypeStats: KnobStats; themed: boolean; kindWord: boolean; readParts: boolean;
+  /** How words outside the lexicon were read, children included (see MatchDetail.readNotes). */
+  notes: string[];
   /** The weapon noun's canonical words and entry, for a parent's name ("Shotgun of Shotguns"). */
   noun?: { words: string[]; entry: LexiconEntry };
 }
@@ -663,7 +692,7 @@ function namesTheGun(h: Hit, raw: string[]): boolean {
 }
 
 async function matchAt(fullText: string, depth: number, previous: Recipe | undefined, embed: Embedder | undefined,
-  scale?: ChildScale): Promise<Reading> {
+  scale?: ChildScale, guessing = true): Promise<Reading> {
   // A name the text gives ("call it the Icebox") is taken out before anything reads the words.
   const named = depth === 1 ? RENAME_RE.exec(fullText.slice(0, MAX_CHARS)) : null;
   const rename = named ? renameOf(named[1]!) : '';
@@ -839,6 +868,21 @@ async function matchAt(fullText: string, depth: number, previous: Recipe | undef
     });
   }
 
+  // The coverage ladder (ladder.ts), rungs 1-3: a synonym, a stem or a typo of a phrase reads a word no phrase took.
+  const notes: string[] = [];
+  segments.forEach((seg, s) => seg.toks.forEach((tok, pos) => {
+    if (seg.used[pos] || !isContent(tok.t) || SHOOT_VERBS.has(tok.t) || glyphFor(tok.t) !== undefined) return;
+    const read = readWord(tok.t, LADDER_INDEX);
+    const ph = read && PHRASE_BY_TEXT.get(read.phrase);
+    if (!read || !ph) return;
+    seg.used[pos] = true;
+    const shown = read.phrase.replace(/\*$/, '');
+    // A typo is named as it should have been spelt ("explosve" → "explosive"); other reads keep the typed word.
+    const typed = read.word !== undefined ? [read.word] : [tok.t];
+    hits.push(ladderHit(ph, seg, s, pos, typed));
+    notes.push(`${tok.t} → ${read.word ?? shown}`);
+  }));
+
   // Content words: not filler, not a number, not already understood.
   const content: { tok: Tok; seg: number }[] = [];
   segments.forEach((seg, s) => seg.toks.forEach((tok, pos) => {
@@ -847,9 +891,45 @@ async function matchAt(fullText: string, depth: number, previous: Recipe | undef
   const unknown = content.filter((c) => glyphFor(c.tok.t) === undefined).slice(0, EMBED_MAX_WORDS);
   const embedded = embed && unknown.length > 0 ? await embedHits(unknown, embed) : [];
   hits.push(...embedded);
+  for (const h of embedded) notes.push(`${h.typed[0]} → ${h.entry.phrases[0]!.replace(/\*$/, '')}`);
   const embeddedAt = new Set(embedded.map((h) => h.at));
-  const notUnderstood = content.filter((c) => !SHOOT_VERBS.has(c.tok.t) && glyphFor(c.tok.t) === undefined
-    && !embeddedAt.has(c.tok.i)).length;
+  // Words before a thing that is shot ("my unread emails") describe it: read as its name, not a part.
+  // With no thing the lexicon knows, the shot object's words are the thing itself ("fires a zorp": a Zorp Blaster with a Z glyph).
+  const objectToks = shotObject?.toks ?? [];
+  const glyphAt = objectToks.findIndex((t) => glyphNoun(t.t) !== undefined);
+  const objectRead = objectToks.some((t) => hits.some((h) => h.at <= t.i && t.i < h.at + h.len));
+  const thingAt = glyphAt >= 0 ? glyphAt : objectRead ? -1 : objectToks.length;
+  const thingWords = new Set(thingAt > 0 ? objectToks.slice(0, thingAt).map((t) => t.i) : []);
+  const inThing = (i: number): boolean => thingWords.has(i);
+  const leftover = content.filter((c) => !SHOOT_VERBS.has(c.tok.t) && glyphFor(c.tok.t) === undefined && !embeddedAt.has(c.tok.i)
+    && !STRUCTURE_WORDS.has(c.tok.t) && !inThing(c.tok.i));
+  // Coverage counts only what was really read: guesses, a thing's own name and structure words stay not understood,
+  // so the model (when loaded) is still asked about them.
+  const notUnderstood = content.filter((c) => !SHOOT_VERBS.has(c.tok.t) && glyphFor(c.tok.t) === undefined && !embeddedAt.has(c.tok.i)).length;
+  for (const c of content) if (inThing(c.tok.i) && glyphFor(c.tok.t) === undefined && !embeddedAt.has(c.tok.i)) notes.push(glyphAt >= 0 ? `${c.tok.t} → the ${objectToks[glyphAt]!.t}` : `${c.tok.t} → what it fires`);
+  // Rung 5: a word still unread is taken as an idea that fits its clause's subject (a hash of the word picks it),
+  // unless the whole text is a theme ("regret"), which the theme reads.
+  const themeOnly = depth === 1 && !previous && spawns.length === 0 && shotCount === undefined && verbAt < 0
+    && !hits.some((h) => !h.negated) && !toks.some((t) => GUN_WORDS.some((w) => wordMatches(w, t.t, true)));
+  if (themeOnly) {
+    if (leftover.length > 0) notes.push(`${leftover.map((c) => c.tok.t).slice(0, 3).join(' ')} → a theme`);
+  } else if (guessing) {
+    // One idea per clause: its unread words together pick it ("knocking things off the table" is one guess, not three).
+    const bySeg = new Map<number, typeof leftover>();
+    for (const c of leftover) bySeg.set(c.seg, [...(bySeg.get(c.seg) ?? []), c]);
+    for (const [s, words] of bySeg) {
+      const seg = segments[s]!;
+      const first = words[0]!;
+      const pos = seg.toks.findIndex((t) => t.i === first.tok.i);
+      const typed = words.map((c) => c.tok.t);
+      const guess = guessFor(typed.join(' '), seg.toks.map((t) => t.t));
+      const ph = PHRASE_BY_TEXT.get(guess.phrase);
+      if (!ph || pos < 0) continue;
+      for (const c of words) seg.used[seg.toks.findIndex((t) => t.i === c.tok.i)] = true;
+      hits.push({ ...ladderHit(ph, seg, s, pos, [first.tok.t]), guess: true });
+      notes.push(`${typed.join(' ')} → ${guess.phrase.replace(/\*$/, '')} (guess)`);
+    }
+  }
   hits.sort((a, b) => a.at - b.at);
 
   // A condition in a clause with nothing to apply it to moves to a neighbouring clause.
@@ -1140,9 +1220,10 @@ async function matchAt(fullText: string, depth: number, previous: Recipe | undef
     const marker = seg?.toks.findIndex((t) => t.t === `${SPAWN}${n}`) ?? -1;
     if (seg && marker >= 0 && lookBack(seg.toks, marker, 2).some((w) => NEGATIONS.has(w))) continue;
     const reading = await matchAt(clause.childText, depth + 1, undefined, embed,
-      { size: out.projectile.size * CHILD_SCALE, damage: out.projectile.damage * CHILD_SCALE });
+      { size: out.projectile.size * CHILD_SCALE, damage: out.projectile.damage * CHILD_SCALE }, guessing);
     contentWords += reading.content;
     understood += reading.understood;
+    notes.push(...reading.notes);
     childNoun ??= reading.noun;
     const rule = fx('spawn', seg?.trigger ?? 'onHit', { count: clause.count });
     rule.effect.child = reading.recipe;
@@ -1163,11 +1244,15 @@ async function matchAt(fullText: string, depth: number, previous: Recipe | undef
     const name = shortName(nameParts(raw, nounHit, childNoun, shotObject, parts, emitter.kind, themed)) || emojiName(text);
     if (name) out = applyEdit(out, { look: { name } });
   }
-  const readParts = live.length > 0 || spawns.length > 0 || shotCount !== undefined || desperate !== undefined || walled !== undefined
+  // Parts past the rule cap: named, so nothing typed vanishes silently.
+  const finalKeys = new Set(out.rules.map((r) => `${r.trigger}/${r.effect.kind}`));
+  const dropped = [...new Set([...kept, ...addRules].filter((r) => !finalKeys.has(`${r.trigger}/${r.effect.kind}`)).map((r) => r.effect.kind))];
+  if (dropped.length > 0) notes.push(`over ${LIMITS.maxRules} parts, dropped: ${dropped.join(', ')}`);
+  const readParts = live.some((h) => !h.guess) || spawns.length > 0 || shotCount !== undefined || desperate !== undefined || walled !== undefined
     || rename !== '' || hits.some((h) => h.negated);
   return {
     recipe: normalize(out), archetypeFound: archetype !== undefined, content: contentWords, understood,
-    colourWord: lookPatch.primary !== undefined, archetypeStats, themed, readParts,
+    colourWord: lookPatch.primary !== undefined, archetypeStats, themed, readParts, notes,
     kindWord: archetype !== undefined || kindHit !== undefined,
     ...(archetype ? { noun: { words: canonicalNoun(archetype), entry: archetype.entry } }
       : gunWord ? { noun: { words: [singular(gunWord)], entry: GUN_NOUN } } : childNoun ? { noun: childNoun } : {}),

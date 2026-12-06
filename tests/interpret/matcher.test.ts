@@ -69,17 +69,18 @@ describe('matchRecipe: brief examples', () => {
   });
 
   it('uses the embedder for unknown words', async () => {
-    // A fake embedder: "frosty" and "freeze" share a direction; everything else is orthogonal to them.
+    // A fake embedder: "zorbly" (a word no synonym, stem or typo reads) and "freeze" share a direction;
+    // everything else is orthogonal to them. Without it the ladder only guesses (piercing, by its hash).
     const calls: string[][] = [];
     const embed: Embedder = async (texts) => {
       calls.push(texts);
-      return texts.map((t) => (t === 'frosty' || t === 'freeze' ? [1, 0.1, 0] : [0, 0, 1]));
+      return texts.map((t) => (t === 'zorbly' || t === 'freeze' ? [1, 0.1, 0] : [0, 0, 1]));
     };
-    const without = await matchRecipe('a frosty pistol');
+    const without = await matchRecipe('a zorbly pistol');
     expect(kinds(without)).not.toContain('freeze');
-    const r = await matchRecipe('a frosty pistol', { embed });
+    const r = await matchRecipe('a zorbly pistol', { embed });
     expect(r.rules).toContainEqual(expect.objectContaining({ trigger: 'onHit', effect: expect.objectContaining({ kind: 'freeze' }) }));
-    expect(calls.some((c) => c.includes('frosty'))).toBe(true);
+    expect(calls.some((c) => c.includes('zorbly'))).toBe(true);
     expect(calls.some((c) => c.includes('pistol'))).toBe(false); // known words never go to the embedder
   });
 });
@@ -334,11 +335,11 @@ describe('matchRecipe: review round 1 regressions', () => {
     const flaky: Embedder = async (texts) => {
       calls++;
       if (calls === 1) throw new Error('model still loading');
-      return texts.map((t) => (t === 'frosty' || t === 'freeze' ? [1, 0.1, 0] : [0, 0, 1]));
+      return texts.map((t) => (t === 'zorbly' || t === 'freeze' ? [1, 0.1, 0] : [0, 0, 1]));
     };
-    const first = await matchRecipe('a frosty pistol', { embed: flaky });
+    const first = await matchRecipe('a zorbly pistol', { embed: flaky });
     expect(kinds(first)).not.toContain('freeze');
-    const second = await matchRecipe('a frosty pistol', { embed: flaky });
+    const second = await matchRecipe('a zorbly pistol', { embed: flaky });
     expect(kinds(second)).toContain('freeze');
   });
 });

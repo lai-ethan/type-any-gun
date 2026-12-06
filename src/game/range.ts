@@ -54,6 +54,8 @@ export class Range {
   prompts: string[] = [];
   /** Prompts typed but still building, in order. */
   private readonly pending: string[] = [];
+  /** How the last gun's words outside the lexicon were read, for the HUD. */
+  private readNotes: readonly string[] = [];
   private readonly deps: RangeDeps;
   /** Home spot (and path) by dummy id, and the sim time each dead one was first seen dead. */
   private readonly homes = new Map<number, RangeDummy>();
@@ -96,7 +98,7 @@ export class Range {
   /** Builds a typed gun (or change) and equips it; blank text (or "new" with nothing after it) changes nothing. */
   type(text: string): Promise<InterpretResult> {
     const t = text.trim();
-    if (t === '' || newGunText(t) === '') return Promise.resolve({ recipe: this.sim.recipe, via: 'matcher', ms: 0, coverage: 1, modelMs: null });
+    if (t === '' || newGunText(t) === '') return Promise.resolve({ recipe: this.sim.recipe, via: 'matcher', ms: 0, coverage: 1, modelMs: null, unreadWords: [], readNotes: [] });
     this.pending.push(t);
     this.showPrompts();
     const run = this.queue.then(() => this.build(t));
@@ -158,6 +160,7 @@ export class Range {
       // Priced as room 1.
       this.sim.setRecipe(arm(result.recipe, RANGE_ROOM, this.deps.calibrate));
       built = true;
+      this.readNotes = result.readNotes ?? [];
       if (fresh !== null) this.prompts = [];
       this.prompts.push(gunText);
       this.deps.on?.onGun?.(this.sim.recipe);
@@ -175,5 +178,6 @@ export class Range {
     const { hud } = this.deps;
     hud.setPrompts(clipPrompts(promptLines(this.prompts, this.pending)));
     hud.setDescription(gunDescription(this.sim.recipe, this.building));
+    hud.setReadNotes(this.building ? [] : this.readNotes);
   }
 }
