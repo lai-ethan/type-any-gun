@@ -825,14 +825,15 @@ export class Sim {
     this.parry(eye, aim, reach, events);
     this.makeRoom(1, events);
     const shot = this.spawnShot(r, eye, aim, 1, false, events);
-    shot.damage *= this.desperationFactor();
+    // One cut stands for the swing's `count` blades (what its cost prices): each enemy in the arc takes them all.
+    shot.damage *= this.desperationFactor() * Math.max(1, e.count);
     const first = this.pullStarts;
     this.pullStarts = false;
     this.trigger(r, 'onFire', shot.pos, aim, 1, events, undefined, shot);
     if (first && r.rules.length > 0) {
       this.trigger(r, 'everyNthShot', shot.pos, aim, 1, events, undefined, shot);
     }
-    cutArc(this, shot, aim, reach, meleeArcDeg(e.spreadDeg * tuneOf(this).spreadMul), events);
+    cutArc(this, shot, aim, reach, meleeArcDeg(e.spreadDeg * tuneOf(this).spreadMul, reach), events);
     // The cut is done: it leaves nothing flying.
     this.removeShot(shot);
   }

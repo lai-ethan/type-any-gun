@@ -147,14 +147,16 @@ describe('specific misses', () => {
     expect(peel.projectile.thing).toBe('banana peel');
     expect(wire.projectile.thing).toBe('tripwire');
   });
-  it('"shield" is a block: raised, it stops the next hit; swung, it bashes enemies back', async () => {
+  // Was: an onFire shield rule (an invisible one-hit buff on every swing). Now a held shield (Emitter.guard): raised by aim or crouch.
+  it('"shield" is a block: raised, it stops hits from the front; swung, it bashes enemies back', async () => {
     for (const [t, name] of [['shield', 'Shield'], ['riot shield', 'Riot Shield']] as const) {
       const r = await read(t);
       expect(r.emitter.kind, t).toBe('melee');
       expect(r.look.hold, t).toBe('shield');
       expect(r.look.name, t).toBe(name);
-      expect(kinds(r), t).toEqual(expect.arrayContaining(['shield', 'push']));
-      expect(r.description, t).toMatch(/shields you/);
+      expect(r.emitter.guard, t).toBe(1);
+      expect(kinds(r), t).toEqual(['push']);
+      expect(r.description, t).toMatch(/hold aim \(right mouse\) or crouch to raise a shield/);
     }
   });
   it('"shield gun" / "gun that shields me" keep the shield effect', async () => {

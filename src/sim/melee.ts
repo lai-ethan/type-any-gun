@@ -32,9 +32,13 @@ export const BAYONET_MIN_DAMAGE = 30;
 
 const EPS = 1e-9;
 
-/** A melee weapon's full arc, degrees, from its spreadDeg (0-60): a spear's 8 → 24°, a sword's 60 → 115°. */
-export function meleeArcDeg(spreadDeg: number): number {
-  return Math.min(120, Math.max(16, 10 + 1.75 * spreadDeg));
+/** Weapons that reach at least this far (spear, whip) may swing a narrow line; shorter ones always sweep MELEE_MIN_ARC_DEG. */
+export const MELEE_LONG_M = 4.5;
+export const MELEE_MIN_ARC_DEG = 45;
+
+/** A melee weapon's full arc, degrees, from its spreadDeg (0-60): a spear's 8 → 24°, a sword's 60 → 115°; a short weapon at least 45°. */
+export function meleeArcDeg(spreadDeg: number, reach = MELEE_REACH_M): number {
+  return Math.min(120, Math.max(reach >= MELEE_LONG_M ? 16 : MELEE_MIN_ARC_DEG, 10 + 1.75 * spreadDeg));
 }
 
 /** How far a melee recipe's swing reaches, metres. */

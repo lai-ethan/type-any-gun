@@ -147,6 +147,67 @@ export const SWING: Clip<Channel> = {
   },
 };
 
+/** Hammer: a slow heave up over the head, then a heavy chop straight down (the slam), and a slow recovery. */
+export const HAMMER: Clip<Channel> = {
+  seconds: 0.7,
+  tracks: {
+    pitch: track([0, 0, 0.3, 0.75, 0.42, -1.1, 0.6, -0.95, 1, 0], ['out', 'in', 'out', 'inOut']),
+    y: track([0, 0, 0.3, 0.07, 0.42, -0.1, 0.6, -0.09, 1, 0], ['out', 'in', 'out', 'inOut']),
+    z: track([0, 0, 0.3, 0.05, 0.42, -0.06, 1, 0], ['out', 'in', 'inOut']),
+    roll: track([0, 0, 0.3, -0.1, 0.42, 0.05, 1, 0], ['out', 'in', 'inOut']),
+  },
+};
+
+/** Spear: drawn back, then a long straight thrust out along the aim, and back to guard. */
+export const THRUST: Clip<Channel> = {
+  seconds: 0.4,
+  tracks: {
+    z: track([0, 0, 0.2, 0.08, 0.34, -0.3, 0.55, -0.26, 1, 0], ['out', 'in', 'out', 'inOut']),
+    x: track([0, 0, 0.2, 0.02, 0.34, -0.06, 1, 0], ['out', 'in', 'inOut']),
+    pitch: track([0, 0, 0.2, 0.06, 0.34, -0.04, 1, 0], ['out', 'in', 'inOut']),
+  },
+};
+
+/** Whip: a quick wind over the shoulder and a long flick out and across, rolled over. */
+export const LASH: Clip<Channel> = {
+  seconds: 0.45,
+  tracks: {
+    pitch: track([0, 0, 0.16, 0.7, 0.3, -0.6, 0.5, -0.4, 1, 0], ['out', 'in', 'out', 'inOut']),
+    yaw: track([0, 0, 0.16, -0.3, 0.3, 0.45, 1, 0], ['out', 'in', 'inOut']),
+    roll: track([0, 0, 0.16, -0.5, 0.3, 0.6, 1, 0], ['out', 'in', 'inOut']),
+    z: track([0, 0, 0.16, 0.05, 0.3, -0.12, 1, 0], ['out', 'in', 'inOut']),
+  },
+};
+
+/** Fist: a short straight jab out and back. */
+export const JAB: Clip<Channel> = {
+  seconds: 0.28,
+  tracks: {
+    z: track([0, 0, 0.12, 0.03, 0.35, -0.2, 1, 0], ['out', 'in', 'inOut']),
+    x: track([0, 0, 0.35, -0.05, 1, 0], ['in', 'inOut']),
+    roll: track([0, 0, 0.35, 0.25, 1, 0], ['in', 'inOut']),
+  },
+};
+
+/** Chainsaw: pushed in and juddering while it runs (each cut a short shove). */
+export const BUZZ: Clip<Channel> = {
+  seconds: 0.12,
+  tracks: {
+    z: track([0, 0, 0.3, -0.05, 1, 0], ['out', 'inOut']),
+    pitch: track([0, 0, 0.3, 0.05, 0.6, -0.03, 1, 0], ['out', 'inOut', 'inOut']),
+  },
+};
+
+/** The swing a melee weapon plays: by what is held and how far it reaches (a spear thrusts, a whip lashes). */
+export function meleeClip(family: string, reach: number): Clip<Channel> {
+  if (family === 'hammer') return HAMMER;
+  if (family === 'fist') return JAB;
+  if (family === 'saw') return BUZZ;
+  if (reach >= 5.5) return LASH;
+  if (reach >= 4.5) return THRUST;
+  return SWING;
+}
+
 /** Inspect, played after a while idle: the gun turns to show its side, tips up, and comes back. Lands at rest. */
 export const INSPECT: Clip<Channel> = {
   seconds: 2.6,

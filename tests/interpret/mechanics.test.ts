@@ -154,7 +154,13 @@ describe('bounce words bounce off walls', () => {
 });
 
 describe('blades, swords and other objects do what they are', () => {
-  it.each(['shoots saw blades', 'saw gun', 'buzzsaw launcher', 'shoots chainsaws', 'bleeding blades'])('%s: pierce, bounce and bleed', async (p) => {
+  // Chainsaws no longer bounce (the chainsaw is a swing that stays in the hand; shot ones pierce and bleed).
+  it.each(['shoots chainsaws'])('%s: pierce and bleed', async (p) => {
+    const r = await matchRecipe(p);
+    expect(r.projectile.flight).toContain('piercing');
+    expect(has(r, 'onHit', 'burn')).toBe(true);
+  });
+  it.each(['shoots saw blades', 'saw gun', 'buzzsaw launcher', 'bleeding blades'])('%s: pierce, bounce and bleed', async (p) => {
     const r = await matchRecipe(p);
     expect(r.projectile.flight).toContain('piercing');
     expect(r.projectile.flight).toContain('bouncing');

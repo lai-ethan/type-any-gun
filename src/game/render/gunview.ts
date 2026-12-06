@@ -38,6 +38,7 @@ import { gunTheme, themeLayout, typedOf, viewSignature, type Finish, type GunThe
 import { buildPayloadModel } from './payloadmodel';
 import { gunFamily, setShownCompanion, type GunFamily } from './gunfamily';
 import { HELD_PAYLOAD } from './holdfamilies';
+import { GuardPlate } from './guardplate';
 import { recipeModel } from './conceptlook';
 import { typedObject } from './objectmodels';
 import { buildTrapModel, trapKindOf } from './traps3d';
@@ -50,7 +51,7 @@ import { Spring } from './spring';
 import { ClipPlayer } from './curve';
 import { CamFeel } from './camfeel';
 import {
-  STYLE_TUNE, climbAfterShot, climbRecover, EMPTY_CLICK, EQUIP, familyStyle, fireClip, fireClipSeconds, INSPECT, INSPECT_AFTER_S, movePose,
+  STYLE_TUNE, climbAfterShot, climbRecover, EMPTY_CLICK, EQUIP, familyStyle, fireClip, fireClipSeconds, INSPECT, INSPECT_AFTER_S, meleeClip, movePose,
   reloadBeatTimes, reloadClip, type AnimStyle, type Channel, type ReloadBeats, type StyleTune,
 } from './viewanim';
 
@@ -414,6 +415,21 @@ export class GunView implements GunDrawer {
    */
   private rearmDrop(): number { return 0.35 * Math.max(0, Math.min(1, this.rearm.x)); }
   setShieldRearm(s: number): void { this.rearm.target = this.family === 'shield' && s > 0 ? 1 : 0; }
+  /** A gun's held shield (Emitter.guard): its plate, or the held riot shield raised (guardRaise). */
+  private readonly guard = new GuardPlate();
+  private readonly guardRaise = new Spring(140, 18);
+  private hasGuard = false;
+  /** A melee weapon's reach (Emitter.reach), for its swing clip. */
+  private reach = 0;
+  /**
+   * The sim's held shield each frame (sim.guardUp, guardHits, shieldRearmS): a gun's plate comes up
+   * into the lower left; a held riot shield comes up square in front of the off side.
+   */
+  setGuard(up: boolean, hits: number, rearmS: number): void {
+    const held = this.hasGuard && this.family === 'shield';
+    this.guard.setState(up && this.hasGuard && !held, hits, rearmS > 0);
+    this.guardRaise.target = held && up ? 1 : 0;
+  }
   /** The ADS weight now (0..1), for the crosshair and the scope overlay. */
   get ads(): number { return this.adsW; }
 
@@ -434,6 +450,7 @@ export class GunView implements GunDrawer {
     this.muzzle.add(this.despOrb);
     this.rig.add(this.gripArm, this.offArm);
     camera.add(this.anchor);
+    camera.add(this.guard.node);
   }
 
   /** Builds the hands for a gun's family (their pose differs per family) and places them. Materials are shared and kept. */
@@ -491,6 +508,9 @@ export class GunView implements GunDrawer {
     }
     this.kickScale = emitter.kick;
     this.rate = emitter.rate;
+    this.reach = emitter.kind === 'melee' ? emitter.reach ?? 3.2 : 0;
+    this.hasGuard = (emitter.guard ?? 0) > 0;
+    this.guard.setEnabled(this.hasGuard && this.family !== 'shield', look.primary, (emitter.guard ?? 0) >= 2);
     this.climb = 0;
     this.heat = 0;
     this.fireAnim.stop();
@@ -698,7 +718,7 @@ export class GunView implements GunDrawer {
         if (this.headFixed()) return;
         const f = this.feel;
         if (f.back === 0) {
-          const clip0 = fireClip(this.style);
+          const clip0 = this.style === 'blade' ? meleeClip(this.family, this.reach) : fireClip(this.style);
           if (clip0) this.fireAnim.play(clip0, fireClipSeconds(clip0, this.rate * this.despRate));
           return;
         }
@@ -713,10 +733,15 @@ export class GunView implements GunDrawer {
         this.flare = 1;
         this.sinceShot = 0;
         if (this.style === 'auto') this.climb = climbAfterShot(this.climb);
-        const clip = fireClip(this.style);
+        const clip = this.style === 'blade' ? meleeClip(this.family, this.reach) : fireClip(this.style);
         if (clip) this.fireAnim.play(clip, fireClipSeconds(clip, this.rate * this.despRate));
         break;
       }
+      case 'guard':
+        // A block on the held shield: the plate flashes; a held riot shield is knocked back a little.
+        this.guard.flash(e.broke === true);
+        if (this.family === 'shield') { this.back.kick(e.broke ? 1.4 : 0.7); this.shakeY.kick(-0.3); }
+        break;
       case 'reload':
         this.interruptIdle();
         this.reloadS = Math.max(0.05, e.s);
@@ -846,6 +871,9 @@ export class GunView implements GunDrawer {
     }
 
     for (const s of this.springs) s.step(dt);
+    this.guardRaise.step(dt);
+    this.guard.update(dt);
+    const raise = Math.max(0, Math.min(1, this.guardRaise.x));
 
     // Clamped (clampAbs) so a fast gun's stacked kicks never push the gun out of view.
     const clamp = clampAbs;
@@ -858,7 +886,7 @@ export class GunView implements GunDrawer {
     this.rig.position.set(
       this.swayX.x + bobX + this.shakeX.x - dashK * 0.03 - this.crouch * 0.02 + ch('x') + humX - slideP * 0.025 + sprint * 0.01,
       this.bobY.x + this.dip.x + clamp(this.lift.x, 0.12) + this.shakeY.x + clamp(this.land.x * 0.04, 0.08) + this.air.x + breathe
-        - this.crouch * 0.025 + ch('y') + humY - lower * 0.26 - sprint * 0.03 - slideP * 0.045,
+        - this.crouch * 0.025 + ch('y') + humY - lower * 0.26 - sprint * 0.03 - slideP * 0.045 + raise * 0.05,
       clamp(this.back.x, 0.2) + Math.abs(dashK) * 0.03 + ch('z') + 0.012 * ch('pump') + charge * 0.035 + sprint * 0.015,
     );
     this.rig.rotation.set(

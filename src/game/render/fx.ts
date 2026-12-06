@@ -24,6 +24,7 @@
 // Particles and chunks are the scene's shared pools (particles.ts); everything
 // else here is pooled too. Nothing allocates per frame.
 
+import { SwingArcs } from './swingarc';
 import { recipeModel } from './conceptlook';
 import { matterLook, type MatterLook, type MatterView } from './matterlook';
 import * as THREE from 'three';
@@ -250,6 +251,7 @@ export class Fx {
     this.matter = matterFx(scene);
     this.matterLook = matterLook(scene);
     this.muzzleFx = new MuzzleFx(this.shared, camera, this.light);
+    this.swings = new SwingArcs(scene);
 
     const ringGeo = new THREE.RingGeometry(RING_INNER, 1, 48).rotateX(-Math.PI / 2);
     // A thin band: under a fifth of its bounding disc (glare.ts reads geometry.userData.fill).
@@ -526,6 +528,9 @@ export class Fx {
     return this.sparks.count + this.smoke.count;
   }
 
+  /** Melee swing arcs (swingarc.ts). */
+  private readonly swings: SwingArcs;
+
   onEvent(e: SimEvent): void {
     const primary = colorOf(this.look?.primary ?? '#ffffff');
     const secondary = colorOf(this.look?.secondary ?? '#ffffff');
@@ -569,6 +574,28 @@ export class Fx {
         this.burst(e.pos, secondary, 6, 2, 6, 0.25, 0.05, 9, false);
         this.impact(e.pos, 0.18, secondary);
         break;
+      case 'swing': {
+        // The arc the swing cut, at its reach; a heavy weapon (a hammer) also slams a dust ring into the floor ahead.
+        const heavy = this.look?.body === 'hammer' && (this.emitter?.kick ?? 0) >= 0.7;
+        this.swings.show(e.pos, e.dir, e.reach, e.arcDeg, this.look?.secondary ?? '#ffffff', heavy);
+        if (heavy) {
+          const h = Math.hypot(e.dir[0], e.dir[2]) || 1;
+          const d = Math.min(e.reach, 2.4);
+          this.ring([e.pos[0] + (e.dir[0] / h) * d, 0.05, e.pos[2] + (e.dir[2] / h) * d], 2.5, 0.35, '#d8c8a8', false, 0);
+          this.burst([e.pos[0] + (e.dir[0] / h) * d, 0.1, e.pos[2] + (e.dir[2] / h) * d], this.c2.setRGB(0.75, 0.68, 0.55), 14, 1, 4, 0.45, 0.08, 3, false);
+          this.trauma = Math.min(1, this.trauma + 0.25);
+        }
+        if (e.hits > 0) this.trauma = Math.min(1, this.trauma + 0.08 * Math.min(3, e.hits));
+        break;
+      }
+      case 'guard': {
+        // A shot or bite stopped by the held shield: sparks off it where it landed, a ring when it breaks.
+        const c = this.c2.setRGB(0.6, 0.9, 1);
+        this.burst(e.pos, c, e.broke ? 24 : 10, 2, e.broke ? 8 : 5, 0.3, 0.06, 4, true);
+        if (e.reflected) this.burst(e.pos, this.c.setRGB(1, 0.85, 0.4), 8, 3, 8, 0.25, 0.05, 0, true);
+        if (e.broke) { this.ring(e.pos, 1.2, 0.3, '#9fe4ff', false, 0); this.trauma = Math.min(1, this.trauma + 0.3); }
+        break;
+      }
       case 'expire':
         this.burst(e.pos, primary, 6, 0.3, 1.2, 0.4, 0.08, -0.5, false);
         if (this.emitter?.kind === 'beam') this.impacts.beamEnd(e.pos, primary);
@@ -621,6 +648,7 @@ export class Fx {
     this.matter.update(dt, this.shared.chunks.eye);
     for (let i = this.blastClaims.length - 1; i >= 0; i--) if ((this.blastClaims[i]!.t -= dt) <= 0) this.blastClaims.splice(i, 1);
     this.muzzleFx.update(dt);
+    this.swings.update(dt);
     this.updateHoles(dt);
     this.updatePuffs(dt);
     this.updateDecals(dt);

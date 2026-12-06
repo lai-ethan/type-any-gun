@@ -844,6 +844,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     view.setZoom(adsZoom);
     gun.setAds(aiming, scoped);
     gun.setShieldRearm(sim.shieldRearmS);
+    gun.setGuard(sim.guardUp, sim.guardHits, sim.shieldRearmS);
     scopeEl.classList.toggle('on', scoped && gun.ads > 0.85 && !debugView);
     document.body.classList.toggle('ads', gun.ads > 0.5);
     // Running buffs and boosts, seconds left.

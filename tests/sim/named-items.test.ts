@@ -95,7 +95,7 @@ describe('named items in the sim', () => {
     }
   });
 
-  it('a held shield blocks the next hit and bashes what it hits back', async () => {
+  it('a held shield, raised, blocks a hit from the front and bashes what it hits back', async () => {
     const r = await armed('shield');
     expect(r.emitter.kind).toBe('melee');
     const s = sim(r);
@@ -107,8 +107,12 @@ describe('named items in the sim', () => {
     for (const e of s.step(PRESS)) if (e.t === 'effect' && e.kind === 'push') pushed = true;
     for (let i = 0; i < 6 && !pushed; i++) for (const e of s.step(IDLE)) if (e.t === 'effect' && e.kind === 'push') pushed = true;
     expect(pushed).toBe(true);
-    hitPlayer(s, ev);
-    expect(ev.some((e) => e.t === 'playerHurt' && e.absorbed)).toBe(true);
+    // Was: any hit absorbed by an onFire shield buff. Now a held shield (Emitter.guard) raised by aim blocks a bite from the front.
+    s.step({ ...IDLE, ads: true });
+    expect(s.guardUp).toBe(true);
+    const p = s.player.pos;
+    hitPlayer(s, ev, [p[0], p[1] + 1, p[2] - 1]);
+    expect(ev.some((e) => e.t === 'guard')).toBe(true);
     expect(s.player.pips).toBe(5);
     void DT;
   });

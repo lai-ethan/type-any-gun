@@ -97,7 +97,7 @@ function doing(e: Effect, parent: Recipe): string {
     case 'damageBoost': return 'boosts your damage';
     case 'rateBoost': return 'boosts fire rate';
     case 'recoilJump': return 'launches you backward';
-    case 'ricochet': return 'ricochets';
+    case 'ricochet': return e.count > 1 ? `ricochets to ${e.count} more enemies` : 'ricochets';
     case 'leech': return 'steals health';
     case 'mark': return 'marks';
     case 'gravityFlip': return 'makes enemies float';
@@ -194,6 +194,12 @@ function fireClause(r: Recipe): string {
   // A laid trap (Emitter.trap, sim/traps.ts): set down, or thrown, to spring when an enemy comes near.
   if (r.emitter.trap) return kind === 'thrown' ? `Throws ${count > 1 ? `${count} traps` : 'traps'} that sit until an enemy comes near, then spring`
     : `Lays ${count > 1 ? `${count} traps` : 'a trap'} at your feet that ${count > 1 ? 'sit' : 'sits'} until an enemy comes near, then ${count > 1 ? 'spring' : 'springs'}`;
+  // Orbiting shots stay round the player in a ring of `count` (sim flight.ts joinRing).
+  if (r.projectile.flight.includes('orbiting') && kind !== 'melee' && kind !== 'beam' && kind !== 'stream') {
+    const rest = flights.filter((f) => f !== 'orbiting');
+    const what = rest.length > 0 ? `${rest.join(', ')} shots` : 'shots';
+    return count > 1 ? `Keeps a ring of ${count} ${what} circling you` : `Keeps ${rest.length > 0 ? `a ${rest.join(', ')} shot` : 'a shot'} circling you`;
+  }
   switch (kind) {
     case 'single': return count > 1 ? `Fires ${counted} at a time` : `Fires single ${shots}`;
     case 'burst': return `Fires bursts of ${counted}`;
@@ -205,7 +211,8 @@ function fireClause(r: Recipe): string {
     // A swing always cuts through (piercing goes unsaid); other flights are said.
     case 'melee': {
       const rest = flights.filter((f) => !/pierc/.test(f));
-      const lunge = (r.emitter.lunge ?? 0) > 0 ? 'Lunges in and swings' : 'Swings up close';
+      const reach = r.emitter.reach ?? 0;
+      const lunge = reach >= 5.5 ? 'Swings a long lash' : reach >= 4.5 ? 'Swings a long thrust' : (r.emitter.lunge ?? 0) > 0 ? 'Lunges in and swings' : 'Swings up close';
       return rest.length > 0 ? `${lunge} (${rest.join(', ')}), knocking shots away` : `${lunge}, cutting through and knocking shots away`;
     }
     case 'stream': return flights.length > 0 ? `Squirts a ${flights.join(', ')} stream` : 'Squirts an arcing stream';
@@ -244,6 +251,12 @@ function handling(r: Recipe): string[] {
   if ((e.zoom ?? 1) > 1) out.push(`${n(e.zoom!)}x scope`);
   if ((e.critBonus ?? 0) > 0) out.push('bigger headshots');
   if ((e.rear ?? 0) > 0) out.push('fires backwards too');
+  // A held shield (sim guard.ts): one raise rule, said plainly.
+  if ((e.guard ?? 0) > 0) out.push(`hold aim (right mouse) or crouch to raise a shield that blocks shots from the front${(e.guard ?? 0) >= 2 ? ' and sends them back' : ''}`);
+  if ((e.bayonet ?? 0) > 0) out.push('stabs with a bayonet up close');
+  const b = r.projectile.bounces;
+  if (b !== undefined && r.projectile.flight.includes('bouncing')) out.push(b === 1 ? 'bounces once' : `bounces ${b} times`);
+  if (r.projectile.flight.includes('boomerang') && !r.projectile.flight.includes('orbiting') && e.count === 1 && e.rate < 5 && e.kind !== 'melee') out.push('throws again once it is back');
   return out;
 }
 

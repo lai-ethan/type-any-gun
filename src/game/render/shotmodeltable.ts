@@ -353,6 +353,20 @@ const shuriken: ShotModel = {
   ],
 };
 
+/** A boomerang: two flat wooden arms in a wide V with painted bands, spinning flat. */
+const boomerang: ShotModel = {
+  motion: 'spin', rate: 18, trail: '#e8d2a8',
+  parts: [
+    { s: 'box', w: 0.2, h: 0.06, d: 0.78, x: 0.2, z: 0.18, ry: 0.62, c: '#c98a4b' },
+    { s: 'box', w: 0.2, h: 0.06, d: 0.78, x: -0.2, z: 0.18, ry: -0.62, c: '#c98a4b' },
+    { s: 'cyl', w: 0.22, h: 0.065, d: 0.22, z: -0.1, c: '#b27640' },
+    { s: 'box', w: 0.21, h: 0.07, d: 0.08, x: 0.32, z: 0.34, ry: 0.62, c: P },
+    { s: 'box', w: 0.21, h: 0.07, d: 0.08, x: -0.32, z: 0.34, ry: -0.62, c: P },
+    { s: 'box', w: 0.21, h: 0.07, d: 0.06, x: 0.12, z: 0.06, ry: 0.62, c: S },
+    { s: 'box', w: 0.21, h: 0.07, d: 0.06, x: -0.12, z: 0.06, ry: -0.62, c: S },
+  ],
+};
+
 const disc: ShotModel = {
   motion: 'spin', rate: 22, trail: P,
   parts: [
@@ -636,6 +650,7 @@ export const SHOT_MODELS: Readonly<Record<string, { keys: readonly string[]; mod
   axe: { keys: ['axe', 'axes', 'hatchet', 'tomahawk', '🪓'], model: axe },
   sword: { keys: ['sword', 'swords', 'knife', 'knives', 'dagger', 'blade', '🗡️', '🗡', '⚔️', '⚔', '🔪'], model: sword },
   shuriken: { keys: ['shuriken', 'shurikens', 'ninja star', 'throwing star'], model: shuriken },
+  boomerang: { keys: ['boomerang', 'boomerangs', '🪃'], model: boomerang },
   disc: { keys: ['disc', 'discs', 'disk', 'frisbee', 'cd', 'dvd', 'saw', 'sawblade', '💿', '📀', '🥏'], model: disc },
   bolt: { keys: ['bolt', 'bolts', 'lightning', 'thunderbolt', 'thunder', 'zap', 'electric', '⚡'], model: bolt },
   cube: { keys: ['cube', 'cubes', 'dice', 'die', 'ice cube', 'block', 'blocks', '🧊', '🎲'], model: cube },

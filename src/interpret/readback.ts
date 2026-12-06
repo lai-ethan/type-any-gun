@@ -187,6 +187,17 @@ export function changeSummary(without: Recipe, full: Recipe): string {
   const a = normalize(without);
   const b = normalize(full);
   const parts: string[] = [];
+  // The exact mechanics (interpret/mechanics.ts), said first and plainly.
+  const ga = a.emitter.guard ?? 0;
+  const gb = b.emitter.guard ?? 0;
+  if (gb > ga) parts.push(gb >= 2 && ga >= 1 ? 'the shield sends shots back' : `a held shield: hold aim (right mouse) or crouch to raise it${gb >= 2 ? ', it sends shots back' : ''}`);
+  if ((b.emitter.bayonet ?? 0) > (a.emitter.bayonet ?? 0)) parts.push('a bayonet: stabs what is in reach instead of shooting it');
+  const bb = b.projectile.bounces;
+  if (bb !== undefined && bb !== a.projectile.bounces) parts.push(bb === 1 ? 'bounces once' : `bounces ${bb} times`);
+  const hops = (r: Recipe) => r.rules.find((x) => x.effect.kind === 'ricochet')?.effect.count ?? 0;
+  if (hops(b) > Math.max(1, hops(a))) parts.push(`hops to up to ${hops(b)} more enemies`);
+  if (b.projectile.flight.includes('orbiting') && !a.projectile.flight.includes('orbiting')) parts.push(`${b.emitter.count > 1 ? `a ring of ${b.emitter.count}` : 'one'} circling you`);
+  if ((b.emitter.reach ?? 0) !== (a.emitter.reach ?? 0) && b.emitter.kind === 'melee' && b.emitter.reach) parts.push(`reach ${Math.round(b.emitter.reach * 10) / 10} m`);
   if (a.emitter.kind !== b.emitter.kind) parts.push(`fires ${b.emitter.kind === 'single' ? 'single shots' : b.emitter.kind === 'spread' ? 'a spread' : `a ${b.emitter.kind}`}`);
   const kinds = new Set(a.rules.map((x) => `${x.trigger}:${x.effect.kind}`));
   for (const x of b.rules) {
@@ -196,7 +207,7 @@ export function changeSummary(without: Recipe, full: Recipe): string {
       : x.trigger === 'onKillStreak' ? `on a ${x.n ?? 3}-kill streak` : x.trigger === 'everyNthShot' ? `every ${x.n ?? 3} shots` : TRIGGER_WORDS[x.trigger];
     parts.push(`${name}${when ? ` ${when}` : ''}`);
   }
-  for (const f of b.projectile.flight) if (f !== 'straight' && !a.projectile.flight.includes(f)) parts.push(`${f} shots`);
+  for (const f of b.projectile.flight) if (f !== 'straight' && f !== 'orbiting' && !a.projectile.flight.includes(f)) parts.push(`${f} shots`);
   if ((b.look.companion ?? '') !== (a.look.companion ?? '') && b.look.companion) parts.push(`a ${b.look.companion} at your side`);
   if (b.projectile.model !== a.projectile.model || b.projectile.glyph !== a.projectile.glyph || b.projectile.thing !== a.projectile.thing) {
     if (b.projectile.thing) parts.push(`shoots ${/^[aeiou]/.test(b.projectile.thing) ? 'an' : 'a'} ${b.projectile.thing}`);

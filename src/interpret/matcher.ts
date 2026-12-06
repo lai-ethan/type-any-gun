@@ -21,6 +21,7 @@ import { SYNONYMS, buildIndex, correctTypo, guessFor, readWord, stems } from './
 import { CLASS_BOUNDS } from '../balance/classes';
 import { NAMER_WORDS, shortName, singular, type NameParts } from './name';
 import { applyStats, readStats, type StatChange } from './stats';
+import { mechanicsOf, meleeBody, onlyFiller as onlyMechanicFiller } from './mechanics';
 
 export { LEXICON, NAMER_WORDS };
 
@@ -577,7 +578,7 @@ function mergeStat(current: number, value: number, starter: number, [lo, hi]: re
 }
 
 /** Handling passives (Emitter.aimAssist, zoom, hands, critBonus, rear): a word sets them at least to its value. */
-const PASSIVES: ReadonlySet<string> = new Set(['aimAssist', 'zoom', 'hands', 'critBonus', 'rear']);
+const PASSIVES: ReadonlySet<string> = new Set(['aimAssist', 'zoom', 'hands', 'critBonus', 'rear', 'guard', 'bayonet', 'reach']);
 /**
  * Triggers that are not a shot's own (a player event or state, the gun's magazine, the room):
  * a thing that is shot ("mines") under one of these is released then, not fired as the gun's shot.
@@ -750,6 +751,23 @@ let editLayer: Promise<typeof import('./edits')> | undefined;
  * The concept engine (concepts/) reads what the words MEAN as well; explicit mechanic words still win (concept.ts).
  */
 export async function matchDetailed(text: string, opts: MatchOptions = {}): Promise<MatchDetail> {
+  // Mechanic phrases (mechanics.ts) are read exactly: the rest of the text is read as usual, then they are set.
+  const m = typeof text === 'string' ? mechanicsOf(text, isWeaponWord, opts.previous !== undefined || opts.plainEdit === true) : undefined;
+  if (!m) { const d0 = await matchCore(text, opts); const mb = meleeBody(d0.recipe); return mb === d0.recipe ? d0 : { ...d0, recipe: mb }; }
+  const prev = opts.previous ? normalize(opts.previous) : undefined;
+  let d: MatchDetail;
+  if (onlyMechanicFiller(m.rest)) {
+    d = prev ? { recipe: { ...prev, undo: prev }, archetypeFound: false, coverage: 1, unreadWords: [], readNotes: [], readParts: true }
+      : await matchCore('pistol', opts);
+  } else {
+    d = await matchCore(m.rest, opts);
+  }
+  const recipe = normalize(m.apply(d.recipe, prev));
+  if (prev) recipe.undo = d.recipe.undo ?? prev;
+  return { ...d, recipe, coverage: Math.max(d.coverage, 0.9) };
+}
+
+async function matchCore(text: string, opts: MatchOptions): Promise<MatchDetail> {
   tidyLayer ??= import('./tidy');
   const tidy = await tidyLayer;
   const clean = typeof text === 'string' ? tidy.stripSlang(text) : text;

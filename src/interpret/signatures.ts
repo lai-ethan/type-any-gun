@@ -130,14 +130,15 @@ export const SIGNATURES: readonly Signature[] = [
     rules: () => [fx('burn', 'onHit', { power: 0.6, durationS: 3 })],
     model: { shape: 'cloud', material: 'fire', colours: ['#ff6020', '#ffd040'] }, hold: 'teeth', trail: 'fire', impact: 'scorch' },
   // ── Objects ──
-  // A shield is a block: raised, it stops the next hit; swung, it bashes enemies back (only a shield on its own).
+  // A shield is held: raised (hold aim or crouch) it blocks hits from the front (Emitter.guard, sim guard.ts);
+  // swung, it bashes enemies back (only a shield on its own).
   { phrases: ['shield', 'riot shield', 'tower shield', 'kite shield', 'round shield', 'buckler', 'shield bash', 'captain shield'], name: 'Shield', asTyped: true,
     what: 'a shield held up to block hits, and bashed into enemies to shove them back',
-    emitter: { kind: 'melee', rate: 1.2, count: 1, spreadDeg: 60, magazine: 200, reloadS: 0.2 }, projectile: { size: 0.5, speed: 30, damage: 18 },
-    rules: () => [fx('shield', 'onFire', {}), fx('push', 'onHit', { power: 0.7, radius: 2 })],
+    emitter: { kind: 'melee', rate: 1.2, count: 1, spreadDeg: 50, magazine: 200, reloadS: 0.2, guard: 1, reach: 2.6 }, projectile: { size: 0.5, speed: 30, damage: 18 },
+    rules: () => [fx('push', 'onHit', { power: 0.8, radius: 2 })],
     model: { shape: 'disc', material: 'metal', surface: 'hard', colours: ['#8090a0', '#d0d8e0'] }, hold: 'shield', impact: 'bonk' },
   { phrases: ['baseball bat', 'cricket bat', 'cudgel', 'golf club', 'hockey stick'], name: 'Baseball Bat', what: 'a club that knocks enemies flying',
-    emitter: { kind: 'melee', rate: 1.6, count: 3, spreadDeg: 60, magazine: 200, reloadS: 0.2 }, projectile: { size: 0.4, speed: 30, damage: 30 },
+    emitter: { kind: 'melee', rate: 1.6, count: 3, spreadDeg: 60, magazine: 200, reloadS: 0.2, reach: 3 }, projectile: { size: 0.4, speed: 30, damage: 30 },
     rules: () => [fx('push', 'onHit', { power: 0.6, radius: 1.5 }), fx('knockDown', 'onHit', { power: 0.5, radius: 1.5 })],
     model: { shape: 'stick', material: 'wood', colours: ['#c09060', '#603020'] }, hold: 'hammer', impact: 'bonk' },
   { phrases: ['soda can', 'soda cans', 'pop can', 'shaken soda', 'cola can', 'soda'], name: 'Soda Can', what: 'shaken cans that burst into sticky fizz',
