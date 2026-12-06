@@ -176,6 +176,8 @@ export const REWRITES: readonly [RegExp, string][] = [
   [/\b(?:fires?|shoots?|firing|shooting)\s+(?:super\s+|really\s+|very\s+|so\s+|crazy\s+|insanely\s+|ultra\s+)?(?:fast|quickly|rapidly)\b(?!\s+(?:bullets?|shots?|projectiles?|rounds?|missiles?|rockets?|arrows?))/gi, 'rapid fire'],
   // "… while I move faster": the player moves faster (a clause of its own), not the gun firing faster while moving.
   [/\b(?:while|and|as)\s+(?:i|you)\s+(?:move|run|walk|go)\s+(?:faster|quicker)\b/gi, ', makes me faster'],
+  // "when I double jump": a jump trigger, and the double jump itself.
+  [/\b(when|whenever|every\s+time|each\s+time|if)\s+(i|you)\s+double\s+jumps?\b/gi, '$1 $2 jump, double jump'],
   // Around corners: the shots steer to the target.
   [/\b(?:shoots?|fires?|goes|go|curves?|bends?|turns?)\s+(?:around|round)\s+(?:corners?|walls?|cover|obstacles?)\b/gi, 'homing'],
   [/\b(?:throws?|launch(?:es)?|knocks?|tosses|sends?|flings?|yeets?)\s+(?:enemies|them|targets|people|everyone)\s+(?:up\s+)?(?:into|in)\s+the\s+air\b/gi, 'uppercut'],

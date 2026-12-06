@@ -208,7 +208,7 @@ export function composeName(mods: string[], head: string[]): string {
   }
   // The head itself never repeats a word ("Garden Hose Hose").
   const h: string[] = [];
-  for (const w of head) if (!h.some((x) => singular(x.toLowerCase()) === singular(w.toLowerCase())) && !SLANG.has(w.toLowerCase())) h.push(cap(w));
+  for (const w of head) if (!h.some((x) => singular(x.toLowerCase()) === singular(w.toLowerCase())) && (w.toLowerCase() === 'gun' || !SLANG.has(w.toLowerCase()))) h.push(cap(w));
   let out = [...m, ...h];
   while (out.join(' ').length > NAME_MAX && out.length > h.length) out = out.slice(1);
   while (out.join(' ').length > NAME_MAX && out.length > 1) out = out.slice(1);
@@ -255,7 +255,8 @@ function thingWords(clause: string): string[] {
 export async function readEdit(text: string, opts: MatchOptions, read: Read): Promise<MatchDetail> {
   const prev = normalize(opts.previous);
   const t = text.toLowerCase().replace(/['’`]/g, '').replace(/^\s*(?:new|new\s+gun|change|edit|update)\s*:\s*/, '').replace(/[.!?]+\s*$/, '').trim();
-  const { ops, rest } = readOps(t);
+  // "make it fire", "now it's fire": the element, not the verb (the matcher hears "fire" as shooting).
+  const { ops, rest } = readOps(t.replace(/^((?:make|turn)\s+(?:it|them)\s+(?:into\s+)?|(?:now\s+)?it(?:s|\s+is)\s+)fire(\s+instead)?$/, '$1fiery$2'));
   const notes: string[] = [];
 
   if (ops.undo) {
@@ -276,10 +277,11 @@ export async function readEdit(text: string, opts: MatchOptions, read: Read): Pr
   if (ops.noSpread && (r.emitter.count > 1 || r.emitter.spreadDeg > 0)) {
     r = normalize({ ...r, emitter: { ...r.emitter, count: 1, spreadDeg: 0, kind: r.emitter.kind === 'spread' ? 'single' : r.emitter.kind } });
   }
-  if (ops.count !== undefined) {
+  // "fire three at once" on a gun that already fires three or more: it already does (an edit never weakens).
+  if (ops.count !== undefined && r.emitter.count < ops.count) {
     const n = ops.count;
     r = normalize({ ...r, emitter: { ...r.emitter, count: n, spreadDeg: n > 1 ? Math.max(r.emitter.spreadDeg, 4 + 2 * n) : r.emitter.spreadDeg,
-      kind: r.emitter.kind === 'beam' || r.emitter.kind === 'melee' || r.emitter.kind === 'stream' ? 'single' : r.emitter.kind } });
+      kind: r.emitter.kind === 'beam' || r.emitter.kind === 'stream' ? 'single' : r.emitter.kind } });
   }
   for (const k of ops.companions) {
     if (r.rules.some((x) => x.effect.kind === k)) continue;
@@ -413,10 +415,12 @@ function nameAfter(prev: Recipe, out: Recipe, d: MatchDetail, restText: string):
     const thingLead = nounOf(head) === undefined && head.length > 1 && nounOf(head.slice(-1)) !== undefined ? head.slice(0, -1) : [];
     const nounKind = nounOf(head) ?? (thingLead.length > 0 ? nounOf(head.slice(-1)) : undefined);
     const n = out.emitter.count;
-    if (nounKind !== undefined && nounKind !== out.emitter.kind && !(out.emitter.kind === 'single' && nounKind === 'single')) newHead = [...thingLead, KIND_NOUN[out.emitter.kind]];
+    if (nounKind !== undefined && nounKind !== out.emitter.kind && !(out.emitter.kind === 'single' && nounKind === 'single')) newHead = [...thingLead, KIND_NOUN[out.emitter.kind] || 'Gun'];
     else if (nounKind !== undefined && n > 1 && nounKind !== 'spread') newHead = [COUNT_WORD[n] ?? `${n}-Shot`, ...head];
   }
   if (COUNT_PREFIX.has(newHead[0]?.toLowerCase() ?? '') && out.emitter.count <= 1) newHead = newHead.slice(1);
+  newHead = newHead.filter((w) => w !== '');
+  if (newHead.length === 0) newHead = ['Gun'];
   // A thing brings its own way of flying; its name says the thing, not the flight ("Bee Pistol", not "Homing Bee Pistol").
   const fresh = newMods(prev, out).filter((w) => !thingNamed || !Object.values(FLIGHT_ADJ).includes(w));
   const kept = keptMods(mods, out).filter((w) => !COUNT_PREFIX.has(w.toLowerCase()) || out.emitter.count > 1);

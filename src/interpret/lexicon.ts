@@ -980,11 +980,12 @@ export const LEXICON: LexiconEntry[] = [
   ...things([
   on(['chicken', 'chickens', 'hen', 'hens', 'rooster', 'roosters', 'angry chickens', 'angry birds', 'duck', 'ducks', 'goose', 'geese',
     'turkey', 'peck', 'pecks', 'pecking'], 'push', 'onHit', { power: 0.3, radius: 1 },
-  { projectile: { flight: ['homing'] }, addRules: [fx('burn', 'onHit', { power: 0.2, durationS: 1 })] }),
+  { projectile: { flight: ['homing'] }, addRules: [fx('blind', 'onHit', { power: 0.2, durationS: 1 })] }),
   // Cats pounce: they hunt the nearest enemy and leave it marked.
   on(['cat', 'cats', 'kitten', 'kittens', 'kitty', 'tiger', 'tigers', 'lion', 'lions', 'scratch', 'scratches', 'claw', 'claws', 'meow',
     'pounce', 'pounces'], 'mark', 'onHit', { power: 0.4 }, { projectile: { flight: ['homing'], speed: 70 } }),
-  on(['dog', 'dogs', 'puppy', 'puppies', 'pupper', 'woof', 'bark', 'barks'], 'burn', 'onHit', { power: 0.3 },
+  // Dogs bite and bark: they leave a bite mark and scare.
+  on(['dog', 'dogs', 'puppy', 'puppies', 'pupper', 'woof', 'bark', 'barks'], 'mark', 'onHit', { power: 0.3 },
     { projectile: { flight: ['homing'] }, addRules: [fx('fear', 'onHit', { power: 0.3 })] }),
   on(['spaghetti', 'noodle', 'noodles', 'pasta', 'ramen', 'linguine', 'udon', 'tangle', 'tangles', 'tangled'], 'slowEnemies', 'onHit', {},
     { projectile: { flight: ['sticky'] }, look: colours('#ffd88a', '#d1452a') }),

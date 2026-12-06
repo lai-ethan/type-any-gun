@@ -188,6 +188,9 @@ function fireClause(r: Recipe): string {
   const counted = `${count} ${kinds}${shotWord(count)}`;
   const shape = r.projectile.shape === 'wave';
   if (shape && kind !== 'melee' && kind !== 'beam') return count > 1 ? `Sends out ${count} sound waves at a time` : 'Sends out sound waves';
+  // A laid trap (Emitter.trap, sim/traps.ts): set down, or thrown, to spring when an enemy comes near.
+  if (r.emitter.trap) return kind === 'thrown' ? `Throws ${count > 1 ? `${count} traps` : 'traps'} that sit until an enemy comes near, then spring`
+    : `Lays ${count > 1 ? `${count} traps` : 'a trap'} at your feet that ${count > 1 ? 'sit' : 'sits'} until an enemy comes near, then ${count > 1 ? 'spring' : 'springs'}`;
   switch (kind) {
     case 'single': return count > 1 ? `Fires ${counted} at a time` : `Fires single ${shots}`;
     case 'burst': return `Fires bursts of ${counted}`;
@@ -295,6 +298,7 @@ function shortFireClause(r: Recipe): string {
   const flights = r.projectile.flight.map((f) => FLIGHT_WORD[f]).filter((w) => w !== '');
   const shots = flights.length > 0 ? `${flights.join(', ')} shots` : '';
   const { kind, count } = r.emitter;
+  if (r.emitter.trap) return kind === 'thrown' ? 'thrown traps' : 'lays traps';
   switch (kind) {
     case 'single': case 'charge': return count > 1 ? `${count} ${shots || 'shots'} at a time` : shots;
     case 'burst': return `bursts of ${count} ${shots || 'shots'}`;

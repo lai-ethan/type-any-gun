@@ -50,7 +50,7 @@ export const SIGNATURES: readonly Signature[] = [
     emitter: TRAP, projectile: { size: 0.35, speed: 2, damage: 30, lifeS: 10 },
     rules: () => [fx('explode', 'onHit', { power: 0.8, radius: 3.5 })],
     model: { shape: 'disc', material: 'metal', colours: ['#4a5a30', '#ff3020'] }, hold: 'hands', impact: 'blast' },
-  { phrases: ['bear trap', 'bear traps', 'beartrap', 'snare', 'snares', 'jaw trap'], name: 'Bear Trap', what: 'a laid trap that snaps shut and holds enemies',
+  { phrases: ['bear trap', 'bear traps', 'beartrap', 'snare', 'snares', 'jaw trap', 'trap', 'traps', 'trap gun', 'trap layer', 'trap launcher', 'lays traps', 'sets traps'], name: 'Bear Trap', what: 'a laid trap that snaps shut and holds enemies',
     emitter: TRAP, projectile: { size: 0.35, speed: 2, damage: 35, lifeS: 10 },
     rules: () => [fx('glue', 'onHit', { power: 0.8, radius: 1.5, durationS: 3 })],
     model: { shape: 'ring', material: 'metal', surface: 'sharp', colours: ['#707070', '#a04020'] }, hold: 'hands', impact: 'crunch' },
@@ -111,7 +111,7 @@ export const SIGNATURES: readonly Signature[] = [
     emitter: { kind: 'single', rate: 0.8, count: 1, spreadDeg: 0, magazine: 4, reloadS: 2 }, projectile: { flight: ['sliding'], size: 0.6, speed: 18, gravity: 0, lifeS: 1.8, damage: 22 },
     rules: () => [fx('knockDown', 'onHit', { power: 0.7, radius: 4 }), fx('push', 'onHit', { power: 0.5, radius: 4 })],
     model: { shape: 'slab', material: 'stone', surface: 'rough', colours: ['#806040', '#403020'] }, hold: 'hammer', trail: 'dust', impact: 'crunch' },
-  { phrases: ['thunderstorm', 'thunder storm', 'lightning storm', 'storm cloud', 'thundercloud', 'thunder cloud'], name: 'Thunderstorm', what: 'lightning striking an area from the sky',
+  { phrases: ['thunderstorm', 'thunder storm', 'lightning storm', 'storm cloud', 'thundercloud', 'thunder cloud', 'weather', 'weather machine', 'storm', 'storms'], name: 'Thunderstorm', what: 'lightning striking an area from the sky',
     emitter: { kind: 'spread', rate: 1, count: 4, spreadDeg: 25, magazine: 6, reloadS: 1.8 }, projectile: { ...WEATHER, size: 0.2, damage: 10 },
     rules: () => [fx('shock', 'onHit', { power: 0.5, count: 3 })],
     model: { shape: 'cloud', material: 'energy', colours: ['#404060', '#ffff60'] }, hold: 'wand', trail: 'spark', impact: 'zap' },
@@ -160,6 +160,8 @@ export function signatureIn(words: readonly string[]): { sig: Signature; at: num
       const sig = BY_PHRASE.get(words.slice(at, at + len).join(' '));
       // "rain of arrows", "rains down": an airstrike of something (lexicon AIRSTRIKE), not the weather.
       if (sig && len === 1 && /^rains?$/.test(words[at]!) && /^(?:of|down)$/.test(words[at + 1] ?? '')) continue;
+      // "traps enemies", "a trap made of glue", "banana peel trap": a verb, or the trap of another thing.
+      if (sig && len === 1 && /^traps?$/.test(words[at]!) && (at > 0 || words.length > 1)) continue;
       if (sig) return { sig, at, len };
     }
   }

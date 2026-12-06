@@ -298,9 +298,35 @@ export async function mergeConcept(text: string, opts: MatchOptions, plain: Matc
   }
   const made = opts.previous ? [] : madeUpWords(withoutRename(text), plain);
   if (made.length > 0) return seeded(text, opts, plain, match, made[0]!);
+  if (!opts.previous) {
+    const spoken = spokenFor(text, plain);
+    if (spoken) return spoken;
+  }
   const out = await mergeInner(text, opts, plain, match);
   return opts.previous ? out : drawn(namedForThing(text, out));
 }
+
+/**
+ * A thing the matcher already read as something other than the shot: "enemies drop hearts" (a pickup they
+ * drop), "a pet dog that bites" (a companion). The thing is not the gun's shot, so the concept engine does
+ * not draw it or give the shot its traits; the gun is the matcher's, named for the thing.
+ */
+function spokenFor(text: string, plain: MatchDetail): MatchDetail | undefined {
+  const t = withoutRename(text).toLowerCase();
+  const pet = plain.recipe.rules.some((x) => x.effect.kind === 'summonPet') ? /\bpet\s+([a-z]+)/.exec(t) : null;
+  const drop = plain.recipe.rules.some((x) => x.effect.kind === 'dropPickup') ? /\bdrops?\s+(?:a\s+|some\s+|extra\s+)?([a-z]+)/.exec(t) : null;
+  const m = pet ?? drop;
+  if (!m || NOT_A_THING.has(m[1]!)) return undefined;
+  const thing = singular(m[1]!);
+  const name = pet ? `Pet ${cap(thing)} Gun` : `${cap(thing)} Dropper`;
+  // The companion's own way of hunting is not the gun's ("homing" only when typed).
+  const flight = plain.recipe.projectile.flight.filter((f) => f !== 'homing' || /\b(?:hom|seek|track|corner)/.test(t));
+  const recipe = normalize({ ...plain.recipe, projectile: { ...plain.recipe.projectile, flight: flight.length > 0 ? flight : ['straight'] },
+    look: { ...plain.recipe.look, name } });
+  recipe.description = describe(recipe);
+  return { ...plain, recipe, defaultName: name };
+}
+const cap = (w: string): string => w.charAt(0).toUpperCase() + w.slice(1);
 
 /** A real word: one the matcher reads, or one the knowledge base knows (as itself or a stem). */
 function realWord(w: string): boolean {
@@ -464,12 +490,18 @@ const NAME_HEAD = /^(?:Gun|Launcher|Blaster|Cannon|Thrower|Ray|Shooter|Spitter|L
  * Only a name made of the namer's own words is changed; slang never stays in a name.
  */
 function namedForThing(text: string, d: MatchDetail): MatchDetail {
-  const ws = d.recipe.look.name.split(' ').filter((w) => w !== '' && !NAME_SLANG.test(w));
+  // No slang, and no word twice ("Gun Gun").
+  const ws = d.recipe.look.name.split(' ').filter((w, i, all) => w !== '' && !NAME_SLANG.test(w)
+    && (i === 0 || singular(all[i - 1]!.toLowerCase()) !== singular(w.toLowerCase())));
   let name = ws.join(' ');
   const toks = tokenize(withoutRename(text)).filter((t) => t !== BREAK && /^[a-z]+$/.test(t));
   // A name word that already says a typed word ("Minelayer" for "mines") is kept.
   const says = ws.some((w) => !NAME_HEAD.test(w) && toks.some((t) => t.length >= 3 && w.toLowerCase().includes(singular(t))));
-  const generic = !d.archetypeFound && !says && d.recipe.emitter.kind !== 'melee' && ws.length > 0 && ws.every((w) => NAMER_WORDS.has(w.toLowerCase()));
+  // A weapon noun with only namer words before it ("Knockback Launcher" for rocks) is generic too when the
+  // shot is drawn as a typed thing: the thing leads the name ("Rock Launcher").
+  const generic = !says && d.recipe.emitter.kind !== 'melee' && ws.length > 0
+    && (d.archetypeFound ? ws.length > 1 && d.recipe.projectile.model !== undefined && NAME_HEAD.test(ws.at(-1)!) : true)
+    && ws.slice(0, d.archetypeFound ? -1 : undefined).every((w) => NAMER_WORDS.has(w.toLowerCase()));
   if (generic) {
     let thing: string[] | undefined;
     for (let i = toks.length - 1; i >= 0 && !thing; i--) {
@@ -477,7 +509,8 @@ function namedForThing(text: string, d: MatchDetail): MatchDetail {
       if (NOT_A_THING.has(t) || NAME_SLANG.test(t)) continue;
       const prev = toks[i - 1];
       if (prev && !NOT_A_THING.has(prev) && lookup(`${prev} ${t}`, 'n') !== undefined) thing = [prev, singular(t)];
-      else if (lookup(t, 'n') !== undefined && lookup(t, 'a') === undefined) thing = [singular(t)];
+      // A plural is a thing ("rocks"), even where the word is also an adjective.
+      else if (lookup(t, 'n') !== undefined && (lookup(t, 'a') === undefined || (singular(t) !== t && lookup(singular(t), 'n') !== undefined))) thing = [singular(t)];
     }
     if (thing && !ws.some((w) => thing!.includes(singular(w.toLowerCase())))) {
       const last = ws.at(-1)!;
