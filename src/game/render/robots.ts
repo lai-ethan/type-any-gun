@@ -40,6 +40,9 @@ import type { Vec3 } from '../../sim/types';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { closeFade, enemyFar01, outlineMetres } from './feel';
 import { sharedFx, type SharedFx } from './particles';
+import { impactFx } from './impacts';
+import { overLava } from './impactpool';
+import { LAVA_DROP } from './hazards';
 import { Spring } from './spring';
 import {
   DEATH_STYLE_S, ENEMY_STATES, LAUNCH_LIFT_M, deathStyle, easeWeight, gaitAdvance, gaitAmplitude, gaitBob, hipAngle, hitShove, kneeAngle,
@@ -247,6 +250,8 @@ interface Rig {
   deathSeed: number;
   /** Boss phase-change set piece: seconds into it (−1 when none). */
   phaseT: number;
+  /** How far a walker has sunk into lava (m, eases to LAVA_DROP over a pool). */
+  sink: number;
   /** Idle fidget clock and the next fidget. */
   fidgetT: number;
   fidgetAt: number;
@@ -669,6 +674,8 @@ export class RobotLayer {
   private readonly s = new THREE.Vector3();
   private readonly c = new THREE.Color();
   private readonly c2 = new THREE.Color();
+  /** The camera's position last sync (impact chips fly toward it). */
+  private readonly eye = new THREE.Vector3();
   private readonly shove = { pitch: 0, roll: 0, twist: 0 };
   private readonly lean = { pitch: 0, roll: 0 };
   private readonly sp: StatePose = zeroPose({} as StatePose);
@@ -737,6 +744,10 @@ export class RobotLayer {
           r.hitY.kick(this.shove.twist);
           // A weak-point hit snaps the head back.
           if (e.crit) r.headKick.kick(-9 - Math.min(6, e.damage / 10));
+          // Sparks and armour chips in its own paint; a crit adds the gold burst (impacts.ts).
+          const imp = impactFx(this.scene);
+          imp.armour(e.pos, r.baseBody, r.dark.color, e.damage, this.eye);
+          if (e.crit) imp.crit(e.pos);
         }
         break;
       }
@@ -756,7 +767,12 @@ export class RobotLayer {
       }
       case 'blocked': {
         const r = this.rigs.get(e.target);
-        if (r) { r.plateFlash = 0.14; r.recoil.kick(-1.2); }
+        if (r) {
+          r.plateFlash = 0.14;
+          r.recoil.kick(-1.2);
+          // A hex ripple across the plate, facing out along the rig's facing.
+          impactFx(this.scene).ripple(e.pos, Math.sin(r.facing), Math.cos(r.facing), r.baseGlow, 0.9);
+        }
         break;
       }
       case 'enemyFire': {
@@ -827,7 +843,7 @@ export class RobotLayer {
       gphase: 0, vx: 0, vz: 0, lastFacing: Math.atan2(tg.facing[0], tg.facing[2]),
       leanP: new Spring(60, 12), leanR: new Spring(60, 12), hitP: new Spring(150, 11), hitR: new Spring(150, 11), hitY: new Spring(120, 12),
       headKick: new Spring(220, 13), aimYaw: 0, aimPitch: 0, lastAct: 0, sw: {}, critter: null,
-      death: 'collapse', deathDx: 0, deathDz: 0, deathSeed: Math.random(), phaseT: -1, fidgetT: 0, fidgetAt: 3 + Math.random() * 5, pieces: [],
+      death: 'collapse', deathDx: 0, deathDz: 0, deathSeed: Math.random(), phaseT: -1, sink: 0, fidgetT: 0, fidgetAt: 3 + Math.random() * 5, pieces: [],
     };
     BUILD[real](r);
     this.dress(r, tg);
@@ -1049,6 +1065,7 @@ export class RobotLayer {
   sync(targets: Target[], dt: number, cam: THREE.Vector3): void {
     this.frame++;
     this.time += dt;
+    this.eye.copy(cam);
     for (const tg of targets) {
       if (tg.kind === 'dummy' || !tg.alive) continue;
       let rig = this.rigs.get(tg.id);
@@ -1113,6 +1130,10 @@ export class RobotLayer {
     const sizeScale = tg.radius / stats.radius;
     const scale = sizeScale * Math.max(0.01, pop);
     r.root.position.set(tg.pos[0], tg.pos[1], tg.pos[2]);
+    // A walker on a lava pool stands in it: its feet sink to the lava surface (hazards.LAVA_DROP).
+    const wade = GAITS[r.real] && tg.pos[1] - (ai?.hover ?? stats.height) < this.floorY + 0.05 && overLava(tg.pos[0], tg.pos[2]) ? LAVA_DROP : 0;
+    r.sink += (wade - r.sink) * Math.min(1, dt * 10);
+    r.root.position.y -= r.sink;
     r.root.scale.setScalar(scale);
     const lifted = (st.float ?? 0) > 0 ? (tg.statusPower.float ?? 0) : 0;
     r.hover = (ai?.hover ?? stats.height) + lifted;
