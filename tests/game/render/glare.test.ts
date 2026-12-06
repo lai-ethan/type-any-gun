@@ -165,3 +165,18 @@ describe('explosions and clouds never blind', () => {
     expect(worst).toBeLessThanOrEqual(GLARE.maxCover + 1e-6);
   });
 });
+
+describe('confetti reads as a party popper', () => {
+  it('a confetti pop throws CONFETTI_PIECES paper squares (not glints) and still never blinds', async () => {
+    const { Fx, CONFETTI_PIECES } = await import('../../../src/game/render/fx');
+    const { sharedFx } = await import('../../../src/game/render/particles');
+    const { scene, camera, muzzle } = stage();
+    const fx = new Fx(scene, camera);
+    fx.setGun(LOOK, emitter('single', 4, 0.3), muzzle, 30, { rules: [] });
+    const before = sharedFx(scene).chunks.count;
+    fx.onEvent({ t: 'effect', kind: 'confetti', pos: [0, 1, -8], radius: 3 });
+    expect(sharedFx(scene).chunks.count - before).toBeGreaterThanOrEqual(CONFETTI_PIECES);
+    const worst = run(fx, scene, camera, 60, (i) => { if (i % 10 === 0) fx.onEvent({ t: 'effect', kind: 'confetti', pos: [0, 1.5, -1.5], radius: 3 }); });
+    expect(worst).toBeLessThanOrEqual(GLARE.maxCover + 1e-6);
+  });
+});

@@ -90,6 +90,8 @@ const SCREEN_TINT: Partial<Record<EffectKind, number>> = {
   gravityWorld: 0.3, reveal: 0.25, thorns: 0.2, scoreMult: 0.2,
 };
 const CONFETTI = ['#ff4d6d', '#ffd23f', '#3bceac', '#4d96ff', '#c77dff', '#ffffff'];
+/** Paper squares in one confetti pop. */
+export const CONFETTI_PIECES = 70;
 
 function rand(a: number, b: number): number {
   return a + Math.random() * (b - a);
@@ -710,10 +712,21 @@ export class Fx {
     if (kind === 'explode') {
       this.explosion(pos, Math.max(0.6, radius));
     } else if (kind === 'confetti') {
-      for (let i = 0; i < 60; i++) {
+      // A party popper, not a glint: flat paper squares big enough to read across a room,
+      // thrown up and out over the effect's radius and fluttering down, a few glitter sparks
+      // and a bright pop ring.
+      const reach = Math.max(2.5, radius);
+      for (let i = 0; i < CONFETTI_PIECES; i++) {
         const c = colorOf(CONFETTI[i % CONFETTI.length]!);
-        this.sparks.spawn(pos[0], pos[1], pos[2], rand(-3, 3), rand(2, 7), rand(-3, 3), c, rand(1, 1.8), rand(0.06, 0.11), 7, 1.2, 1);
+        const s = rand(0.1, 0.16);
+        this.shared.chunks.spawn(pos[0], pos[1] + 0.2, pos[2], rand(-1, 1) * reach * 1.4, rand(3, 8), rand(-1, 1) * reach * 1.4,
+          s, 0.012, s * rand(0.6, 1), c, rand(1.4, 2.2));
       }
+      for (let i = 0; i < 24; i++) {
+        const c = colorOf(CONFETTI[i % CONFETTI.length]!);
+        this.sparks.spawn(pos[0], pos[1], pos[2], rand(-3, 3), rand(2, 7), rand(-3, 3), c, rand(0.6, 1.1), rand(0.05, 0.08), 7, 1.2, 1);
+      }
+      this.ring(pos, reach * 0.8, 0.4, '#ffd23f', false, 0.12);
     } else if (radius > 0) {
       const dur = kind === 'zone' ? 0.9 : kind === 'freeze' ? 0.65 : 0.45;
       this.ring(pos, radius, dur, tint, kind === 'pull', 0.18);
