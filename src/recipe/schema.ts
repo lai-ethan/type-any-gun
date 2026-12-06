@@ -17,7 +17,7 @@ export type Trigger = 'onFire' | 'onHit' | 'onBounce' | 'onKill' | 'onExpire' | 
   | 'onHeadshot' | 'onMultiKill' | 'onRoomStart' | 'onPickup' | 'onEnemyDeathNear' | 'whenFullHealth' | 'onShieldBreak'
   | 'everyNthShot' | 'onLastShot' | 'onFirstShot' | 'onMiss'
   // Crouching (game/player.ts crouch without a slide) and a run of kills without being hit (rule.n, default 3).
-  // NOTE: the sim does not fire these yet (sim/effects.ts must dispatch them); they are read and described.
+  // The sim fires these (sim/effects.ts): on the crouch press, twice a second while crouched, on every nth kill unhit.
   | 'onCrouch' | 'whileCrouching' | 'onKillStreak'
   // Always on while the gun is equipped (refreshed twice a second): passives such as "makes me faster".
   | 'always';
