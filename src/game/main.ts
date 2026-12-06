@@ -40,7 +40,7 @@ import { NEUTRAL_BODY, PLAYER, motionOf, refillDash, resetMotion, setBody, stepP
 import { Range } from './range';
 import { ARENA_BOUNDS, BOSS_ROOM, LAYOUTS, MODIFIERS, MODIFIER_INFO, RANGE_LAYOUT, WALL_HEIGHT, type Layout, type RoomModifier } from './rooms';
 import {
-  bossFor, completeTutorial, legalLoadout, loadSave, memoryStore, profileOf, setPinned, toggleChip, writeSave, applyRun,
+  ARENA_TUNE, bossFor, completeTutorial, legalLoadout, loadSave, memoryStore, profileOf, setPinned, toggleChip, writeSave, applyRun,
   type KeyValueStore, type LockerEntry, type SaveData, type TutorialContext, type TutorialEvent,
 } from './progress/index';
 import { COMBO_WINDOW_S, FIRST_GUN_LABEL, PAD_RADIUS, Run, comboMultiplier, depthLabel, type RunOptions } from './run';
@@ -64,6 +64,7 @@ import { desperationLook } from './render/flightfx';
 import { CamFeel } from './render/camfeel';
 import { SpeedLines } from './render/speedlines';
 import { CompanionLayer } from './render/companions3d';
+import { BeaconLayer } from './render/beacon';
 import { companionsOf } from '../sim/companions';
 
 /** Sim steps per frame at most; a longer stall is dropped rather than caught up. */
@@ -93,6 +94,8 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   // Camera feel on top of the player's motion (camfeel.ts): FOV curve, slide drop and roll, landing thump, speed lines.
   const camFeel = new CamFeel();
   const speedLines = new SpeedLines(view.camera);
+  // Columns of light over the challenge pad and the Mending Spring, seen from anywhere in the room.
+  const beacons = new BeaconLayer(view.scene);
   // The newer flights' moments (shots.ts): an airdrop's whistle and impact, a phasing shot slipping into a wall.
   shots.onCue = {
     airdropFall(_pos, fallS) { audio.airdropFall(fallS); },
@@ -804,6 +807,10 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     om.progress01 = ob && ob.goal > 0 ? Math.min(1, ob.progress / ob.goal) : 0;
     const carrier = ob && ob.status === 'active' && run.carrier >= 0 ? sim.targets.find((t) => t.id === run.carrier && t.alive) : undefined;
     om.carrier = carrier ? carrier.pos : null;
+    beacons.begin();
+    if (om.pad) beacons.add(om.pad, 0x6ad8ff, PAD_RADIUS, om.on);
+    if (mode === 'run' && run.spring) beacons.add(run.spring, 0x5aff9a, ARENA_TUNE.springRadiusM);
+    beacons.end(dt);
     // Robots animate on the effects' clock: a kill's hit-stop slows them too.
     view.render(eye, yaw, pitch, sim.targets, dt * fx.timeScale, sim.orbs, camFeel.roll, worldOf(sim));
   }
