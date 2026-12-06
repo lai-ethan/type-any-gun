@@ -70,6 +70,19 @@ describe('attacks made with the body', () => {
     expect(kinds(await matchRecipe('shout at them'))).toContain('fear');
   });
 
+  it('body verbs the matcher can only theme are the body\'s: spit is wet and sticky, a headbutt lunges, a lick is a melee', async () => {
+    const spit = await matchRecipe('spit on them');
+    expect(kinds(spit)).toContain('glue');
+    expect(parseModel(spit.projectile.model)?.material).toBe('liquid');
+    const head = await matchRecipe('headbutt');
+    expect(head.emitter.kind).toBe('melee');
+    expect(head.emitter.lunge).toBeGreaterThan(0);
+    expect(kinds(head)).not.toContain('gravityFlip');
+    const lick = await matchRecipe('lick them');
+    expect(lick.emitter.kind).toBe('melee');
+    expect(kinds(lick)).not.toContain('burn');
+  });
+
   it('a shout the matcher reads only as a scare is still a shout: a sound wave from the mouth that scares and pushes', async () => {
     for (const t of ['shout at them', 'scream at them', 'yell']) {
       const r = await matchRecipe(t);

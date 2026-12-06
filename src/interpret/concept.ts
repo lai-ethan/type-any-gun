@@ -135,9 +135,10 @@ function ownedWords(u: Understanding, d: MatchDetail, text: string): Owned {
  */
 function bodyAttack(u: Understanding, d: MatchDetail): boolean {
   return !d.archetypeFound && u.deliveryFrom === 'verb' && BODY_ATTACKS.has(u.delivery ?? '')
-    && !!u.body && !!u.words.delivery && u.payloads.length === 0 && u.confidence >= 0.9;
+    && !!u.body && !!u.words.delivery && u.payloads.every((p) => p.source === 'implied') && u.confidence >= 0.9;
 }
-const BODY_ATTACKS = new Set(['kick', 'punch', 'bite', 'slam', 'shout']);
+/** Attacks the body makes; "shoot" only with what the verb itself brings up ("spit"). */
+const BODY_ATTACKS = new Set(['kick', 'punch', 'bite', 'slam', 'shout', 'shoot']);
 /** What the matcher may read into an attack verb without owning it (besides the attack's own effects): a mood it carries. */
 const BODY_MOODS = new Set(['fear']);
 
@@ -289,7 +290,10 @@ export async function mergeConcept(text: string, opts: MatchOptions, plain: Matc
   const owned = ownedWords(u, plain, cut);
   // A body attack leads only when its verb alone means nothing to the matcher ("kick", not "dance").
   // A scare the verb carries anyway ("shout" → fear) still lets it lead, and comes along.
-  const verbRules = !opts.previous && bodyAttack(u, plain) ? (await match(u.words.delivery!, { ...opts, guess: false })).recipe.rules : null;
+  // A verb the matcher can only take for a theme ("headbutt", "lick": nothing it reads) is the body's too.
+  const verb = !opts.previous && bodyAttack(u, plain) ? await match(u.words.delivery!, { ...opts, guess: false }) : null;
+  const themed = verb !== null && verb.coverage === 0;
+  const verbRules = verb === null ? null : themed ? [] : verb.recipe.rules;
   const own = new Set(u.behaviours.filter((b) => b.part.startsWith('rule:') && /^(delivery|body):/.test(b.from)).map((b) => b.part.split(':')[2]));
   const body = verbRules !== null && verbRules.every((x) => BODY_MOODS.has(x.effect.kind) || own.has(x.effect.kind));
   if (!opts.previous && !owned.any && !body && pours(u, plain.recipe)) {
