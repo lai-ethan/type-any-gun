@@ -485,13 +485,57 @@ function swap(sim: Sim, e: Effect, ctx: TriggerCtx, events: SimEvent[]): void {
   playerMove(sim, events);
 }
 
-/** The player's eye goes to the event point: feet at its height − EYE_HEIGHT, not below the arena floor. */
+/** Seconds between two teleports: a shotgun's pellets or a fast gun move the player once, not many times in a blink. */
+const TELEPORT_GAP_S = 0.3;
+const lastTeleport = new WeakMap<Sim, number>();
+
+/** Whether the player's body, feet at (x, y, z), is inside the arena and clear of every solid and living enemy. */
+function standable(sim: Sim, x: number, y: number, z: number): boolean {
+  const bd = sim.cfg.bounds;
+  if (x < bd.min[0] + 0.5 || x > bd.max[0] - 0.5 || z < bd.min[2] + 0.5 || z > bd.max[2] - 0.5) return false;
+  for (const b of sim.cfg.solids) {
+    if (x + 0.4 > b.min[0] && x - 0.4 < b.max[0] && z + 0.4 > b.min[2] && z - 0.4 < b.max[2] && y + 1.7 > b.min[1] && y + 0.05 < b.max[1]) return false;
+  }
+  for (const t of sim.targets) {
+    if (!t.alive) continue;
+    const r = t.radius + 0.6;
+    if ((t.pos[0] - x) ** 2 + (t.pos[2] - z) ** 2 < r * r) return false;
+  }
+  return true;
+}
+
+/**
+ * The player goes to the event point: the nearest free standing spot to it, stepping back along the shot's
+ * path (never inside a wall, cover or an enemy, never outside the arena), standing still. A point with no
+ * free spot within 6 m leaves the player where they are. At most one teleport every TELEPORT_GAP_S.
+ */
 function teleport(sim: Sim, ctx: TriggerCtx, events: SimEvent[]): void {
-  const pp = sim.player.pos;
-  pp[0] = ctx.pos[0];
-  pp[1] = Math.max(sim.cfg.bounds.min[1], ctx.pos[1] - EYE_HEIGHT);
-  pp[2] = ctx.pos[2];
-  playerMove(sim, events);
+  const last = lastTeleport.get(sim);
+  if (last !== undefined && sim.time >= last && sim.time - last < TELEPORT_GAP_S) return;
+  const pl = sim.player;
+  const pp = pl.pos;
+  // Back toward where the shot came from: the shot's direction when it has one, else toward the player.
+  let bx = -ctx.dir[0];
+  let bz = -ctx.dir[2];
+  let l = Math.hypot(bx, bz);
+  if (l < 1e-6) { bx = pp[0] - ctx.pos[0]; bz = pp[2] - ctx.pos[2]; l = Math.hypot(bx, bz); }
+  if (l < 1e-6) { bx = 0; bz = 1; l = 1; }
+  bx /= l; bz /= l;
+  const floor = sim.cfg.bounds.min[1];
+  const high = Math.max(floor, ctx.pos[1] - EYE_HEIGHT);
+  for (let s = 0; s <= 6 + 1e-9; s += 0.25) {
+    const x = ctx.pos[0] + bx * s;
+    const z = ctx.pos[2] + bz * s;
+    // On the ground first; a point high up (a wall, the top of cover) is tried at its own height too.
+    for (const y of high > floor + 0.3 ? [floor, high] : [floor]) {
+      if (!standable(sim, x, y, z)) continue;
+      pp[0] = x; pp[1] = y; pp[2] = z;
+      pl.vel[0] = 0; pl.vel[1] = 0; pl.vel[2] = 0;
+      lastTeleport.set(sim, sim.time);
+      playerMove(sim, events);
+      return;
+    }
+  }
 }
 
 /** The player's velocity becomes −aim × 10p. */

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { EFFECT_KINDS, STARTER, normalize, type EffectKind, type Recipe, type Trigger } from '../../src/recipe/schema';
-import { EYE_HEIGHT, Sim, type SimConfig } from '../../src/sim/sim';
+import { Sim, type SimConfig } from '../../src/sim/sim';
 import { MAX_CHAIN_EFFECTS, fireTrigger } from '../../src/sim/effects';
 import { MAX_ZONES } from '../../src/sim/effect-handlers';
 import { hitPlayer } from '../../src/sim/enemies';
@@ -250,16 +250,38 @@ describe('effects: one test per kind', () => {
     expect(five.shots).toHaveLength(5);
   });
 
-  it('teleport moves the player to the event point and emits playerMove', () => {
+  it('teleport stands the player on the ground at the event point and emits playerMove', () => {
     const { s, r } = one('teleport');
+    s.player.vel = [3, 0, 3];
     const ev = fire(s, r, { pos: [4, 2.5, -9] });
-    expect(s.player.pos[0]).toBe(4);
-    expect(s.player.pos[1]).toBeCloseTo(2.5 - EYE_HEIGHT, 12);
-    expect(s.player.pos[2]).toBe(-9);
+    expect(s.player.pos).toEqual([4, 0, -9]);
+    expect(s.player.vel).toEqual([0, 0, 0]);
     expect(ofType(ev, 'playerMove')).toHaveLength(1);
     expect(ofType(ev, 'playerMove')[0]!.pos).toEqual(s.player.pos);
-    fire(s, r, { pos: [0, 0.2, 0] }); // never below the floor
-    expect(s.player.pos[1]).toBe(0);
+  });
+
+  it('teleport never lands inside a wall, an enemy or outside the arena, and moves once per burst', () => {
+    const r = recipe([{ trigger: 'onHit', kind: 'teleport' }]);
+    const s = sim(r, { bounds: { min: [-20, 0, -20], max: [20, 30, 20] }, solids: [{ min: [-2, 0, -12], max: [2, 4, -10] }] });
+    // A shot flying −z hits the wall's near face: the player lands in front of it, clear of it.
+    fire(s, r, { pos: [0, 1, -10], dir: [0, 0, -1] });
+    expect(s.player.pos[2]).toBeGreaterThanOrEqual(-10 + 0.4);
+    expect(s.player.pos[2]).toBeLessThan(-8);
+    // A second impact in the same instant (a shotgun's other pellets) does not move the player again.
+    const z = s.player.pos[2];
+    expect(ofType(fire(s, r, { pos: [8, 1, 8], dir: [0, 0, 1] }), 'playerMove')).toHaveLength(0);
+    expect(s.player.pos[2]).toBe(z);
+    for (let i = 0; i < 30; i++) s.step(IDLE);
+    // Past the arena's edge: stepped back inside.
+    fire(s, r, { pos: [0, 1, 20], dir: [0, 0, 1] });
+    expect(s.player.pos[2]).toBeLessThanOrEqual(19.5);
+    for (let i = 0; i < 30; i++) s.step(IDLE);
+    // On an enemy: short of it, not inside it.
+    const id = s.addTarget({ kind: 'dummy', pos: [10, 0, 0], hp: 100, radius: 0.5 });
+    const t = s.targets.find((x) => x.id === id)!;
+    fire(s, r, { pos: [10, 1, 0], dir: [1, 0, 0], target: t });
+    expect(Math.hypot(s.player.pos[0] - 10, s.player.pos[2])).toBeGreaterThanOrEqual(1.1);
+    expect(Math.hypot(s.player.pos[0] - 10, s.player.pos[2])).toBeLessThan(2);
   });
 
   it('heal is limited to once per 10 s and never above 5 pips', () => {
