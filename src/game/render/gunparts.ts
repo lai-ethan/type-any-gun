@@ -356,6 +356,63 @@ function blade(_e: Emitter): GunLayout {
   };
 }
 
+/** Hammer: a long wrapped haft, a heavy two-faced head across the top, a glowing band round it. */
+function hammer(_e: Emitter): GunLayout {
+  const a = 0.1;
+  const at = (k: number, up = 0): [number, number, number] => [0, 0.02 + up + Math.sin(a) * k, -Math.cos(a) * k];
+  return {
+    parts: [
+      part('cyl', [0.017, 0.12, 0.017], [0, -0.06, 0.03], 'dark', [-0.25, 0, 0]), // grip
+      part('ball', [0.022, 0.022, 0.022], [0, -0.125, 0.047], 'metal'), // pommel
+      part('cyl', [0.014, 0.25, 0.014], at(0.12), 'primary', [a - HALF_PI, 0, 0]), // haft
+      part('box', [0.07, 0.07, 0.15], at(0.25, 0.0), 'secondary', [a, 0, 0]), // head
+      part('box', [0.078, 0.078, 0.03], at(0.25, 0.0), 'glow', [a, 0, 0]), // band
+      part('box', [0.08, 0.08, 0.02], at(0.175, 0.0), 'metal', [a, 0, 0]), // striking face (back)
+      part('box', [0.08, 0.08, 0.02], at(0.325, 0.0), 'metal', [a, 0, 0]), // striking face (front)
+    ],
+    muzzle: at(0.33),
+    scale: 1,
+  };
+}
+
+/** Saw: a chainsaw, motor housing over a rear handle, a long bar with a glowing chain running round it. */
+function saw(_e: Emitter): GunLayout {
+  return {
+    parts: [
+      part('box', [0.07, 0.08, 0.14], [0, 0.0, 0.0], 'primary'), // motor housing
+      part('box', [0.072, 0.02, 0.1], [0, 0.045, 0.0], 'secondary'), // top cover
+      part('ring', [0.03, 0.03, 0.03], [0.04, 0.0, 0.02], 'dark', [0, HALF_PI, 0]), // pull start
+      part('box', [0.03, 0.1, 0.04], [0, -0.07, 0.05], 'dark', [-0.2, 0, 0]), // rear handle
+      part('box', [0.012, 0.045, 0.3], [0, -0.005, -0.21], 'metal'), // bar
+      part('box', [0.016, 0.006, 0.3], [0, 0.019, -0.21], 'glow', [0, 0, 0], 0, 'slide'), // chain top
+      part('box', [0.016, 0.006, 0.3], [0, -0.029, -0.21], 'glow', [0, 0, 0], 0, 'slide'), // chain bottom
+      part('cyl', [0.024, 0.016, 0.024], [0, -0.005, -0.36], 'glow', [0, 0, HALF_PI]), // nose sprocket
+      part('box', [0.08, 0.012, 0.03], [0, 0.06, -0.06], 'dark'), // front handle bar
+    ],
+    muzzle: [0, -0.005, -0.37],
+    scale: 1,
+  };
+}
+
+/** Fist: a big padded glove on the end of a sleeve, knuckles forward (the glove is the hand). */
+function fist(_e: Emitter): GunLayout {
+  return {
+    parts: [
+      part('box', [0.1, 0.09, 0.11], [0, 0, -0.04], 'primary'), // fist
+      part('box', [0.104, 0.05, 0.03], [0, 0.012, -0.1], 'primary', [0, 0, 0], 0, 'slide'), // knuckle pad
+      part('box', [0.03, 0.05, 0.06], [-0.055, -0.005, -0.04], 'primary', [0, 0.2, 0]), // thumb
+      part('box', [0.106, 0.012, 0.09], [0, 0.046, -0.04], 'glow'), // stitched seam
+      part('box', [0.09, 0.08, 0.06], [0, -0.01, 0.04], 'secondary'), // cuff
+      part('box', [0.02, 0.06, 0.004], [0.0, 0.0, 0.072], 'metal'), // laces
+      part('box', [0.08, 0.08, 0.2], [0.01, -0.09, 0.12], 'dark', [-0.9, 0, 0]), // sleeve down off the bottom edge
+    ],
+    muzzle: [0, 0.01, -0.12],
+    scale: 0.78,
+  };
+}
+
+const MELEE_SHOWS = ['thrown', 'single', 'burst', 'spread', 'beam', 'charge', 'melee'] as const;
+
 /** A family's model: its parts, where the hands hold it, and which emitter kinds it already shows (no extras for those). */
 export interface FamilyDef {
   layout: (e: Emitter) => GunLayout;
@@ -365,7 +422,11 @@ export interface FamilyDef {
 }
 
 /** Where the hands hold a gun, in gun space: the grip hand, the off hand, and how the off hand closes. */
-export interface Hold { grip: [number, number, number]; off: [number, number, number]; offPose: HandPose; offHidden?: boolean }
+export interface Hold {
+  grip: [number, number, number]; off: [number, number, number]; offPose: HandPose; offHidden?: boolean;
+  /** No grip hand either: the model is the hand (a glove), a foot or a mouth. */
+  gripHidden?: boolean;
+}
 export type HandPose = 'fist' | 'cup' | 'flat';
 
 const FAMILIES = new Map<string, FamilyDef>([
@@ -380,7 +441,10 @@ const FAMILIES = new Map<string, FamilyDef>([
   ['beam', { layout: beamGun, hold: { grip: [0, -0.1, 0.06], off: [0, -0.06, -0.12], offPose: 'cup' }, shows: ['beam'] }],
   ['rail', { layout: rail, hold: { grip: [0, -0.1, 0.07], off: [0, -0.06, -0.2], offPose: 'cup' }, shows: ['charge'] }],
   ['thrown', { layout: thrownGun, hold: { grip: [0, -0.012, -0.012], off: [-0.04, -0.2, 0.1], offPose: 'flat', offHidden: true }, shows: ['thrown'] }],
-  ['blade', { layout: blade, hold: { grip: [0, -0.06, 0.03], off: [-0.04, -0.22, 0.1], offPose: 'flat', offHidden: true }, shows: ['thrown', 'single', 'burst', 'spread', 'beam', 'charge'] }],
+  ['blade', { layout: blade, hold: { grip: [0, -0.06, 0.03], off: [-0.04, -0.22, 0.1], offPose: 'flat', offHidden: true }, shows: ['thrown', 'single', 'burst', 'spread', 'beam', 'charge', 'melee'] }],
+  ['hammer', { layout: hammer, hold: { grip: [0, -0.06, 0.03], off: [-0.04, -0.22, 0.1], offPose: 'flat', offHidden: true }, shows: MELEE_SHOWS }],
+  ['saw', { layout: saw, hold: { grip: [0, -0.07, 0.05], off: [0, 0.06, -0.06], offPose: 'fist' }, shows: MELEE_SHOWS }],
+  ['fist', { layout: fist, hold: { grip: [0, 0, 0], off: [-0.04, -0.2, 0.1], offPose: 'fist', offHidden: true, gripHidden: true }, shows: MELEE_SHOWS }],
 ]);
 
 /**
@@ -439,6 +503,31 @@ function extras(e: Emitter, m: [number, number, number], shows: readonly string[
   return out;
 }
 
+/** A scope on top for a zooming gun (emitter.zoom > 1): a tube, two bells and a glowing lens. Longer the more it zooms. */
+function scopeParts(e: Emitter, top: number, mz: number): PartSpec[] {
+  const zoom = e.zoom ?? 1;
+  if (zoom <= 1) return [];
+  const len = 0.08 + 0.03 * Math.min(3, zoom - 1);
+  const z = Math.min(-0.04, mz * 0.35);
+  return [
+    part('cyl', [0.016, len, 0.016], [0, top + 0.04, z], 'dark', [HALF_PI, 0, 0]),
+    part('ring', [0.022, 0.022, 0.022], [0, top + 0.04, z - len / 2], 'secondary'),
+    part('ring', [0.02, 0.02, 0.02], [0, top + 0.04, z + len / 2], 'secondary'),
+    part('box', [0.026, 0.026, 0.004], [0, top + 0.04, z - len / 2 - 0.004], 'glow'),
+    part('box', [0.012, 0.03, 0.02], [0, top + 0.015, z], 'metal'), // mount
+  ];
+}
+
+/** The rear twin (emitter.rear): a short reversed barrel under the gun with a glowing ring, pointing back past the hand. */
+function rearParts(e: Emitter, bottom: number): PartSpec[] {
+  if (!(e.rear && e.rear > 0)) return [];
+  return [
+    barrel(0.013, 0.1, [0.035, bottom, 0.0], 'metal'),
+    coil(0.016, [0.035, bottom, 0.045], 'glow'),
+    part('box', [0.02, 0.02, 0.05], [0.035, bottom + 0.018, -0.01], 'dark'),
+  ];
+}
+
 /**
  * The parts and muzzle for a gun with this look and emitter (and its rules, when
  * known: an exploding shot makes a launcher): built by its family (gunfamily.ts).
@@ -447,7 +536,13 @@ function extras(e: Emitter, m: [number, number, number], shows: readonly string[
 export function gunLayout(look: Look, emitter: Emitter, recipe?: Pick<Recipe, 'rules'>, family: GunFamily = gunFamily(look, emitter, recipe)): GunLayout {
   const def = familyDef(family);
   const base = def.layout(emitter);
-  if (family !== 'thrown' && family !== 'blade') base.parts.push(...extras(emitter, base.muzzle, def.shows ?? []));
+  const melee = family === 'thrown' || family === 'blade' || family === 'hammer' || family === 'saw' || family === 'fist';
+  if (!melee) base.parts.push(...extras(emitter, base.muzzle, def.shows ?? []));
+  if (!melee && !(def.hold.gripHidden)) {
+    let top = -Infinity, bottom = Infinity;
+    for (const p of base.parts) { top = Math.max(top, p.pos[1]); bottom = Math.min(bottom, p.pos[1]); }
+    base.parts.push(...scopeParts(emitter, top, base.muzzle[2]), ...rearParts(emitter, Math.max(bottom, -0.06)));
+  }
   return base;
 }
 
@@ -542,7 +637,7 @@ export function armLayout(look: Look, emitter: Emitter, recipe?: Pick<Recipe, 'r
   const layout = gunLayout(look, emitter, recipe, family);
   const magPart = layout.parts.find((p) => p.role === 'mag');
   const mag: [number, number, number] = magPart ? [magPart.pos[0], magPart.pos[1] - 0.03, magPart.pos[2]] : [h.grip[0], h.grip[1] - 0.08, h.grip[2]];
-  return { grip: h.grip, gripParts: arm(GRIP_ARM_DIR, 1, 'fist'), off: h.off, offParts: arm(OFF_ARM_DIR, -1, h.offPose), mag, offHidden: h.offHidden === true };
+  return { grip: h.grip, gripParts: h.gripHidden ? [] : arm(GRIP_ARM_DIR, 1, 'fist'), off: h.off, offParts: arm(OFF_ARM_DIR, -1, h.offPose), mag, offHidden: h.offHidden === true };
 }
 
 /** Arm parts placed at a hand position (for bounds checks): `parts` shifted by `at`. */

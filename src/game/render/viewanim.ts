@@ -39,7 +39,7 @@ export function animStyle(e: Pick<Emitter, 'kind' | 'rate' | 'kick'>, look: Pick
 /** The animation style for a weapon family (gunfamily.ts): the family's own where it has one, else by the emitter. */
 export function familyStyle(family: GunFamily, e: Pick<Emitter, 'kind' | 'rate' | 'kick'>, look: Pick<Look, 'body'>): AnimStyle {
   switch (family) {
-    case 'blade': return 'blade';
+    case 'blade': case 'hammer': case 'saw': case 'fist': return 'blade';
     case 'launcher': return 'launcher';
     case 'sniper': return 'sniper';
     case 'smg': return 'auto';

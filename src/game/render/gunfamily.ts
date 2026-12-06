@@ -38,6 +38,19 @@ export function familyForEmitterKind(kind: string, family: GunFamily): void {
   EMITTER_FAMILY.set(kind, family);
 }
 
+/** Look bodies that are melee weapons, each its own family (gunparts.ts). */
+const MELEE_BODIES: ReadonlySet<string> = new Set(['blade', 'hammer', 'fist', 'saw']);
+
+/** Name words registered at runtime (registerFamilyWords): checked before everything else but the emitter kind. */
+const WORD_FAMILY: [GunFamily, RegExp][] = [];
+
+/** Makes a gun whose name matches `re` pick `family` (hold families: a spray can, a hose, a mouth...). */
+export function registerFamilyWords(family: GunFamily, re: RegExp): void {
+  const i = WORD_FAMILY.findIndex(([f]) => f === family);
+  if (i >= 0) WORD_FAMILY[i] = [family, re];
+  else WORD_FAMILY.push([family, re]);
+}
+
 /** The families a name may pick for each emitter kind (thrown and beam are settled before names). */
 const NAME_OK: Partial<Record<string, readonly BuiltinFamily[]>> = {
   spread: ['shotgun', 'launcher', 'smg', 'heavy'],
@@ -60,9 +73,12 @@ export function explosive(r: Pick<Recipe, 'rules'> | undefined): boolean {
 /** The weapon family for a gun: name words first, then what it does, then the look's body. */
 export function gunFamily(look: Pick<Look, 'body'> & Partial<Pick<Look, 'name'>>, e: Pick<Emitter, 'kind' | 'rate' | 'kick' | 'count'>,
   recipe?: Pick<Recipe, 'rules'>): GunFamily {
+  const name = look.name ?? '';
+  for (const [fam, re] of WORD_FAMILY) if (re.test(name)) return fam;
+  // A melee body (a hammer, a fist, a chainsaw, a blade) is what is held, whatever it emits.
+  if (MELEE_BODIES.has(look.body)) return look.body;
   const byEmitter = EMITTER_FAMILY.get(e.kind as string);
   if (byEmitter) return byEmitter;
-  const name = look.name ?? '';
   // Emitters that are unmistakable keep their family whatever the name says (a "laser shotgun" that is a beam is a beam).
   if (e.kind === 'beam') return 'beam';
   if (e.kind === 'thrown') return /\b(knife|knives|shuriken|axe|javelin|boomerang)\b/i.test(name) ? 'blade' : 'thrown';
