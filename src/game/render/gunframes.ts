@@ -274,7 +274,8 @@ function objectGun(): GunLayout {
     parts: [
       part('box', [0.05, 0.11, 0.058], [0, -0.075, 0.05], 'dark', [-0.25, 0, 0]), // grip
       part('box', [0.01, 0.035, 0.045], [0, -0.04, 0.0], 'dark'), // trigger guard
-      part('box', [0.14, 0.14, 0.26], [0, 0.04, -0.07], 'main', [0, 0, 0], 'object'), // the thing
+      part('box', [0.04, 0.045, 0.12], [0, -0.03, -0.03], 'dark'), // the mount the thing sits on
+      part('box', [0.12, 0.12, 0.22], [0, 0.02, -0.07], 'main', [0, 0, 0], 'object'), // the thing
       tube(0.014, 0.1, [0, 0.03, -0.23], 'metal'), // barrel out of its front
       part('ring', [0.017, 0.017, 0.017], [0, 0.03, -0.28], 'glow'),
     ],

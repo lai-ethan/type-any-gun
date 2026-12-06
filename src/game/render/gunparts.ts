@@ -568,15 +568,18 @@ function attachParts(look: Look, e: Emitter, base: GunLayout, def: FamilyDef): P
   const [mx, my, mz] = base.muzzle;
   const n = Math.max(1, Math.min(8, look.barrels ?? 1));
   if (n > 1 && !def.barrels) {
-    const len = Math.min(0.2, Math.max(0.12, -mz * 0.45));
-    const cells = barrelGridAt(n, mx, my, 0.032);
+    // The cluster sticks out past the muzzle, so the count reads from behind the gun too.
+    const len = 0.11, ahead = attach.has('silencer') ? 0.005 : n > 4 ? 0.035 : 0.06;
+    const front = mz - ahead;
+    const cells = barrelGridAt(n, mx, my, 0.036);
     for (const [x, y] of cells) {
-      if (Math.abs(x - mx) > 1e-6 || Math.abs(y - my) > 1e-6) out.push(barrel(0.012, len, [x, y, mz + len / 2 - 0.01], 'metal'));
-      out.push(part('ring', [0.014, 0.014, 0.014], [x, y, mz - 0.012], 'glow'));
+      out.push(barrel(0.013, len, [x, y, front + len / 2], 'metal'));
+      out.push(part('ring', [0.015, 0.015, 0.015], [x, y, front - 0.004], 'glow'));
     }
     const xs = cells.map((c) => c[0]), ys = cells.map((c) => c[1]);
-    out.push(part('box', [Math.max(...xs) - Math.min(...xs) + 0.034, Math.max(...ys) - Math.min(...ys) + 0.034, 0.02],
-      [(Math.max(...xs) + Math.min(...xs)) / 2, (Math.max(...ys) + Math.min(...ys)) / 2, mz + len * 0.6], 'secondary'));
+    out.push(part('box', [Math.max(...xs) - Math.min(...xs) + 0.036, Math.max(...ys) - Math.min(...ys) + 0.036, 0.022],
+      [(Math.max(...xs) + Math.min(...xs)) / 2, (Math.max(...ys) + Math.min(...ys)) / 2, mz + 0.01], 'secondary'));
+    base.muzzle = [mx, my, front - 0.01];
   }
   if (attach.has('drum') && e.magazine < 50) {
     const z = Math.min(-0.02, mz * 0.3);
@@ -593,9 +596,10 @@ function attachParts(look: Look, e: Emitter, base: GunLayout, def: FamilyDef): P
     out.push(part('ball', [0.007, 0.007, 0.007], [mx, my - 0.03, mz + 0.028], 'glow'));
   }
   if (attach.has('silencer')) {
-    out.push(part('cyl', [0.022, 0.1, 0.022], [mx, my, mz - 0.045], 'dark', [HALF_PI, 0, 0]));
-    out.push(part('ring', [0.023, 0.023, 0.023], [mx, my, mz - 0.005], 'secondary'));
-    base.muzzle = [mx, my, mz - 0.095];
+    const sz = base.muzzle[2];
+    out.push(part('cyl', [0.022, 0.1, 0.022], [mx, my, sz - 0.045], 'dark', [HALF_PI, 0, 0]));
+    out.push(part('ring', [0.023, 0.023, 0.023], [mx, my, sz - 0.005], 'secondary'));
+    base.muzzle = [mx, my, sz - 0.095];
   }
   return out;
 }
