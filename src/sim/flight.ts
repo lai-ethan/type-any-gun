@@ -18,8 +18,8 @@
 // Accelerating shots gain ACCEL_PER_S × their launch speed every second, up to
 // ACCEL_MAX × it (orbiting and returning boomerang shots set their own speed).
 // Airdrop shots start AIRDROP_HEIGHT above where they are released and fall
-// straight down onto it (a gun's own airdrop shots land AIRDROP_AHEAD m along the
-// aim, on the floor); the first of a volley lands on that point and the rest
+// straight down onto it (a gun's own airdrop shots land on the enemy aimed at, within
+// 12° and AIRDROP_REACH m, else AIRDROP_AHEAD m along the aim, on the floor); the first of a volley lands on that point and the rest
 // round a ring AIRDROP_SCATTER m wide. Spawned
 // airdrop shots may hit the target their parent hit (they are the strike on it).
 
@@ -350,7 +350,9 @@ function dropFromSky(sim: Sim, s: Shot, volleyIndex: number, volleyCount: number
   if (s.depth <= 1) {
     const a = sim.player.aim;
     const l = Math.hypot(a[0], a[2]);
-    if (l > EPS) { x += (a[0] / l) * AIRDROP_AHEAD; z += (a[2] / l) * AIRDROP_AHEAD; }
+    const aimed = l > EPS ? aimedTarget(sim, x, z, a[0] / l, a[2] / l) : undefined;
+    if (aimed) { x = aimed.pos[0]; z = aimed.pos[2]; }
+    else if (l > EPS) { x += (a[0] / l) * AIRDROP_AHEAD; z += (a[2] / l) * AIRDROP_AHEAD; }
     y = b.min[1];
   }
   if (volleyCount > 1 && volleyIndex > 0) {
@@ -366,6 +368,26 @@ function dropFromSky(sim: Sim, s: Shot, volleyIndex: number, volleyCount: number
   const v = s.vel;
   const speed = Math.max(AIRDROP_MIN_SPEED, Math.hypot(v[0], v[1], v[2]));
   v[0] = 0; v[1] = -speed; v[2] = 0;
+}
+
+/** Within this angle of the aim (and AIRDROP_REACH m), a gun's own airdrop falls on the enemy aimed at. */
+const AIRDROP_CONE = Math.cos((12 * Math.PI) / 180);
+export const AIRDROP_REACH = 40;
+
+/** The living enemy nearest the aim's line, inside AIRDROP_CONE and AIRDROP_REACH (a storm falls on what it is aimed at). */
+function aimedTarget(sim: Sim, x: number, z: number, ax: number, az: number): Target | undefined {
+  let best: Target | undefined;
+  let bestCos = AIRDROP_CONE;
+  for (const t of sim.targets) {
+    if (!t.alive || !isEnemyTarget(t)) continue;
+    const dx = t.pos[0] - x;
+    const dz = t.pos[2] - z;
+    const d = Math.hypot(dx, dz);
+    if (d < 1 || d > AIRDROP_REACH) continue;
+    const c = (dx * ax + dz * az) / d;
+    if (c > bestCos) { bestCos = c; best = t; }
+  }
+  return best;
 }
 
 /** Accelerating: speed grows by ACCEL_PER_S × launch speed per second, up to ACCEL_MAX × it (and ACCEL_MAX_SPEED). */

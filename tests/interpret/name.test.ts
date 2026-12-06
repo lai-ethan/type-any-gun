@@ -5,7 +5,7 @@ import { NAMER_WORDS, payloadNoun } from '../../src/interpret/name';
 describe('explosive gun names', () => {
   it.each([
     ['mines', 'Minelayer'],
-    ['land mines', 'Minelayer'],
+    ['land mines', 'Landmine'],
     ['gun that shoots mines', 'Minelayer'],
     ['c4', 'C4 Launcher'],
     ['sticky bombs', 'Sticky Bomb Launcher'],

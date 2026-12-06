@@ -119,7 +119,8 @@ describe('mines sit and wait', () => {
   it.each(['mines', 'shoots mines', 'land mines', 'proximity mine', 'mine launcher', 'landmine gun'])('%s', async (p) => {
     const r = await matchRecipe(p);
     expect(r.projectile.flight).toContain('sticky');
-    expect(explodesOnImpact(r)).toBe(true);
+    // A laid trap (B8) blows up when it springs (its onHit); a fired mine on impact and on expiry.
+    expect(r.emitter.trap ? has(r, 'onHit', 'explode') !== undefined : explodesOnImpact(r)).toBe(true);
     expect(r.projectile.lifeS).toBeGreaterThanOrEqual(5);
   });
 

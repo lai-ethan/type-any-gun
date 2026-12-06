@@ -574,7 +574,7 @@ export const LEXICON: LexiconEntry[] = [
       addRules: [fx('critter', 'onExpire', { durationS: 4 }), fx('poison', 'onHit', { power: 0.3, durationS: 2 })] }), noun: 'Ant Swarm', concept: 'merge' },
   // Popcorn: kernels that pop apart when they hit.
   { ...projectile(['popcorn', 'pop corn', 'popcorn kernels', 'kernels', 'kernel'], { size: 0.12 },
-    { look: colours('#fff4c0', '#e0a030'), addRules: [fx('split', 'onHit', { count: 3 }), fx('confetti', 'onHit', { power: 0.3 })] }),
+    { look: colours('#fff4c0', '#e0a030'), addRules: [fx('split', 'onHit', { count: 3 })] }),
     noun: 'Popcorn Popper', concept: 'merge' },
   { ...projectile(['swarm of bees', 'bee swarm', 'killer bees', 'swarm of hornets', 'swarm of wasps', 'a hive of bees', 'beehive'],
     { flight: ['homing'], size: 0.08 },
@@ -759,11 +759,12 @@ export const LEXICON: LexiconEntry[] = [
   { ...emitter(['infinite ammo', 'unlimited ammo', 'endless ammo', 'bottomless', 'bottomless clip', 'never runs out', 'infinite bullets',
     'unlimited bullets', 'infinite mag', 'infinite magazine', 'unlimited magazine', 'endless magazine', 'never runs dry'],
   { magazine: 200, reloadS: 0.2 }, { addRules: [fx('ammoRefill', 'always', { power: 1 })] }, 'Bottomless'), keepTriggers: true },
-  emitter(['never reloads', 'no reload', 'never reload', 'never needs to reload', 'never has to reload',
+  { ...emitter(['never reloads', 'no reload', 'never reload', 'never needs to reload', 'never has to reload',
     'never need to reload', 'doesnt need to reload', 'dont need to reload', 'doesnt have to reload', 'no need to reload',
     'never needs reloading', 'never reloading', 'without reloading', 'no reloading', 'no reloads', 'remove the reload',
     'removes the reload', 'remove reload', 'remove reloading', 'get rid of reload', 'get rid of the reload', 'skip reload'],
-  { magazine: 200, reloadS: 0.2 }, {}, 'Bottomless'),
+  // Truly never reloads: the magazine is refilled all the time, as with infinite ammo (B10).
+  { magazine: 200, reloadS: 0.2 }, { addRules: [fx('ammoRefill', 'always', { power: 1 })] }, 'Bottomless'), keepTriggers: true },
   emitter(['small magazine', 'tiny magazine', 'few bullets', 'limited ammo', 'one bullet', 'single bullet', 'one round'],
     { magazine: 3 }),
   emitter(['quick reload', 'fast reload', 'speedy reload', 'instant reload', 'reloads fast', 'reloads quickly', 'quick reloads',
@@ -917,7 +918,8 @@ export const LEXICON: LexiconEntry[] = [
     'scimitar', 'glaive sword'],
   apply: { emitter: { kind: 'melee', count: 5, spreadDeg: 60, rate: 2.5, kick: 0.3 },
     projectile: { shape: 'shard', size: 0.35, speed: 40, lifeS: 0.3, damage: 22, flight: ['piercing'] },
-    addRules: [fx('burn', 'onHit', { power: 0.3 })], look: { ...STEEL, sound: 'whir', recoil: 'heavy', body: 'blade' } }, name: 'Blade' },
+    // The blade's bleed is the weapon's own: a typed element ("an ice sword") replaces it.
+    addRules: [{ ...fx('burn', 'onHit', { power: 0.3 }), of: 'arch' }], look: { ...STEEL, sound: 'whir', recoil: 'heavy', body: 'blade' } }, name: 'Blade' },
   { phrases: ['lightsaber', 'light saber', 'laser sword', 'beam sword', 'energy sword', 'plasma sword', 'deflects shots', 'deflects bullets',
     'deflect shots', 'deflect bullets', 'parry', 'parries', 'parrying', 'blocks shots', 'blocks bullets', 'reflects shots', 'reflects bullets'],
   apply: { emitter: { kind: 'melee', count: 5, spreadDeg: 60, rate: 3, kick: 0.1 },

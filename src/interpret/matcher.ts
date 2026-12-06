@@ -155,6 +155,9 @@ const RENAME_RE = new RegExp(String.raw`\b(?:(?:call|name|rename)\s+(?:it|this|t
  * piece by piece into the wrong thing ("enemies explode when they die" is not an explosion
  * when the shot ends). Each turns its match into words the lexicon reads.
  */
+/** The element an effect makes a gun (B9: a typed element replaces the weapon's own). */
+const ELEMENT_KIND: Partial<Record<string, string>> = { burn: 'fire', freeze: 'ice', shatter: 'ice', shock: 'shock', poison: 'poison' };
+
 export const REWRITES: readonly [RegExp, string][] = [
   [/\b(?:(?:the\s+)?(?:enemies|they|targets|bodies|foes|monsters)\s+)?(?:explode|blow\s+up|burst|pop)\s+(?:when|after|once|as|if)\s+(?:they|enemies|it|targets)\s+(?:die|dies|are\s+killed|get\s+killed|is\s+killed)\b/gi,
     'corpse explosion'],
@@ -169,6 +172,12 @@ export const REWRITES: readonly [RegExp, string][] = [
   [/\b(?:makes?|make)\s+(?:enemies|them|targets|everyone)\s+(?:dance|boogie|groove)\b/gi, 'makes enemies dance'],
   [/\b(?:makes?|make)\s+(?:enemies|them|targets)\s+(?:run\s+away|flee|scared|afraid)\b/gi, 'fear'],
   [/\bgo(?:es)?\s+b+r{2,}\b|\bb+r{3,}\b/gi, 'rapid fire'],
+  // "fires super fast" is the fire rate; "fires fast bullets" stays the shots' speed.
+  [/\b(?:fires?|shoots?|firing|shooting)\s+(?:super\s+|really\s+|very\s+|so\s+|crazy\s+|insanely\s+|ultra\s+)?(?:fast|quickly|rapidly)\b(?!\s+(?:bullets?|shots?|projectiles?|rounds?|missiles?|rockets?|arrows?))/gi, 'rapid fire'],
+  // "… while I move faster": the player moves faster (a clause of its own), not the gun firing faster while moving.
+  [/\b(?:while|and|as)\s+(?:i|you)\s+(?:move|run|walk|go)\s+(?:faster|quicker)\b/gi, ', makes me faster'],
+  // Around corners: the shots steer to the target.
+  [/\b(?:shoots?|fires?|goes|go|curves?|bends?|turns?)\s+(?:around|round)\s+(?:corners?|walls?|cover|obstacles?)\b/gi, 'homing'],
   [/\b(?:throws?|launch(?:es)?|knocks?|tosses|sends?|flings?|yeets?)\s+(?:enemies|them|targets|people|everyone)\s+(?:up\s+)?(?:into|in)\s+the\s+air\b/gi, 'uppercut'],
   [/^\s*(?:new|new\s+gun|change|edit|update)\s*:\s*/i, ''],
   [/\b(?:shoots?|fires?)\s+(?:backwards?|behind\s+(?:me|you)|both\s+ways|forwards?\s+and\s+backwards?)(?:\s+too|\s+as\s+well)?\b/gi, 'shoots backwards'],
@@ -1489,6 +1498,14 @@ async function matchAt(fullText: string, depth: number, previous: Recipe | undef
     const parts = extra.length > 0 ? [...pool, ...extra].sort((a, b) => a.at - b.at) : pool;
     const name = shortName(nameParts(raw, nounHit, childNoun, shotObject, parts, emitter.kind, themed)) || emojiName(text);
     if (name) out = applyEdit(out, { look: { name } });
+  }
+  // "An ice sword", "a sword made of ice": the typed element is the weapon's element; the weapon's own
+  // (a blade's fire) goes (B9). A gun whose element is what it is (a flamethrower's fire) keeps it:
+  // "electric flamethrower" burns and shocks.
+  const typedElements = out.emitter.kind !== 'melee' ? new Set<string>() : new Set(out.rules.filter((r) => r.of !== 'arch').map((r) => ELEMENT_KIND[r.effect.kind]).filter((e): e is string => e !== undefined));
+  if (typedElements.size > 0) {
+    const kept = out.rules.filter((r) => r.of !== 'arch' || ELEMENT_KIND[r.effect.kind] === undefined || typedElements.has(ELEMENT_KIND[r.effect.kind]!));
+    if (kept.length !== out.rules.length) out = { ...out, rules: kept };
   }
   // Parts past the rule cap: named, so nothing typed vanishes silently.
   const finalKeys = new Set(out.rules.map((r) => `${r.trigger}/${r.effect.kind}`));

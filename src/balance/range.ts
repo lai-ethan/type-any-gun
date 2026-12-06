@@ -366,6 +366,8 @@ function cheaperPrices(r: Recipe, factor: number, rateCap: number, chargeKeep: n
 export function calibrate(r: Recipe, budget: number, now: () => number = noClock): Recipe {
   const bounds = boundsFor(normalize(r));
   const finish = (x: Recipe): Recipe => finishIn(withinBounds(x, bounds));
+  // A trap set down at the player's feet never reaches the range's dummies: the budget alone prices it.
+  if (normalize(r).emitter.trap && normalize(r).emitter.kind !== 'thrown') return finish(fitToBudget(r, budget));
   const target = rangeTargetDps(normalize(r), budget);
   const off = (x: number): number => Math.abs(x - target);
   const rateCap = MAX_RATE_GAIN * normalize(r).emitter.rate;

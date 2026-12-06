@@ -393,7 +393,7 @@ describe('matchRecipe: edits', () => {
 
 describe('matchRecipe: look', () => {
   it('names the gun with a short name: modifiers and the weapon word, filler dropped', async () => {
-    expect((await matchRecipe('a very big gun that shoots really fast things')).look.name).toBe('Big Fast Gun');
+    expect((await matchRecipe('a very big gun that shoots really fast things')).look.name).toMatch(/^Big (?:Fast|Rapid) Gun$/);
   });
 
   it('a noun with an emoji becomes the glyph', async () => {

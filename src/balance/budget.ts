@@ -6,7 +6,7 @@
 
 import { describe } from '../recipe/describe';
 import { EFFECTS, FLIGHTS, TRIGGERS } from '../recipe/parts';
-import { AKIMBO_RATE, LIMITS, normalize, type Emitter, type Recipe, type Rule } from '../recipe/schema';
+import { AKIMBO_RATE, LIMITS, normalize, type EffectKind, type Emitter, type Recipe, type Rule } from '../recipe/schema';
 import { BURST_GAP_S } from '../sim/sim';
 import { SHOCK_CHAINS, SHOCK_CHAINS_MAX } from '../sim/effect-handlers';
 
@@ -68,6 +68,8 @@ export function pullRate(e: Emitter): number {
   const akimbo = (e.hands ?? 1) > 1 ? AKIMBO_RATE : 1;
   const gap = Math.max(1 / (atLeast(e.rate, RATE_MIN) * akimbo), burst);
   const charge = e.kind === 'charge' ? atLeast(e.chargeS, 0) : 0;
+  // A melee swing spends no rounds (sim.ts pull): it never reloads.
+  if (e.kind === 'melee') return 1 / gap;
   const mag = atLeast(e.magazine, 1);
   return mag / ((mag - 1) * (gap + charge) + charge + Math.max(atLeast(e.reloadS, 0), gap));
 }
@@ -276,13 +278,24 @@ function smallestStep(make: (s: number) => Recipe, ok: (r: Recipe) => boolean): 
   return best;
 }
 
-/** Every rule's power, at every depth, times f. */
-function scalePower(r: Recipe, f: number): Recipe {
+/**
+ * The least power fitting leaves a rule of each kind (C12), or the rule's own if lower: a named effect is
+ * always felt (no 0.06 burn), and an all-or-nothing gift (an extra life, a jetpack, endless ammo) is never
+ * priced away while the sim still grants it whole. The rest of the gun pays instead.
+ */
+export const POWER_FLOOR: Partial<Record<EffectKind, number>> = {
+  burn: 0.3, poison: 0.3, freeze: 0.3, shock: 0.3, slowEnemies: 0.3, blind: 0.3, glue: 0.3, fear: 0.3, charm: 0.3, mark: 0.25,
+  extraLife: 1, maxPipUp: 1, jetpack: 0.6, ammoRefill: 0.6, heal: 0.5, invulnerable: 0.5, armor: 0.5, shield: 0.5,
+};
+
+/** Every rule's power, at every depth, times f (not below POWER_FLOOR unless `floored` is false: the last resort). */
+function scalePower(r: Recipe, f: number, floored = true): Recipe {
   return {
     ...r,
     rules: r.rules.map((rule) => {
-      const effect = { ...rule.effect, power: rule.effect.power * f };
-      if (rule.effect.child) effect.child = scalePower(rule.effect.child, f);
+      const floor = floored ? Math.min(rule.effect.power, POWER_FLOOR[rule.effect.kind] ?? 0) : 0;
+      const effect = { ...rule.effect, power: Math.max(floor, rule.effect.power * f) };
+      if (rule.effect.child) effect.child = scalePower(rule.effect.child, f, floored);
       return { ...rule, effect };
     }),
   };
@@ -350,7 +363,7 @@ function payPrice(r: Recipe, field: 'reloadS' | 'chargeS' | 'kick' | 'selfDamage
  *   2. emitter rate, to 40%;
  *   3. soft prices: magazine to softMagazine, reload to 3 s, charge to 2.5 s;
  *   4. rule power, to half;
- *   5. hard prices: reload to 8 s, charge to 6 s, magazine to 1, kick, self damage;
+ *   5. hard prices: reload to 8 s, charge to 6 s, magazine to 1, kick, self damage (a melee swing: its rate);
  *   6. the rest of rule power, then rule power with child damage.
  * Damage and rate go before any price so that a strong gun stays a usable one
  * (a magazine of one or a six-second charge is the last resort, not the first).
@@ -394,13 +407,22 @@ function lower(start: Recipe, budget: number): Recipe {
     if (fits(r)) return r;
   }
 
+  // A swing never reloads (pullRate), so its hard price is its swing rate, down to LIMITS.rate[0].
+  if (r.emitter.kind === 'melee' && r.emitter.rate > LIMITS.rate[0]) {
+    const swung = r;
+    const sr = swung.emitter.rate;
+    r = smallestStep((s) => withEmitter(swung, { rate: lerp(sr, LIMITS.rate[0], s) }), fits);
+    if (fits(r)) return r;
+  }
+
   // The rest of rule power: the largest common factor that fits.
   const priced = r;
   r = smallestStep((s) => scalePower(priced, 1 - s), fits);
   if (fits(r)) return r;
 
   // Not enough: lower rule power and child damage together, from the priced recipe.
-  return smallestStep((s) => scaleChildDamage(scalePower(priced, 1 - s), 1 - s), fits);
+  // The power floors give way only here, where nothing else is left to pay with.
+  return smallestStep((s) => scaleChildDamage(scalePower(priced, 1 - s, false), 1 - s), fits);
 }
 
 /** Under the floor: raise damage, capped at LIMITS.damage[1], to the smallest value that reaches the floor. */

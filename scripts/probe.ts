@@ -14,7 +14,7 @@ function rules(r: Recipe, d = 0): string {
 }
 export function show(r: Recipe): string {
   const e = r.emitter; const p = r.projectile;
-  return `  "${r.look.name}" ${e.kind} x${e.count} sp${e.spreadDeg.toFixed(0)} rate${e.rate.toFixed(2)} mag${e.magazine} rl${e.reloadS.toFixed(2)} ch${e.chargeS.toFixed(2)} | ${p.shape}${p.glyph ? `'${p.glyph}'` : ''} ${p.model ?? '-'} dmg${p.damage.toFixed(2)} spd${p.speed.toFixed(0)} size${p.size.toFixed(2)} [${p.flight.join(',')}] | ${rules(r)} | hold ${r.look.hold ?? '-'} body ${r.look.body} trail ${r.look.trail ?? '-'} ${r.look.primary}${process.argv.includes("--desc") ? `\n  "${r.description}"` : ""}`;
+  return `  "${r.look.name}" ${e.kind} x${e.count} sp${e.spreadDeg.toFixed(0)} rate${e.rate.toFixed(2)} mag${e.magazine} rl${e.reloadS.toFixed(2)} ch${e.chargeS.toFixed(2)}${e.trap ? ' TRAP' : ''}${r.cls ? ` cls:${r.cls}` : ''}${r.look.glow ? ' GLOW' : ''}${r.look.silent ? ' SILENT' : ''}${r.look.scale ? ` scale${r.look.scale.toFixed(2)}` : ''} | ${p.shape}${p.glyph ? `'${p.glyph}'` : ''} ${p.model ?? '-'} dmg${p.damage.toFixed(2)} spd${p.speed.toFixed(0)} size${p.size.toFixed(2)} [${p.flight.join(',')}] | ${rules(r)} | hold ${r.look.hold ?? '-'} body ${r.look.body} trail ${r.look.trail ?? '-'} ${r.look.primary}${process.argv.includes("--desc") ? `\n  "${r.description}"` : ""}`;
 }
 for (const a of args.filter((x) => !x.startsWith('--'))) {
   let prev: Recipe | undefined;

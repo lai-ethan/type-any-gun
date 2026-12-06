@@ -368,6 +368,8 @@ function normalizeRecipe(input: unknown, depth: number): Recipe {
     for (const raw of r.rules) {
       if (rules.length >= LIMITS.maxRules) break;
       const rule = normalizeRule(raw, depth);
+      // At most one cosmetic rule (confetti): it does nothing, so a second says nothing new (C12).
+      if (rule && rule.effect.kind === 'confetti' && rules.some((x) => x.effect.kind === 'confetti')) continue;
       if (rule) rules.push(rule);
     }
   }

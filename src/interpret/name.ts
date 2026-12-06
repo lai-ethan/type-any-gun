@@ -90,7 +90,7 @@ const VERB_WORDS = new Set(['throw', 'throws', 'thrown', 'throwing', 'toss', 'to
 export const NAMER_WORDS: ReadonlySet<string> = new Set(
   [...Object.values(EFFECT_ADJ), ...Object.values(FLIGHT_ADJ), ...Object.values(AGENT), ...Object.values(KIND_NOUN), 'of',
     // Seeded guns' kind nouns (concept.ts SEEDED_NOUN) and shot-count prefixes (edits.ts).
-    'blaster', 'scattergun', 'burster', 'lobber', 'hose', 'cannon', 'ray', 'blade', 'twin', 'triple', 'quad',
+    'blaster', 'scattergun', 'burster', 'lobber', 'hose', 'cannon', 'ray', 'blade', 'twin', 'triple', 'quad', 'trap',
     ...LEXICON.flatMap((e) => (e.name ? [e.name] : [])),
     ...LEXICON.flatMap((e) => (e.noun ? e.noun.split(' ').filter((w) => w !== '*') : []))].map((w) => w.toLowerCase()));
 

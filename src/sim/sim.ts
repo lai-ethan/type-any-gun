@@ -614,8 +614,8 @@ export class Sim {
   /** One trigger pull: spends a round, fires (or starts a burst), owes self-damage, reloads when empty. */
   private pull(events: SimEvent[]): void {
     const e = this.recipe.emitter;
-    // The infinite-ammo pickup: rounds are not spent while it runs.
-    if (!active(this, 'infiniteAmmo')) this.ammo--;
+    // The infinite-ammo pickup: rounds are not spent while it runs. A melee swing never spends any (C12).
+    if (!active(this, 'infiniteAmmo') && e.kind !== 'melee') this.ammo--;
     this.cooldown += 1 / (e.rate * tuneOf(this).fireRateMul * this.rateBoostMult * this.desperationFactor() * ((e.hands ?? 1) > 1 ? AKIMBO_RATE : 1));
     this.pullStarts = true;
     if (e.kind === 'burst') {

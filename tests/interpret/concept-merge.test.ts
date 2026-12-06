@@ -145,7 +145,7 @@ describe('precedence: explicit words beat inferred ones', () => {
 
   it('a trap of something is set on the floor and does what the thing does: a banana peel trap slips them over', async () => {
     const r = await matchRecipe('banana peel trap');
-    expect(r.emitter.kind).toBe('thrown');
+    expect(r.emitter.trap, 'a laid trap (B8)').toBe(1);
     expect(r.projectile.flight).toContain('sticky');
     expect(r.projectile.flight).not.toContain('sliding');
     expect(kinds(r)).toContain('knockDown');

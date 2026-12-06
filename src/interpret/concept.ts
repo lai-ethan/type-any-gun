@@ -24,10 +24,11 @@ import { applyEdit } from '../recipe/edit';
 import { describe } from '../recipe/describe';
 import { toRecipe, understand, type Understanding } from './concepts';
 import { setExternalKnown } from './concepts/infer';
-import { singular } from './name';
+import { NAMER_WORDS, singular } from './name';
 import { LEXICON, THEME_GLYPHS } from './lexicon';
 import { REWRITES, isGlyphNoun, isThingWord, isPartNoun, isStructureWord, isWeaponWord, knowsWord, tokenize, withoutRename, type MatchDetail, type MatchOptions } from './matcher';
 import { inWordList, loadWords } from './words';
+import { signatureIn, signatureModel } from './signatures';
 
 type MatchFn = (text: string, opts: MatchOptions) => Promise<MatchDetail>;
 
@@ -291,10 +292,14 @@ const dedupe = (notes: string[]) => [...new Set(notes)].filter((n) => !knowsWord
 export async function mergeConcept(text: string, opts: MatchOptions, plain: MatchDetail, match: MatchFn): Promise<MatchDetail> {
   setExternalKnown(knowsWord);
   await loadWords();
+  if (!opts.previous) {
+    const sig = await signed(text, opts, plain, match);
+    if (sig) return sig;
+  }
   const made = opts.previous ? [] : madeUpWords(withoutRename(text), plain);
   if (made.length > 0) return seeded(text, opts, plain, match, made[0]!);
   const out = await mergeInner(text, opts, plain, match);
-  return opts.previous ? out : drawn(out);
+  return opts.previous ? out : drawn(namedForThing(text, out));
 }
 
 /** A real word: one the matcher reads, or one the knowledge base knows (as itself or a stem). */
@@ -388,6 +393,102 @@ async function seeded(text: string, opts: MatchOptions, plain: MatchDetail, matc
     coverage: plain.coverage, colourWord: base?.colourWord ?? false, ...(keep ? {} : { seeded: word }), unreadWords: [], defaultName: recipe.look.name,
     readNotes: dedupe([note, ...(base?.readNotes ?? [])]),
   };
+}
+
+/**
+ * A thing with a way of working of its own (signatures.ts: a hair dryer's hot gust, a landmine laid as
+ * a trap): the rest of the text is read as usual, then the signature's delivery (unless the rest names a
+ * weapon or a firing word), flight, rules, model and name go on top. Typed numbers ("rapid fire") still
+ * scale the signature's own.
+ */
+async function signed(text: string, opts: MatchOptions, plain: MatchDetail, match: MatchFn): Promise<MatchDetail | undefined> {
+  const cut = withoutRename(text);
+  const ws = tokenize(cut).filter((t) => t !== BREAK);
+  const hit = signatureIn(ws) ?? signatureIn(ws.map((w) => singular(w)));
+  if (!hit) return undefined;
+  const s = hit.sig;
+  const phrase = ws.slice(hit.at, hit.at + hit.len);
+  // "banana peel trap": the word "trap" is the signature's delivery, not the matcher's snare.
+  const restText = residual(cut, new Set([...phrase, ...(s.emitter.trap ? ['trap', 'traps'] : [])]));
+  const base = blank(restText) ? null : await match(restText, { ...opts, guess: false });
+  const r0 = base?.recipe ?? normalize(STARTER);
+  const keep = base !== null && (base.archetypeFound || base.kindWord === true);
+  const e0 = normalize(STARTER).emitter;
+  const emitter = keep ? r0.emitter : { ...r0.emitter, ...s.emitter };
+  if (!keep) {
+    // "rapid fire hair dryer": what the words did to the starter, done to the signature's numbers.
+    for (const k of ['rate', 'magazine', 'reloadS', 'count'] as const) {
+      if (r0.emitter[k] !== e0[k] && e0[k] > 0 && s.emitter[k] !== undefined) emitter[k] = s.emitter[k]! * (r0.emitter[k] / e0[k]);
+    }
+  }
+  // A trap stays a trap when a weapon noun says how it gets there ("landmine launcher" throws them).
+  if (keep && s.emitter.trap && (emitter.kind === 'single' || emitter.kind === 'thrown' || emitter.kind === 'spread' || emitter.kind === 'burst')) emitter.trap = 1;
+  const flight = new Set<Flight>([...(s.projectile.flight ?? []), ...r0.projectile.flight]);
+  // A trap sits where it is set down (sim/traps.ts).
+  if (emitter.trap) flight.add('sticky');
+  if (flight.size > 1) flight.delete('straight');
+  const own = s.rules().map((x) => ({ ...x, of: 'thing' as const }));
+  const typed = r0.rules.filter((x) => !own.some((y) => y.trigger === x.trigger && y.effect.kind === x.effect.kind));
+  const title = phrase.map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+  const head = keep ? (base!.defaultName ?? r0.look.name).split(' ').slice(-1)[0]! : '';
+  const named = keep && head && !title.toLowerCase().includes(head.toLowerCase()) ? `${title} ${head}` : s.name;
+  // "banana peel trap": the typed word "trap" stays in the name.
+  const name = emitter.trap && /\btraps?\b/.test(cut.toLowerCase()) && !/Trap/.test(named) ? `${named} Trap` : named;
+  let recipe = normalize({
+    ...r0,
+    emitter,
+    projectile: { ...r0.projectile, ...(keep ? {} : s.projectile), shape: s.projectile.shape ?? 'sphere', glyph: '', model: signatureModel(s), flight: [...flight] },
+    rules: [...own, ...typed].slice(0, LIMITS.maxRules),
+    look: { ...r0.look, primary: s.model.colours[0], secondary: s.model.colours[1], name,
+      ...(s.hold ? { hold: s.hold } : {}), ...(s.trail ? { trail: s.trail } : {}), ...(s.impact ? { impact: s.impact } : {}) },
+  });
+  recipe = applyEdit(recipe, {});
+  return {
+    ...(base ?? plain), recipe, archetypeFound: base?.archetypeFound ?? false, kindWord: true, themed: undefined, readParts: true,
+    coverage: Math.max(plain.coverage, base?.coverage ?? 0), colourWord: true, unreadWords: [], defaultName: recipe.look.name,
+    readNotes: dedupe([`'${phrase.join(' ')}' → ${s.what}`, ...(base?.readNotes ?? [])]),
+  };
+}
+
+/** Never in a gun's name. */
+const NAME_SLANG = /^(?:bruh|bro|lol|lmao|lmfao|yeet|pls|plz|ok|okay|dude|fr|ngl|tbh|omg|wow|literally|uh|um|yo|xd|haha)$/i;
+/** Nouns that are never the thing a gun is named for. */
+const NOT_A_THING = new Set(['gun', 'guns', 'weapon', 'weapons', 'thing', 'things', 'enemy', 'enemies', 'them', 'me', 'shot', 'shots', 'bullet',
+  'bullets', 'projectile', 'projectiles', 'round', 'rounds', 'shoots', 'fires', 'launches', 'throws', 'spits', 'hit', 'hits', 'kill', 'kills',
+  'time', 'way', 'lot', 'lots', 'bit', 'kind', 'sort', 'everything', 'something', 'anything', 'stuff', 'one', 'ones',
+  'behind', 'front', 'back', 'side', 'top', 'bottom', 'inside', 'outside', 'around', 'near', 'feet', 'foot', 'head', 'air', 'ground', 'floor', 'wall', 'walls']);
+const NAME_HEAD = /^(?:Gun|Launcher|Blaster|Cannon|Thrower|Ray|Shooter|Spitter|Lobber|Hose|Toss|Burster|Scattergun)$/;
+
+/**
+ * A fresh gun's name says the typed thing (A4): "a black hole" is the Black Hole Gun, not a Magnetic Gun.
+ * Only a name made of the namer's own words is changed; slang never stays in a name.
+ */
+function namedForThing(text: string, d: MatchDetail): MatchDetail {
+  const ws = d.recipe.look.name.split(' ').filter((w) => w !== '' && !NAME_SLANG.test(w));
+  let name = ws.join(' ');
+  const toks = tokenize(withoutRename(text)).filter((t) => t !== BREAK && /^[a-z]+$/.test(t));
+  // A name word that already says a typed word ("Minelayer" for "mines") is kept.
+  const says = ws.some((w) => !NAME_HEAD.test(w) && toks.some((t) => t.length >= 3 && w.toLowerCase().includes(singular(t))));
+  const generic = !d.archetypeFound && !says && d.recipe.emitter.kind !== 'melee' && ws.length > 0 && ws.every((w) => NAMER_WORDS.has(w.toLowerCase()));
+  if (generic) {
+    let thing: string[] | undefined;
+    for (let i = toks.length - 1; i >= 0 && !thing; i--) {
+      const t = toks[i]!;
+      if (NOT_A_THING.has(t) || NAME_SLANG.test(t)) continue;
+      const prev = toks[i - 1];
+      if (prev && !NOT_A_THING.has(prev) && lookup(`${prev} ${t}`, 'n') !== undefined) thing = [prev, singular(t)];
+      else if (lookup(t, 'n') !== undefined && lookup(t, 'a') === undefined) thing = [singular(t)];
+    }
+    if (thing && !ws.some((w) => thing!.includes(singular(w.toLowerCase())))) {
+      const last = ws.at(-1)!;
+      const head = NAME_HEAD.test(last) ? last : 'Gun';
+      name = [...thing.map((w) => w.charAt(0).toUpperCase() + w.slice(1)), head].join(' ');
+    }
+  }
+  if (name === d.recipe.look.name || name === '') return d;
+  const recipe = normalize({ ...d.recipe, look: { ...d.recipe.look, name } });
+  recipe.description = d.recipe.description;
+  return { ...d, recipe, defaultName: name };
 }
 
 /** A fresh gun drawn as itself: a shot that would be a letter gets a seeded model of the word instead. */

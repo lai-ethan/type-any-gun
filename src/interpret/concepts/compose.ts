@@ -350,7 +350,8 @@ export function compose(input: ComposeInput): Composed {
   if (t('sleepy')) addRule({ trigger: 'onHit', kinds: ['slowEnemies', 'slowTime'], power: 0.5, radius: 2, durationS: 3, prio: 6, from: 'trait:sleepy', note: 'makes them drowsy' });
   if (t('dizzy')) addRule({ trigger: 'onHit', kinds: ['stunDance', 'slowEnemies'], power: 0.4, prio: 6, from: 'trait:dizzy', note: 'leaves them dizzy' });
   if (t('musical')) addRule({ trigger: 'onHit', kinds: ['stunDance', 'slowEnemies'], power: 0.4, prio: 6, from: 'trait:musical', note: 'they cannot help dancing' });
-  if (t('funny')) addRule({ trigger: 'onHit', kinds: ['confetti'], power: 0.3, prio: 2, from: 'trait:funny', note: 'a silly burst on every hit' });
+  // At most one confetti rule (C12): a party thing's kills, else a funny thing's hits.
+  if (t('funny') && !t('party')) addRule({ trigger: 'onHit', kinds: ['confetti'], power: 0.3, prio: 2, from: 'trait:funny', note: 'a silly burst on every hit' });
   if (t('party')) addRule({ trigger: 'onKill', kinds: ['confetti'], power: 0.6, prio: 2, from: 'trait:party', note: 'kills end in confetti' });
   if (t('loud') && delivery !== 'shout') addRule({ trigger: 'onHit', kinds: ['push'], power: 0.25, radius: 2, prio: 3, from: 'trait:loud', note: 'so loud it knocks them back' });
   if (t('angry')) { rate *= 1.2; addRule({ trigger: 'onKill', kinds: ['rampDamage', 'damageBoost'], power: 0.3, prio: 4, from: 'trait:angry', note: 'gets angrier with every kill' }); }
@@ -419,6 +420,8 @@ export function compose(input: ComposeInput): Composed {
       magazine: Math.round(clamp(magazine, LIMITS.magazine)), reloadS: round(clamp(base.reloadS, LIMITS.reloadS)), kick: round(clamp(kick, LIMITS.kick)),
       ...(kind === 'charge' ? { chargeS: 1 } : {}),
       ...(kind === 'melee' && lunge > 0 ? { lunge } : {}),
+      // 'laid as a trap' is true only of a real trap emitter (sim/traps.ts).
+      ...(delivery === 'trap' ? { trap: 1 as const } : {}),
     },
     projectile: {
       shape, glyph: '', speed: round(clamp(speed, LIMITS.speed)), size: round(clamp(shotSize, LIMITS.size)), gravity: round(clamp(gravity, LIMITS.gravity)),

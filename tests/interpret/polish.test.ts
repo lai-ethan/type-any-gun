@@ -14,19 +14,19 @@ const has = (r: Recipe, trigger: string, kind: string): Rule | undefined =>
   r.rules.find((x) => x.trigger === trigger && x.effect.kind === kind);
 
 group('A: the matcher reads these prompts', () => {
-  it('A1 a minigun that never needs to reload: biggest magazine, quickest reload, no rule', async () => {
+  it('A1 a minigun that never needs to reload: biggest magazine, quickest reload, and truly never reloads (B10)', async () => {
     const r = await matchRecipe('a minigun that never needs to reload');
     expect(r.emitter.magazine).toBe(LIMITS.magazine[1]);
     expect(r.emitter.reloadS).toBe(LIMITS.reloadS[0]);
-    expect(r.rules).toEqual([]);
+    expect(r.rules.map((x) => `${x.trigger}:${x.effect.kind}`)).toEqual(['always:ammoRefill']);
   });
 
   it.each(['a minigun without reloading', 'a pistol with no reloading', 'never reloading smg', 'a gun that never needs reloading',
-    'a rifle that doesnt need to reload'])('A1 variant %s: biggest magazine, quickest reload, no rule', async (text) => {
+    'a rifle that doesnt need to reload'])('A1 variant %s: biggest magazine, quickest reload, a refill so it never reloads', async (text) => {
     const r = await matchRecipe(text);
     expect(r.emitter.magazine).toBe(LIMITS.magazine[1]);
     expect(r.emitter.reloadS).toBe(LIMITS.reloadS[0]);
-    expect(r.rules).toEqual([]);
+    expect(r.rules.map((x) => `${x.trigger}:${x.effect.kind}`)).toEqual(['always:ammoRefill']);
   });
 
   it('A2 the longer i hold the trigger the bigger the bullet gets: shots grow (onFire → grow)', async () => {

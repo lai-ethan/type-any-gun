@@ -279,7 +279,7 @@ export interface Mechanic { name: string; re: RegExp; unless?: RegExp; ok: (f: F
 export const MECHANICS: readonly Mechanic[] = [
   { name: 'explode', re: /\b(explo\w*|bombs?|grenades?|rockets?|missiles?|nukes?|dynamite|tnt|kaboom|detonat\w*|c4|mines?|landmines?|airstrike|air strike|flak|cluster|mortar|bazooka|firework\w*|meteors?|fireball\w*|artillery|orbital strike|roman candle|bouncing betty)\b/,
     unless: /\b(rocket jump|magic missile)\b/, ok: (f) => anyKind(f, 'explode') },
-  { name: 'freeze', re: /\b(freez\w*|frozen|ice|icy|icicles?|frost\w*|cryo|snowballs?|stun\w*|taser|tranquilizer|sleep|web)\b/,
+  { name: 'freeze', re: /\b(freez\w*|frozen|ice|icy|icicles?|frost\w*|cryo|snowballs?|stun\w*|taser|tranquilizer|sleep)\b/,
     unless: /\b(freezes? time|time freezes)\b/, ok: (f) => anyKind(f, 'freeze') },
   { name: 'burn', re: /\b(fire|fiery|flam\w*|burn\w*|incendiar\w*|napalm|lava|magma|molten|inferno|blaze|blazing|dragon|acid\w*|bleed\w*|fireball)\b/,
     unless: /\b(rapid fire|burst fire|fires? faster)\b(?!.*\b(fire|flam|burn|acid|lava|napalm|dragon)\w*\b.*)/, ok: (f) => anyKind(f, 'burn', 'zone') },
@@ -506,7 +506,7 @@ export function damageCheck(r: Recipe, budget = 100): DamageCheck {
   // A shot dropped at the feet ("mine layer at my feet") or one that stops short ("boomerang flamethrower") is
   // held to land within its own reach.
   const near = fitted.projectile.speed < DROPPED_SPEED ? MELEE_TEST_M + 1 : Math.min(10, Math.max(MELEE_TEST_M, reach(fitted) * 0.8));
-  return { at10: damageAt(fitted, near), at25: damageAt(fitted, 25), shortRange: reach(fitted) < 25 || hitsAt25(fitted) < 2 };
+  return { at10: damageAt(fitted, near), at25: damageAt(fitted, 25), shortRange: reach(fitted) < 25 || hitsAt25(fitted) < 2 || fitted.emitter.trap === 1 };
 }
 
 /** A damage failure: nothing at 10 m, or nothing at 25 m for a gun that reaches that far. */

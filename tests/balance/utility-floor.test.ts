@@ -53,10 +53,13 @@ describe('melee on the range', () => {
     }
   });
 
-  it('a swing prices every blade as landing, times MELEE_PRICE', () => {
+  it('a swing prices every blade as landing, times MELEE_PRICE (and never reloads: no rounds spent, C12)', () => {
     const swing = normalize({ ...STARTER, emitter: { ...STARTER.emitter, kind: 'melee', count: 5, spreadDeg: 60 } });
     const point = normalize({ ...STARTER, emitter: { ...STARTER.emitter, kind: 'single', count: 5, spreadDeg: 0 } });
-    expect(cost(swing)).toBeCloseTo(cost(point) * MELEE_PRICE, 5);
+    expect(cost(swing)).toBeGreaterThan(cost(point) * MELEE_PRICE);
+    // A gun that never reloads: the same as a swing's pulls.
+    const endless = normalize({ ...point, emitter: { ...point.emitter, magazine: 200, reloadS: 0.2 } });
+    expect(cost(swing) / (cost(endless) * MELEE_PRICE)).toBeCloseTo(1, 2);
   });
 
   it('fitted alone, a katana is within 2x of the target (cost predicts it)', async () => {
