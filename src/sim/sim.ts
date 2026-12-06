@@ -21,8 +21,10 @@ import { LIMITS, STARTER, normalize, type Recipe, type Trigger } from '../recipe
 import { sweepSphereAABBInto, sweepSphereExit, sweepSphereSphere } from './collide';
 import { MAX_PIPS, dealDamage } from './effect-handlers';
 import { fireTrigger, stepStatuses, targetDamageTaken } from './effects';
-import { PLAYER_INVULN_S, blockShot, hitPlayer, shieldBlocks, stepEnemies, sweepPlayerShot } from './enemies';
-import { canHitTarget, flightHitTarget, flightHitWall, ignoresSolids, ignoresWalls, initFlight, stepFlight } from './flight';
+import { PLAYER_INVULN_S, blockShot, critMultiplier, headHit, headZone, hitPlayer, shieldBlocks, stepEnemies, sweepPlayerShot } from './enemies';
+import {
+  FLIGHT_AIRDROP, FLIGHT_ORBITING, canHitTarget, flightHitTarget, flightHitWall, ignoresSolids, ignoresWalls, initFlight, stepFlight,
+} from './flight';
 import { makeRng, type Rng } from './rng';
 import type { AABB, FireInput, Orb, PlayerState, Shot, ShotFate, SimEvent, Target, TriggerCtx, Vec3, Zone } from './types';
 
@@ -155,6 +157,8 @@ export class Sim {
   private readonly dir: Vec3 = [0, 0, 0];
   private readonly normal: Vec3 = [0, 0, 0];
   private readonly scratchNormal: Vec3 = [0, 0, 0];
+  /** A target's weak-point centre (findContact). */
+  private readonly head: Vec3 = [0, 0, 0];
   /** Results of the last findContact. */
   private contactT = 0;
   private contactTarget: Target | null = null;
@@ -398,8 +402,9 @@ export class Sim {
    * `damageTarget`; piercing and orbiting shots keep flying, others are removed.
    */
   onShotHitTarget(s: Shot, tg: Target, events: SimEvent[]): ShotFate {
-    // A shield enemy's plate stops shots arriving within 60° of its facing (enemies.ts).
-    if (tg.kind === 'shield' && shieldBlocks(tg, s.vel)) return blockShot(this, s, tg, events);
+    // A shield enemy's plate stops shots arriving within 60° of its facing (enemies.ts);
+    // its head stands above the plate, so a shot on the head is never blocked.
+    if (tg.kind === 'shield' && shieldBlocks(tg, s.vel) && !headHit(tg, s.pos, s.radius)) return blockShot(this, s, tg, events);
     const fate = flightHitTarget(this, s, tg, events);
     // A ricochet raised by this hit (onHit / onKill) keeps the shot flying once.
     const fx = s.fx;
@@ -414,10 +419,15 @@ export class Sim {
    * Applies shot `s`'s damage to `tg`: records the hit in `s.hitIds` / `s.hitAt`
    * (a repeat hit by an orbiting shot updates the time), emits `hit` and, if the
    * target dies, `kill`, dispatching onHit / onKill. Damage is `s.damage` ×
-   * damageBoostMult (player shots) × the target's mark / shrink multiplier.
+   * damageBoostMult (player shots) × the target's mark / shrink multiplier, × the
+   * target's critMultiplier when the shot touches its weak point (enemies.ts
+   * headZone; `hit` and `kill` then carry crit: true). Orbiting and airdrop shots never crit.
    */
   damageTarget(s: Shot, tg: Target, events: SimEvent[]): void {
-    const damage = s.damage * (s.hostile ? 1 : this.damageBoostMult) * targetDamageTaken(tg);
+    // Shots not aimed at a point (circling the player, falling from the sky) never crit.
+    // (The flags are read here, not at module level: flight.ts and this module import each other.)
+    const crit = !s.hostile && (s.flightFlags & (FLIGHT_ORBITING | FLIGHT_AIRDROP)) === 0 && headHit(tg, s.pos, s.radius);
+    const damage = s.damage * (s.hostile ? 1 : this.damageBoostMult) * targetDamageTaken(tg) * (crit ? critMultiplier(tg) : 1);
     tg.hp -= damage;
     const i = s.hitIds.indexOf(tg.id);
     if (i < 0) {
@@ -427,12 +437,16 @@ export class Sim {
       s.hitAt[i] = this.time;
     }
     const pos: Vec3 = [s.pos[0], s.pos[1], s.pos[2]];
-    events.push({ t: 'hit', target: tg.id, pos, damage, color: s.recipe.look.primary });
+    const hit: SimEvent = { t: 'hit', target: tg.id, pos, damage, color: s.recipe.look.primary };
+    if (crit) hit.crit = true;
+    events.push(hit);
     this.trigger(s.recipe, 'onHit', pos, s.vel, s.depth, events, tg, s, damage);
     if (tg.hp <= 0 && tg.alive) {
       tg.hp = 0;
       tg.alive = false;
-      events.push({ t: 'kill', target: tg.id, pos: [tg.pos[0], tg.pos[1], tg.pos[2]] });
+      const kill: SimEvent = { t: 'kill', target: tg.id, pos: [tg.pos[0], tg.pos[1], tg.pos[2]] };
+      if (crit) kill.crit = true;
+      events.push(kill);
       this.trigger(s.recipe, 'onKill', tg.pos, s.vel, s.depth, events, tg, s, damage);
     }
   }
@@ -706,7 +720,8 @@ export class Sim {
 
   /**
    * Earliest contact for shot `s` within `maxT`: solids and bounds (normal in
-   * `this.normal`; skipped by orbiting shots), living targets it may hit
+   * `this.normal`; skipped by orbiting shots), living targets it may hit (their
+   * body sphere or their weak point, enemies.ts headZone, whichever comes first)
    * (`canHitTarget`: not in `s.hitIds`; player shots only), or the
    * player (hostile shots, via the Task 13 hook). Ties go to walls, then targets
    * in array order. Sets `this.contactT` / `this.contactTarget`.
@@ -748,7 +763,12 @@ export class Sim {
       for (let i = 0; i < targets.length; i++) {
         const tg = targets[i]!;
         if (!tg.alive || (s.hitIds.length > 0 && !canHitTarget(this, s, tg))) continue;
-        const t = sweepSphereSphere(p, v, r, tg.pos, tg.radius, maxT);
+        let t = sweepSphereSphere(p, v, r, tg.pos, tg.radius, maxT);
+        const hr = headZone(tg, this.head);
+        if (hr > 0) {
+          const th = sweepSphereSphere(p, v, r, this.head, hr, maxT);
+          if (th >= 0 && (t < 0 || th < t)) t = th;
+        }
         if (t >= 0 && t < best) {
           best = t;
           kind = CONTACT_TARGET;

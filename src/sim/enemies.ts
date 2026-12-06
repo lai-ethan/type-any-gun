@@ -83,6 +83,67 @@ export function kindOf(t: Target): SpawnKind {
   return t.variant && t.variant !== 'barrel' ? t.variant : (t.kind as BaseKind);
 }
 
+// ---------------------------------------------------------------- weak points
+
+/**
+ * Each kind's weak point (head, sensor or core): a sphere `up` m above and `fwd` m
+ * ahead (along `facing`) of the body centre, radius `r` m, all at the kind's
+ * standard radius (ENEMY_STATS) and scaled with the live radius, so ranks and
+ * shrink scale it too. The robot rigs (render/robots.ts) put their heads exactly
+ * here. Dummies and barrels have none. Every head sits above the body centre, so
+ * a shot at the middle of the body is not a crit.
+ */
+export const HEAD_ZONES: Record<SpawnKind, { up: number; fwd: number; r: number }> = {
+  chaser: { up: 0.42, fwd: 0.6, r: 0.25 },
+  shooter: { up: 0.52, fwd: 0.02, r: 0.2 },
+  shield: { up: 1.02, fwd: -0.08, r: 0.24 },
+  swarm: { up: 0.04, fwd: 0.28, r: 0.13 },
+  boss: { up: 1.35, fwd: 0.3, r: 0.42 },
+  bomber: { up: 0.4, fwd: 0.26, r: 0.21 },
+  sniper: { up: 0.42, fwd: 0.02, r: 0.22 },
+  splitter: { up: 0.47, fwd: 0.66, r: 0.3 },
+  splitling: { up: 0.05, fwd: 0.2, r: 0.13 },
+  charger: { up: 0.6, fwd: 0.32, r: 0.24 },
+  healer: { up: 0.62, fwd: 0, r: 0.2 },
+};
+/** Damage multiplier of a shot that hits the weak point; bosses take BOSS_CRIT_MULT. */
+export const CRIT_MULT = 2;
+export const BOSS_CRIT_MULT = 1.5;
+
+/**
+ * Writes the centre of `t`'s weak point into `out` and returns its radius, or 0
+ * (out untouched) for a target with none (dummies, barrels).
+ */
+export function headZone(t: Target, out: Vec3): number {
+  if (t.kind === 'dummy') return 0;
+  const k = kindOf(t);
+  const z = HEAD_ZONES[k];
+  const s = t.radius / ENEMY_STATS[k].radius;
+  const f = t.facing;
+  const fl = Math.hypot(f[0], f[2]);
+  const fx = fl > EPS ? f[0] / fl : 0;
+  const fz = fl > EPS ? f[2] / fl : 1;
+  out[0] = t.pos[0] + fx * z.fwd * s;
+  out[1] = t.pos[1] + z.up * s;
+  out[2] = t.pos[2] + fz * z.fwd * s;
+  return z.r * s;
+}
+
+const headAt: Vec3 = [0, 0, 0];
+/** True if a sphere at `p` of radius `r` touches `t`'s weak point (false for targets with none). */
+export function headHit(t: Target, p: Vec3, r: number): boolean {
+  const hr = headZone(t, headAt);
+  if (hr <= 0) return false;
+  const dx = p[0] - headAt[0], dy = p[1] - headAt[1], dz = p[2] - headAt[2];
+  const rr = (hr + r) * (1 + 1e-6) + 1e-9;
+  return dx * dx + dy * dy + dz * dz <= rr * rr;
+}
+
+/** The damage multiplier of a weak-point hit on `t`. */
+export function critMultiplier(t: Target): number {
+  return t.kind === 'boss' ? BOSS_CRIT_MULT : CRIT_MULT;
+}
+
 /** hp × (1 + HP_PER_ROOM × (room − 1)). */
 export const HP_PER_ROOM = 0.1;
 /** Fire rates (shots, shells, sniper and charge cooldowns, heals) × (1 + FIRE_PER_ROOM × (room − 1)). */
