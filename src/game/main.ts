@@ -5,8 +5,9 @@
 //
 // Each frame accumulates real time and runs the active sim in fixed DT steps (at
 // most MAX_STEPS per frame). The game owns the player's movement: before each sim
-// step it copies position, velocity, aim and airborne into `sim.player`; the sim
-// owns pips, shield, invulnerability, the shots, enemies and their orbs.
+// step it copies position, velocity, aim and airborne into `sim.player` (and
+// raises invulnerability to cover a dash: player.ts syncToSim); the sim owns
+// pips, shield, invulnerability, the shots, enemies and their orbs.
 // `playerMove` events (teleport, swap, recoil jump) are copied back onto the
 // game's player. After each step the run or range hears the events and updates
 // (waves, room clear, death; dummy respawns). The sim pauses while the text box
@@ -26,7 +27,7 @@ import type { FireInput, PlayerState, SimEvent } from '../sim/types';
 import { cardElement } from './card';
 import { createHud } from './hud';
 import { Input, PITCH_LIMIT } from './input';
-import { PLAYER, stepPlayer, type MoveInput } from './player';
+import { PLAYER, motionOf, resetMotion, stepPlayer, syncToSim, type MoveInput } from './player';
 import { Range } from './range';
 import { ARENA_BOUNDS, RANGE_LAYOUT, WALL_HEIGHT, type Layout } from './rooms';
 import { FIRST_GUN_LABEL, Run } from './run';
@@ -128,6 +129,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     me.pos = [...p.pos];
     me.vel = [...p.vel];
     me.airborne = false;
+    resetMotion(me);
     if (faceForward) { input.yaw = 0; input.pitch = 0; }
     acc = 0;
     showGun(sim.recipe);
@@ -215,13 +217,14 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
       me.pos[0] = e.pos[0]; me.pos[1] = e.pos[1]; me.pos[2] = e.pos[2];
       me.vel[0] = e.vel[0]; me.vel[1] = e.vel[1]; me.vel[2] = e.vel[2];
     } else if (e.t === 'playerHurt' && e.absorbed) {
-      // A hit the shield absorbed is not a hurt: only the scene's shield flash shows it.
+      // A hit the shield absorbed is not a hurt: only the scene's shield flash shows it (and the sound).
       view.onEvent(e);
+      audio.onEvent(e, sim);
       return;
     }
     gun.onEvent(e);
     fx.onEvent(e);
-    audio.onEvent(e, sim.recipe.look);
+    audio.onEvent(e, sim);
     view.onEvent(e);
   }
 
@@ -237,11 +240,9 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     const sim = cur.sim;
     const { move, fire } = stepInput();
     stepPlayer(me, move, cur.layout.solids, ARENA_BOUNDS, DT);
-    const sp = sim.player;
-    sp.pos[0] = me.pos[0]; sp.pos[1] = me.pos[1]; sp.pos[2] = me.pos[2];
-    sp.vel[0] = me.vel[0]; sp.vel[1] = me.vel[1]; sp.vel[2] = me.vel[2];
-    sp.aim[0] = me.aim[0]; sp.aim[1] = me.aim[1]; sp.aim[2] = me.aim[2];
-    sp.airborne = me.airborne;
+    audio.onMove(motionOf(me).events);
+    // Position, velocity, aim, airborne, and the dash's moment of invulnerability.
+    syncToSim(me, sim.player);
     settle(cur, sim.step(fire));
   }
 
@@ -304,13 +305,16 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     gun.update(dt, Math.hypot(me.vel[0], me.vel[2]), dt > 0 ? input.takeYawDelta() / dt : 0);
     fx.update(dt);
     fx.syncZones(active().sim.zones, dt);
+    const sim = active().sim;
+    audio.frame(dt, { sim, phase: phase(), room: mode === 'run' ? run.state.room : 0, enemies: mode === 'run' ? run.enemiesLeft() : 0, charge01: chargeFraction() });
   }
 
   const eye: [number, number, number] = [0, 0, 0];
   function draw(dt: number): void {
     const s = fx.shakePos;
     const sim = active().sim;
-    eye[0] = me.pos[0] + s.x; eye[1] = me.pos[1] + PLAYER.eyeHeight + s.y; eye[2] = me.pos[2] + s.z;
+    // eyeOffset: head bob, landing dip and crouch (player.ts); the renderer may read the rest of motionOf(me).
+    eye[0] = me.pos[0] + s.x; eye[1] = me.pos[1] + PLAYER.eyeHeight + motionOf(me).eyeOffset + s.y; eye[2] = me.pos[2] + s.z;
     view.render(eye, input.yaw + fx.shakeYaw, input.pitch + fx.shakePitch, sim.targets, dt, sim.orbs);
   }
 
@@ -350,10 +354,14 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   window.addEventListener('mousedown', () => { if (!hud.asking && !locked() && !dead()) lock(); });
   // Sound may only start inside a user gesture; capture so the text box's own handlers cannot hide it.
   window.addEventListener('pointerdown', () => audio.unlock(), { capture: true });
-  window.addEventListener('keydown', () => audio.unlock(), { capture: true });
+  window.addEventListener('keydown', (e) => {
+    audio.unlock();
+    if (hud.asking && !e.repeat && (e.key.length === 1 || e.key === 'Backspace')) audio.typeTick();
+  }, { capture: true });
   // The text box stops its own key events, so typing ` or Enter there never reaches these.
   window.addEventListener('keydown', (e) => {
     if (e.repeat || hud.asking) return;
+    if (e.code === 'KeyM') { audio.toggleMute(); return; }
     if (RANGE_KEYS.has(e.code)) { e.preventDefault(); toggleRange(); return; }
     if (e.key !== 'Enter') return;
     e.preventDefault();

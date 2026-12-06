@@ -1,49 +1,141 @@
-// Gun sounds from WebAudio oscillators and filtered noise; no audio files.
-// Each `look.sound` has its own fire voice (thump, zap, pew, boom, whir, chime),
-// pitched down and made louder by the emitter's kick; hits tick, kills ding,
-// effects have a voice per family, reloads click out and slap in, an empty gun
-// dry-clicks. The context is created on the first user gesture (`unlock`);
-// before that, or without WebAudio, every call does nothing. Never throws.
+// The game's sound, synthesised with WebAudio (no audio files). The sounds
+// themselves are described in audio/sounds.ts (pure, tested) and the music in
+// audio/music.ts; this file plays them.
+//
+// Inputs:
+//   onEvent(e, sim)   sim events: shots, hits, kills, effects, reloads, hurts, enemy fire
+//   onMove(events)    the player's movement events (steps, jumps, landings, dash, slide)
+//   frame(dt, f)      once per rendered frame: polls what has no event (enemy spawns and
+//                     wind-ups, boss stomps, the beam hum, the charge whine, the heartbeat,
+//                     phase changes for the stings and the build jingle) and runs the music
+//   typeTick(), toggleMute()
+//
+// The graph: sounds → sfx bus, music → music bus, both → master (0 when muted) →
+// compressor → limiter → speakers. A VoiceLimiter caps how many layers sound at
+// once, so 400 shots hitting together never clip or stall. The context is made on
+// the first user gesture (`unlock`); before that, or without WebAudio (tests),
+// every call does nothing. Never throws.
 
-import type { EffectKind, Look } from '../../recipe/schema';
-import type { SimEvent } from '../../sim/types';
+import type { Recipe } from '../../recipe/schema';
+import type { Sim } from '../../sim/sim';
+import type { SimEvent, Target } from '../../sim/types';
+import type { MoveEvent } from '../player';
+import { PLAYER } from '../player';
+import { musicIntensity, musicStep, musicTempo, stepSeconds, type MusicNote } from '../audio/music';
+import {
+  beamHum, blockedSound, chargeWhine, effectSound, enemySound, fireSound, gunVoice, heartbeatPeriod, hitSound,
+  killSound, loadMuted, playerSound, reloadSound, saveMuted, uiSound, VoiceLimiter,
+  type EnemyKindName, type GunVoice, type Layer, type Sound, type UiCue,
+} from '../audio/sounds';
 
-const MASTER_GAIN = 0.45;
-/** Shortest gap between two sounds of one kind, seconds (fast guns and shotgun hits). */
-const MIN_GAP_S: Record<string, number> = { fire: 0.03, hit: 0.03, kill: 0.05, bounce: 0.05, effect: 0.05, hurt: 0.15 };
+const MASTER_GAIN = 0.7;
+const SFX_GAIN = 0.9;
+const MUSIC_GAIN = 0.3;
+/** Seconds of music scheduled ahead of the clock. */
+const LOOKAHEAD_S = 0.15;
+/** The beam hums while a fire event came this recently. */
+const BEAM_HOLD_S = 0.15;
+/** Metres a boss walks between stomps. */
+const STOMP_M = 2.4;
+const BUILD_NOTE_S = 0.09;
 
-type Wave = OscillatorType;
-
-function jitter(): number {
-  return 0.94 + Math.random() * 0.12;
+/** What the game tells the sound once per frame. */
+export interface AudioFrame {
+  sim: Sim;
+  /** Run phase ('typing', 'building', 'fighting', 'cleared', 'dead', 'paused') or range phase. */
+  phase: string;
+  /** Run room (0 in the range). */
+  room: number;
+  /** Enemies left in the room. */
+  enemies: number;
+  /** Charge gun held: 0..1 of the way to full. */
+  charge01: number;
 }
+
+interface EnemySeen { kind: EnemyKindName; fireS: number; spawnS: number; contactS: number; x: number; z: number; walked: number }
+
+const rand = () => Math.random();
 
 export class Audio {
   private ctx: AudioContext | null = null;
-  private out: AudioNode | null = null;
+  private master: GainNode | null = null;
+  private sfx: AudioNode | null = null;
+  private musicBus: AudioNode | null = null;
   private noise: AudioBuffer | null = null;
-  private readonly last = new Map<string, number>();
+  private readonly limiter = new VoiceLimiter();
+  private mutedFlag: boolean;
+
+  private voiceRecipe: Recipe | null = null;
+  private voice: GunVoice | null = null;
+  private lastFireT = -1;
+  private lastGunT = -1;
+  private lastCharge = 0;
+
+  // Continuous voices.
+  private hum: { a: OscillatorNode; b: OscillatorNode; filter: BiquadFilterNode; gain: GainNode; key: string } | null = null;
+  private whine: { osc: OscillatorNode; gain: GainNode } | null = null;
+
+  // Polled state.
+  private sim: Sim | null = null;
+  private readonly enemies = new Map<number, EnemySeen>();
+  private phase = '';
+  private pips = -1;
+  private heartT = 0;
+  private buildT = 0;
+  private buildN = 0;
+
+  // Music.
+  private musicStepN = 0;
+  private nextStepT = 0;
+
+  constructor() {
+    this.mutedFlag = loadMuted(storage());
+  }
+
+  get muted(): boolean {
+    return this.mutedFlag;
+  }
 
   /** Creates or resumes the audio context. Call from a user gesture (click, key). */
   unlock(): void {
     try {
       if (!this.ctx) {
-        const Ctor = window.AudioContext
-          ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        const w = typeof window === 'undefined' ? undefined : window;
+        const Ctor = w?.AudioContext ?? (w as unknown as { webkitAudioContext?: typeof AudioContext } | undefined)?.webkitAudioContext;
         if (!Ctor) return;
         const ctx = new Ctor();
         const master = ctx.createGain();
-        master.gain.value = MASTER_GAIN;
+        master.gain.value = this.mutedFlag ? 0 : MASTER_GAIN;
         const comp = ctx.createDynamicsCompressor();
+        comp.threshold.value = -18;
+        comp.knee.value = 8;
+        comp.ratio.value = 4;
+        comp.attack.value = 0.003;
+        comp.release.value = 0.2;
+        const limit = ctx.createDynamicsCompressor();
+        limit.threshold.value = -2;
+        limit.knee.value = 0;
+        limit.ratio.value = 20;
+        limit.attack.value = 0.001;
+        limit.release.value = 0.08;
         master.connect(comp);
-        comp.connect(ctx.destination);
+        comp.connect(limit);
+        limit.connect(ctx.destination);
+        const sfx = ctx.createGain();
+        sfx.gain.value = SFX_GAIN;
+        sfx.connect(master);
+        const music = ctx.createGain();
+        music.gain.value = MUSIC_GAIN;
+        music.connect(master);
         const len = Math.floor(ctx.sampleRate);
-        const noise = ctx.createBuffer(1, len, ctx.sampleRate);
-        const data = noise.getChannelData(0);
+        const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+        const data = buf.getChannelData(0);
         for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
         this.ctx = ctx;
-        this.out = master;
-        this.noise = noise;
+        this.master = master;
+        this.sfx = sfx;
+        this.musicBus = music;
+        this.noise = buf;
       }
       if (this.ctx.state === 'suspended') void this.ctx.resume().catch(() => {});
     } catch {
@@ -51,46 +143,79 @@ export class Audio {
     }
   }
 
-  onEvent(e: SimEvent, look: Look): void {
-    const ctx = this.ctx;
-    if (!ctx || ctx.state !== 'running') return;
+  /** Mutes or unmutes everything (saved for the next visit). Returns the new state. */
+  toggleMute(): boolean {
+    this.mutedFlag = !this.mutedFlag;
+    saveMuted(storage(), this.mutedFlag);
+    const ctx = this.live();
+    if (ctx && this.master) {
+      this.master.gain.cancelScheduledValues(ctx.currentTime);
+      this.master.gain.setTargetAtTime(this.mutedFlag ? 0 : MASTER_GAIN, ctx.currentTime, 0.02);
+      if (!this.mutedFlag) this.play(uiSound('unmute', rand));
+    }
+    return this.mutedFlag;
+  }
+
+  /** A key typed in the gun text box. */
+  typeTick(): void {
+    if (this.live()) this.play(uiSound('type', rand), 'type');
+  }
+
+  /** A one-off UI sound. */
+  ui(cue: UiCue): void {
+    if (this.live()) this.play(uiSound(cue, rand), cue);
+  }
+
+  onEvent(e: SimEvent, sim: Sim): void {
+    const ctx = this.live();
+    if (!ctx) return;
     try {
       const t = ctx.currentTime;
       switch (e.t) {
-        case 'fire':
-          if (this.gate('fire', t)) this.fire(look.sound, t, e.kick);
-          break;
-        case 'hit':
-          if (this.gate('hit', t)) {
-            const p = 1 + Math.min(1, e.damage / 60);
-            this.tone('square', 1500 * p, 700 * p, 0.045, 0.07, t);
-            this.noiseHit(0.03, 0.08, 'highpass', 3000, 3000, t);
+        case 'fire': {
+          const v = this.voiceOf(sim.recipe);
+          this.lastFireT = t;
+          const charge = v.kind === 'charge' ? Math.max(this.lastCharge, 0.35) : 0;
+          if (t - this.lastGunT >= v.gapS) {
+            this.lastGunT = t;
+            this.play(fireSound(v, rand, charge), 'fire');
           }
+          break;
+        }
+        case 'hit':
+          this.play(hitSound(e.damage, rand), 'hit');
           break;
         case 'kill':
-          if (this.gate('kill', t)) {
-            this.tone('triangle', 660, 660, 0.25, 0.16, t);
-            this.tone('triangle', 990, 990, 0.3, 0.12, t + 0.06);
-            this.noiseHit(0.22, 0.25, 'lowpass', 700, 90, t);
-          }
+          this.play(killSound(kindOf(sim, e.target), rand), `kill:${kindOf(sim, e.target)}`);
           break;
-        case 'bounce':
-          if (this.gate('bounce', t)) this.tone('sine', 2400, 1700, 0.035, 0.05, t);
+        case 'blocked':
+          this.play(blockedSound(rand), 'blocked');
           break;
-        case 'effect':
-          if (this.gate(`effect:${e.kind}`, t)) this.effect(e.kind, e.radius, t);
+        case 'bounce': {
+          const s = effectSound('bounce', 0, rand);
+          if (s) this.play(s, 'bounce');
           break;
+        }
+        case 'effect': {
+          const s = effectSound(e.kind, e.radius, rand);
+          if (s) this.play(s, `effect:${e.kind}`);
+          break;
+        }
         case 'reload':
-          this.click(t, 0.12);
-          this.click(t + e.s * 0.7, 0.16);
-          this.click(t + e.s, 0.1);
+          this.play(reloadSound(e.s), 'reload');
           break;
         case 'empty':
-          this.tone('square', 320, 250, 0.025, 0.08, t);
+          this.play(playerSound('empty', 0, rand), 'empty');
           break;
         case 'playerHurt':
-          if (this.gate('hurt', t)) this.tone('sawtooth', 140, 55, 0.3, 0.25, t);
+          this.play(playerSound(e.absorbed ? 'shieldBreak' : 'hurt', 0, rand), 'hurt');
+          if (!e.absorbed) this.pips = e.pips;
           break;
+        case 'enemyFire': {
+          const s = enemySound(kindOf(sim, e.target), 'fire', rand);
+          if (s) this.play(s, `enemyFire:${kindOf(sim, e.target)}`);
+          break;
+        }
         default:
           break;
       }
@@ -99,138 +224,332 @@ export class Audio {
     }
   }
 
-  /** True (and records the time) when enough time has passed since the last sound of `key`. */
-  private gate(key: string, t: number): boolean {
-    const gap = MIN_GAP_S[key.split(':')[0]!] ?? 0.03;
-    const prev = this.last.get(key);
-    if (prev !== undefined && t - prev < gap) return false;
-    this.last.set(key, t);
-    return true;
-  }
-
-  private fire(sound: Look['sound'], t: number, kick: number): void {
-    // Heavier kick: lower and louder.
-    const k = Math.max(0, Math.min(1, kick));
-    const p = jitter() * (1.15 - 0.4 * k);
-    const v = 0.25 + 0.3 * k;
-    switch (sound) {
-      case 'thump':
-        this.tone('sine', 170 * p, 42 * p, 0.2, v, t);
-        this.noiseHit(0.09, v * 0.6, 'lowpass', 900, 200, t);
-        break;
-      case 'zap':
-        this.tone('sawtooth', 1900 * p, 160 * p, 0.13, v * 0.45, t);
-        this.tone('square', 950 * p, 95 * p, 0.1, v * 0.2, t);
-        this.noiseHit(0.05, v * 0.3, 'bandpass', 3200, 1600, t);
-        break;
-      case 'pew':
-        this.tone('square', 1150 * p, 270 * p, 0.11, v * 0.35, t);
-        this.tone('triangle', 2300 * p, 540 * p, 0.08, v * 0.15, t);
-        break;
-      case 'boom':
-        this.noiseHit(0.6, v * 1.3, 'lowpass', 1400, 70, t);
-        this.tone('sine', 95 * p, 28 * p, 0.55, v * 1.1, t);
-        break;
-      case 'whir':
-        this.tone('triangle', 280 * p, 900 * p, 0.17, v * 0.4, t);
-        this.tone('sawtooth', 292 * p, 930 * p, 0.17, v * 0.12, t);
-        this.noiseHit(0.12, v * 0.12, 'highpass', 4000, 6000, t);
-        break;
-      case 'chime':
-        this.tone('sine', 880 * p, 880 * p, 0.6, v * 0.3, t);
-        this.tone('sine', 1320 * p, 1320 * p, 0.45, v * 0.2, t);
-        this.tone('sine', 2640 * p, 2640 * p, 0.25, v * 0.1, t);
-        break;
+  /** The player's movement events from one step. */
+  onMove(events: readonly MoveEvent[]): void {
+    if (events.length === 0 || !this.live()) return;
+    try {
+      for (const e of events) {
+        switch (e.t) {
+          case 'step': this.play(playerSound('step', e.speed01, rand), 'step'); break;
+          case 'jump': this.play(playerSound('jump', 0, rand), 'jump'); break;
+          case 'land': if (e.impact > 2) this.play(playerSound('land', e.impact / 14, rand), 'land'); break;
+          case 'dash': this.play(playerSound('dash', 0, rand), 'dash'); break;
+          case 'slide': this.play(playerSound('slide', (e.speed - PLAYER.slideMinSpeed) / (PLAYER.maxSpeed - PLAYER.slideMinSpeed), rand), 'slide'); break;
+          default: break;
+        }
+      }
+    } catch {
+      // ignore
     }
   }
 
-  private effect(kind: EffectKind, radius: number, t: number): void {
-    switch (kind) {
-      case 'explode':
-        this.noiseHit(0.5 + radius * 0.04, 0.5, 'lowpass', 1600, 60, t);
-        this.tone('sine', 80, 26, 0.45, 0.45, t);
-        break;
-      case 'freeze':
-        this.tone('sine', 2600, 2400, 0.25, 0.08, t);
-        this.tone('sine', 3900, 3700, 0.2, 0.05, t + 0.03);
-        break;
-      case 'burn': case 'zone':
-        this.noiseHit(0.3, 0.12, 'bandpass', 1400, 700, t);
-        break;
-      case 'shock': case 'mark':
-        this.tone('sawtooth', 220, 1800, 0.08, 0.12, t);
-        this.tone('sawtooth', 1800, 200, 0.08, 0.1, t + 0.08);
-        break;
-      case 'pull': case 'gravityFlip':
-        this.tone('sine', 180, 700, 0.3, 0.18, t);
-        break;
-      case 'push': case 'recoilJump':
-        this.tone('sine', 700, 140, 0.25, 0.2, t);
-        this.noiseHit(0.12, 0.12, 'lowpass', 1200, 300, t);
-        break;
-      case 'teleport': case 'swap':
-        this.tone('sine', 400, 1700, 0.16, 0.15, t);
-        this.tone('triangle', 1700, 400, 0.16, 0.08, t + 0.05);
-        break;
-      case 'heal': case 'shield': case 'leech':
-        this.tone('sine', 660, 660, 0.25, 0.12, t);
-        this.tone('sine', 990, 990, 0.3, 0.1, t + 0.08);
-        break;
-      case 'slowTime':
-        this.tone('sine', 420, 90, 0.7, 0.2, t);
-        break;
-      case 'confetti':
-        for (let i = 0; i < 5; i++) this.tone('square', 900 + Math.random() * 1500, 1200 + Math.random() * 1500, 0.05, 0.05, t + i * 0.04);
-        break;
-      case 'grow': case 'damageBoost': case 'rateBoost':
-        this.tone('triangle', 300, 900, 0.18, 0.12, t);
-        break;
-      case 'shrink': case 'charm':
-        this.tone('triangle', 900, 300, 0.18, 0.12, t);
-        break;
-      case 'spawn': case 'split': case 'ricochet':
-        this.tone('square', 600, 950, 0.04, 0.06, t);
-        break;
+  /** Once per rendered frame. */
+  frame(dt: number, f: AudioFrame): void {
+    const ctx = this.live();
+    if (!ctx) return;
+    try {
+      const t = ctx.currentTime;
+      const fighting = f.phase === 'fighting' || f.phase === 'playing';
+      this.lastCharge = f.charge01;
+      this.pollPhase(f, dt);
+      this.pollEnemies(f.sim, fighting);
+      this.pollPips(f.sim.player.pips, fighting, dt);
+
+      const v = this.voiceOf(f.sim.recipe);
+      const humOn = fighting && v.kind === 'beam' && t - this.lastFireT < BEAM_HOLD_S;
+      this.setHum(v, humOn);
+      this.setWhine(v, fighting ? f.charge01 : 0);
+      const calm = !(f.phase === 'fighting');
+      this.music(f.room, f.enemies, calm, f.phase === 'playing');
+    } catch {
+      // ignore
     }
   }
 
-  private click(t: number, v: number): void {
-    this.noiseHit(0.025, v, 'highpass', 2500, 2500, t);
-    this.tone('square', 1800, 900, 0.02, v * 0.3, t);
+  // ---------------------------------------------------------------- polling
+
+  private pollPhase(f: AudioFrame, dt: number): void {
+    const prev = this.phase;
+    const now = f.phase;
+    if (now !== prev) {
+      this.phase = now;
+      if (now === 'cleared') this.play(uiSound('clear', rand), 'clear');
+      else if (now === 'dead') this.play(uiSound('death', rand), 'death');
+      else if (now === 'fighting' && (prev === 'building' || prev === 'cleared' || prev === 'typing')) this.play(uiSound('gunReady', rand), 'ready');
+      if (now === 'building') { this.buildT = 0; this.buildN = 0; }
+    }
+    if (now === 'building') {
+      this.buildT -= dt;
+      if (this.buildT <= 0) {
+        this.buildT += BUILD_NOTE_S;
+        this.play(uiSound('buildNote', rand, this.buildN++), 'build');
+      }
+    }
   }
 
-  private tone(wave: Wave, f0: number, f1: number, dur: number, vol: number, t: number): void {
+  private pollEnemies(sim: Sim, fighting: boolean): void {
+    if (sim !== this.sim) {
+      this.sim = sim;
+      this.enemies.clear();
+    }
+    const alive = new Set<number>();
+    for (const tg of sim.targets) {
+      if (!tg.alive || tg.kind === 'dummy') continue;
+      alive.add(tg.id);
+      const ai = tg.ai;
+      let seen = this.enemies.get(tg.id);
+      if (!seen) {
+        seen = { kind: tg.kind, fireS: ai?.fireS ?? 0, spawnS: ai?.spawnS ?? 0, contactS: ai?.contactS ?? 0, x: tg.pos[0], z: tg.pos[2], walked: 0 };
+        this.enemies.set(tg.id, seen);
+        const s = enemySound(tg.kind, 'spawn', rand);
+        if (s && fighting) this.play(s, `spawn:${tg.kind}`);
+        continue;
+      }
+      if (ai && fighting) {
+        // Shooter about to fire, boss about to burst: a rising tell.
+        const tell = tg.kind === 'shooter' ? 0.4 : tg.kind === 'boss' ? 0.6 : -1;
+        if (tell > 0 && seen.fireS > tell && ai.fireS <= tell) this.cue(tg, 'windup');
+        // Boss about to spawn swarm: roar.
+        if (tg.kind === 'boss' && seen.spawnS > 1 && ai.spawnS <= 1) this.cue(tg, 'roar');
+        // Contact wind-up (shield, swarm): a buzz as it starts.
+        if (seen.contactS <= 0 && ai.contactS > 0) this.cue(tg, 'windup');
+        if (tg.kind === 'boss') {
+          seen.walked += Math.hypot(tg.pos[0] - seen.x, tg.pos[2] - seen.z);
+          if (seen.walked >= STOMP_M) { seen.walked = 0; this.cue(tg, 'stomp'); }
+        }
+      }
+      seen.fireS = ai?.fireS ?? 0;
+      seen.spawnS = ai?.spawnS ?? 0;
+      seen.contactS = ai?.contactS ?? 0;
+      seen.x = tg.pos[0];
+      seen.z = tg.pos[2];
+    }
+    for (const id of this.enemies.keys()) if (!alive.has(id)) this.enemies.delete(id);
+  }
+
+  private cue(tg: Target, cue: 'windup' | 'roar' | 'stomp'): void {
+    const s = enemySound(tg.kind, cue, rand);
+    if (s) this.play(s, `${cue}:${tg.kind}`);
+  }
+
+  private pollPips(pips: number, fighting: boolean, dt: number): void {
+    if (this.pips >= 0 && pips > this.pips) this.play(playerSound('heal', 0, rand), 'heal');
+    this.pips = pips;
+    const period = fighting ? heartbeatPeriod(pips) : 0;
+    if (period <= 0) { this.heartT = 0; return; }
+    this.heartT -= dt;
+    if (this.heartT <= 0) {
+      this.heartT = period;
+      this.play(playerSound('heartbeat', pips === 1 ? 1 : 0.5, rand), 'heart');
+    }
+  }
+
+  // ---------------------------------------------------------------- continuous voices
+
+  private setHum(v: GunVoice, on: boolean): void {
     const ctx = this.ctx!;
-    const osc = ctx.createOscillator();
-    osc.type = wave;
-    osc.frequency.setValueAtTime(Math.max(20, f0), t);
-    if (f1 !== f0) osc.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.linearRampToValueAtTime(vol, t + 0.004);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    osc.connect(g);
-    g.connect(this.out!);
-    osc.start(t);
-    osc.stop(t + dur + 0.02);
+    const h = beamHum(v);
+    const key = `${h.f}|${h.wave}`;
+    if (!this.hum && !on) return;
+    if (!this.hum || this.hum.key !== key) {
+      if (this.hum) { this.stopNodes(this.hum.gain, [this.hum.a, this.hum.b]); this.hum = null; }
+      const a = ctx.createOscillator();
+      const b = ctx.createOscillator();
+      a.type = h.wave; b.type = h.wave;
+      a.frequency.value = h.f;
+      b.frequency.value = h.f * 2;
+      b.detune.value = h.detune;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = h.filterHz;
+      filter.Q.value = 4;
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      a.connect(filter); b.connect(filter); filter.connect(gain); gain.connect(this.sfx!);
+      a.start(); b.start();
+      this.hum = { a, b, filter, gain, key };
+    }
+    const t = ctx.currentTime;
+    this.hum.gain.gain.setTargetAtTime(on ? h.vol : 0, t, on ? 0.02 : 0.05);
+    // A slow wobble in the filter keeps it alive.
+    this.hum.filter.frequency.setTargetAtTime(h.filterHz * (1 + 0.25 * Math.sin(t * 9)), t, 0.03);
   }
 
-  private noiseHit(dur: number, vol: number, type: BiquadFilterType, f0: number, f1: number, t: number): void {
+  private setWhine(v: GunVoice, c01: number): void {
+    const ctx = this.ctx!;
+    if (!this.whine && c01 <= 0) return;
+    if (!this.whine) {
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      osc.connect(gain); gain.connect(this.sfx!);
+      osc.start();
+      this.whine = { osc, gain };
+    }
+    const w = chargeWhine(v, c01);
+    const t = ctx.currentTime;
+    this.whine.osc.frequency.setTargetAtTime(w.f, t, 0.03);
+    this.whine.gain.gain.setTargetAtTime(c01 > 0 ? w.vol : 0, t, c01 > 0 ? 0.03 : 0.02);
+  }
+
+  private stopNodes(gain: GainNode, oscs: OscillatorNode[]): void {
+    const t = this.ctx!.currentTime;
+    gain.gain.setTargetAtTime(0, t, 0.02);
+    for (const o of oscs) o.stop(t + 0.15);
+  }
+
+  // ---------------------------------------------------------------- music
+
+  private music(room: number, enemies: number, calm: boolean, range: boolean): void {
+    const ctx = this.ctx!;
+    const now = ctx.currentTime;
+    // The range gets the calm loop; so do typing, building, paused and dead.
+    const k = musicIntensity(room, enemies, calm || range);
+    const bpm = musicTempo(room, enemies, calm || range);
+    if (this.nextStepT < now - 0.25) this.nextStepT = now + 0.05; // after a stall or hidden tab
+    let guard = 0;
+    while (this.nextStepT < now + LOOKAHEAD_S && guard++ < 16) {
+      const stepS = stepSeconds(bpm);
+      for (const n of musicStep(this.musicStepN, k)) this.note(n, this.nextStepT, stepS, k);
+      this.musicStepN++;
+      this.nextStepT += stepS;
+    }
+  }
+
+  private note(n: MusicNote, t: number, stepS: number, k: number): void {
+    const ctx = this.ctx!;
+    const out = this.musicBus!;
+    const env = (g: GainNode, vol: number, dur: number, attack = 0.005) => {
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(vol, t + attack);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    };
+    switch (n.voice) {
+      case 'bass': {
+        const o = ctx.createOscillator();
+        o.type = 'sawtooth';
+        o.frequency.value = midiHz(n.midi);
+        const f = ctx.createBiquadFilter();
+        f.type = 'lowpass';
+        f.frequency.value = 250 + 900 * k;
+        const g = ctx.createGain();
+        const dur = Math.max(0.08, n.steps * stepS * 0.9);
+        env(g, 0.35 * n.vel, dur, 0.01);
+        o.connect(f); f.connect(g); g.connect(out);
+        o.start(t); o.stop(t + dur + 0.05);
+        break;
+      }
+      case 'arp': {
+        const o = ctx.createOscillator();
+        o.type = k > 0.5 ? 'square' : 'triangle';
+        o.frequency.value = midiHz(n.midi);
+        const g = ctx.createGain();
+        const dur = Math.min(0.25, n.steps * stepS * 1.5);
+        env(g, 0.12 * n.vel, dur);
+        o.connect(g); g.connect(out);
+        o.start(t); o.stop(t + dur + 0.05);
+        break;
+      }
+      case 'kick': {
+        const o = ctx.createOscillator();
+        o.type = 'sine';
+        o.frequency.setValueAtTime(150, t);
+        o.frequency.exponentialRampToValueAtTime(45, t + 0.12);
+        const g = ctx.createGain();
+        env(g, 0.7 * n.vel, 0.16, 0.002);
+        o.connect(g); g.connect(out);
+        o.start(t); o.stop(t + 0.2);
+        break;
+      }
+      case 'snare':
+        this.noiseNode(out, 'highpass', 1500, 1500, t, 0.12, 0.35 * n.vel, 1, 0.002);
+        break;
+      case 'hat':
+        this.noiseNode(out, 'highpass', 7500, 7500, t, 0.03, 0.12 * n.vel, 1, 0.001);
+        break;
+    }
+  }
+
+  // ---------------------------------------------------------------- playing sounds
+
+  /** The context if it is running and sound can play. */
+  private live(): AudioContext | null {
+    const ctx = this.ctx;
+    return ctx && ctx.state === 'running' ? ctx : null;
+  }
+
+  private voiceOf(r: Recipe): GunVoice {
+    if (r !== this.voiceRecipe || !this.voice) {
+      this.voiceRecipe = r;
+      this.voice = gunVoice(r);
+    }
+    return this.voice;
+  }
+
+  /** Plays `s` now if the voice limiter lets it. */
+  private play(s: Sound, key?: string): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.sfx) return;
+    const t = ctx.currentTime;
+    if (!this.limiter.admit(s, t, key)) return;
+    for (const l of s.layers) this.layer(l, t + l.at);
+  }
+
+  private layer(l: Layer, t: number): void {
+    if (l.src === 'noise') {
+      this.noiseNode(this.sfx!, l.filter ?? 'lowpass', l.f0, l.f1, t, l.dur, l.vol, l.q ?? 1, l.attack ?? 0.003);
+      return;
+    }
+    const ctx = this.ctx!;
+    const o = ctx.createOscillator();
+    o.type = l.wave ?? 'sine';
+    o.frequency.setValueAtTime(l.f0, t);
+    if (l.f1 !== l.f0) o.frequency.exponentialRampToValueAtTime(l.f1, t + l.dur);
+    const g = ctx.createGain();
+    const attack = Math.min(l.attack ?? 0.003, l.dur * 0.5);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(l.vol, t + attack);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + l.dur);
+    o.connect(g);
+    g.connect(this.sfx!);
+    o.start(t);
+    o.stop(t + l.dur + 0.02);
+  }
+
+  private noiseNode(out: AudioNode, type: BiquadFilterType, f0: number, f1: number, t: number, dur: number, vol: number, q: number, attack: number): void {
     const ctx = this.ctx!;
     const src = ctx.createBufferSource();
     src.buffer = this.noise;
     const filter = ctx.createBiquadFilter();
     filter.type = type;
+    filter.Q.value = q;
     filter.frequency.setValueAtTime(f0, t);
     if (f1 !== f0) filter.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
     const g = ctx.createGain();
+    const a = Math.min(attack, dur * 0.5);
     g.gain.setValueAtTime(0.0001, t);
-    g.gain.linearRampToValueAtTime(vol, t + 0.003);
+    g.gain.linearRampToValueAtTime(vol, t + a);
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     src.connect(filter);
     filter.connect(g);
-    g.connect(this.out!);
+    g.connect(out);
     src.start(t, Math.random() * 0.5);
     src.stop(t + dur + 0.02);
+  }
+}
+
+const midiHz = (m: number) => 440 * 2 ** ((m - 69) / 12);
+
+function kindOf(sim: Sim, id: number): EnemyKindName {
+  for (const tg of sim.targets) if (tg.id === id) return tg.kind;
+  return 'dummy';
+}
+
+function storage(): Storage | null {
+  try {
+    return typeof localStorage === 'undefined' ? null : localStorage;
+  } catch {
+    return null;
   }
 }

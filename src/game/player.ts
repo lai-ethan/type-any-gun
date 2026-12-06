@@ -1,50 +1,205 @@
-// First-person player movement: walking, jumping, dashing, and collision with the
+// First-person player movement: momentum-first arena movement (fast ground
+// acceleration and friction, crouch-slide, slide-hop and bunny-hop, air control
+// and air strafing, a low quick jump with coyote time, buffering and a variable
+// height, a dash with a moment of invulnerability) and collision with the
 // arena's solids and bounds. Pure: no three.js, no DOM, no clock. The game calls
 // stepPlayer once per fixed sim step, before sim.step.
 //
 // `pos` is the player's feet; the player's body is a box `radius` wide on each side
 // and `height` tall. Yaw 0 looks along -z (three.js camera default); positive yaw
 // turns left. Pitch is positive looking up.
+//
+// The shared PlayerState (sim/types.ts) has no room for movement timers, so they
+// live in a PlayerMotion beside it (`motionOf(p)`). PlayerMotion also carries the
+// values the renderer and the sound read (speed01, fovKick, dashT, landImpulse,
+// strafeTilt, bob, eyeOffset, crouch) and the step's movement events (footsteps,
+// jumps, landings, dashes, slides), cleared at the start of every step.
+//
+// Arena size is never assumed: every limit comes from the `bounds` passed in.
 
 import type { AABB, PlayerState } from '../sim/types';
 
-export interface MoveInput { fwd: number; right: number; jump: boolean; dash: boolean; yaw: number; pitch: number }
+export interface MoveInput {
+  fwd: number; right: number;
+  /** Jump key held. A press is its rising edge; holding it does not hop again. */
+  jump: boolean;
+  /** Dash edge (one step). */
+  dash: boolean;
+  yaw: number; pitch: number;
+  /** Crouch key held: crouch-walk when slow, slide when fast. */
+  crouch?: boolean;
+}
 
 export const PLAYER = {
-  /** Walk speed, m/s. */
-  speed: 7,
-  /** Upward speed of a jump, m/s (apex 5.5² / (2 × 18) ≈ 0.84 m). */
-  jumpSpeed: 5.5,
+  /** Top run speed on the ground from input alone, m/s. */
+  speed: 8.5,
+  /** Crouch-walk speed, m/s. */
+  crouchSpeed: 4,
+  /** Ground acceleration toward the wanted velocity, m/s² (0 → 8.5 m/s in about 0.07 s). */
+  groundAccel: 120,
+  /** Ground braking with no input, m/s² (8.5 m/s → 0 in about 0.09 s). */
+  groundFriction: 95,
+  /** Speed above `speed` on the ground (after a slide or a dash) bleeds off at this, m/s². */
+  overspeedDecay: 30,
+  /** Hard cap on horizontal speed from momentum (slides, hops, dash), m/s. */
+  maxSpeed: 16,
+
+  /** Upward speed of a jump, m/s (apex 7.4² / (2 × 26) ≈ 1.05 m, about 0.57 s in the air). */
+  jumpSpeed: 7.4,
   /** m/s². */
-  gravity: 18,
-  dashSpeed: 14,
-  dashS: 0.18,
+  gravity: 26,
+  /** Releasing jump while rising multiplies the upward speed by this (once): short hops. */
+  jumpCut: 0.45,
+  /** Seconds after walking off an edge that a jump still works. */
+  coyoteS: 0.1,
+  /** Seconds a jump pressed before landing is remembered. */
+  jumpBufferS: 0.12,
+
+  /** In the air, acceleration toward the wanted velocity, m/s² (generous air control). */
+  airAccel: 45,
+  /** Turning the velocity toward the input in the air keeps its speed; strafing gains this much, m/s². */
+  airStrafeGain: 3,
+  /** Air drag with no input, per second (exponential; momentum mostly carries). */
+  airDrag: 0.15,
+
+  /** A slide starts from at least this ground speed, m/s. */
+  slideMinSpeed: 5.5,
+  /** Speed added when a slide starts (not within slideBoostCooldownS of the last boost), m/s. */
+  slideBoost: 2.5,
+  /** A slide's boost never takes the speed past this, m/s. */
+  slideBoostCap: 14,
+  slideBoostCooldownS: 0.6,
+  /** Slide friction, m/s²: momentum carries. */
+  slideFriction: 3,
+  /** After this long a slide gets ground friction back (it is just a crouch run then). */
+  slideMaxS: 1.1,
+  /** Turning while sliding, rad/s at most. */
+  slideSteer: 2.5,
+
+  dashSpeed: 20,
+  dashS: 0.14,
   /** Seconds from the start of one dash until the next may start. */
-  dashCooldownS: 1.2,
+  dashCooldownS: 1,
+  /** Invulnerable this long from the start of a dash (main.ts writes it into the sim). */
+  dashGraceS: 0.2,
+  /** Horizontal speed kept when a dash ends: at least this multiple of `speed`. */
+  dashCarry: 1.2,
+
   radius: 0.4,
   eyeHeight: 1.6,
   /** Body height for collisions (eye plus a little head). */
   height: 1.8,
   pips: 5,
-  /**
-   * In the air, horizontal velocity moves toward the input velocity at this rate per
-   * second (exponential), so a recoil jump or a dash keeps its momentum for a moment.
-   * On the ground it follows the input at once.
-   */
-  airControl: 6,
+
+  /** Metres of ground travel per footstep. */
+  strideM: 2.1,
+  /** Head bob depth at full speed, m. */
+  bobM: 0.05,
+  /** Eye drop while crouching or sliding, m. */
+  crouchDropM: 0.55,
+  /** Camera roll at full strafe, radians (positive = roll right). */
+  strafeTiltRad: 0.035,
+  /** Extra field of view at maxSpeed, degrees. */
+  fovKickDeg: 10,
+  /** How deep a landing dips the eye at most, m. */
+  landDipM: 0.16,
 } as const;
 
-/** Dash timers kept beside the shared PlayerState, which has no dash fields. */
-interface DashState { left: number; cooldown: number; dx: number; dz: number }
-const dashes = new WeakMap<PlayerState, DashState>();
+export type MoveEvent =
+  | { t: 'step'; speed01: number }
+  | { t: 'jump'; speed: number }
+  | { t: 'land'; impact: number }
+  | { t: 'dash' }
+  | { t: 'slide'; speed: number }
+  | { t: 'slideEnd' };
 
-function dashOf(p: PlayerState): DashState {
-  let d = dashes.get(p);
-  if (!d) {
-    d = { left: 0, cooldown: 0, dx: 0, dz: 0 };
-    dashes.set(p, d);
+/** Movement state kept beside a PlayerState, plus what the renderer and sound read. */
+export interface PlayerMotion {
+  // ---- timers and flags (movement)
+  coyote: number;
+  jumpBuffer: number;
+  jumpHeld: boolean;
+  /** Rising from a player jump that has not been cut yet. */
+  jumpRising: boolean;
+  dashLeft: number;
+  dashCooldown: number;
+  dashDx: number;
+  dashDz: number;
+  /** Horizontal speed when the dash started (kept at its end if above the carry). */
+  dashEntry: number;
+  /** Seconds of dash invulnerability left. */
+  dashGraceS: number;
+  sliding: boolean;
+  slideS: number;
+  slideBoostCooldown: number;
+  bobPhase: number;
+
+  // ---- read by the renderer (all smooth, updated each step)
+  /** Horizontal speed / PLAYER.speed, clamped to 0..1. */
+  speed01: number;
+  /** Horizontal speed, m/s. */
+  hSpeed: number;
+  /** Extra FOV in degrees from speed above a run and from dashing (0..fovKickDeg). */
+  fovKick: number;
+  /** Dash progress 0..1 while dashing, 0 otherwise. */
+  dashT: number;
+  /** Dash readiness 0..1 (1 = ready). */
+  dashReady01: number;
+  /** 0..1, set by a landing (harder = bigger) and decaying. */
+  landImpulse: number;
+  /** Camera roll, radians, toward the strafe direction. */
+  strafeTilt: number;
+  /** Vertical head bob, m (≤ 0). */
+  bob: number;
+  /** Sideways head bob, m. */
+  bobSide: number;
+  /** 0..1 crouch amount (eased). */
+  crouch: number;
+  /** Total eye height offset (bob, landing dip, crouch), m; add to eyeHeight. */
+  eyeOffset: number;
+
+  /** What happened this step (sounds). Cleared at the start of each step. */
+  events: MoveEvent[];
+}
+
+const motions = new WeakMap<PlayerState, PlayerMotion>();
+
+function newMotion(): PlayerMotion {
+  return {
+    coyote: 0, jumpBuffer: 0, jumpHeld: false, jumpRising: false,
+    dashLeft: 0, dashCooldown: 0, dashDx: 0, dashDz: 0, dashEntry: 0, dashGraceS: 0,
+    sliding: false, slideS: 0, slideBoostCooldown: 0, bobPhase: 0,
+    speed01: 0, hSpeed: 0, fovKick: 0, dashT: 0, dashReady01: 1, landImpulse: 0, strafeTilt: 0,
+    bob: 0, bobSide: 0, crouch: 0, eyeOffset: 0, events: [],
+  };
+}
+
+/** The movement state of `p` (created on first use). */
+export function motionOf(p: PlayerState): PlayerMotion {
+  let m = motions.get(p);
+  if (!m) {
+    m = newMotion();
+    motions.set(p, m);
   }
-  return d;
+  return m;
+}
+
+/** Forgets timers and momentum (a new room). */
+export function resetMotion(p: PlayerState): void {
+  motions.set(p, newMotion());
+}
+
+/**
+ * Copies the player into the sim's player before a sim step: position, velocity,
+ * aim, airborne, and the dash's invulnerability (as a floor under `invulnS`).
+ */
+export function syncToSim(me: PlayerState, sp: PlayerState): void {
+  sp.pos[0] = me.pos[0]; sp.pos[1] = me.pos[1]; sp.pos[2] = me.pos[2];
+  sp.vel[0] = me.vel[0]; sp.vel[1] = me.vel[1]; sp.vel[2] = me.vel[2];
+  sp.aim[0] = me.aim[0]; sp.aim[1] = me.aim[1]; sp.aim[2] = me.aim[2];
+  sp.airborne = me.airborne;
+  const grace = motionOf(me).dashGraceS;
+  if (grace > sp.invulnS) sp.invulnS = grace;
 }
 
 const EPS = 1e-9;
@@ -59,7 +214,7 @@ function overlaps(p: PlayerState, s: AABB): boolean {
 }
 
 /** Moves along horizontal axis `a` (0 = x, 2 = z) by `d` and pushes the player out of solids and bounds. */
-function moveHorizontal(p: PlayerState, a: 0 | 2, d: number, solids: AABB[], bounds: AABB): void {
+function moveHorizontal(p: PlayerState, a: 0 | 2, d: number, solids: readonly AABB[], bounds: AABB): void {
   const r = PLAYER.radius;
   p.pos[a] += d;
   for (const s of solids) {
@@ -78,7 +233,7 @@ function moveHorizontal(p: PlayerState, a: 0 | 2, d: number, solids: AABB[], bou
 }
 
 /** Moves vertically by `d`; returns true when the player ends standing on something. */
-function moveVertical(p: PlayerState, d: number, solids: AABB[], bounds: AABB): boolean {
+function moveVertical(p: PlayerState, d: number, solids: readonly AABB[], bounds: AABB): boolean {
   let grounded = false;
   p.pos[1] += d;
   for (const s of solids) {
@@ -102,10 +257,42 @@ function moveVertical(p: PlayerState, d: number, solids: AABB[], bounds: AABB): 
   return grounded;
 }
 
-/** Advances the player by `dt` seconds: aim, walk, jump, dash, gravity, collisions. Mutates `p`. */
-export function stepPlayer(p: PlayerState, m: MoveInput, solids: AABB[], bounds: AABB, dt: number): void {
-  const dash = dashOf(p);
-  dash.cooldown = Math.max(0, dash.cooldown - dt);
+/** Moves horizontal velocity (vx, vz) toward (tx, tz) by at most `maxDelta`; writes into p.vel. */
+function approach(p: PlayerState, tx: number, tz: number, maxDelta: number): void {
+  const dx = tx - p.vel[0];
+  const dz = tz - p.vel[2];
+  const d = Math.hypot(dx, dz);
+  if (d <= maxDelta || d < EPS) { p.vel[0] = tx; p.vel[2] = tz; return; }
+  p.vel[0] += (dx / d) * maxDelta;
+  p.vel[2] += (dz / d) * maxDelta;
+}
+
+/** Scales horizontal velocity to speed `s` (keeps its direction). */
+function setHSpeed(p: PlayerState, s: number): void {
+  const h = Math.hypot(p.vel[0], p.vel[2]);
+  if (h < EPS) return;
+  p.vel[0] *= s / h;
+  p.vel[2] *= s / h;
+}
+
+const clamp01 = (x: number) => (x < 0 ? 0 : x > 1 ? 1 : x);
+/** Exponential ease of `cur` toward `target` at `rate` per second. */
+const ease = (cur: number, target: number, rate: number, dt: number) => cur + (target - cur) * (1 - Math.exp(-rate * dt));
+
+/**
+ * Advances the player by `dt` seconds: aim, ground and air movement, jump, slide,
+ * dash, gravity, collisions, and the presentation values in motionOf(p). Mutates `p`.
+ */
+export function stepPlayer(p: PlayerState, m: MoveInput, solids: readonly AABB[], bounds: AABB, dt: number): void {
+  const mo = motionOf(p);
+  const ev = mo.events;
+  ev.length = 0;
+  const P = PLAYER;
+  mo.dashCooldown = Math.max(0, mo.dashCooldown - dt);
+  mo.dashGraceS = Math.max(0, mo.dashGraceS - dt);
+  mo.slideBoostCooldown = Math.max(0, mo.slideBoostCooldown - dt);
+  mo.jumpBuffer = Math.max(0, mo.jumpBuffer - dt);
+  mo.coyote = Math.max(0, mo.coyote - dt);
 
   const sy = Math.sin(m.yaw);
   const cy = Math.cos(m.yaw);
@@ -119,39 +306,172 @@ export function stepPlayer(p: PlayerState, m: MoveInput, solids: AABB[], bounds:
   let wz = m.fwd * -cy + m.right * -sy;
   const len = Math.hypot(wx, wz);
   if (len > 1) { wx /= len; wz /= len; }
+  const crouch = !!m.crouch;
 
-  if (m.dash && dash.cooldown <= 0) {
-    if (len > EPS) { dash.dx = wx / len; dash.dz = wz / len; }
-    else { dash.dx = -sy; dash.dz = -cy; }
-    dash.left = PLAYER.dashS;
-    dash.cooldown = PLAYER.dashCooldownS;
-  }
-
-  const tx = wx * PLAYER.speed;
-  const tz = wz * PLAYER.speed;
   // Upward speed while marked grounded comes from an effect (recoil jump): treat it as air.
-  if (!p.airborne && p.vel[1] <= 0) {
-    p.vel[0] = tx;
-    p.vel[2] = tz;
+  const wasAirborne = p.airborne;
+  let grounded = !p.airborne && p.vel[1] <= 0;
+  if (grounded) mo.coyote = P.coyoteS;
+
+  // ---- jump: press edge buffered; coyote time after leaving an edge
+  const pressed = m.jump && !mo.jumpHeld;
+  mo.jumpHeld = m.jump;
+  if (pressed) mo.jumpBuffer = P.jumpBufferS;
+  let jumped = false;
+  if (mo.jumpBuffer > 0 && (grounded || mo.coyote > 0) && p.vel[1] <= P.jumpSpeed) {
+    p.vel[1] = P.jumpSpeed;
+    mo.jumpBuffer = 0;
+    mo.coyote = 0;
+    mo.jumpRising = true;
+    jumped = true;
+    grounded = false;
+    // Hop momentum: horizontal speed is kept (no ground friction this step), up to the cap.
+    const h = Math.hypot(p.vel[0], p.vel[2]);
+    if (h > P.maxSpeed) setHSpeed(p, P.maxSpeed);
+    if (mo.sliding) { mo.sliding = false; ev.push({ t: 'slideEnd' }); }
+    ev.push({ t: 'jump', speed: Math.min(h, P.maxSpeed) });
+  }
+  // Variable height: letting go while rising cuts the jump once.
+  if (mo.jumpRising && !m.jump && p.vel[1] > 0) {
+    p.vel[1] *= P.jumpCut;
+    mo.jumpRising = false;
+  }
+  if (p.vel[1] <= 0) mo.jumpRising = false;
+
+  // ---- dash
+  if (m.dash && mo.dashCooldown <= 0) {
+    if (len > EPS) { mo.dashDx = wx / len; mo.dashDz = wz / len; }
+    else { mo.dashDx = -sy; mo.dashDz = -cy; }
+    mo.dashLeft = P.dashS;
+    mo.dashEntry = Math.hypot(p.vel[0], p.vel[2]);
+    mo.dashCooldown = P.dashCooldownS;
+    mo.dashGraceS = P.dashGraceS;
+    if (!grounded && p.vel[1] < 0) p.vel[1] = 0; // a moment of hang in the air
+    ev.push({ t: 'dash' });
+  }
+
+  // ---- slide: crouching while fast on the ground (also on landing with crouch held)
+  let hs = Math.hypot(p.vel[0], p.vel[2]);
+  if (grounded && crouch && !mo.sliding && hs >= P.slideMinSpeed) {
+    mo.sliding = true;
+    mo.slideS = 0;
+    if (mo.slideBoostCooldown <= 0) {
+      const boosted = Math.max(hs, Math.min(hs + P.slideBoost, P.slideBoostCap));
+      setHSpeed(p, boosted);
+      hs = boosted;
+      mo.slideBoostCooldown = P.slideBoostCooldownS;
+    }
+    ev.push({ t: 'slide', speed: hs });
+  }
+  if (mo.sliding && (!crouch || (!grounded && !jumped) || hs < P.crouchSpeed)) {
+    mo.sliding = false;
+    ev.push({ t: 'slideEnd' });
+  }
+
+  // ---- horizontal velocity
+  const topSpeed = crouch && !mo.sliding ? P.crouchSpeed : P.speed;
+  const tx = wx * topSpeed;
+  const tz = wz * topSpeed;
+  if (grounded) {
+    if (mo.sliding) {
+      mo.slideS += dt;
+      // Momentum carries: low friction, and the input steers the slide a little.
+      const fr = mo.slideS < P.slideMaxS ? P.slideFriction : P.groundFriction * 0.5;
+      const ns = Math.max(0, hs - fr * dt);
+      if (len > EPS && hs > EPS) {
+        const cur = Math.atan2(p.vel[2], p.vel[0]);
+        const want = Math.atan2(wz, wx);
+        let d = want - cur;
+        d = Math.atan2(Math.sin(d), Math.cos(d));
+        // Only steer toward inputs within 100° of the slide (no reversing a slide by steering).
+        if (Math.abs(d) < 1.75) {
+          const turn = Math.max(-P.slideSteer * dt, Math.min(P.slideSteer * dt, d));
+          const a = cur + turn;
+          p.vel[0] = Math.cos(a) * hs;
+          p.vel[2] = Math.sin(a) * hs;
+        }
+      }
+      setHSpeed(p, ns);
+    } else if (hs > topSpeed + EPS && len > EPS && (p.vel[0] * wx + p.vel[2] * wz) > 0) {
+      // Above a run (after a slide or a dash) with input along: steer fast, bleed the excess gently.
+      const keep = Math.max(topSpeed, hs - P.overspeedDecay * dt);
+      approach(p, (wx / len) * keep, (wz / len) * keep, P.groundAccel * dt);
+      setHSpeed(p, Math.min(keep, Math.hypot(p.vel[0], p.vel[2]) || keep));
+    } else {
+      approach(p, tx, tz, (len > EPS ? P.groundAccel : P.groundFriction) * dt);
+    }
+  } else if (len > EPS) {
+    // Air: generous control toward the input; turning keeps speed; strafing gains a little.
+    const before = hs;
+    // How sideways the input is to the motion (1 = pure strafe), before steering.
+    const side = before > EPS ? Math.abs(wx * p.vel[2] - wz * p.vel[0]) / (len * before) : 0;
+    const along = before > EPS ? (p.vel[0] * wx + p.vel[2] * wz) / (len * before) : 1;
+    approach(p, tx, tz, P.airAccel * dt);
+    if (before > topSpeed && along > -0.2) {
+      // Faster than a run and not braking: turning keeps the speed, strafing adds a little.
+      const after = Math.hypot(p.vel[0], p.vel[2]);
+      setHSpeed(p, Math.min(P.maxSpeed, Math.max(before, after) + P.airStrafeGain * side * dt));
+    }
   } else {
-    const k = Math.min(1, PLAYER.airControl * dt);
-    p.vel[0] += (tx - p.vel[0]) * k;
-    p.vel[2] += (tz - p.vel[2]) * k;
+    const k = Math.exp(-P.airDrag * dt);
+    p.vel[0] *= k;
+    p.vel[2] *= k;
   }
-  if (dash.left > EPS) {
+
+  // ---- dash overrides horizontal velocity while it runs
+  let dashEnded = false;
+  if (mo.dashLeft > EPS) {
     // The last step of a dash is partly dash, so the dash covers exactly dashSpeed × dashS.
-    const f = Math.min(1, dash.left / dt);
-    p.vel[0] = dash.dx * PLAYER.dashSpeed * f + p.vel[0] * (1 - f);
-    p.vel[2] = dash.dz * PLAYER.dashSpeed * f + p.vel[2] * (1 - f);
-    dash.left = Math.max(0, dash.left - dt);
+    const f = Math.min(1, mo.dashLeft / dt);
+    p.vel[0] = mo.dashDx * P.dashSpeed * f + p.vel[0] * (1 - f);
+    p.vel[2] = mo.dashDz * P.dashSpeed * f + p.vel[2] * (1 - f);
+    mo.dashLeft = Math.max(0, mo.dashLeft - dt);
+    dashEnded = mo.dashLeft <= EPS;
+  } else {
+    hs = Math.hypot(p.vel[0], p.vel[2]);
+    if (hs > P.maxSpeed) setHSpeed(p, P.maxSpeed);
   }
 
-  if (m.jump && !p.airborne) p.vel[1] = PLAYER.jumpSpeed;
-
+  // ---- move and collide
+  const vyBefore = p.vel[1];
   moveHorizontal(p, 0, p.vel[0] * dt, solids, bounds);
   moveHorizontal(p, 2, p.vel[2] * dt, solids, bounds);
   // Exact for constant gravity, so the jump apex does not depend on dt.
-  const dy = p.vel[1] * dt - 0.5 * PLAYER.gravity * dt * dt;
-  p.vel[1] -= PLAYER.gravity * dt;
+  const dy = p.vel[1] * dt - 0.5 * P.gravity * dt * dt;
+  p.vel[1] -= P.gravity * dt;
   p.airborne = !moveVertical(p, dy, solids, bounds);
+  if (dashEnded) {
+    // The dash ends in a run at dashCarry × speed (more if the input was faster): momentum.
+    const exit = Math.max(P.speed * P.dashCarry, Math.min(P.maxSpeed, mo.dashEntry));
+    if (p.vel[0] !== 0 || mo.dashDx === 0) p.vel[0] = mo.dashDx * exit;
+    if (p.vel[2] !== 0 || mo.dashDz === 0) p.vel[2] = mo.dashDz * exit;
+  }
+
+  if (wasAirborne && !p.airborne) {
+    const impact = Math.max(0, -(vyBefore - P.gravity * dt));
+    mo.landImpulse = Math.max(mo.landImpulse, clamp01(impact / 14));
+    ev.push({ t: 'land', impact });
+  }
+
+  // ---- presentation
+  hs = Math.hypot(p.vel[0], p.vel[2]);
+  mo.hSpeed = hs;
+  mo.speed01 = clamp01(hs / P.speed);
+  const over = clamp01((hs - P.speed) / (P.maxSpeed - P.speed));
+  mo.dashT = mo.dashLeft > EPS ? 1 - mo.dashLeft / P.dashS : 0;
+  mo.dashReady01 = 1 - mo.dashCooldown / P.dashCooldownS;
+  mo.fovKick = ease(mo.fovKick, P.fovKickDeg * Math.max(over, mo.dashT > 0 ? 0.7 : 0, mo.speed01 * 0.25), 8, dt);
+  mo.landImpulse *= Math.exp(-7 * dt);
+  mo.strafeTilt = ease(mo.strafeTilt, P.strafeTiltRad * Math.max(-1, Math.min(1, m.right)) * (0.4 + 0.6 * mo.speed01), 10, dt);
+  mo.crouch = ease(mo.crouch, crouch ? 1 : 0, 14, dt);
+  const onFeet = !p.airborne && !mo.sliding;
+  if (onFeet && hs > 0.5) {
+    const before = Math.floor(mo.bobPhase / Math.PI);
+    mo.bobPhase += (hs * dt / P.strideM) * Math.PI;
+    if (Math.floor(mo.bobPhase / Math.PI) !== before) ev.push({ t: 'step', speed01: mo.speed01 });
+  }
+  const bobAmp = onFeet ? P.bobM * mo.speed01 : 0;
+  mo.bob = ease(mo.bob, -bobAmp * Math.abs(Math.sin(mo.bobPhase)), 20, dt);
+  mo.bobSide = ease(mo.bobSide, bobAmp * 0.6 * Math.cos(mo.bobPhase), 20, dt);
+  mo.eyeOffset = mo.bob - mo.landImpulse * P.landDipM - mo.crouch * P.crouchDropM;
 }

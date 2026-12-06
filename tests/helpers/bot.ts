@@ -10,11 +10,12 @@
 // trigger (a charge gun is released when full), reloads when the gun is empty
 // and not already reloading, dashes whenever an enemy is within DASH_NEAR m,
 // and answers each cleared room with the next change from its list (blank once
-// the list runs out). Deterministic for a seed: no clock, no Math.random. Each
-// run stops at a sim-time cap so a test can never hang.
+// the list runs out). It pushes the stick to MOVE_SCALE, never jumps, crouches
+// or slides. Deterministic for a seed: no clock, no Math.random. Each run stops
+// at a sim-time cap so a test can never hang.
 
 import { Run } from '../../src/game/run';
-import { stepPlayer, PLAYER, type MoveInput } from '../../src/game/player';
+import { resetMotion, stepPlayer, syncToSim, PLAYER, type MoveInput } from '../../src/game/player';
 import { ARENA_BOUNDS } from '../../src/game/rooms';
 import { DT, EYE_HEIGHT } from '../../src/sim/sim';
 import type { AABB, FireInput, PlayerState, Target, Vec3 } from '../../src/sim/types';
@@ -34,6 +35,12 @@ const SHIELD_PENALTY = 12;
 const BACK_OFF = 2.6;
 /** Stay this far from the arena's walls when circling. */
 const WALL_MARGIN = 3;
+/**
+ * The bot pushes the stick this far (0..1): 0.9 × PLAYER.speed ≈ 7.7 m/s. At full
+ * stick the faster movement (8.5 m/s, dash grace) made it dodge well enough to clear
+ * the boss room untouched on some seeds; the difficulty checks were set for a plainer player.
+ */
+export const MOVE_SCALE = 0.9;
 
 export interface RoomLog {
   room: number;
@@ -94,6 +101,7 @@ export async function playRun(gun: string, seed: number, opts: BotOptions = {}):
     me.pos = [...p.pos];
     me.vel = [...p.vel];
     me.airborne = false;
+    resetMotion(me);
     yaw = 0; pitch = 0;
     memo.goal = null; memo.age = 0;
   };
@@ -126,10 +134,7 @@ export async function playRun(gun: string, seed: number, opts: BotOptions = {}):
       fireWasDown = fire.held;
       stepPlayer(me, move, run.layout.solids, ARENA_BOUNDS, DT);
       const sp = sim.player;
-      sp.pos[0] = me.pos[0]; sp.pos[1] = me.pos[1]; sp.pos[2] = me.pos[2];
-      sp.vel[0] = me.vel[0]; sp.vel[1] = me.vel[1]; sp.vel[2] = me.vel[2];
-      sp.aim[0] = me.aim[0]; sp.aim[1] = me.aim[1]; sp.aim[2] = me.aim[2];
-      sp.airborne = me.airborne;
+      syncToSim(me, sp);
       const pipsBefore = sp.pips;
       const events = sim.step(fire);
       for (const e of events) {
@@ -244,7 +249,7 @@ function navFor(solids: readonly AABB[]): Nav {
 /**
  * Where to walk to get a view of `to` from `from`: Dijkstra over the walking
  * graph, seeded from every node that sees `to` (cost: the distance to it), then
- * the best next node from the one nearest the player. Null if there is no way.
+ * the best nearby node the player can walk straight to. Null if there is no way.
  */
 function routeToward(from: Vec3, to: Vec3, solids: readonly AABB[]): Vec3 | null {
   const nav = navFor(solids);
@@ -267,19 +272,27 @@ function routeToward(from: Vec3, to: Vec3, solids: readonly AABB[]): Vec3 | null
       if (c < cost[v]!) cost[v] = c;
     }
   }
-  // The node the player is at (nearest it can walk straight to), then its cheapest neighbour.
-  let start = -1;
-  let startD = Infinity;
+  // The best node it can walk straight to nearby: least route cost plus half the walk
+  // there. Weighing the walk at half keeps it moving on (a neighbour one link nearer
+  // always wins over the node it stands on), and needs no "which node am I at",
+  // so a player that carries momentum past a node never turns back to it.
+  // Failing that, the nearest node it can walk straight to.
+  let best = -1;
+  let bestScore = Infinity;
+  let near = -1;
+  let nearD = Infinity;
   for (let i = 0; i < nodes.length; i++) {
+    if (cost[i]! === Infinity) continue;
     const p = nodes[i]!;
     const d = Math.hypot(p[0] - from[0], p[2] - from[2]);
-    if (d < startD && cost[i]! < Infinity && clear(from, p, solids)) { startD = d; start = i; }
+    if (d > NAV_STEP * 2.2 && d >= nearD) continue;
+    if (!clear(from, p, solids)) continue;
+    if (d < nearD) { nearD = d; near = i; }
+    const score = cost[i]! + d * 0.5;
+    if (d <= NAV_STEP * 2.2 && score < bestScore) { bestScore = score; best = i; }
   }
-  if (start < 0) return null;
-  if (startD > NAV_STEP * 0.5) return nodes[start]!;
-  let next = start;
-  for (const v of links[start]!) if (cost[v]! < cost[next]!) next = v;
-  return nodes[next]!;
+  if (best >= 0) return nodes[best]!;
+  return near >= 0 ? nodes[near]! : null;
 }
 
 /** The route goal, recomputed every ROUTE_EVERY steps while no enemy is in sight. */
@@ -396,7 +409,7 @@ function decide(targets: readonly Target[], me: PlayerState, sim: Run['sim'], so
     pressed: held && !fireWasDown,
     reload: sim.ammo === 0 && sim.reloadLeft === 0,
   };
-  const move: MoveInput = { fwd, right, jump: false, dash: nearD < DASH_NEAR, yaw: aimYaw, pitch: aimPitch };
+  const move: MoveInput = { fwd: fwd * MOVE_SCALE, right: right * MOVE_SCALE, jump: false, dash: nearD < DASH_NEAR, yaw: aimYaw, pitch: aimPitch };
   return { move, fire, aimYaw, aimPitch };
 }
 

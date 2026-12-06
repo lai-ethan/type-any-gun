@@ -8,7 +8,7 @@ import type { MoveInput } from './player';
 import type { RunState } from './run';
 
 export type Mode = 'run' | 'range';
-export interface DebugInput { fwd: number; right: number; jump: boolean; dash: boolean; fire: boolean; reload: boolean; yaw: number; pitch: number }
+export interface DebugInput { fwd: number; right: number; jump: boolean; dash: boolean; crouch: boolean; /** Same as crouch. */ slide: boolean; fire: boolean; reload: boolean; yaw: number; pitch: number }
 
 export interface Tag {
   /** The active sim: the run's current room, or the range. */
@@ -21,7 +21,7 @@ export interface Tag {
   debug: {
     /** true: the sim runs without pointer lock or window focus (an open text box still pauses). */
     play(on: boolean): void;
-    /** Overrides these input fields every step until input(null); fire holds the trigger; yaw/pitch set the aim. */
+    /** Overrides these input fields every step until input(null); fire holds the trigger; crouch holds crouch (slides when fast); yaw/pitch set the aim. */
     input(i: Partial<DebugInput> | null): void;
     /**
      * Runs `n` whole game frames now at a fixed `dt` (default 1/60), paused or not (an open
@@ -56,6 +56,8 @@ export function overrideInput(d: Partial<DebugInput>, move: MoveInput, fire: Fir
   if (d.right !== undefined) move.right = d.right;
   if (d.jump !== undefined) move.jump = d.jump;
   if (d.dash !== undefined) move.dash = d.dash;
+  if (d.crouch !== undefined) move.crouch = d.crouch;
+  if (d.slide !== undefined) move.crouch = d.slide;
   if (d.reload !== undefined) fire.reload = d.reload;
   if (d.fire === undefined) return fireWasDown;
   fire.held = d.fire;
