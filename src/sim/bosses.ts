@@ -132,6 +132,8 @@ export function stepBossProgram(sim: Sim, prog: BossProgram, t: Target, dt: numb
   if (ph > b.phase) {
     b.phase = ph;
     b.cursor = 0;
+    // Its weak point moves with the phase (enemies.ts BOSS_WEAK_ZONES).
+    t.weak = ph;
     w.feed.push({ t: 'phase', pos: [t.pos[0], t.pos[1], t.pos[2]], value: ph + 1 });
     events.push({ t: 'bossPhase', target: t.id, phase: ph + 1 });
     startTell(sim, w, t, b, PHASE_BURST, events);

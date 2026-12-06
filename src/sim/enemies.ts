@@ -118,10 +118,21 @@ export const BOSS_CRIT_MULT = 1.5;
  * Writes the centre of `t`'s weak point into `out` and returns its radius, or 0
  * (out untouched) for a target with none (dummies, barrels).
  */
+/**
+ * A boss's weak point by phase: the face first (HEAD_ZONES.boss, where every rig draws its eye,
+ * lantern or core), then a vent low on its back (go round it), then the core in its chest. The
+ * renderer lights the current one (robots.ts weak glow).
+ */
+export const BOSS_WEAK_ZONES: readonly { up: number; fwd: number; r: number }[] = [
+  { up: 1.35, fwd: 0.3, r: 0.42 },
+  { up: 0.75, fwd: -1.05, r: 0.48 },
+  { up: 0.35, fwd: 1.05, r: 0.44 },
+];
+
 export function headZone(t: Target, out: Vec3): number {
   if (t.kind === 'dummy') return 0;
   const k = kindOf(t);
-  const z = HEAD_ZONES[k];
+  const z = k === 'boss' && t.weak ? BOSS_WEAK_ZONES[t.weak % BOSS_WEAK_ZONES.length]! : HEAD_ZONES[k];
   const s = t.radius / ENEMY_STATS[k].radius;
   const f = t.facing;
   const fl = Math.hypot(f[0], f[2]);

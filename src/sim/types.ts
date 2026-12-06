@@ -31,6 +31,8 @@ export interface Target {
   hurtAt?: number;
   /** A warding ally's one-hit ward: the next player hit is absorbed (blocked). */
   ward?: boolean;
+  /** A boss's weak point now (enemies.ts BOSS_WEAK_ZONES index: its phase); absent = the first. */
+  weak?: number;
   /** A challenge room's carrier (it flees; the renderer marks it with a beacon). */
   carrier?: boolean;
 }

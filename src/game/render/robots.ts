@@ -692,6 +692,10 @@ export class RobotLayer {
   private readonly shadows: THREE.InstancedMesh;
   /** Far markers (FAR_MARK_M): a small diamond over each distant enemy, one instanced draw. */
   readonly farMarks: THREE.InstancedMesh;
+  /** The boss's moved weak point (phase 2 on: sim BOSS_WEAK_ZONES), a pulsing glow where it now is. */
+  private readonly weakGlow = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 1),
+    new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffe040).multiplyScalar(1.6), transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending }));
+  private readonly weakAt: [number, number, number] = [0, 0, 0];
   private readonly beams: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; t: number }[] = [];
   private nextBeam = 0;
   private readonly m = new THREE.Matrix4();
@@ -753,6 +757,9 @@ export class RobotLayer {
     this.farMarks.frustumCulled = false;
     this.farMarks.userData.noGlare = true;
     scene.add(this.farMarks);
+    this.weakGlow.visible = false;
+    this.weakGlow.userData.noGlare = true;
+    scene.add(this.weakGlow);
     const beamGeo = new THREE.CylinderGeometry(1, 1, 1, 8, 1, true).translate(0, 0.5, 0);
     for (let i = 0; i < BEAMS; i++) {
       const mat = new THREE.MeshBasicMaterial({ color: BEAM_MAT_COLOR, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
@@ -1183,6 +1190,17 @@ export class RobotLayer {
       this.maxHp.set(tg.id, tg.maxHp);
       // One bad rig must never stop the frame: it is reported once and left as it was.
       try { this.animate(rig, tg, dt, cam); } catch (err) { if (!rig.broken) { rig.broken = true; console.warn('robot animate failed', tg.kind, tg.rank, tg.affix, err); } }
+    }
+    // A boss whose weak point has moved (phase 2 on): the new spot glows and pulses.
+    this.weakGlow.visible = false;
+    for (const tg of targets) {
+      if (tg.kind !== 'boss' || !tg.alive || !tg.weak) continue;
+      const r = headZone(tg, this.weakAt);
+      if (r <= 0) continue;
+      this.weakGlow.position.set(this.weakAt[0], this.weakAt[1], this.weakAt[2]);
+      this.weakGlow.scale.setScalar(r * (0.85 + 0.15 * Math.sin(this.time * 7)));
+      this.weakGlow.visible = true;
+      break;
     }
     let shadows = 0;
     for (const rig of this.rigs.values()) {
