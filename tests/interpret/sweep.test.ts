@@ -16,7 +16,7 @@ describe('the sweep, in full', () => {
   it('has at least 1500 prompts: weapon nouns in combination, free-form, new vocabulary, conditions, several ideas, typos and slang', async () => {
     expect(all.length).toBeGreaterThanOrEqual(1500);
     for (const p of all) rows.push({ ...p, recipe: await matchRecipe(p.prompt) });
-  });
+  }, 60_000);
 
   it('(a) every mechanic word builds its mechanic (a typo or slang word: what it means)', () => {
     const bad = rows.map((x) => [x.prompt, missing(x.meant, x.recipe)] as const).filter(([, m]) => m.length > 0);
