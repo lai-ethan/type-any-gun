@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { EFFECT_KINDS, normalize, STARTER, type Recipe } from '../../src/recipe/schema';
 import {
-  beamHum, chargeWhine, effectSound, enemySound, fireSound, gunVoice, heartbeatPeriod, hitSound, killSound,
+  beamHum, CATEGORY_VOICES, chargeWhine, effectSound, enemySound, fireSound, gunVoice, heartbeatPeriod, hitSound, killSound,
   loadMuted, MAX_VOICES, MUTE_KEY, playerSound, reloadSound, saveMuted, uiSound, VoiceLimiter,
   type EnemyKindName, type PlayerCue, type Sound, type UiCue,
 } from '../../src/game/audio/sounds';
@@ -191,8 +191,19 @@ describe('VoiceLimiter', () => {
     expect(lim.active(100)).toBe(0);
   });
 
+  it('a fast gun never loses a shot to its own ringing tails: the newest shot steals the oldest', () => {
+    for (const sound of ['pew', 'boom', 'zap'] as const) {
+      const lim = new VoiceLimiter();
+      const v = gunVoice(gun({ emitter: { rate: 15 }, look: { sound } }));
+      let started = 0;
+      for (let i = 0; i < 60; i++) if (lim.admit(fireSound(v, half, 0, i), i / 15, 'fire')) started++;
+      expect(started).toBe(60);
+      expect(lim.active(4)).toBeLessThanOrEqual(CATEGORY_VOICES.fire);
+    }
+  });
+
   it('keeps the last quarter for important sounds and always lets priority 3 through', () => {
-    const lim = new VoiceLimiter(8, { fire: 100, hit: 100, kill: 100, effect: 100, enemy: 100, player: 100, step: 100, ui: 100, music: 100 });
+    const lim = new VoiceLimiter(8, { fire: 100, hit: 100, kill: 100, effect: 100, enemy: 100, player: 100, step: 100, ui: 100, music: 100, ambience: 100 });
     const low: Sound = { cat: 'effect', priority: 1, layers: [{ src: 'osc', wave: 'sine', f0: 100, f1: 100, at: 0, dur: 1, vol: 0.1 }, { src: 'osc', wave: 'sine', f0: 100, f1: 100, at: 0, dur: 1, vol: 0.1 }] };
     expect(lim.admit(low, 0, 'a')).toBe(true);
     expect(lim.admit(low, 0, 'b')).toBe(true);

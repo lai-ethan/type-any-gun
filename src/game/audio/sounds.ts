@@ -1274,7 +1274,10 @@ export class VoiceLimiter {
       const gap = MIN_GAP_S[s.cat];
       const prev = this.last.get(key);
       if (prev !== undefined && now - prev < gap) return this.drop();
-      if ((this.liveBy.get(s.cat) ?? 0) + n > this.perCat[s.cat]) return this.drop();
+      // Category full: the oldest voices of this same key (a fast gun's own ringing
+      // tails) give way to the new one; anything else in the category stays.
+      const over = (this.liveBy.get(s.cat) ?? 0) + n - this.perCat[s.cat];
+      if (over > 0 && !this.stealFor(over, s.priority + 1, key)) return this.drop();
       // The last quarter of the budget is kept for priority 2 and up.
       const limit = s.priority >= 2 ? this.max : Math.floor(this.max * 0.75);
       if (this.live + n > limit && (s.priority < 2 || !this.stealFor(this.live + n - limit, s.priority))) return this.drop();
@@ -1303,9 +1306,9 @@ export class VoiceLimiter {
     return false;
   }
 
-  /** Frees `need` layers by stealing the oldest voices below `priority`; false (nothing stolen) if it cannot. */
-  private stealFor(need: number, priority: number): boolean {
-    const cands = this.lives.filter((l) => l.priority < priority).sort((a, b) => a.priority - b.priority || a.start - b.start);
+  /** Frees `need` layers by stealing the oldest voices below `priority` (of `key` only, if given); false (nothing stolen) if it cannot. */
+  private stealFor(need: number, priority: number, key?: string): boolean {
+    const cands = this.lives.filter((l) => l.priority < priority && (key === undefined || l.key === key)).sort((a, b) => a.priority - b.priority || a.start - b.start);
     let freed = 0;
     const take: Live[] = [];
     for (const c of cands) {
