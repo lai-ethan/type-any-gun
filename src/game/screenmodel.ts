@@ -4,8 +4,8 @@
 // comes from the save, the run's progress and the career's report.
 
 import {
-  ACT_SPECS, BIOME_BY_ID, CHALLENGES, CHIPS, EMPTY_DRAFT_SCRAP, NODE_INFO, OBJECTIVES, PERK_BY_ID, START_BONUSES, STEPS_PER_ACT, TIERS, UNLOCK_TRACK,
-  bossFor, bossNext, cannotBuy, dailyBoard, nextUnlock, nodeRisk, currentPrompt, dailySpec, mapChoices, nextUnlockOf, priceOf, profileOf, twistsUpTo, validateLoadout,
+  ACT_SPECS, ARENA_MODIFIERS, BIOME_BY_ID, CHALLENGES, CHIPS, EMPTY_DRAFT_SCRAP, NODE_INFO, OBJECTIVES, PERK_BY_ID, START_BONUSES, STEPS_PER_ACT, TIERS, UNLOCK_TRACK,
+  bossFor, bossNext, cannotBuy, rollArenaModifiers, dailyBoard, nextUnlock, nodeRisk, currentPrompt, dailySpec, mapChoices, nextUnlockOf, priceOf, profileOf, twistsUpTo, validateLoadout,
   type MapNode, type NodeType, type Rarity, type RevealStep, type DailyBoardView, type RunProgress, type RunReport, type RunSummary, type SaveData, type TutorialContext, type WorkshopBuy,
 } from './progress/index';
 
@@ -28,6 +28,8 @@ export interface MapNodeView {
   /** done: on the path; choice: pickable now; open: still ahead; closed: no longer reachable this act. */
   state: 'done' | 'choice' | 'open' | 'closed';
   next: string[];
+  /** Combat rooms: the modifiers the room will have (the run rolls the same: rooms.ts actModifiers), by name. */
+  mods: string[];
 }
 export interface MapView {
   act: number; title: string; biome: string; biomeBlurb: string;
@@ -49,13 +51,16 @@ export function mapView(p: RunProgress): MapView {
       for (const row of p.map.steps) for (const n of row) if (n.id === id) for (const x of n.next) if (!reach.has(x)) { reach.add(x); stack.push(x); }
     }
   }
+  const bias = BIOME_BY_ID.get(p.map.biome)?.modifierBias;
   const view = (n: MapNode): MapNodeView => {
     const info = NODE_INFO[n.type];
     // The risk/reward line (nodetext.nodeRisk), with the run's scrap and rest numbers; the old blurb if it cannot be read.
     let blurb: string;
     try { blurb = nodeRisk(n, p.act, p.mods); } catch { blurb = n.type === 'challenge' && n.objective ? OBJECTIVES[n.objective].brief(OBJECTIVES[n.objective].goal(p.act)) : info.blurb; }
     const state = path.has(n.id) ? 'done' : choices.has(n.id) ? 'choice' : !last || reach.has(n.id) ? 'open' : 'closed';
-    return { id: n.id, step: n.step, lane: n.lane, type: n.type, label: info.label, glyph: NODE_GLYPH[n.type], blurb, state, next: [...n.next] };
+    const combat = n.type === 'fight' || n.type === 'elite' || n.type === 'challenge';
+    const mods = combat ? rollArenaModifiers(p.seed, p.act, n.step, n.lane, false, bias).map((m) => ARENA_MODIFIERS[m]?.label ?? m) : [];
+    return { id: n.id, step: n.step, lane: n.lane, type: n.type, label: info.label, glyph: NODE_GLYPH[n.type], blurb, state, next: [...n.next], mods };
   };
   const biome = BIOME_BY_ID.get(p.map.biome);
   const b = bossFor(p.act);

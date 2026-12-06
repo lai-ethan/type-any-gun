@@ -3,7 +3,7 @@ import { mapLinks } from '../../src/game/screens';
 import type { MapNodeView } from '../../src/game/screenmodel';
 
 const node = (id: string, step: number, state: MapNodeView['state'], next: string[]): MapNodeView =>
-  ({ id, step, lane: 0, type: 'fight', label: id, glyph: 'x', blurb: '', state, next });
+  ({ id, step, lane: 0, type: 'fight', label: id, glyph: 'x', blurb: '', state, next, mods: [] });
 
 describe('act map roads', () => {
   it('connects each stop to its next ones, the last step to the boss, and marks the walked and open roads', () => {

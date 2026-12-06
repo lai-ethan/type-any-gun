@@ -33,6 +33,25 @@ describe('screen models', () => {
     expect(v1.steps[0]!.filter((n) => n.id !== first.id).every((n) => n.state === 'closed')).toBe(true);
   });
 
+  it('map cards preview what the room holds: its modifiers (the ones the run will roll for it), by name', async () => {
+    const { actModifiers } = await import('../../src/game/rooms');
+    const { ARENA_MODIFIERS, BIOME_BY_ID } = await import('../../src/game/progress/index');
+    let seen = 0;
+    for (let seed = 1; seed < 40; seed++) {
+      const p = { ...startRun({ seed }), act: 2 as const };
+      const v = mapView(p);
+      for (const row of v.steps) for (const n of row) {
+        const node = p.map.steps.flat().find((x) => x.id === n.id)!;
+        const combat = node.type === 'fight' || node.type === 'elite' || node.type === 'challenge';
+        const want = combat ? actModifiers(p.seed, p.act, node.step, node.lane, false, BIOME_BY_ID.get(p.map.biome)?.modifierBias)
+          .map((m) => ARENA_MODIFIERS[m as keyof typeof ARENA_MODIFIERS]?.label ?? String(m)) : [];
+        expect(n.mods).toEqual(want);
+        seen += want.length;
+      }
+    }
+    expect(seen).toBeGreaterThan(20);
+  });
+
   it('the draft: one card per offer with rarity colour, rerolls and the skip scrap', () => {
     let p: RunProgress = startRun({ seed: 3 });
     p = chooseNode(p, mapChoices(p)[0]!.id);

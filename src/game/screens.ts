@@ -245,8 +245,10 @@ export class Screens {
           this.keys[key] = go;
         } else b.disabled = true;
         b.append(el('div', 'scr-node-glyph', node.glyph), el('div', 'scr-node-label', node.label));
-        b.title = node.blurb;
+        b.title = [node.blurb, ...node.mods].join(' · ');
         if (node.state === 'choice') b.appendChild(el('div', 'scr-node-blurb', node.blurb));
+        // The room's modifiers, on the card (choices and the open road ahead).
+        if (node.mods.length && (node.state === 'choice' || node.state === 'open')) b.appendChild(el('div', 'scr-node-mods', node.mods.join(' · ')));
         col.appendChild(b);
       }
       grid.appendChild(col);
