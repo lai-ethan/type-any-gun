@@ -42,7 +42,7 @@ import './shotmodeltable';
 import { ModelLayer } from './shotmesh';
 import {
   BOUNCE_SQUASH_S, PIERCE_ECHOES, TRAIL_MAX_M, TRAIL_POINTS, TrailHistory, boomerangSpin, bounceSquash, headPulse, pierceEchoBright, pierceEchoScale, pierceGap,
-  speedStretch, stickyOn,
+  speedStretch, stickyOn, streamDropLength,
 } from './projectile';
 import { impactFx, type ImpactFx } from './impacts';
 import { matterFx, type MatterFx } from './matterfx';
@@ -775,6 +775,8 @@ export class ShotLayer implements ShotDrawer {
         this.q.setFromUnitVectors(this.fwd, this.dir);
         const st = speedStretch(speed);
         sz = R * (0.8 + 0.4 * st); sx = sy = R * (1 - 0.1 * Math.sin(a * 20 + s.id));
+        // Poured from a hose: each drop reaches most of the way to the next, one unbroken pour.
+        if (s.recipe.emitter.kind === 'stream') { sz = Math.max(sz, streamDropLength(speed, s.recipe.emitter.rate) / 2); sx = sy = R * 1.15; }
         break;
       }
       case 'scurry': {

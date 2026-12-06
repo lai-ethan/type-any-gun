@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  BOUNCE_SQUASH_S, TRAIL_MAX_M, TRAIL_POINTS, TrailHistory, bounceSquash, headPulse, pierceEchoBright, pierceEchoScale, pierceGap, speedStretch, stickyHz, stickyOn,
+  BOUNCE_SQUASH_S, TRAIL_MAX_M, TRAIL_POINTS, TrailHistory, bounceSquash, headPulse, pierceEchoBright, pierceEchoScale, pierceGap, speedStretch, stickyHz, streamDropLength, stickyOn,
 } from '../../../src/game/render/projectile';
 import { DECAL_FADE_S, DecalPool, IMPACT_FLASH_S, RIPPLE_S, hitDebris, nearestMetal, overLava, setLavaRects } from '../../../src/game/render/impactpool';
 import { FLASH_CAP_S, FLASH_LIGHT_S, FLASH_S, SMOKE_AFTER_S, addHeat, muzzleStyle, wispRate } from '../../../src/game/render/muzzlefx';
@@ -52,6 +52,18 @@ describe('projectile motion numbers', () => {
     expect(pierceGap(200, 0.1)).toBeLessThanOrEqual(1.4);
     expect(pierceEchoScale(3)).toBeLessThan(pierceEchoScale(1));
     expect(pierceEchoBright(3)).toBeLessThan(pierceEchoBright(1));
+  });
+
+  it('a stream\'s drops stretch to nearly meet the next one, never past it, up to a cap', () => {
+    for (const [speed, rate] of [[33.5, 15.65], [20, 14], [30, 20], [60, 30]] as const) {
+      const gap = speed / rate;
+      const len = streamDropLength(speed, rate);
+      expect(len, `${speed}/${rate}`).toBeGreaterThanOrEqual(Math.min(0.6 * gap, 1.2));
+      expect(len).toBeLessThan(gap);
+      expect(len).toBeLessThanOrEqual(1.6);
+    }
+    expect(streamDropLength(0, 10)).toBe(0);
+    expect(streamDropLength(30, 0)).toBe(0);
   });
 });
 

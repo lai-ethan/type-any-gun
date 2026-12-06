@@ -96,6 +96,15 @@ export function speedStretch(speed: number): number {
   return 1 + Math.min(1.2, speed * 0.012);
 }
 
+/**
+ * How long (m) one drop of a stream is drawn: most of the way to the next drop (`speed` / `rate` behind), so
+ * the stream reads as one pour; 0 when nothing flows.
+ */
+export function streamDropLength(speed: number, rate: number): number {
+  if (!(speed > 0) || !(rate > 0)) return 0;
+  return Math.min(1.6, 0.8 * (speed / rate));
+}
+
 /** A glowing head's brightness pulse (0.75..1.25), offset per shot so a volley shimmers. */
 export function headPulse(time: number, id: number, hz = 7): number {
   return 1 + 0.25 * Math.sin(time * hz * Math.PI * 2 + id * 1.7);

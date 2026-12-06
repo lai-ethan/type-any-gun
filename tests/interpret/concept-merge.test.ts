@@ -69,6 +69,17 @@ describe('attacks made with the body', () => {
     expect((await matchRecipe('makes enemies dance')).look.name).toBe('Dance Gun');
     expect(kinds(await matchRecipe('shout at them'))).toContain('fear');
   });
+
+  it('a shout the matcher reads only as a scare is still a shout: a sound wave from the mouth that scares and pushes', async () => {
+    for (const t of ['shout at them', 'scream at them', 'yell']) {
+      const r = await matchRecipe(t);
+      expect(r.projectile.shape, t).toBe('wave');
+      expect(kinds(r), t).toEqual(expect.arrayContaining(['fear', 'push']));
+      expect(r.look.name, t).not.toMatch(/Gun$/);
+    }
+    // A shout the matcher reads as more than a scare keeps the matcher's gun.
+    expect((await matchRecipe('makes enemies dance')).look.name).toBe('Dance Gun');
+  });
 });
 
 describe('precedence: explicit words beat inferred ones', () => {

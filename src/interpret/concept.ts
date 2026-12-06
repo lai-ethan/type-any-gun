@@ -138,6 +138,8 @@ function bodyAttack(u: Understanding, d: MatchDetail): boolean {
     && !!u.body && !!u.words.delivery && u.payloads.length === 0 && u.confidence >= 0.9;
 }
 const BODY_ATTACKS = new Set(['kick', 'punch', 'bite', 'slam', 'shout']);
+/** What the matcher may read into an attack verb without owning it (besides the attack's own effects): a mood it carries. */
+const BODY_MOODS = new Set(['fear']);
 
 function leads(u: Understanding, d: MatchDetail, owned: Owned, body: boolean): boolean {
   if (owned.body || body) return true;
@@ -286,7 +288,10 @@ export async function mergeConcept(text: string, opts: MatchOptions, plain: Matc
   if (u.plain || u.confidence < MIN_CONFIDENCE) return plain;
   const owned = ownedWords(u, plain, cut);
   // A body attack leads only when its verb alone means nothing to the matcher ("kick", not "dance").
-  const body = !opts.previous && bodyAttack(u, plain) && (await match(u.words.delivery!, { ...opts, guess: false })).recipe.rules.length === 0;
+  // A scare the verb carries anyway ("shout" → fear) still lets it lead, and comes along.
+  const verbRules = !opts.previous && bodyAttack(u, plain) ? (await match(u.words.delivery!, { ...opts, guess: false })).recipe.rules : null;
+  const own = new Set(u.behaviours.filter((b) => b.part.startsWith('rule:') && /^(delivery|body):/.test(b.from)).map((b) => b.part.split(':')[2]));
+  const body = verbRules !== null && verbRules.every((x) => BODY_MOODS.has(x.effect.kind) || own.has(x.effect.kind));
   if (!opts.previous && !owned.any && !body && pours(u, plain.recipe)) {
     const recipe = withLook(asStream(plain.recipe, u), u, true);
     recipe.description = describe(recipe);
@@ -344,6 +349,7 @@ export async function mergeConcept(text: string, opts: MatchOptions, plain: Matc
   if (u.words.delivery) for (const w of splitWords(u.words.delivery)) drop.add(w);
   const rest = residual(cut, drop);
   let recipe = withLook(normalize({ ...toRecipe(u), look: { ...toRecipe(u).look, name: nameWith(u) } }), u, true);
+  if (body && verbRules!.length) recipe = normalize({ ...recipe, rules: addRules(recipe, verbRules!) });
   let readNotes = [...u.notes];
   if (!blank(rest)) {
     const more = await match(rest, { ...opts, previous: recipe, guess: false });
