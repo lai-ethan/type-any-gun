@@ -21,7 +21,7 @@
 // Every write happens only when the shown value changes (rounded to what can be seen).
 
 import { desperationPulse } from './render/flightfx';
-import { BUDGET_OPEN_S, FEED_LIFE_S, KillFeed, feedText, pickExamples, type BudgetPanel, type CrossShape, type FeedTone, type ScreenPoint, type ToastTone } from './hudmodel';
+import { BUDGET_OPEN_S, FEED_LIFE_S, KillFeed, calloutAction, calloutPriority, feedText, pickExamples, type BudgetPanel, type ShownCallout, type CrossShape, type FeedTone, type ScreenPoint, type ToastTone } from './hudmodel';
 
 export interface Hud {
   /** Opens the text box with `label` and resolves with what was typed, trimmed ('' for an empty Enter; null when cancelled with Escape). */
@@ -155,6 +155,9 @@ const ARROWS = 4;
 const WEDGES = 4;
 const MODIFIER_S = 3.2;
 
+/** The spread ring dims this long after the last shot. */
+const RING_IDLE_S = 0.8;
+
 function div(parent: HTMLElement, cls: string): HTMLDivElement {
   const el = document.createElement('div');
   el.className = cls;
@@ -239,6 +242,12 @@ export function createHud(root: HTMLElement): GameHud {
   const calloutEl = div(root, 'hud-callout');
   calloutEl.hidden = true;
   let calloutAnim: Animation | null = null;
+  // One centre callout at a time (hudmodel.calloutAction): by priority, repeats counted, not replayed.
+  let calloutShown: ShownCallout | null = null;
+  let hudClock = 0;
+  // Seconds since the magazine last went down: the spread ring fades while the gun is not firing.
+  let sinceShot = 99;
+  let lastAmmo = -1;
   const wedgeRing = div(root, 'hud-wedges');
   const wedges = Array.from({ length: WEDGES }, () => div(wedgeRing, 'hud-wedge'));
   let nextWedge = 0;
@@ -445,6 +454,10 @@ export function createHud(root: HTMLElement): GameHud {
 
   const arena: ArenaHud = {
     frame(f, dt) {
+      hudClock += dt;
+      sinceShot = f.ammo < lastAmmo ? 0 : sinceShot + dt;
+      lastAmmo = f.ammo;
+      cross.classList.toggle('idle', sinceShot > RING_IDLE_S);
       if (f.maxPips) pipBars(f.maxPips);
       pips(f.pips);
       if (f.run !== shown.run) {
@@ -499,8 +512,10 @@ export function createHud(root: HTMLElement): GameHud {
       const melee = f.melee === true;
       if (ammoBox.hidden !== melee) ammoBox.hidden = melee;
       const reloading = f.reload01 >= 0;
-      const an = reloading ? '—' : String(f.ammo);
-      if (an !== shown.ammo) { shown.ammo = an; ammoNow.textContent = an; ammoBox.classList.toggle('empty', !reloading && f.ammo === 0); }
+      const an = String(Math.max(0, f.ammo));
+      if (an !== shown.ammo) { shown.ammo = an; ammoNow.textContent = an; }
+      ammoBox.classList.toggle('empty', !reloading && f.ammo === 0);
+      ammoBox.classList.toggle('reloading', reloading);
       const mg = `/${f.mag}`;
       if (mg !== shown.mag) { shown.mag = mg; ammoMag.textContent = mg; }
       const bar = reloading ? Math.round(f.reload01 * 60) / 60 : f.charge01 > 0 ? -1 - Math.round(f.charge01 * 60) / 60 : NaN;
@@ -632,6 +647,9 @@ export function createHud(root: HTMLElement): GameHud {
       cross.classList.add('flash');
     },
     callout(t, tier) {
+      const act = calloutAction(calloutShown, t, calloutPriority(t, tier), hudClock);
+      calloutShown = act.show;
+      if (!act.replay) { if (act.show && !calloutEl.hidden) calloutEl.textContent = act.show.text; return; }
       calloutEl.textContent = t;
       calloutEl.className = tier === 'head' ? 'hud-callout head' : `hud-callout tier-${Math.max(1, Math.min(3, tier))}`;
       calloutEl.hidden = false;
@@ -711,6 +729,10 @@ export function createHud(root: HTMLElement): GameHud {
 
   const hud: GameHud = {
     bossDefeated() {
+      // The banner holds the centre: combo callouts under it wait their turn (dropped while it shows).
+      calloutShown = { text: 'BOSS DEFEATED', base: 'BOSS DEFEATED', count: 1, prio: calloutPriority('BOSS DEFEATED', 3), at: hudClock + 1.7 };
+      calloutAnim?.cancel();
+      calloutEl.hidden = true;
       defeatedName.textContent = bossName.textContent ?? '';
       defeated.hidden = false;
       defeatedAnim?.cancel();

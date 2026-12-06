@@ -240,7 +240,8 @@ export function crosshairShape(kind: string): CrossShape {
  */
 /** The spread ring's largest radius: this share of the screen height, and never more than RING_MAX_PX. */
 export const RING_MAX_FRAC = 0.16;
-export const RING_MAX_PX = 120;
+/** About 90 px across at most (round-3 feel: a shotgun's idle ring drew ~250 px and fenced the target). */
+export const RING_MAX_PX = 45;
 
 export function coneRadiusPx(spreadDeg: number, fovDeg: number, heightPx: number, gap = CROSS_MIN_PX): number {
   const half = (Math.max(0, spreadDeg) * Math.PI) / 360;
@@ -453,4 +454,32 @@ export function pickExamples(rand: () => number, n = PROMPT_CHIPS_SHOWN, from: r
     out.push(pool.splice(i, 1)[0]!);
   }
   return out;
+}
+
+// ---------------------------------------------------------------- callouts and the spread ring (round-3 feel)
+
+
+/** A callout on screen: its text (with a ×n count), its priority and when it was put up (seconds). */
+export interface ShownCallout { text: string; base: string; count: number; prio: number; at: number }
+/** A callout holds the centre this long before a lower one may take it. */
+export const CALLOUT_HOLD_S = 1.3;
+/** Boss defeated > boss phase > boss intro > room events > combos and multi-kills (tier 1–3 order them among themselves). */
+export function calloutPriority(text: string, tier: number | 'head'): number {
+  if (/BOSS\s+DEFEATED/i.test(text)) return 40;
+  if (/PHASE/i.test(text)) return 30;
+  if (/\bBOSS\b|WARDEN|APPEARS|INCOMING/i.test(text)) return 20;
+  return tier === 'head' ? 2 : Math.max(1, Math.min(3, tier));
+}
+/**
+ * What a new callout does to the one on screen: the same words bump its count ("LAVA! ×4") and do not
+ * replay; a lower one while a higher one holds is dropped; anything else replaces it.
+ */
+export function calloutAction(cur: ShownCallout | null, text: string, prio: number, now: number): { show: ShownCallout | null; replay: boolean } {
+  const live = cur !== null && now - cur.at < CALLOUT_HOLD_S;
+  if (cur !== null && live && cur.base === text) {
+    const count = cur.count + 1;
+    return { show: { ...cur, count, text: `${text} ×${count}` }, replay: false };
+  }
+  if (cur !== null && live && prio < cur.prio) return { show: cur, replay: false };
+  return { show: { text, base: text, count: 1, prio, at: now }, replay: true };
 }

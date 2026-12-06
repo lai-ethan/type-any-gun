@@ -1,7 +1,7 @@
 // The gun card's budget panel model (hudmodel.budgetPanel) and the example prompt chips.
 import { describe, expect, it } from 'vitest';
 import { arm } from '../../src/game/arm';
-import { PROMPT_EXAMPLES, budgetPanel, pickExamples } from '../../src/game/hudmodel';
+import { CALLOUT_HOLD_S, PROMPT_EXAMPLES, RING_MAX_PX, budgetPanel, calloutAction, calloutPriority, coneRadiusPx, pickExamples, type ShownCallout } from '../../src/game/hudmodel';
 import { interpret } from '../../src/interpret/index';
 
 describe('budget panel', () => {
@@ -55,4 +55,29 @@ describe('example prompts', () => {
     }
     expect(bad).toEqual([]);
   }, 60_000);
+});
+
+describe('round-3 feel: one callout at a time, by priority, no repeats', () => {
+  it('a repeated callout bumps a count instead of replaying ("LAVA!" ×4)', () => {
+    let cur: ShownCallout | null = null;
+    for (let i = 0; i < 4; i++) {
+      const a = calloutAction(cur, 'LAVA!', 1, i * 0.2);
+      cur = a.show;
+    }
+    expect(cur!.text).toBe('LAVA! ×4');
+  });
+  it('a boss banner holds; combo callouts under it are dropped, a higher one replaces it', () => {
+    const boss = calloutAction(null, 'BOSS DEFEATED', calloutPriority('BOSS DEFEATED', 3), 0).show!;
+    expect(calloutAction(boss, 'x3 COMBO', calloutPriority('x3 COMBO', 2), 0.5).show).toBe(boss);
+    expect(calloutAction(boss, 'x3 COMBO', calloutPriority('x3 COMBO', 2), 0.5).replay).toBe(false);
+    const late = calloutAction(boss, 'x3 COMBO', calloutPriority('x3 COMBO', 2), CALLOUT_HOLD_S + 1);
+    expect(late.show!.text).toBe('x3 COMBO');
+    expect(calloutPriority('PHASE 2', 1)).toBeGreaterThan(calloutPriority('DOUBLE KILL', 3));
+    expect(calloutPriority('BOSS DEFEATED', 1)).toBeGreaterThan(calloutPriority('PHASE 2', 1));
+  });
+  it('the spread ring never draws wider than RING_MAX_PX', () => {
+    expect(coneRadiusPx(25, 70, 900, 60)).toBe(RING_MAX_PX);
+    expect(coneRadiusPx(2, 70, 900)).toBeLessThan(RING_MAX_PX);
+    expect(RING_MAX_PX * 2).toBeLessThanOrEqual(90);
+  });
 });

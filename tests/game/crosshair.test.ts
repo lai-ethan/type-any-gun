@@ -12,13 +12,13 @@ describe('crosshair shapes', () => {
   });
 
   it('sizes the spread circle to the cone on screen', () => {
-    // A 20° cone (10° half-angle) with a 90° fov on a 1000 px view: tan(10°) / tan(45°) × 500 px.
-    expect(coneRadiusPx(20, 90, 1000)).toBeCloseTo(Math.tan(Math.PI / 18) * 500, 3);
-    expect(coneRadiusPx(20, 90, 1000, CROSS_MIN_PX + 10)).toBeCloseTo(Math.tan(Math.PI / 18) * 500 + 10, 3);
+    // A 6° cone (3° half-angle) with a 90° fov on a 400 px view: tan(3°) / tan(45°) × 200 px.
+    expect(coneRadiusPx(6, 90, 400)).toBeCloseTo(Math.tan(Math.PI / 60) * 200, 3);
+    expect(coneRadiusPx(6, 90, 400, CROSS_MIN_PX + 10)).toBeCloseTo(Math.tan(Math.PI / 60) * 200 + 10, 3);
     expect(coneRadiusPx(0, 80, 800)).toBe(8);
     expect(coneRadiusPx(60, 80, 800)).toBeLessThanOrEqual(800 * 0.45);
-    // A wide cone's ring is capped: a sixth of the screen height at most, 120 px on a tall screen.
-    expect(coneRadiusPx(60, 80, 600)).toBeCloseTo(600 * RING_MAX_FRAC, 5);
+    // A wide cone's ring is capped: a sixth of the screen height at most, RING_MAX_PX (~90 px across) on any screen.
+    expect(coneRadiusPx(60, 80, 600)).toBeCloseTo(Math.min(600 * RING_MAX_FRAC, RING_MAX_PX), 5);
     expect(coneRadiusPx(60, 80, 2000)).toBe(RING_MAX_PX);
   });
 
