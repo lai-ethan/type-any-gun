@@ -9,10 +9,11 @@
 // then the 20 worst outliers with their rules. Sampling uses the sim's seeded
 // RNG, so a run is repeatable. Used to tune EFFECTS[*].cost, TRIGGERS[*].freq
 // and the cost formula: the goal is 90% of guns within ±40% before calibration.
-// --calibrate also runs calibrate() on every gun and prints how many end within ±25%.
+// --calibrate also runs calibrate() on every gun and prints how many end within ±25%
+// of rangeTargetDps, and the magazine, reload and charge distributions of the result.
 
 import { cost, fitToBudget } from '../src/balance/budget';
-import { calibrate, measure, targetDps } from '../src/balance/range';
+import { calibrate, measure, rangeTargetDps, targetDps } from '../src/balance/range';
 import { ARCHETYPES, LEXICON, type LexiconEntry } from '../src/interpret/lexicon';
 import { matchRecipe } from '../src/interpret/matcher';
 import type { Recipe } from '../src/recipe/schema';
@@ -48,7 +49,7 @@ function rulesOf(r: Recipe, depth = 0): string {
   }).join(', ');
 }
 
-interface Row { text: string; ratio: number; coverage: number; costRaw: number; perPoint: number; recipe: Recipe; calibrated?: number }
+interface Row { text: string; ratio: number; coverage: number; costRaw: number; perPoint: number; recipe: Recipe; calibrated?: number; armed?: Recipe }
 
 const quantile = (xs: number[], q: number): number => xs[Math.min(xs.length - 1, Math.floor(q * xs.length))]!;
 
@@ -66,7 +67,11 @@ async function main(): Promise<void> {
     const fitted = fitToBudget(raw, BUDGET);
     const m = measure(fitted, undefined, clock);
     const row: Row = { text, ratio: m.dps / target, coverage: m.coverage, costRaw: cost(raw), perPoint: m.dps / Math.max(1e-9, cost(fitted)), recipe: fitted };
-    if (CALIBRATE) row.calibrated = measure(calibrate(raw, BUDGET), undefined, clock).dps / target;
+    if (CALIBRATE) {
+      row.armed = calibrate(raw, BUDGET);
+      // Against the dps calibrate aims at: desperation and phasing do nothing on the range.
+      row.calibrated = measure(row.armed, undefined, clock).dps / rangeTargetDps(raw, BUDGET);
+    }
     rows.push(row);
   }
   const secs = (performance.now() - t0) / 1000;
@@ -85,6 +90,23 @@ async function main(): Promise<void> {
     const calWithin = (lo: number, hi: number) => cal.filter((x) => x >= lo && x <= hi).length / cal.length;
     console.log(`after calibrate: within ±25%: ${(100 * calWithin(0.75, 1.25)).toFixed(1)}%   within ±40%: ${(100 * calWithin(0.6, 1.4)).toFixed(1)}%   `
       + `zero dps: ${(100 * calWithin(0, 0)).toFixed(1)}%   p5 ${quantile(cal, 0.05).toFixed(2)}  median ${quantile(cal, 0.5).toFixed(2)}  p95 ${quantile(cal, 0.95).toFixed(2)}`);
+    // How the calibrated guns pay: magazines and reloads of guns that fire from a magazine
+    // (not charge, not thrown), and the charge time charge guns keep.
+    const armed = rows.map((r) => r.armed!);
+    const fed = armed.filter((x) => x.emitter.kind !== 'charge' && x.emitter.kind !== 'thrown');
+    const share = (xs: Recipe[], ok: (x: Recipe) => boolean) => `${(100 * xs.filter(ok).length / Math.max(1, xs.length)).toFixed(1)}%`;
+    const q = (xs: number[], at: number) => quantile([...xs].sort((a, b) => a - b), at);
+    const reloads = fed.map((x) => x.emitter.reloadS);
+    console.log(`magazine-fed guns (${fed.length}): magazine 1 ${share(fed, (x) => x.emitter.magazine === 1)}   ≤ 2 ${share(fed, (x) => x.emitter.magazine <= 2)}   `
+      + `≤ 5 ${share(fed, (x) => x.emitter.magazine <= 5)}   magazine p10 ${q(fed.map((x) => x.emitter.magazine), 0.1)} median ${q(fed.map((x) => x.emitter.magazine), 0.5)}   `
+      + `reload median ${q(reloads, 0.5).toFixed(2)} s p90 ${q(reloads, 0.9).toFixed(2)} s   ≥ 2 s ${share(fed, (x) => x.emitter.reloadS >= 2)}`);
+    const charged = armed.filter((x) => x.emitter.kind === 'charge');
+    const charges = charged.map((x) => x.emitter.chargeS);
+    if (charged.length > 0) {
+      console.log(`charge guns (${charged.length}): charge min ${q(charges, 0).toFixed(2)} s  p10 ${q(charges, 0.1).toFixed(2)}  median ${q(charges, 0.5).toFixed(2)}  `
+        + `p90 ${q(charges, 0.9).toFixed(2)}   below 0.6 s ${share(charged, (x) => x.emitter.chargeS < 0.6)}   `
+        + `within ±25% ${(100 * rows.filter((r) => r.armed!.emitter.kind === 'charge' && r.calibrated! >= 0.75 && r.calibrated! <= 1.25).length / charged.length).toFixed(1)}%`);
+    }
   }
 
   const edges = [0, 0.25, 0.4, 0.6, 0.75, 1, 1.25, 1.4, 2, 3, 5, Infinity];
