@@ -203,6 +203,12 @@
     /* Screens (screens.ts): the hangar, map, draft, workshop, rest, cache, pause, run end. */
     .scr { position: absolute; inset: 0; pointer-events: auto; display: flex; align-items: center; justify-content: center;
       background: radial-gradient(ellipse at center, rgba(8, 10, 16, 0.55), rgba(4, 5, 9, 0.85)); }
+    /* Map stops (Cache, Rest, Workshop): the diorama behind shows through (render/diorama.ts); the small panels sit left of it. */
+    .scr:has(.scr-p-cache), .scr:has(.scr-p-rest) { justify-content: flex-start; padding-left: 6vw; box-sizing: border-box;
+      background: linear-gradient(90deg, rgba(4, 5, 9, 0.82) 0, rgba(4, 5, 9, 0.45) 42%, rgba(4, 5, 9, 0) 72%); }
+    .scr:has(.scr-p-workshop) { background: linear-gradient(180deg, rgba(4, 5, 9, 0.35), rgba(4, 5, 9, 0.7)); }
+    .scr-p-cache, .scr-p-rest { width: min(460px, 88vw); }
+    @media (max-width: 700px) { .scr:has(.scr-p-cache), .scr:has(.scr-p-rest) { justify-content: center; padding-left: 0; } }
     .scr-panel { background: rgba(10, 12, 18, 0.94); border: 1px solid #4a5262; border-radius: 10px; padding: 18px 22px;
       width: min(560px, 92vw); max-height: 92vh; overflow: auto; box-sizing: border-box; box-shadow: 0 10px 40px rgba(0, 0, 0, 0.6); }
     .scr-panel.wide { width: min(1040px, 94vw); }

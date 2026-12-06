@@ -176,7 +176,7 @@ describe('restraint: voice budget', () => {
     for (const k of kinds) all.push([`kill:${k}`, killSound(k, half)]);
     const rooms: RoomCue[] = ['bombBlast', 'barrelBlast', 'split', 'healBeam', 'lava', 'spikes', 'pickupPip', 'pickupOvercharge', 'bossPhase', 'bossSummon', 'stick', 'mineBeep', 'banner', 'lavaBubble'];
     for (const c of rooms) all.push([`room:${c}`, roomSound(c, half)]);
-    for (const c of ['buildNote', 'gunReady', 'clear', 'death', 'type', 'mute', 'unmute', 'fight', 'levelUp', 'perkPick', 'click', 'back', 'bossIntro'] as UiCue[]) all.push([`ui:${c}`, uiSound(c, half)]);
+    for (const c of ['buildNote', 'gunReady', 'clear', 'death', 'type', 'mute', 'unmute', 'fight', 'levelUp', 'perkPick', 'click', 'back', 'bossIntro', 'nodeCache', 'nodeRest', 'nodeWorkshop'] as UiCue[]) all.push([`ui:${c}`, uiSound(c, half)]);
     for (const c of ['jump', 'land', 'dash', 'slide', 'hurt', 'heal', 'shieldBreak', 'heartbeat', 'empty'] as PlayerCue[]) all.push([`player:${c}`, playerSound(c, 1, half)]);
     for (const k of ['pip', 'shield', 'speed', 'damage', 'rapid', 'ammo', 'magnet', 'star', 'slow', 'coin', 'nuke', 'overcharge', 'anything']) all.push([`pickup:${k}`, pickupSound(k, half)]);
     for (const sound of SOUNDS) for (const r of [1, 4, 15]) {
@@ -229,5 +229,16 @@ describe('restraint: the level-up sting', () => {
   it('is quieter than the room-clear cue', () => {
     const peakOf = (s: Sound) => Math.max(...s.layers.map((l) => l.vol));
     expect(peakOf(uiSound('levelUp', half))).toBeLessThan(peakOf(uiSound('clear', half)));
+  });
+});
+
+describe('restraint: the map-stop stings', () => {
+  it('are short and quieter than the room-clear cue', () => {
+    const peakOf = (s: Sound) => Math.max(...s.layers.map((l) => l.vol));
+    for (const c of ['nodeCache', 'nodeRest', 'nodeWorkshop'] as UiCue[]) {
+      const s = uiSound(c, half);
+      expect(soundLength(s)).toBeLessThanOrEqual(0.6);
+      expect(peakOf(s)).toBeLessThan(peakOf(uiSound('clear', half)));
+    }
   });
 });

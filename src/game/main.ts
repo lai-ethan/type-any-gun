@@ -806,6 +806,8 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   let debugView: [number, number, number, number, number] | null = null;
   const eyeW = new THREE.Vector3();
   const muzzleW = new THREE.Vector3();
+  /** Seconds on the current map stop's diorama (its camera sway). */
+  let stopT = 0;
   function draw(dt: number): void {
     const s = fx.shakePos;
     const sim = active().sim;
@@ -838,7 +840,15 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     let yaw = input.yaw + fx.shakeYaw, pitch = input.pitch + fx.shakePitch + camFeel.pitch;
     // debug.view: a parked camera for captures (the gun hides).
     if (debugView) { eye[0] = debugView[0]; eye[1] = debugView[1]; eye[2] = debugView[2]; yaw = debugView[3]; pitch = debugView[4]; }
-    gun.setVisible(!debugView);
+    // A Cache, Rest or Workshop stop: the camera visits its diorama (render/diorama.ts), with one quiet sting on arrival.
+    const stop = mode === 'run' && !atHangar && (screens.shown === 'cache' || screens.shown === 'rest' || screens.shown === 'workshop') && screens.open ? screens.shown : null;
+    if (stop !== view.dioramas.current) {
+      view.dioramas.show(stop);
+      stopT = 0;
+      if (stop) audio.ui(stop === 'cache' ? 'nodeCache' : stop === 'rest' ? 'nodeRest' : 'nodeWorkshop');
+    }
+    if (stop && !debugView) { stopT += dt; const v = view.dioramas.pose(stop, stopT); eye[0] = v[0]; eye[1] = v[1]; eye[2] = v[2]; yaw = v[3]; pitch = v[4]; }
+    gun.setVisible(!debugView && !stop);
     view.pose(eye, yaw, pitch, camFeel.roll);
     gun.muzzle.getWorldPosition(muzzleW);
     shots.setSolids(active().layout.solids);

@@ -1110,7 +1110,9 @@ export function heartbeatPeriod(pips: number): number {
 // ------------------------------------------------------------------ UI and run
 
 export type UiCue = 'buildNote' | 'gunReady' | 'clear' | 'death' | 'type' | 'mute' | 'unmute' | 'fight'
-  | 'levelUp' | 'perkPick' | 'click' | 'hover' | 'back' | 'bossIntro';
+  | 'levelUp' | 'perkPick' | 'click' | 'hover' | 'back' | 'bossIntro'
+  // Arriving at a map stop (render/diorama.ts scenes): one short, quiet sting each.
+  | 'nodeCache' | 'nodeRest' | 'nodeWorkshop';
 
 /** `n`: the build note's index (the jingle climbs and loops while the gun assembles). */
 export function uiSound(cue: UiCue, rand: Rand, n = 0): Sound {
@@ -1156,6 +1158,18 @@ export function uiSound(cue: UiCue, rand: Rand, n = 0): Sound {
       return { cat: 'ui', priority: 2, layers: [osc('square', 1100, 700, 0.04, 0.05, 0, 0.001)] };
     case 'bossIntro':
       return bossIntroSound();
+    case 'nodeCache': // a crate latch, then a bright little shimmer
+      return { cat: 'ui', priority: 2, layers: [
+        noise('bandpass', 1800, 900, 0.04, 0.05, 0, 2, 0.002), tone(81, 0.05, 0.12, 0.03, 'triangle'), tone(88, 0.12, 0.3, 0.03, 'triangle'),
+      ] };
+    case 'nodeRest': // a low warm fifth and the fire's crackle
+      return { cat: 'ui', priority: 2, layers: [
+        tone(55, 0, 0.5, 0.035, 'triangle'), tone(62, 0.06, 0.45, 0.025, 'triangle'), noise('bandpass', 2500, 1800, 0.25, 0.015, 0.05, 4, 0.01),
+      ] };
+    case 'nodeWorkshop': // two clinks on metal
+      return { cat: 'ui', priority: 2, layers: [
+        ping(1760, 0.18, 0.035, 0.002, 2.76, 0.6), ping(2350, 0.16, 0.03, 0.12, 2.76, 0.6),
+      ] };
   }
 }
 

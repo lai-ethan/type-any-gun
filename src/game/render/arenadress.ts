@@ -31,7 +31,7 @@ const BOX = new THREE.BoxGeometry(1, 1, 1);
 const CONE = new THREE.ConeGeometry(0.5, 1, 6).translate(0, 0.5, 0);
 
 /** Collects boxes per material and merges them into one mesh each at the end. */
-class Batch {
+export class Batch {
   private readonly lists = new Map<THREE.Material, THREE.BufferGeometry[]>();
   private readonly m = new THREE.Matrix4();
   private readonly q = new THREE.Quaternion();

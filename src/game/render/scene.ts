@@ -25,6 +25,7 @@ import { sharedFx, type SharedFx } from './particles';
 import { RobotLayer } from './robots';
 import { enemyOutline, layoutSeed, roomTheme, themeFor, type RoomTheme } from './theme';
 import { animateDress, buildDress, type DressBuild } from './arenadress';
+import { Dioramas } from './diorama';
 import { buildWorld, floorGeometry, FLOOR_TILE, type WorldBuild } from './world';
 import { HazardLayer } from './hazards';
 import { setLavaRects } from './impactpool';
@@ -323,6 +324,8 @@ export class GameScene {
   private readonly shieldFlash: ShieldFlash;
   private arena: THREE.Group;
   private clouds: THREE.Object3D | null = null;
+  /** The Cache, Rest and Workshop scenes (diorama.ts): built on first use, parked far below the arena. */
+  readonly dioramas: Dioramas;
   private readonly hemi: THREE.HemisphereLight;
   private readonly sun: THREE.DirectionalLight;
   private readonly lamps: THREE.PointLight[] = [];
@@ -348,6 +351,7 @@ export class GameScene {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.camera = new THREE.PerspectiveCamera(FOV, 1, 0.05, 600);
     this.camera.rotation.order = 'YXZ';
+    this.dioramas = new Dioramas(this.scene);
     this.scene.add(this.camera); // the gun is a child of the camera
     // Dev builds: the scene and camera for in-page checks (glare.ts measureGlare); stripped from production.
     if ((import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV && typeof window !== 'undefined') {
@@ -639,6 +643,7 @@ export class GameScene {
     }
     this.sky.position.copy(this.camera.position);
     if (this.clouds) this.clouds.rotation.y += dt * 0.004;
+    this.dioramas.animate(dt);
     this.targets.sync(targets, dt, this.camera.position);
     this.orbs.sync(orbs, dt);
     this.shieldFlash.update(dt);
