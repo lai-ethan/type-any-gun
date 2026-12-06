@@ -64,8 +64,18 @@ const CHILD_SHOTS = 3;
 
 /** Every flight but straight and airdrop (airdrop is for strikes the matcher builds; a model asking for it would mean the gun's own shots fall 12 m ahead). */
 export const TAG_FLIGHTS: readonly Flight[] = FLIGHT_KINDS.filter((f) => f !== 'straight' && f !== 'airdrop');
+/**
+ * The triggers and effects the model may pick: the core ones plus a handful of the movement,
+ * buff and companion ones, so the prompt stays near 2,000 characters. The matcher reads every
+ * kind from words; the tags only fill gaps, so a smaller enum costs little.
+ */
+export const TAG_TRIGGERS: readonly Trigger[] = ['onFire', 'onHit', 'onBounce', 'onKill', 'onExpire', 'onTimer', 'whileHeld',
+  'onReload', 'onEmpty', 'whenLowHealth', 'whenAirborne', 'onDamaged', 'onDash', 'always'];
+export const TAG_EFFECTS: readonly EffectKind[] = ['spawn', 'explode', 'freeze', 'burn', 'shock', 'pull', 'push', 'swap',
+  'shrink', 'grow', 'slowTime', 'split', 'teleport', 'heal', 'shield', 'zone', 'charm', 'damageBoost', 'rateBoost',
+  'recoilJump', 'ricochet', 'leech', 'mark', 'gravityFlip', 'confetti', 'speedBoost', 'summonDrone', 'polymorph'];
 export const TAG_EMITTERS: readonly TagRead['emitter'][] = [...EMITTER_KINDS, 'none'];
-export const TAG_CHILDREN: readonly TagRead['child'][] = ['none', 'smaller', ...EFFECT_KINDS];
+export const TAG_CHILDREN: readonly TagRead['child'][] = ['none', 'smaller', ...TAG_EFFECTS];
 
 export const COLOR_HEX: Record<ColorName, string> = {
   red: '#e0262b', orange: '#ff8a1f', yellow: '#ffe032', green: '#2fbf4a', teal: '#19d3c5', blue: '#2f6bff',
@@ -82,18 +92,20 @@ const SHORT: Record<string, string> = {
   // Emitters have no catalogue meanings.
   single: 'one shot at a time', burst: 'quick bursts', spread: 'fan of pellets', beam: 'steady stream',
   charge: 'charge up, one big shot', thrown: 'lobbed in an arc', none: 'no way of firing named',
-  homing: 'seeks enemies', bouncing: 'bounces off walls', orbiting: 'circles the player', boomerang: 'flies out and back',
-  piercing: 'passes through enemies', sticky: 'lands, waits', phasing: 'through walls', accelerating: 'speeds up',
+  homing: 'seeks enemies', bouncing: 'bounces off walls', orbiting: 'circles you', boomerang: 'flies back',
+  piercing: 'through enemies', sticky: 'lands, waits', phasing: 'through walls', accelerating: 'speeds up',
   onFire: 'each shot', onHit: 'shot hits an enemy', onBounce: 'shot bounces', onKill: 'shot kills',
-  onExpire: 'shot lands or ends', onTimer: 'every second', whileHeld: 'while fire is held', onReload: 'on reload',
-  onEmpty: 'magazine runs empty', whenLowHealth: 'low health', whenAirborne: 'player airborne',
+  onExpire: 'shot ends', onTimer: 'every second', whileHeld: 'fire held', onReload: 'on reload',
+  onEmpty: 'magazine empty', whenLowHealth: 'low health', whenAirborne: 'player airborne',
   onDamaged: 'player hurt',
-  spawn: 'releases more shots', explode: 'explodes in an area', burn: 'sets on fire', shock: 'chains lightning', pull: 'pulls enemies in',
+  spawn: 'more shots', explode: 'area explosion', burn: 'sets on fire', shock: 'chains lightning', pull: 'pulls enemies in',
   push: 'knocks enemies away', swap: 'swaps places', shrink: 'shrinks the target', grow: 'shot grows',
-  shield: 'shields the player', slowTime: 'slows all enemies', split: 'splits into pieces', teleport: 'teleports the player', zone: 'leaves a damaging area',
-  charm: 'turns enemies to allies', damageBoost: 'more damage', rateBoost: 'fires faster', recoilJump: 'knocks player back',
-  ricochet: 'redirects to an enemy', leech: 'steals health', mark: 'target takes more damage', gravityFlip: 'enemies float',
+  shield: 'shields the player', slowTime: 'slows all enemies', split: 'splits into pieces', teleport: 'player teleports', zone: 'damaging area',
+  charm: 'enemies become allies', damageBoost: 'more damage', rateBoost: 'fires faster', recoilJump: 'knocks player back',
+  ricochet: 'jumps to enemies', leech: 'steals health', mark: 'target weakened', gravityFlip: 'enemies float',
   confetti: 'harmless confetti',
+  onDash: 'player dashes', always: 'all the time',
+  speedBoost: 'player runs faster', summonDrone: 'helper drone', polymorph: 'enemies become critters',
 };
 
 /** The first three words of a catalogue meaning, lower case, without its full stop. */
@@ -128,7 +140,7 @@ function obj(properties: Record<string, object>): object {
 export const TAG_SCHEMA: object = obj({
   emitter: strings(TAG_EMITTERS),
   flights: { type: 'array', items: strings(TAG_FLIGHTS) },
-  rules: { type: 'array', items: obj({ when: strings(TRIGGER_KINDS), do: strings(EFFECT_KINDS) }) },
+  rules: { type: 'array', items: obj({ when: strings(TAG_TRIGGERS), do: strings(TAG_EFFECTS) }) },
   child: strings(TAG_CHILDREN),
   power: level, rate: level, size: level, speed: level,
   name: STR, emoji: STR,

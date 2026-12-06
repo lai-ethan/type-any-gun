@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { matchDetailed, type MatchDetail } from '../../src/interpret/matcher';
-import { COLOR_NAMES, TAG_SCHEMA, mergeTags, parseTags, type TagRead } from '../../src/interpret/tags';
+import { COLOR_NAMES, TAG_EFFECTS, TAG_SCHEMA, TAG_TRIGGERS, mergeTags, parseTags, type TagRead } from '../../src/interpret/tags';
 import { describe as describeRecipe } from '../../src/recipe/describe';
 import { EFFECT_KINDS, EMITTER_KINDS, FLIGHT_KINDS, LIMITS, STARTER, TRIGGER_KINDS, normalize, type Recipe } from '../../src/recipe/schema';
 
@@ -85,9 +85,12 @@ describe('TAG_SCHEMA', () => {
     // airdrop is for strikes the matcher builds, not a flight the model picks.
     expect(s.properties!.flights!.items!.enum).toEqual(FLIGHT_KINDS.filter((f) => f !== 'straight' && f !== 'airdrop'));
     expect(Object.keys(s.properties!.rules!.items!.properties!)).toEqual(['when', 'do']);
-    expect(s.properties!.rules!.items!.properties!.when!.enum).toEqual([...TRIGGER_KINDS]);
-    expect(s.properties!.rules!.items!.properties!.do!.enum).toEqual([...EFFECT_KINDS]);
-    expect(s.properties!.child!.enum).toEqual(['none', 'smaller', ...EFFECT_KINDS]);
+    // The model picks from fixed subsets (the prompt stays short); the matcher reads every kind.
+    expect(s.properties!.rules!.items!.properties!.when!.enum).toEqual([...TAG_TRIGGERS]);
+    expect(s.properties!.rules!.items!.properties!.do!.enum).toEqual([...TAG_EFFECTS]);
+    expect(s.properties!.child!.enum).toEqual(['none', 'smaller', ...TAG_EFFECTS]);
+    for (const t of TAG_TRIGGERS) expect(TRIGGER_KINDS).toContain(t);
+    for (const e of TAG_EFFECTS) expect(EFFECT_KINDS).toContain(e);
     for (const k of ['power', 'rate', 'size', 'speed']) expect(s.properties![k]!.enum).toEqual([1, 2, 3, 4, 5]);
     expect(s.properties!.color!.enum).toEqual([...COLOR_NAMES]);
   });

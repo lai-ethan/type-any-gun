@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildTagMessages } from '../../src/interpret/prompt';
-import { COLOR_NAMES, TAG_CHILDREN, TAG_EMITTERS, TAG_FLIGHTS, TAG_SCHEMA, gloss, parseTags } from '../../src/interpret/tags';
+import { COLOR_NAMES, TAG_CHILDREN, TAG_EFFECTS, TAG_EMITTERS, TAG_FLIGHTS, TAG_SCHEMA, TAG_TRIGGERS, gloss, parseTags } from '../../src/interpret/tags';
 import { describe as describeRecipe } from '../../src/recipe/describe';
 import { EFFECT_KINDS, STARTER, TRIGGER_KINDS, normalize } from '../../src/recipe/schema';
 
@@ -10,18 +10,23 @@ describe('buildTagMessages', () => {
   const replies = messages.filter((m) => m.role === 'assistant').map((m) => JSON.parse(m.content) as Record<string, unknown>);
 
   it('the system prompt names every enum value', () => {
-    const values = [...TAG_EMITTERS, ...TAG_FLIGHTS, ...TRIGGER_KINDS, ...EFFECT_KINDS, ...TAG_CHILDREN, ...COLOR_NAMES];
+    const values = [...TAG_EMITTERS, ...TAG_FLIGHTS, ...TAG_TRIGGERS, ...TAG_EFFECTS, ...TAG_CHILDREN, ...COLOR_NAMES];
     for (const v of values) expect(system, v).toMatch(new RegExp(`\\b${v}\\b`));
     expect(system).not.toMatch(/\bstraight\b/);
   });
 
   it('each value has a 2-5 word gloss', () => {
-    for (const v of [...TAG_EMITTERS, ...TAG_FLIGHTS, ...TRIGGER_KINDS, ...EFFECT_KINDS]) {
+    for (const v of [...TAG_EMITTERS, ...TAG_FLIGHTS, ...TAG_TRIGGERS, ...TAG_EFFECTS]) {
       const words = gloss(v).split(' ').length;
       expect(words, `${v}: ${gloss(v)}`).toBeGreaterThanOrEqual(2);
       expect(words, `${v}: ${gloss(v)}`).toBeLessThanOrEqual(5);
       expect(system).toContain(`${v}=${gloss(v)}`);
     }
+  });
+
+  it('the tag enums are subsets of the full trigger and effect lists', () => {
+    for (const t of TAG_TRIGGERS) expect(TRIGGER_KINDS).toContain(t);
+    for (const e of TAG_EFFECTS) expect(EFFECT_KINDS).toContain(e);
   });
 
   it('the system prompt stays under 2,000 characters (about 600 tokens)', () => {

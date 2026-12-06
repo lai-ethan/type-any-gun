@@ -3,8 +3,8 @@
 // The reply is held to TAG_SCHEMA (tags.ts). Pure data code: no three.js, no DOM.
 
 import { describe } from '../recipe/describe';
-import { EFFECT_KINDS, TRIGGER_KINDS, type Recipe } from '../recipe/schema';
-import { COLOR_NAMES, TAG_EMITTERS, TAG_FLIGHTS, gloss, type TagRead } from './tags';
+import type { Recipe } from '../recipe/schema';
+import { COLOR_NAMES, TAG_EFFECTS, TAG_EMITTERS, TAG_FLIGHTS, TAG_TRIGGERS, gloss, type TagRead } from './tags';
 
 export interface ChatMessage { role: 'system' | 'user' | 'assistant'; content: string }
 
@@ -12,14 +12,14 @@ const glossed = (values: readonly string[]): string => values.map((v) => `${v}=$
 
 function systemPrompt(): string {
   return [
-    'Read a player\'s gun description and answer with tags. Pick the nearest meaning; '
-      + 'leave lists empty when nothing fits. Never add homing unless the text says shots seek, follow or chase.',
-    'Use the fewest rules that capture the idea (0 to 2). child is none unless the shots release other shots or things.',
+    'Read a player\'s gun description; answer with tags. Pick the nearest meaning; '
+      + 'leave lists empty when nothing fits. No homing unless shots seek, follow or chase.',
+    'Use the fewest rules (0 to 2). child is none unless shots release shots or things.',
     `emitter: ${glossed(TAG_EMITTERS)}`,
     `flights (up to 3): ${glossed(TAG_FLIGHTS)}`,
-    `rules (up to 4) {when, do}. when: ${glossed(TRIGGER_KINDS)}`,
-    `do: ${glossed(EFFECT_KINDS)}`,
-    'child: none; smaller=shots release small copies of the gun; or a do value=shots release things that do it',
+    `rules (up to 4) {when, do}. when: ${glossed(TAG_TRIGGERS)}`,
+    `do: ${glossed(TAG_EFFECTS)}`,
+    'child: none; smaller=shots release small gun copies; or a do value=shots release things doing it',
     'power, rate, size, speed: 1-5, 3=normal',
     'name: a short gun name. emoji: one emoji for the shots, or "". '
       + `color: ${COLOR_NAMES.join(', ')}`,
