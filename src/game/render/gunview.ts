@@ -34,7 +34,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { Emitter, Look, Recipe } from '../../recipe/schema';
 import type { SimEvent } from '../../sim/types';
 import { armLayout, familyDef, gunLayout, type PartSpec } from './gunparts';
-import { gunTheme, themeLayout, viewSignature, type Finish, type GunTheme } from './guntheme';
+import { gunTheme, themeLayout, typedOf, viewSignature, type Finish, type GunTheme } from './guntheme';
 import { buildPayloadModel } from './payloadmodel';
 import { gunFamily, type GunFamily } from './gunfamily';
 import { HELD_PAYLOAD } from './holdfamilies';
@@ -170,7 +170,7 @@ export function viewKey(r: Pick<Recipe, 'look' | 'emitter' | 'rules'> & Partial<
   const family = gunFamily(r.look, r.emitter, r);
   const theme = gunTheme(r);
   const layout = themeLayout(gunLayout(r.look, r.emitter, r, family), family, familyDef(family).hold.grip, theme);
-  return `${viewSignature(family, theme, layout)}|${r.look.primary}|${r.look.secondary}|${r.look.recoil}|${r.emitter.kind}|${r.emitter.rate}`;
+  return `${viewSignature(family, theme, layout)}|${typedOf(r) ?? ''}|${r.look.primary}|${r.look.secondary}|${r.look.recoil}|${r.emitter.kind}|${r.emitter.rate}`;
 }
 
 export class GunView implements GunDrawer {

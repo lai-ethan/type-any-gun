@@ -9,7 +9,7 @@
 // (ModelLayer keys its meshes by model).
 
 import { encodeModel, parseModel, type ModelSpec } from '../../recipe/model';
-import { gunTheme, letterGlyph } from './guntheme';
+import { gunTheme, letterGlyph, typedOf } from './guntheme';
 import type { ImpactKind, Recipe, TrailKind } from '../../recipe/schema';
 import type { Landing } from './matterfx';
 import { registerPayload, type PayloadDesc } from './payloadmodel';
@@ -91,7 +91,7 @@ export function recipeModel(r: Pick<Recipe, 'projectile'> & { look?: Partial<Pic
   return m;
 }
 
-const themedShot = new WeakMap<object, ShotModel>();
+const themedShot = new WeakMap<object, { typed: string; m: ShotModel }>();
 
 /**
  * The model a player's shot always flies as (never a letter, never a bare sphere): the recipe's
@@ -100,8 +100,10 @@ const themedShot = new WeakMap<object, ShotModel>();
  * what the gun does), with the look's trail and impact flavours. Cached per recipe object.
  */
 export function shotPayloadModel(r: Pick<Recipe, 'projectile' | 'look' | 'emitter' | 'rules'>): ShotModel {
-  let m = themedShot.get(r);
-  if (m) return m;
+  const typed = typedOf(r) ?? '';
+  const hit = themedShot.get(r);
+  if (hit && hit.typed === typed) return hit.m;
+  let m: ShotModel;
   const p = r.projectile;
   const glyph = p.shape === 'glyph' && p.glyph && !letterGlyph(p.glyph) ? p.glyph : '';
   const own = parseModel(p.model) || (glyph && findShotModel(glyph)) ? recipeModel(r) : null;
@@ -111,6 +113,6 @@ export function shotPayloadModel(r: Pick<Recipe, 'projectile' | 'look' | 'emitte
     const model = encodeModel({ shape: d.shape, material: d.material, surface: d.surface, alive: d.alive, colours: d.colours });
     m = recipeModel({ projectile: { ...p, shape: 'sphere', glyph: '', model }, look: r.look }) ?? shotModelFor(glyph);
   }
-  themedShot.set(r, m);
+  themedShot.set(r, { typed, m });
   return m;
 }

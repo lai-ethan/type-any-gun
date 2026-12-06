@@ -727,8 +727,10 @@ export class ShotLayer implements ShotDrawer {
 
   /** The themed model for a shot's recipe (cached per recipe). */
   private modelFor(s: Shot): ShotModel {
+    // A player's shot follows what was typed (shotPayloadModel caches it per recipe and words).
+    if (!s.hostile) return shotPayloadModel(s.recipe);
     let m = modelOf.get(s.recipe);
-    if (!m) { m = s.hostile ? shotModelFor(s.recipe.projectile.glyph) : shotPayloadModel(s.recipe); modelOf.set(s.recipe, m); }
+    if (!m) { m = shotModelFor(s.recipe.projectile.glyph); modelOf.set(s.recipe, m); }
     return m;
   }
 

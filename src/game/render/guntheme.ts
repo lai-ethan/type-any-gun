@@ -44,7 +44,31 @@ export interface GunTheme {
 }
 
 export type ThemeInput = { look: Pick<Look, 'name' | 'primary' | 'secondary'> & Partial<Look>; emitter: Pick<Emitter, 'kind' | 'rate'> & Partial<Emitter> }
-  & Partial<Pick<Recipe, 'projectile' | 'rules'>>;
+  & Partial<Pick<Recipe, 'projectile' | 'rules'>> & {
+    /** What the player typed for this gun (the first prompt and each change): the noun the recipe's name may have lost ("owl" reads as a "Homing Gun"). */
+    typed?: string;
+  };
+
+/** What the player typed for the gun in hand, by its name (main sets it whenever the gun changes): its shots read it too. */
+let player: { name: string; typed: string } | null = null;
+export function setPlayerTyped(name: string, typed: string): void {
+  player = typed.trim() ? { name, typed: typed.trim() } : null;
+}
+/** The words typed for a recipe: its own, else the player's when it is the player's gun. */
+export function typedOf(r: ThemeInput): string | undefined {
+  return r.typed ?? (player && r.look.name === player.name ? player.typed : undefined);
+}
+
+/** The words a theme reads: the recipe's name and what was typed. */
+function words(r: ThemeInput): string {
+  return `${r.look.name ?? ''} ${r.typed ?? ''}`;
+}
+
+/** True when the typed words name a thing, not a weapon ("owl", "tennis ball"; not "ice shotgun"). */
+function typedThing(r: ThemeInput): boolean {
+  const t = (r.typed ?? '').trim();
+  return /\p{L}{2}/u.test(t) && !PLAIN_GUN.test(t) && !WEAPON_WORD.test(t);
+}
 
 // ------------------------------------------------------------------ helpers
 
@@ -68,6 +92,23 @@ export function rng(seed: number): () => number {
 const HEX = /^#[0-9a-f]{6}$/i;
 const hex = (c: string | undefined, fb: string): string => (c && HEX.test(c) ? c.toLowerCase() : fb);
 
+/** A colour turned up to ±30° round the hue wheel and lightened or darkened a little, by a hash. */
+export function shade(c: string, h: number): string {
+  const n = parseInt(c.slice(1), 16);
+  let r = (n >> 16) / 255, g = ((n >> 8) & 255) / 255, b = (n & 255) / 255;
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2, d = max - min;
+  let hue = 0;
+  const sat = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
+  if (d !== 0) hue = max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  hue = (hue * 60 + ((h & 63) / 63 - 0.5) * 60 + 360) % 360;
+  const L = Math.min(0.85, Math.max(0.15, l + (((h >>> 6) & 15) / 15 - 0.5) * 0.16));
+  const C = (1 - Math.abs(2 * L - 1)) * sat, X = C * (1 - Math.abs(((hue / 60) % 2) - 1)), m = L - C / 2;
+  const k = Math.floor(hue / 60);
+  [r, g, b] = k === 0 ? [C, X, 0] : k === 1 ? [X, C, 0] : k === 2 ? [0, C, X] : k === 3 ? [0, X, C] : k === 4 ? [X, 0, C] : [C, 0, X];
+  const to = (v: number) => Math.round((v + m) * 255).toString(16).padStart(2, '0');
+  return `#${to(r)}${to(g)}${to(b)}`;
+}
+
 /** True for a glyph that is a lone letter or digit (the matcher's last resort): never drawn as itself. */
 export function letterGlyph(g: string | undefined): boolean {
   return !!g && /^[\p{L}\p{N}]{1,2}$/u.test(g);
@@ -83,6 +124,7 @@ const NOUN_HINTS: readonly (readonly [RegExp, Omit<PayloadDesc, 'seed'>])[] = [
   [/\b(hair ?dryer|blow ?dryer|fan|leaf ?blower)\b/i, { shape: 'cloud', material: 'gas', colours: ['#ffb070', '#ff7040', '#fff0d0'] }],
   [/\b(stapler|staples?|nail ?gun|nails?)\b/i, { shape: 'stick', material: 'metal', colours: ['#c0c8d0', '#d03030', '#ffffff'] }],
   [/\b(soda|cola|pop can|soda can|can)\b/i, { shape: 'drop', material: 'liquid', colours: ['#d02030', '#f4f4f4', '#ffd0d0'] }],
+  [/\b(hot ?dogs?|sausages?|frankfurters?)\b/i, { shape: 'stick', material: 'food', surface: 'soft', colours: ['#c0502a', '#e8b860', '#f0d020'] }],
   [/\b(cactus|cacti)\b/i, { shape: 'stick', material: 'plant', surface: 'spiky', colours: ['#3a9a3a', '#f0e0a0', '#ff70a0'] }],
   [/\b(rubber ?duck|duck|ducky|duckling)\b/i, { shape: 'creature', material: 'rubber', surface: 'bouncy', alive: true, colours: ['#ffd820', '#ff8a10', '#ffffff'] }],
   [/\b(anvil)\b/i, { shape: 'slab', material: 'metal', surface: 'hard', colours: ['#404048', '#2a2a2f', '#9aa4b2'] }],
@@ -97,9 +139,47 @@ const NOUN_HINTS: readonly (readonly [RegExp, Omit<PayloadDesc, 'seed'>])[] = [
   [/\b(trap|snare|bear ?trap)\b/i, { shape: 'ring', material: 'metal', surface: 'sharp', colours: ['#8a9098', '#5a6068', '#e0e4e8'] }],
 ];
 
-/** The noun hint for a recipe's name, if one fits. */
+/**
+ * Kinds of thing, for nouns no hint names: what the kind is made of and its shape. Their
+ * colours come from the look (so two birds still differ), the shape and stuff from the kind.
+ */
+const KIND_HINTS: readonly (readonly [RegExp, Omit<PayloadDesc, 'seed' | 'colours'>])[] = [
+  [/\b(birds?|owls?|eagles?|parrots?|pigeons?|crows?|ravens?|hawks?|penguins?|geese|goose|chickens?|hens?|bats?|butterfl(y|ies)|moths?|flamingos?)\b/i, { shape: 'creature', material: 'flesh', surface: 'fluffy', alive: true }],
+  [/\b(wasps?|hornets?|mosquito(e?s)?|ants?|flies|fly|beetles?|ladybugs?|spiders?|scorpions?|crickets?|locusts?|termites?)\b/i, { shape: 'creature', material: 'bone', surface: 'hard', alive: true }],
+  [/\b(worms?|slugs?|snails?|leech(es)?|maggots?|caterpillars?)\b/i, { shape: 'creature', material: 'goo', surface: 'slippery', alive: true }],
+  [/\b(fish|sharks?|piranhas?|whales?|dolphins?|goldfish|octop(us|i)|squid|jellyfish|crabs?|lobsters?|starfish|eels?)\b/i, { shape: 'creature', material: 'flesh', surface: 'slippery', alive: true }],
+  [/\b(cats?|kittens?|(?<!hot )dogs?|pupp(y|ies)|wol(f|ves)|fox(es)?|bears?|pandas?|lions?|tigers?|rabbits?|hamsters?|mice|mouse|rats?|monkeys?|gorillas?|elephants?|giraffes?|cows?|pigs?|horses?|goats?|sheep|teddy)\b/i, { shape: 'creature', material: 'flesh', surface: 'fluffy', alive: true }],
+  [/\b(snakes?|lizards?|turtles?|frogs?|toads?|crocodiles?|alligators?|dragons?|dinosaurs?)\b/i, { shape: 'creature', material: 'flesh', surface: 'rough', alive: true }],
+  [/\b(ghosts?|spirits?|phantoms?)\b/i, { shape: 'cloud', material: 'smoke', alive: true }],
+  [/\b(zombies?|vampires?|aliens?|robots?|ninjas?|pirates?|wizards?|unicorns?|goblins?|monsters?)\b/i, { shape: 'creature', material: 'plastic', alive: true }],
+  [/\b(balls?|marbles?|pebbles?|beads?|pearls?|bowling)\b/i, { shape: 'ball', material: 'rubber', surface: 'bouncy' }],
+  [/\b(frisbees?|plates?|discs?|disks?|pucks?|records?|cds?|pizzas?|pancakes?|cookies?|lids?)\b/i, { shape: 'disc', material: 'plastic' }],
+  [/\b(rings?|tires?|donuts?|doughnuts?|bagels?|hoops?|yo-?yos?|necklaces?|bracelets?)\b/i, { shape: 'ring', material: 'rubber' }],
+  [/\b(nails?|bolts?|screws?|forks?|spoons?|keys?|pencils?|pens?|needles?|darts?|chopsticks?|wrench(es)?|screwdrivers?|chains?|paperclips?|rulers?|toothbrush(es)?|candles?|carrots?|hot ?dogs?|sausages?|bananas?|corn)\b/i, { shape: 'stick', material: 'metal' }],
+  [/\b(knives|knife|scissors|blades?|razors?|swords?|saws?)\b/i, { shape: 'blade', material: 'metal', surface: 'sharp' }],
+  [/\b(dice|die|cubes?|crates?|box(es)?|bricks?|books?|envelopes?|phones?|calculators?|keyboards?|televisions?|tvs?|microwaves?|fridges?|blenders?|toasters?|wallets?|gold ?bars?|batter(y|ies)|magnets?|stamps?|erasers?|sponges?|soaps?|cheese|sushi|chairs?|tables?|mailbox(es)?|trash ?cans?|bins?|barrels?|buckets?|cups?|teapots?|backpacks?|pillows?|blankets?|towels?|drums?|guitars?|trumpets?|bells?|lamps?|lightbulbs?|skateboards?|bicycles?|chess)\b/i, { shape: 'box', material: 'plastic', surface: 'hard' }],
+  [/\b(rocks?|stones?|boulders?|bricks?|concrete)\b/i, { shape: 'blob', material: 'stone', surface: 'rough' }],
+  [/\b(diamonds?|crystals?|gems?|jewels?|shards?|glass|icicles?|snowflakes?)\b/i, { shape: 'shard', material: 'crystal', surface: 'sharp' }],
+  [/\b(apples?|oranges?|lemons?|limes?|cherr(y|ies)|grapes?|melons?|watermelons?|coconuts?|peach(es)?|plums?|berr(y|ies)|tomato(es)?|potato(es)?|eggs?|onions?|pineapples?|cabbages?|broccoli)\b/i, { shape: 'ball', material: 'food', surface: 'soft' }],
+  [/\b(burgers?|tacos?|cupcakes?|cakes?|pies?|bread|croissants?|pretzels?|muffins?|sandwich(es)?|burritos?|candy|candies|chocolate)\b/i, { shape: 'blob', material: 'food', surface: 'soft' }],
+  [/\b(clouds?|tornado(es)?|storms?|smoke|steam|fog|mist)\b/i, { shape: 'cloud', material: 'gas' }],
+  [/\b(shoes?|boots?|hats?|gloves?|scarf|scarves|umbrellas?|kites?|glasses|towels?|flags?)\b/i, { shape: 'slab', material: 'cloth', surface: 'soft' }],
+  [/\b(hammers?|wrench(es)?|anvils?|tools?|pans?|frying ?pans?|cones?|traffic ?cones?|hydrants?|fire ?hydrants?)\b/i, { shape: 'cone', material: 'metal', surface: 'hard' }],
+];
+
+/** The noun hint for a recipe's name or typed words, if one fits. */
 function nounHint(r: ThemeInput): Omit<PayloadDesc, 'seed'> | null {
-  for (const [re, d] of NOUN_HINTS) if (re.test(r.look.name ?? '')) return d;
+  const w = words(r);
+  for (const [re, d] of NOUN_HINTS) if (re.test(w)) return d;
+  // A kind of thing: only for what was typed, coloured by the look.
+  const t = r.typed ?? '';
+  if (t) {
+    // Its own shade of the look's colours, from the words, so two things the matcher reads alike still differ.
+    const h = hashStr(t.toLowerCase());
+    for (const [re, d] of KIND_HINTS) if (re.test(t)) {
+      return { ...d, colours: [shade(hex(r.look.primary, '#c060ff'), h), shade(hex(r.look.secondary, '#40e0a0'), h >>> 11)] };
+    }
+  }
   return null;
 }
 
@@ -116,7 +196,7 @@ const RULE_MATERIAL: Partial<Record<string, PayloadMaterial>> = {
  * coloured by its look and made of its element when a rule has one.
  */
 export function derivedDesc(r: ThemeInput): PayloadDesc {
-  const seed = hashStr(`${r.look.name}|${r.look.primary}|${r.look.secondary}|${r.emitter.kind}`);
+  const seed = hashStr(`${r.look.name}|${r.typed ?? ''}|${r.look.primary}|${r.look.secondary}|${r.emitter.kind}`);
   const hint = nounHint(r);
   if (hint) return { ...hint, seed };
   let element: PayloadMaterial | undefined;
@@ -162,7 +242,7 @@ const INVENT_MATERIALS: readonly PayloadMaterial[] = ['goo', 'crystal', 'flesh',
 
 /** A descriptor invented from a name nothing else reads (a made-up word): its shape, material and life from the name's hash, its colours from the look. */
 export function inventedDesc(r: ThemeInput): PayloadDesc {
-  const seed = hashStr(`invent|${(r.look.name ?? '').toLowerCase()}`);
+  const seed = hashStr(`invent|${(typedThing(r) ? r.typed! : r.look.name ?? '').toLowerCase().trim()}`);
   const rand = rng(seed);
   const shape = INVENT_SHAPES[Math.floor(rand() * INVENT_SHAPES.length)]!;
   const material = INVENT_MATERIALS[Math.floor(rand() * INVENT_MATERIALS.length)]!;
@@ -174,7 +254,7 @@ const WORD_PARTS: readonly (readonly [RegExp, SigPart[]])[] = [
   [/\b(shark|sharks|dolphin|orca|whale|fish|tuna|piranha|salmon|swordfish|megalodon)\b/i, ['fin', 'jaw', 'eyes']],
   [/\b(bees?|wasps?|hornets?|hive|bumble ?bee|honey)\b/i, ['stripes', 'wings', 'eyes']],
   [/\b(birds?|duck|ducks|chicken|chickens|eagle|parrot|pigeon|crow|owl|penguin|goose|geese|bat|bats|butterfly|moth|fly|flies|dragonfly)\b/i, ['wings', 'eyes']],
-  [/\b(cats?|kitten|dogs?|puppy|fox|wolf|wolves|bear|bears|rabbit|bunny|bunnies|mouse|mice|rat|rats|hamster|panda|tiger|lion|koala|raccoon)\b/i, ['ears', 'eyes', 'tail']],
+  [/\b(cats?|kitten|(?<!hot )dogs?|puppy|fox|wolf|wolves|bear|bears|rabbit|bunny|bunnies|mouse|mice|rat|rats|hamster|panda|tiger|lion|koala|raccoon)\b/i, ['ears', 'eyes', 'tail']],
   [/\b(frogs?|toad|toads|lizard|gecko|snake|snakes|turtle)\b/i, ['eyes', 'tail']],
   [/\b(squid|octopus|octopi|jelly ?fish|kraken|tentacles?)\b/i, ['tentacles', 'eyes']],
   [/\b(dragon|dragons|demon|devil|goat|bull|ram|unicorn|dinosaur|t-?rex)\b/i, ['horns', 'eyes', 'wings']],
@@ -243,17 +323,21 @@ export function loadedSize(family: GunFamily): number {
 }
 
 /** The theme for a recipe: deterministic from it. */
-export function gunTheme(r: ThemeInput): GunTheme {
+export function gunTheme(input: ThemeInput): GunTheme {
+  const typed = typedOf(input);
+  const r: ThemeInput = typed === input.typed ? input : { ...input, typed };
   const own = recipeDesc(r);
   const name = r.look.name ?? '';
-  const plain = !own && PLAIN_GUN.test(name.trim());
+  const plain = !own && PLAIN_GUN.test(name.trim()) && !typedThing(r) && !nounHint(r);
   // A weapon by name (an "ice shotgun") stays a gun: recoloured, its shot derived from what it does.
   const weapon = !own && WEAPON_WORD.test(name);
   const hinted = !own && !!nounHint(r);
+  // A typed thing the name lost ("owl" read as a "Homing Gun") is still that thing.
+  const thing = !own && !hinted && typedThing(r);
   // Anything else with no descriptor (a made-up word) is invented from its name: still a thing, never a stock gun.
-  const desc = own ?? (hinted || weapon || plain ? derivedDesc(r) : inventedDesc(r));
-  const derived = !own && !hinted && (weapon || plain);
-  const seed = hashStr(`${name}|${r.projectile?.model ?? ''}|${r.projectile?.glyph ?? ''}|${desc.shape}.${desc.material}`);
+  const desc = own ?? (hinted || (!thing && (weapon || plain)) ? derivedDesc(r) : inventedDesc(r));
+  const derived = !own && !hinted && !thing && (weapon || plain);
+  const seed = hashStr(`${name}|${r.typed ?? ''}|${r.projectile?.model ?? ''}|${r.projectile?.glyph ?? ''}|${desc.shape}.${desc.material}`);
   const rand = rng(seed);
   const colours = payloadColours(desc);
   const base = MATERIAL_BASE[desc.material] ?? 'stone';
@@ -263,7 +347,8 @@ export function gunTheme(r: ThemeInput): GunTheme {
   const stretch: [number, number, number] = plain ? [1, 1, 1] : [st[0] * j(), st[1] * j(), st[2] * j()];
   let parts: SigPart[] = [];
   if (!plain) {
-    for (const [re, ps] of WORD_PARTS) if (re.test(name)) for (const p of ps) if (!parts.includes(p)) parts.push(p);
+    const w = words(r);
+    for (const [re, ps] of WORD_PARTS) if (re.test(w)) for (const p of ps) if (!parts.includes(p)) parts.push(p);
     for (const p of descParts(desc)) if (!parts.includes(p)) parts.push(p);
     parts = parts.slice(0, 3);
   }

@@ -1,0 +1,23 @@
+// Two hundred things a player might type, for the viewmodel and projectile sweeps.
+export const NOUNS: readonly string[] = [
+  'bees', 'shark', 'toaster', 'baguette', 'poop', 'vomit', 'hair dryer', 'squid', 'stapler', 'soda can',
+  'cat', 'frog', 'pizza', 'snowball', 'rock', 'rubber duck', 'cactus', 'anvil', 'balloon', 'sock',
+  'glorbnak', 'zibblewump', 'fnord', 'quaxle', 'brindlesnoot', 'banana', 'apple', 'watermelon', 'pineapple', 'carrot',
+  'potato', 'egg', 'cheese', 'donut', 'cupcake', 'burger', 'taco', 'sushi', 'hot dog', 'pancake',
+  'cookie', 'pretzel', 'croissant', 'bagel', 'corn', 'broccoli', 'lemon', 'cherry', 'grape', 'coconut',
+  'dog', 'puppy', 'kitten', 'rabbit', 'hamster', 'mouse', 'rat', 'bear', 'panda', 'wolf',
+  'fox', 'lion', 'tiger', 'elephant', 'giraffe', 'monkey', 'gorilla', 'penguin', 'owl', 'eagle',
+  'chicken', 'duck', 'goose', 'parrot', 'pigeon', 'crow', 'bat', 'snake', 'lizard', 'turtle',
+  'octopus', 'jellyfish', 'crab', 'lobster', 'whale', 'dolphin', 'piranha', 'goldfish', 'starfish', 'snail',
+  'spider', 'ant', 'wasp', 'butterfly', 'mosquito', 'worm', 'slug', 'beetle', 'ladybug', 'scorpion',
+  'dragon', 'unicorn', 'ghost', 'zombie', 'robot', 'alien', 'wizard', 'ninja', 'pirate', 'vampire',
+  'brick', 'boulder', 'pebble', 'diamond', 'crystal', 'gold bar', 'coin', 'key', 'hammer', 'wrench',
+  'screwdriver', 'nail', 'bolt', 'chain', 'rope', 'bucket', 'barrel', 'crate', 'box', 'envelope',
+  'book', 'pencil', 'eraser', 'paperclip', 'scissors', 'ruler', 'stamp', 'calculator', 'keyboard', 'phone',
+  'television', 'lamp', 'chair', 'table', 'pillow', 'blanket', 'towel', 'toothbrush', 'soap', 'sponge',
+  'spoon', 'fork', 'knife', 'plate', 'cup', 'teapot', 'frying pan', 'blender', 'microwave', 'fridge',
+  'shoe', 'boot', 'hat', 'glove', 'scarf', 'umbrella', 'backpack', 'wallet', 'glasses', 'necklace',
+  'tire', 'traffic cone', 'mailbox', 'trash can', 'fire hydrant', 'bicycle', 'skateboard', 'basketball', 'football', 'bowling ball',
+  'tennis ball', 'golf ball', 'frisbee', 'dice', 'chess piece', 'teddy bear', 'yo-yo', 'kite', 'drum', 'guitar',
+  'trumpet', 'bell', 'candle', 'lightbulb', 'battery', 'magnet', 'snowflake', 'cloud', 'tornado', 'lava',
+];

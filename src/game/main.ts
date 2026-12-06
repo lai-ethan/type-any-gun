@@ -57,6 +57,7 @@ import { Audio as GunAudio } from './render/audio';
 import { Fx } from './render/fx';
 import { MultiKill, hitMarkerScale, multiKillName } from './render/feel';
 import { GunView, viewKey } from './render/gunview';
+import { setPlayerTyped } from './render/guntheme';
 import { GameScene, type ArenaLayout } from './render/scene';
 import { ShotLayer } from './render/shots';
 import { desperationLook } from './render/flightfx';
@@ -155,8 +156,13 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   let modelState: ModelState = { kind: 'failed' };
   let gunIn = false;
   const showModel = () => hud.setModelStatus(modelStatusLine(modelState, gunIn));
+  // What was typed for the gun in hand (its first prompt and each change): the view and its shots theme from it too.
+  const promptsNow = (): readonly string[] => {
+    try { return mode === 'range' ? range.prompts : run.state.prompts; } catch { return []; } // not built yet
+  };
   const showGun = (r: Recipe) => {
     if (!gunIn) { gunIn = true; showModel(); }
+    setPlayerTyped(r.look.name, promptsNow().join(' '));
     // Keyed by everything the view shows (family, payload theme, colours): an edit always rebuilds the hand.
     const key = viewKey(r);
     if (key !== shownKey || apart) gun.build(r.look, r.emitter, r);
