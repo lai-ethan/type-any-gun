@@ -170,10 +170,10 @@ describe('calibrate', () => {
     const room1 = calibrate(cannon, budgetForRoom(1));
     within(measure(room1).dps, targetDps(budgetForRoom(1)), 0.25);
     expect(room1.emitter.kind).toBe('charge');
-    // Past 100 (a charge shot may hit up to CHARGE_DAMAGE_MAX, 200: no 230-300 one-shots, C12), then a little of the 3 s wind-up back.
+    // Past 100 (a charge shot may hit up to CHARGE_DAMAGE_MAX, 225: no 230-300 one-shots, C12), then a little of the 3 s wind-up back.
     expect(room1.projectile.damage).toBeGreaterThan(100);
     expect(room1.projectile.damage).toBeLessThanOrEqual(CHARGE_DAMAGE_MAX);
-    expect(CHARGE_DAMAGE_MAX).toBeLessThanOrEqual(200);
+    expect(CHARGE_DAMAGE_MAX).toBeLessThan(230);
     expect(room1.emitter.chargeS).toBeGreaterThan(2.5);
     expect(room1.emitter.chargeS).toBeLessThanOrEqual(3);
     // Room 8 asks far more: the most damage, the other prices, then a shorter charge, never under CHARGE_KEEP_S.

@@ -142,7 +142,7 @@ export const CHARGE_MIN_S = 0.6;
  */
 /** A charge gun winds up at most this long unless the player typed a time; up to it, it fires by itself at full charge. */
 export const CHARGE_AUTO_S = 1.2;
-export const CHARGE_DAMAGE_MAX = 200;
+export const CHARGE_DAMAGE_MAX = 225;
 
 export const LIMITS = {
   rate: [0.2, 20], count: [1, 24], spreadDeg: [0, 60], magazine: [1, 200],

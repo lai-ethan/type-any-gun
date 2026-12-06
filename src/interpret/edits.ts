@@ -86,7 +86,7 @@ function readOps(text: string): { ops: Ops; rest: string[] } {
     const sizeWords = ws.filter((w) => !MORE.test(w) && !/^(?:shots?|bullets?|projectiles?|ammo|explosions?|blasts?|guns?|size|and|in\s+size)$/.test(w));
     if (sizeWords.length === 1 && (SIZE_UP.has(sizeWords[0]!) || SIZE_DOWN.has(sizeWords[0]!)) && (made !== c || ws.length <= 3)) {
       const more = ws.some((w) => MORE.test(w));
-      ops.scale = SIZE_UP.has(sizeWords[0]!) ? (more ? 2.2 : 1.6) : (more ? 0.4 : 0.6);
+      ops.scale = SIZE_UP.has(sizeWords[0]!) ? (more ? 2.5 : 2) : (more ? 0.35 : 0.5);
       continue;
     }
     // Colour: "make it red", "paint it bright blue", "red".
@@ -124,12 +124,14 @@ function readOps(text: string): { ops: Ops; rest: string[] } {
 }
 
 /** The gun's look and shot scaled: shot size, blast radii and the drawn size. */
+const SIZED_AREAS: ReadonlySet<string> = new Set(['explode', 'zone', 'gasCloud', 'puddle']);
 function scaled(r: Recipe, f: number): Recipe {
   const radiusF = Math.sqrt(f);
   return normalize({
     ...r,
     projectile: { ...r.projectile, size: r.projectile.size * f },
-    rules: r.rules.map((x) => ({ ...x, effect: { ...x.effect, radius: x.effect.radius * radiusF } })),
+    // A bigger shot makes bigger blasts and clouds; other effects (a swap, a pull) keep their reach.
+    rules: r.rules.map((x) => (SIZED_AREAS.has(x.effect.kind) ? { ...x, effect: { ...x.effect, radius: x.effect.radius * radiusF } } : x)),
     look: { ...r.look, scale: Math.min(LIMITS.scale[1], Math.max(LIMITS.scale[0], (r.look.scale ?? 1) * f)) },
   });
 }

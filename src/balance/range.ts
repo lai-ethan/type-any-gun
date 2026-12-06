@@ -388,7 +388,16 @@ export function calibrate(r: Recipe, budget: number, now: () => number = noClock
     } else {
       f = Math.min(MAX_FACTOR, Math.max(1 / MAX_FACTOR, target / dps));
       const d0 = out.projectile.damage;
-      const scaled = scaleDamage(out, f);
+      let scaled = scaleDamage(out, f);
+      // A heavy class (a sniper's shot may pass LIMITS.damage): its class's own prices (a fuller magazine,
+      // a quicker reload, within its bounds) go first, and only then a shot past LIMITS.damage.
+      const soft = LIMITS.damage[1];
+      if (f > 1 && out.cls && out.emitter.kind !== 'charge' && d0 > 0 && scaled.recipe.projectile.damage > soft && d0 < soft + 1e-9) {
+        const upTo = scaleDamage(out, Math.max(1, soft / d0));
+        const reached = upTo.recipe.projectile.damage / d0;
+        const priced = withinBounds(cheaperPrices(upTo.recipe, f / reached, rateCap, chargeKeep), bounds);
+        if (JSON.stringify(priced.emitter) !== JSON.stringify(out.emitter)) scaled = { recipe: priced, exact: false };
+      }
       next = scaled.recipe;
       exact = scaled.exact;
       // Damage hit its cap: buy the rest of the dps with cheaper prices, then rate.
