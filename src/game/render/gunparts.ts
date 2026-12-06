@@ -421,11 +421,13 @@ function fist(_e: Emitter): GunLayout {
   const T = 'thrust' as const;
   return {
     parts: [
-      part('ball', [0.058, 0.05, 0.068], [0, 0, -0.045], 'primary', [0, 0, 0], 0, T), // mitt
-      part('ball', [0.056, 0.04, 0.032], [0, 0.012, -0.095], 'primary', [0, 0, 0], 0, T), // knuckle roll
-      part('ball', [0.022, 0.032, 0.046], [-0.048, -0.012, -0.05], 'primary', [0, 0.25, 0.3], 0, T), // thumb, tucked along the side
-      part('cyl', [0.05, 0.05, 0.046], [0, -0.006, 0.03], 'secondary', [Math.PI / 2, 0, 0], 0, T), // cuff
-      part('box', [0.016, 0.04, 0.004], [0, 0.02, 0.012], 'white', [0.5, 0, 0], 0, T), // laces
+      // One padded mass, not blocks: rounded blobs that sink well into each other.
+      part('blob', [0.066, 0.058, 0.076], [0, 0, -0.048], 'primary', [0, 0, 0], 0, T), // mitt
+      part('blob', [0.064, 0.048, 0.042], [0, 0.012, -0.086], 'primary', [0, 0, 0], 0, T), // knuckle roll, half inside the mitt
+      part('blob', [0.028, 0.036, 0.05], [-0.044, -0.01, -0.056], 'primary', [0, 0.25, 0.3], 0, T), // thumb, pressed into the side
+      part('blob', [0.06, 0.05, 0.05], [0, -0.004, -0.004], 'primary', [0, 0, 0], 0, T), // heel of the glove, joining mitt and cuff
+      part('cyl', [0.052, 0.052, 0.05], [0, -0.006, 0.02], 'secondary', [Math.PI / 2, 0, 0], 0, T), // cuff
+      part('box', [0.016, 0.04, 0.004], [0, 0.03, 0.006], 'white', [0.5, 0, 0], 0, T), // laces
       part('box', [0.08, 0.08, 0.2], [0.01, -0.09, 0.12], 'dark', [-0.9, 0, 0]), // sleeve down off the bottom edge
     ],
     muzzle: [0, 0.01, -0.12],
