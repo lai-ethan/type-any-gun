@@ -229,6 +229,8 @@ export function runExtraEffect(sim: Sim, _recipe: Recipe, e: Effect, ctx: Trigge
         if (big(t) || t.kind === 'dummy') continue;
         if (!(t.status.float! > 0)) { const lift = lerp(LAUNCH_LIFT, p); t.pos[1] += lift; t.statusPower.float = lift; }
         t.status.float = Math.max(t.status.float ?? 0, LAUNCH_S);
+        // 'launch' drives the renderer's flailing pose (render/rigmotion.ts ENEMY_STATES 'launched').
+        t.status.launch = Math.max(t.status.launch ?? 0, LAUNCH_S);
       }
       return true;
     case 'yank': {

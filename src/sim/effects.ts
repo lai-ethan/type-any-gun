@@ -167,6 +167,7 @@ function stepTarget(sim: Sim, tg: Target, events: SimEvent[]): void {
     delete sp.float;
   }
   if (st.dance !== undefined) tick(st, 'dance');
+  if (st.launch !== undefined) tick(st, 'launch');
   if (st.fear !== undefined) tick(st, 'fear');
   if (st.bounty !== undefined) tick(st, 'bounty');
   if (st.contagious !== undefined) tick(st, 'contagious');

@@ -50,6 +50,8 @@ import { ShotLayer } from './render/shots';
 import { desperationLook } from './render/flightfx';
 import { CamFeel } from './render/camfeel';
 import { SpeedLines } from './render/speedlines';
+import { CompanionLayer } from './render/companions3d';
+import { companionsOf } from '../sim/companions';
 
 /** Sim steps per frame at most; a longer stall is dropped rather than caught up. */
 const MAX_STEPS = 5;
@@ -72,6 +74,8 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   const shots = new ShotLayer(view.scene);
   const gun = new GunView(view.camera);
   const fx = new Fx(view.scene, view.camera);
+  // The gun's companions (sim/companions.ts): drones, pets, turrets, orbs, decoys.
+  const companions = new CompanionLayer(view.scene);
   const audio = new GunAudio();
   // Camera feel on top of the player's motion (camfeel.ts): FOV curve, slide drop and roll, landing thump, speed lines.
   const camFeel = new CamFeel();
@@ -107,7 +111,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   let apart = false;
   const showGun = (r: Recipe) => {
     const key = JSON.stringify(gunLayout(r.look, r.emitter));
-    if (key !== shownKey || apart) gun.build(r.look, r.emitter);
+    if (key !== shownKey || apart) gun.build(r.look, r.emitter, r);
     shownKey = key;
     apart = false;
     fx.setGun(r.look, r.emitter, gun.muzzle, r.projectile.speed);
@@ -164,6 +168,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     me.vel = [...p.vel];
     me.airborne = false;
     resetMotion(me);
+    companions.clear();
     if (faceForward) { input.yaw = 0; input.pitch = 0; }
     acc = 0;
     // A change being built moves into its room first; its own onGun shows the new gun.
@@ -537,6 +542,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     gun.muzzle.getWorldPosition(muzzleW);
     shots.setSolids(active().layout.solids);
     shots.sync(sim.shots, eyeW.set(eye[0], eye[1], eye[2]), muzzleW);
+    companions.sync(companionsOf(sim), dt * fx.timeScale);
     // Robots animate on the effects' clock: a kill's hit-stop slows them too.
     view.render(eye, yaw, pitch, sim.targets, dt * fx.timeScale, sim.orbs, camFeel.roll, worldOf(sim));
   }
