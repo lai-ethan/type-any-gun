@@ -41,7 +41,8 @@ const tmpC = new THREE.Color();
 
 /** A part's geometry, placed, with its colour and tint flag baked into vertex attributes. */
 function partGeometry(p: ModelPart): THREE.BufferGeometry {
-  const g = primitive(p.s).toNonIndexed();
+  const raw = primitive(p.s);
+  const g = raw.index ? raw.toNonIndexed() : raw;
   // The ring primitive is scaled so h means its tube thickness.
   const sy = p.s === 'ring' ? p.h * 0.16 : p.h;
   tmpM.compose(tmpP.set(p.x ?? 0, p.y ?? 0, p.z ?? 0), tmpQ.setFromEuler(tmpE.set(p.rx ?? 0, p.ry ?? 0, p.rz ?? 0)), tmpS.set(p.w, sy, p.d));

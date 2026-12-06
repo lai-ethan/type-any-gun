@@ -116,7 +116,7 @@ function rocketGeometry(): THREE.BufferGeometry {
     const fin = new THREE.BoxGeometry(0.04, 0.26, 0.22).translate(0, 0.28, -0.32).rotateZ((i * Math.PI) / 2);
     parts.push(fin);
   }
-  const g = mergeGeometries(parts.map((p) => p.toNonIndexed()));
+  const g = mergeGeometries(parts.map((p) => (p.index ? p.toNonIndexed() : p)));
   g.computeVertexNormals();
   return g;
 }
@@ -155,7 +155,7 @@ function droneGeometry(): THREE.BufferGeometry {
     parts.push(new THREE.BoxGeometry(0.9, 0.08, 0.12).translate(0.55, 0, 0).rotateY(a));
     parts.push(new THREE.CylinderGeometry(0.32, 0.32, 0.05, 8).translate(Math.cos(a) * 0.95, 0.12, -Math.sin(a) * 0.95));
   }
-  const g = mergeGeometries(parts.map((p) => p.toNonIndexed()));
+  const g = mergeGeometries(parts.map((p) => (p.index ? p.toNonIndexed() : p)));
   g.computeVertexNormals();
   return g;
 }
