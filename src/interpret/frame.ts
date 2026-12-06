@@ -97,6 +97,8 @@ export function typedColour(text: string): { primary: string; secondary: string 
     for (const m of text.matchAll(re)) {
       // "not red", "no more black": a colour taken away is not the colour asked for.
       if (/\b(?:not|no|without|remove)\s+(?:more\s+)?$/.test(text.slice(Math.max(0, m.index! - 14), m.index!))) continue;
+      // "black hole", "white noise", "red dot sight": a thing's name, not the gun's colour.
+      if (/^\s*(?:holes?|noise|dot|dwarfs?|giants?)\b/.test(text.slice(m.index! + m[0].length))) continue;
       if (!best || m.index! > best.at) best = { at: m.index!, primary, secondary };
     }
   }
@@ -214,7 +216,9 @@ export function withFrame(typed: string, read: string, previous: Recipe | undefi
   const colour = typedColour(t);
   if (colour) paint = /\brainbow\b/.test(t) ? 2 : 1;
 
-  const look: Look = { ...recipe.look, ...(colour ?? {}) };
+  // A colour typed earlier stays as typed: an edit that adds fire does not repaint a red gun orange.
+  const kept: Partial<Look> = !colour && prev && pl.paint ? { primary: pl.primary, secondary: pl.secondary } : {};
+  const look: Look = { ...recipe.look, ...kept, ...(colour ?? {}) };
   for (const k of ['frame', 'barrels', 'attach', 'object', 'paint'] as const) delete look[k];
   if (frame) look.frame = frame;
   if (barrels !== undefined) look.barrels = barrels;
@@ -224,7 +228,15 @@ export function withFrame(typed: string, read: string, previous: Recipe | undefi
   if (attach.has('silencer')) look.silent = 1;
   if (paint) look.paint = paint;
   // A new weapon named in an edit starts with its own barrels: the old count leaves the name ("Quad Revolver" → "Double Barrel Shotgun").
-  if (prev && named && named !== pl.frame) look.name = look.name.replace(/\b(?:Twin|Triple|Quad|Penta|Hexa|Septa|Octo)\s+/g, '').trim() || look.name;
+  if (prev && named && named !== pl.frame) {
+    look.name = look.name.replace(/\b(?:Twin|Triple|Quad|Penta|Hexa|Septa|Octo)\s+/g, '').trim() || look.name;
+    // "make it a crossbow" on the "Burning Arrows Bow": the gun is named for what was typed, not the old words.
+    const what = typed.toLowerCase().replace(/^\s*(?:please\s+)?(?:now\s+)?(?:make|turn|change)\s+(?:it|the\s+gun)\s+(?:into\s+)?(?:an?\s+)?/, '').trim();
+    const head = what.split(/\s+/).pop() ?? '';
+    if (what !== typed.toLowerCase().trim() && /^[a-z]+(?:[\s-][a-z]+){0,3}$/.test(what) && !look.name.toLowerCase().includes(head)) {
+      look.name = what.replace(/(^|[\s-])([a-z])/g, (_m, s: string, c: string) => s + c.toUpperCase());
+    }
+  }
   const out: Recipe = { ...recipe, look };
   // A weapon or a thing named in an edit replaces what the gun was guessed from.
   if (prev && (named || obj) && out.guess) delete out.guess;

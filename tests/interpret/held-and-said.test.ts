@@ -56,6 +56,19 @@ describe('ideas are kept, or said plainly', () => {
     expect((await chain('pistol that becomes a sniper when I aim'))[0]!.recipe.look.attach).toContain('scope');
   });
 
+  it('sweep findings: whispers is silent, "sounds like" is only a sound, "as fast as" is fast, "six barrel" is barrels, "full of" is what it fires', async () => {
+    expect((await chain('gun that whispers'))[0]!.recipe.look.silent).toBe(1);
+    const [duck] = await chain('gun that sounds like a duck');
+    expect(duck!.recipe.rules).toEqual([]);
+    expect(said(duck!)).toMatch(/sounds: merged: flavour only/);
+    const [plain, fast] = [(await chain('gun'))[0]!, (await chain('shoots as fast as a hummingbird'))[0]!];
+    expect(fast.recipe.emitter.rate).toBeGreaterThan(plain.recipe.emitter.rate);
+    const [six] = await chain('six barrel pistol');
+    expect(six!.recipe.look.barrels).toBe(6);
+    expect(six!.recipe.projectile.model).toBeUndefined();
+    expect(said((await chain('blunderbuss full of nails'))[0]!)).not.toMatch(/guess/);
+  });
+
   it('a made-up word is a guess, said in the description', async () => {
     const [r] = await chain('glorptastic zibber');
     expect(r!.recipe.description).toMatch(/^\(guess from /);
@@ -94,6 +107,13 @@ describe('edits say what they replaced; undo is exact', () => {
     expect(said(b!)).toMatch(/replaced: revolver/);
     expect(c!.recipe.look.name).toBe(a!.recipe.look.name);
     expect(c!.recipe.rules).toEqual(a!.recipe.rules);
+  });
+
+  it('a typed colour stays through later edits; a new weapon is named for what was typed', async () => {
+    const [, red, burn] = await chain('pistol', 'make it red', 'shots burn');
+    expect(burn!.recipe.look.primary).toBe(red!.recipe.look.primary);
+    const [, , xbow] = await chain('bow', 'arrows catch fire', 'make it a crossbow');
+    expect(xbow!.recipe.look.name).toBe('Crossbow');
   });
 
   it('"shots bounce twice" adds bouncing and nothing else', async () => {

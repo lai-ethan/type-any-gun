@@ -78,7 +78,8 @@ const SIMILE_RE = new RegExp(String.raw`\b${SIMILE_VERB}\s+(?:just\s+)?(?:like|a
 const KEEP_LIKENESS = /^(?:shotgun|sniper|machine\s*gun|minigun|laser|rocket|cannon|rifle|pistol|smg|uzi|bow|crossbow|flamethrower|railgun|boomerang|grenade|bomb|missile|homing|magnet|vampire|bullet|sword|knife)s?$/;
 
 /** What a strength simile does to its verb: the plain words for it. */
-function similePlain(verb: string): string {
+function similePlain(verb: string, how = ''): string {
+  if (/fast/.test(how) && /^(shoot|fire|spit|spray)/.test(verb)) return 'rapid fire';
   if (/^kick/.test(verb)) return 'heavy recoil knockback';
   if (/^(hit|punch|slam|smack|smash)/.test(verb)) return 'hits hard knockback';
   if (/^(bite|sting|hurt)/.test(verb)) return 'hits hard';
@@ -97,6 +98,7 @@ const JAM_RE = /\b(?:(?:and\s+|but\s+|it\s+|that\s+)?(?:sometimes\s+|randomly\s+
 const HAMMER_RE = /\b(?:can\s+|lets?\s+(?:me|you)\s+)?fan(?:s|ning)?\s+(?:the\s+)?hammer\b/g;
 const HOLES_RE = /\b(?:shoots|fires|punches|makes|leaves|blows|puts|shoot|fire|punch)\s+holes(?:\s+(?:in|into|through)\s+(?:them|enemies|things|everything|everyone|walls))?\b/g;
 const LOYAL_RE = /\b((?:fires|shoots|launches|throws|spits|lobs|fire|shoot|launch|throw)\s+(?:a|an|the|some)?\s*)(loyal|faithful|trusty|devoted|obedient|good|friendly|brave)\s+(?=[a-z])/g;
+const WHISPER_RE = /\b(?:(?:that|which|it)\s+)?whisper(?:s|ing)?\b(?!\s+(?:of|to)\b)/g;
 const SHOULDER_RE = /\b(an?\s+|the\s+|my\s+)?([a-z]+)\s+(?:that\s+)?(?:sits|sitting|perched|riding|rides)?\s*on\s+(?:my|your|the)\s+shoulders?\b/gi;
 
 const NUMBER_WORD: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, another: 1, an: 1 };
@@ -147,6 +149,22 @@ export function readIntent(text0: string, known: (w: string) => boolean = () => 
     return lead;
   });
 
+  // Plain rewrites: a lever-action is a bolt-action frame; "full of nails" is what it fires; "six barrel" is six barrels.
+  t = t.replace(/\blever[\s-]*action\b/g, (m) => {
+    notes.push({ words: wordsOf(m), note: 'read as a lever-action rifle (a bolt-action frame)', kind: 'read' });
+    return ' bolt action ';
+  });
+  t = t.replace(/\b(?:full\s+of|filled\s+with|loaded\s+with|stuffed\s+with)\b/g, (m) => {
+    notes.push({ words: wordsOf(m), note: 'read as what it fires', kind: 'read' });
+    return ' that fires ';
+  });
+  // "six barrel pistol" is a pistol with six barrels (the barrels are the gun's, not a wooden barrel it shoots).
+  t = t.replace(/\b(\d|two|three|four|five|six|seven|eight)[\s-]+barrel(?:s|ed|led)?\s+([a-z]+)\b/gi, (_m, n: string, what: string) => ` ${what} with ${n} barrels `);
+  t = t.replace(/\bswiss[\s-]+army\b/g, (m) => {
+    notes.push({ words: wordsOf(m), note: 'flavour only: "swiss army" (there is no multi-tool gun; it is a plain gun)', kind: 'flavour' });
+    return ' ';
+  });
+
   // "an owl on my shoulder": a companion that rides with you (a pet), not a shot.
   t = t.replace(SHOULDER_RE, (m, a: string, who: string) => {
     notes.push({ words: wordsOf(m).filter((w) => w !== who && !['a', 'an', 'the', 'my', 'on'].includes(w)), note: `read as a pet ${who} at your side (it rides on your shoulder)`, kind: 'read' });
@@ -163,10 +181,17 @@ export function readIntent(text0: string, known: (w: string) => boolean = () => 
   // Similes.
   t = t.replace(SIMILE_RE, (m, verb: string, like: string) => {
     if (KEEP_LIKENESS.test(like)) return m;
-    const plain = similePlain(verb);
-    const likeWords = wordsOf(m).slice(1).filter((w) => !['a', 'an', 'the', 'some', 'like', 'as', 'just', 'hard', 'fast', 'much'].includes(w));
+    const plain = similePlain(verb, m);
+    const likeWords = wordsOf(m).slice(/^(sound|roar|scream)/.test(verb) && !plain ? 0 : 1).filter((w) => !['a', 'an', 'the', 'some', 'like', 'as', 'just', 'hard', 'fast', 'much'].includes(w));
     notes.push({ words: likeWords, note: `flavour only: "like a ${like}" says how it ${verb.replace(/s$/, '')}s${plain ? ` (read as ${plain})` : ''}`, kind: 'flavour' });
-    return plain ? ` ${plain} ` : ` ${verb} `;
+    // A sound ("sounds like a duck", "roars like a lion") is only a sound: nothing of it is left to read.
+    return plain ? ` ${plain} ` : /^(sound|roar|scream)/.test(verb) ? ' ' : ` ${verb} `;
+  });
+
+  // "a gun that whispers": a quiet gun.
+  t = t.replace(WHISPER_RE, (m) => {
+    notes.push({ words: wordsOf(m).filter((w) => !['that', 'which', 'it'].includes(w)), note: 'read as silenced (it whispers)', kind: 'read' });
+    return ' silent ';
   });
 
   // A count of barrels is one idea ("3 more barrels": one row, one price), not a number and a noun.

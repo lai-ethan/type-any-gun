@@ -355,7 +355,7 @@ export const AIRSTRIKE_SHELLS = 3;
 export const LEXICON: LexiconEntry[] = [
   // ── Fire and heat ──────────────────────────────────────────────────────────
   on(['fire', 'fiery', 'flame', 'flaming', 'burn', 'burning', 'burns', 'blaze', 'blazing', 'incendiary', 'scorch', 'scorching',
-    'pyro', 'hot', 'red hot', 'ignite', 'ignites', 'on fire', 'sets enemies on fire', 'set on fire'], 'burn', 'onHit', {}, { look: FIRE }),
+    'scalding', 'searing', 'pyro', 'hot', 'red hot', 'ignite', 'ignites', 'on fire', 'sets enemies on fire', 'set on fire'], 'burn', 'onHit', {}, { look: FIRE }),
   on(['inferno', 'hellfire', 'firestorm', 'wildfire'], 'burn', 'onHit', { power: 1 }, { look: FIRE }),
   on(['lava', 'magma', 'molten', 'volcano', 'volcanic'], 'burn', 'onHit', { power: 0.7 },
     { look: FIRE, addRules: [fx('zone', 'onHit', { power: 0.4, radius: 2, durationS: 3 })] }),
