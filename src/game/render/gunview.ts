@@ -39,6 +39,7 @@ import { VIEW_ANCHOR, VIEW_SCALE, VIEW_TURN } from './viewbounds';
 import { colorOf, type GunDrawer } from './scene';
 import { Spring } from './spring';
 import { ClipPlayer } from './curve';
+import { CamFeel } from './camfeel';
 import {
   STYLE_TUNE, climbAfterShot, climbRecover, EMPTY_CLICK, EQUIP, familyStyle, fireClip, fireClipSeconds, INSPECT, INSPECT_AFTER_S, movePose,
   reloadBeatTimes, reloadClip, type AnimStyle, type Channel, type ReloadBeats, type StyleTune,
@@ -408,6 +409,8 @@ export class GunView implements GunDrawer {
   }
 
   onEvent(e: SimEvent): void {
+    // The camera's hurt roll and kill punch ride on the events main.ts already sends here.
+    CamFeel.active?.onEvent(e);
     switch (e.t) {
       case 'fire': {
         this.interruptIdle();

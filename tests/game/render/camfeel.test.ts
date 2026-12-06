@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  CamFeel, FOV_FROM, FOV_FULL, FOV_MAX_DEG, fovCurve, LINES_FROM, LINES_FULL, MAX_ROLL_RAD, SLIDE_DROP_M, speedLines,
+  CamFeel, FOV_FROM, FOV_FULL, FOV_MAX_DEG, fovCurve, LINES_FROM, LINES_FULL, MAX_ROLL_RAD, SLIDE_DROP_M, speedLines, HANDHELD_RAD,
 } from '../../../src/game/render/camfeel';
 import { PLAYER } from '../../../src/game/player';
 
@@ -62,7 +62,8 @@ describe('CamFeel', () => {
     const f = new CamFeel();
     f.land(0.05);
     run(f, 0.1, { hSpeed: 0, dashT: 0, strafeTilt: 0 });
-    expect(f.pitch).toBe(0);
+    // Only the handheld drift moves it.
+    expect(Math.abs(f.pitch)).toBeLessThanOrEqual(HANDHELD_RAD);
     f.land(1);
     let lowest = 0;
     for (let i = 0; i < 60; i++) { f.step(1 / 60, { hSpeed: 0, dashT: 0, strafeTilt: 0 }, 0); lowest = Math.min(lowest, f.pitch); }
@@ -76,5 +77,68 @@ describe('CamFeel', () => {
     f.step(0.25, { hSpeed: 30, dashT: 0, strafeTilt: 0 }, 0);
     for (const v of [f.fov, f.pitch, f.roll, f.drop, f.lines]) expect(Number.isFinite(v)).toBe(true);
     expect(Math.abs(f.pitch)).toBeLessThanOrEqual(0.08);
+  });
+});
+
+describe('hurt roll, kill punch, handheld noise', () => {
+  const still = { hSpeed: 0, dashT: 0, strafeTilt: 0 };
+  const peak = (f: CamFeel, key: 'roll' | 'pitch' | 'fov', s: number) => {
+    let m = 0;
+    for (let t = 0; t < s; t += 1 / 60) { f.step(1 / 60, still, 0); m = Math.max(m, Math.abs(f[key])); }
+    return m;
+  };
+  it('a hit rolls the camera, capped, and settles', async () => {
+    const { HURT_ROLL_RAD, MAX_ROLL_RAD: cap } = await import('../../../src/game/render/camfeel');
+    const f = new CamFeel();
+    f.hurt(1);
+    const p = peak(f, 'roll', 0.3);
+    expect(p).toBeGreaterThan(HURT_ROLL_RAD * 0.5);
+    expect(p).toBeLessThanOrEqual(cap + 1e-9);
+    // Many hits at once never pass the cap.
+    for (let i = 0; i < 20; i++) f.hurt(1);
+    expect(peak(f, 'roll', 0.5)).toBeLessThanOrEqual(cap + 1e-9);
+    run(f, 2, still);
+    expect(Math.abs(f.roll)).toBeLessThan(0.004);
+  });
+  it('a kill gives a small FOV and pitch punch that settles fast', async () => {
+    const { KILL_FOV_DEG } = await import('../../../src/game/render/camfeel');
+    const f = new CamFeel();
+    f.kill(false);
+    const a = peak(f, 'fov', 0.25);
+    expect(a).toBeGreaterThan(KILL_FOV_DEG * 0.4);
+    expect(a).toBeLessThanOrEqual(FOV_MAX_DEG);
+    const g = new CamFeel();
+    g.kill(true);
+    expect(peak(g, 'fov', 0.25)).toBeGreaterThan(a);
+    run(g, 1, still);
+    expect(g.fov).toBeLessThan(0.05);
+  });
+  it('handheld noise is subtle, smooth, and off with intensity 0', async () => {
+    const { HANDHELD_RAD } = await import('../../../src/game/render/camfeel');
+    const f = new CamFeel();
+    let prev = 0, maxStep = 0, maxAbs = 0;
+    for (let i = 0; i < 600; i++) {
+      f.step(1 / 144, still, 0);
+      maxAbs = Math.max(maxAbs, Math.abs(f.pitch), Math.abs(f.roll));
+      if (i > 0) maxStep = Math.max(maxStep, Math.abs(f.pitch - prev));
+      prev = f.pitch;
+    }
+    expect(maxAbs).toBeGreaterThan(0);
+    expect(maxAbs).toBeLessThanOrEqual(HANDHELD_RAD * 1.01);
+    expect(maxStep).toBeLessThan(0.0005);
+    const g = new CamFeel();
+    g.intensity = 0;
+    g.hurt(1); g.kill(true);
+    run(g, 1, still);
+    expect(g.roll).toBe(0);
+    expect(g.fov).toBe(0);
+  });
+  it('events from the sim drive it', () => {
+    const f = new CamFeel();
+    f.onEvent({ t: 'playerHurt', pips: 2 });
+    expect(peak(f, 'roll', 0.2)).toBeGreaterThan(0.005);
+    const g = new CamFeel();
+    g.onEvent({ t: 'kill', target: 1, pos: [0, 0, 0] });
+    expect(peak(g, 'fov', 0.2)).toBeGreaterThan(0.1);
   });
 });
