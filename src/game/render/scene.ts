@@ -418,6 +418,16 @@ export class GameScene {
   private lampHome = new THREE.Vector3();
 
   /** The BLACKOUT modifier: dims the room (render-only). Cheap to call every frame; works only on a change. */
+  /** The challenge room's world markers (render/marks.ts MarksLayer.objective). */
+  get objectiveMarks(): MarksLayer['objective'] {
+    return this.marks.objective;
+  }
+
+  /** Which act boss the room's boss is drawn as (render/robots.ts BOSS_LOOKS). */
+  setBossLook(id: string): void {
+    if (this.targets) this.targets.robots.bossLook = id;
+  }
+
   setDarkness(on: boolean): void {
     if (on === this.dark) return;
     this.dark = on;

@@ -43,7 +43,7 @@ import {
   bossFor, completeTutorial, legalLoadout, loadSave, memoryStore, profileOf, setPinned, toggleChip, writeSave, applyRun,
   type KeyValueStore, type LockerEntry, type SaveData, type TutorialContext, type TutorialEvent,
 } from './progress/index';
-import { COMBO_WINDOW_S, FIRST_GUN_LABEL, Run, comboMultiplier, depthLabel, type RunOptions } from './run';
+import { COMBO_WINDOW_S, FIRST_GUN_LABEL, PAD_RADIUS, Run, comboMultiplier, depthLabel, type RunOptions } from './run';
 import { Screens, type HangarTab } from './screens';
 import {
   cacheView, challengesView, dailyView, draftView, hangarView, mapView, perksLine, restView, runEndView, statsLines, tutorialLine, workshopView,
@@ -176,7 +176,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     on: {
       onBuild: () => { if (mode === 'run') assemble(); },
       onGun: (r) => { if (mode === 'run') showGun(r); },
-      onRoom: (sim, layout) => { if (mode === 'run') enterSim(sim, layout, true); },
+      onRoom: (sim, layout) => { if (mode === 'run') { view.setBossLook(bossFor(run.progress.act).id); enterSim(sim, layout, true); } },
       onDead: (state) => {
         // The card goes into the run-end screen; the cursor comes back for its buttons.
         deathCard = cardElement(state, false);
@@ -371,7 +371,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     } else if (e.t === 'playerHurt') {
       hurtThisStep = true;
     } else if (e.t === 'bossPhase') {
-      hud.arena.toast(`WARDEN · PHASE ${e.phase}`, 'phase');
+      hud.arena.toast(`${(run.state.boss?.name ?? 'The Warden').replace(/^The /, '').toUpperCase()} · PHASE ${e.phase}`, 'phase');
     }
     if (e.t === 'playerMove') {
       me.pos[0] = e.pos[0]; me.pos[1] = e.pos[1]; me.pos[2] = e.pos[2];
@@ -543,6 +543,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
       } else { hf.wave = 0; hf.waves = 0; }
       hf.boss = st.boss !== null;
       hf.bossHp01 = st.boss ? Math.max(0, st.boss.hp / st.boss.maxHp) : 0;
+      if (st.boss) hf.bossName = st.boss.name;
       hf.bossPhase = st.boss?.phase ?? 1;
       // Combo milestones, and the room's modifiers as its fight starts.
       const m = comboMilestone(shownCombo, st.combo);
@@ -785,6 +786,15 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     shots.setSolids(active().layout.solids);
     shots.sync(sim.shots, eyeW.set(eye[0], eye[1], eye[2]), muzzleW);
     companions.sync(companionsOf(sim), dt * fx.timeScale);
+    // The challenge's world markers: the pad, the carrier.
+    const om = view.objectiveMarks;
+    const ob = mode === 'run' ? run.state.objective : null;
+    om.pad = ob && ob.status === 'active' ? run.pad : null;
+    om.padRadius = PAD_RADIUS;
+    om.on = ob?.onPad === true;
+    om.progress01 = ob && ob.goal > 0 ? Math.min(1, ob.progress / ob.goal) : 0;
+    const carrier = ob && ob.status === 'active' && run.carrier >= 0 ? sim.targets.find((t) => t.id === run.carrier && t.alive) : undefined;
+    om.carrier = carrier ? carrier.pos : null;
     // Robots animate on the effects' clock: a kill's hit-stop slows them too.
     view.render(eye, yaw, pitch, sim.targets, dt * fx.timeScale, sim.orbs, camFeel.roll, worldOf(sim));
   }
@@ -925,11 +935,11 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
         if (g.scrap !== undefined || g.perk !== undefined) run.debugGrant(g);
         shownScreen = '';
       },
-      node(type, step = 2) {
+      node(type, step = 2, objective) {
         if (mode !== 'run') toggleRange();
         if (atHangar) startRun(false);
         hud.cancelAsk();
-        run.debugJump(run.progress.act, type, step);
+        run.debugJump(run.progress.act, type, step, undefined, undefined, objective as Parameters<Run['debugJump']>[5]);
         bannerRoom = -1;
         shownScreen = '';
       },

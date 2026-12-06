@@ -32,6 +32,7 @@ import { buffsOf, perksOf, power } from '../sim/buffs';
 import { clearCompanions } from '../sim/companions';
 import type { Sim } from '../sim/sim';
 import type { EnemyRank, SimEvent, Target, Vec3 } from '../sim/types';
+import { bossBrain } from '../sim/bosses';
 import { NEUTRAL_TUNE, PICKUP_KINDS, addDrop, worldOf, type DropKind, type RunTune } from '../sim/world';
 import { armFor, type Calibrator } from './arm';
 import type { Hud } from './hud';
@@ -42,7 +43,7 @@ import {
   die as dieP, earn, emptySummary, endsRoomOnWin, enterBoss as enterBossP, killScrap, leaveCache as leaveCacheP, leaveWorkshop as leaveWorkshopP,
   mapChoices, modsForGun, objectiveLine, pickPerk as pickPerkP, rerollOffer, restAt, roomSetup, setGun, setPips, skipDraft, spendChanges, startObjective,
   startRun, stepObjective, tally, buy as buyP, bossNext, composeRoom, subRng, generateActMap, nodeById, applyDelta, clampMods, grantPerk,
-  type ActNumber, type GunTags, type ObjectiveEvent, type ObjectiveState, type RestChoice, type RoomSetup, type RunMods, type RunProgress,
+  type ActNumber, type GunTags, type ObjectiveEvent, type ObjectiveKind, type ObjectiveState, type RestChoice, type RoomSetup, type RunMods, type RunProgress,
   type RunStart, type RunSummary, type TallyEvent, type WorkshopBuy, type NodeType, type ModDelta,
 } from './progress/index';
 import {
@@ -597,7 +598,7 @@ export class Run {
     for (const t of this.sim.targets) {
       if (t.alive && t.kind === 'boss') {
         const spec = bossFor(this.progress.act);
-        boss = { hp: t.hp, maxHp: t.maxHp, phase: t.ai?.phase ?? 1, name: spec.name, title: spec.title };
+        boss = { hp: t.hp, maxHp: t.maxHp, phase: (bossBrain(this.sim, t.id)?.phase ?? (t.ai?.phase ?? 1) - 1) + 1, name: spec.name, title: spec.title };
         break;
       }
     }
@@ -765,6 +766,8 @@ export class Run {
     w.tune.enemyHpMul *= act.enemyHpMul;
     w.tune.enemyFireRateMul *= act.enemyFireMul;
     w.tune.summonBudget = budget;
+    // The act's boss runs from its spec (sim/bosses.ts): every attack telegraphed.
+    w.bossProgram = this.setup?.boss ? bossFor(this.progress.act) : null;
   }
 
   /** The sim's pips follow the progression's health (a rest, a repair, a heal at a clear). */
@@ -796,7 +799,7 @@ export class Run {
    * Jumps to act `act` and the given node type (a fight-like room starts at once; a cache,
    * workshop or rest opens its screen; 'boss' starts the act's boss). For window.__tag.debug.
    */
-  debugJump(act: ActNumber, type: RoomKind | 'cache' | 'workshop' | 'rest', step = 2, layout?: Layout, mods?: RoomModifier[]): void {
+  debugJump(act: ActNumber, type: RoomKind | 'cache' | 'workshop' | 'rest', step = 2, layout?: Layout, mods?: RoomModifier[], objective?: ObjectiveKind): void {
     if (this.state.phase === 'dead' || this.state.phase === 'won') return;
     this.generation++;
     this.pending = null;
@@ -815,7 +818,7 @@ export class Run {
       p = enterBossP(p);
     } else {
       const forced = { ...node, type: type as NodeType };
-      if (type === 'challenge') forced.objective = node.objective ?? 'survive';
+      if (type === 'challenge') forced.objective = objective ?? node.objective ?? 'survive';
       map = { ...map, steps: map.steps.map((row) => row.map((n) => (n.id === forced.id ? forced : n))) };
       p = chooseNodeP({ ...p, map }, forced.id);
     }

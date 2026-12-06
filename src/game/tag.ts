@@ -91,8 +91,8 @@ export interface Tag {
     headZones(on: boolean): void;
     /** Gives XP / a pilot level / a chip (to the save, written) and scrap / a perk (to the run in progress). */
     grant(g: Grant): void;
-    /** Jumps the run to a node of `type` in the current act (a combat room starts; a cache, workshop or rest opens its screen). */
-    node(type: NodeType, step?: number): void;
+    /** Jumps the run to a node of `type` in the current act (a combat room starts; a cache, workshop or rest opens its screen); a challenge takes `objective`. */
+    node(type: NodeType, step?: number, objective?: string): void;
     /** Starts act `act`'s boss now (keeps the gun and pips). */
     boss(act: 1 | 2 | 3): void;
     /** Replaces the save with a fresh one (written) and goes back to the hangar. */

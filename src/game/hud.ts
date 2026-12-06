@@ -66,6 +66,8 @@ export interface HudFrame {
   waves: number;
   /** A boss is alive: its hp 0..1 and phase 1–3. */
   boss: boolean;
+  /** The boss's name on its bar (upper-cased there). */
+  bossName: string;
   bossHp01: number;
   bossPhase: number;
   ammo: number;
@@ -95,7 +97,7 @@ export interface HudFrame {
 
 export function emptyFrame(): HudFrame {
   return {
-    run: false, score: 0, combo: 0, comboMult: 1, combo01: 0, wave: 0, waves: 0, boss: false, bossHp01: 0, bossPhase: 1,
+    run: false, score: 0, combo: 0, comboMult: 1, combo01: 0, wave: 0, waves: 0, boss: false, bossName: 'The Warden', bossHp01: 0, bossPhase: 1,
     ammo: 0, mag: 0, reload01: -1, charge01: 0, dash01: 1, speed: 0, gap: 4, shape: 'lines', ringPx: 0, landPx: Number.NaN,
     pips: 5, shieldS: 0, boostS: 0, desp01: 0,
   };
@@ -353,6 +355,8 @@ export function createHud(root: HTMLElement): GameHud {
       const showBoss = f.run && f.boss;
       if (showBoss !== shown.boss) { shown.boss = showBoss; boss.hidden = !showBoss; shown.bossPhase = -1; }
       if (showBoss) {
+        const nm = f.bossName.replace(/^The /, '').toUpperCase();
+        if (bossName.textContent !== nm) bossName.textContent = nm;
         const hp = Math.round(f.bossHp01 * 400) / 400;
         if (hp !== shown.bossHp) { shown.bossHp = hp; bossFill.style.transform = `scaleX(${hp})`; }
         if (f.bossPhase !== shown.bossPhase) {

@@ -12,6 +12,8 @@
 //               bomb      a filled blast disc with a fixed rim and a ring closing in
 //               fuse      a sphere pulsing faster over a red ring
 //               heal      a thick green beam with beads flowing to the healed enemy
+//               boss      a boss winding up: a flaring floor ring and a ring closing on it
+//               aim       a boss attack's path: a floor line brightening as it nears
 // Everything is pooled.
 
 import * as THREE from 'three';
@@ -20,14 +22,14 @@ import type { Telegraph, World } from '../../sim/world';
 
 const DROPS = 24;
 const RINGS = 48;
-const LINES = 32;
+const LINES = 48;
 const FUSES = 16;
 const DISCS = 32;
 const CHEVRONS = 96;
 const BEADS = 48;
 
 const TELL_COLOR: Record<Telegraph['kind'], number> = {
-  spawn: 0x9ff0ff, sniper: 0xff2a2a, charge: 0xff7a1a, lunge: 0xffd02a, bomb: 0xff3a1a, fuse: 0xffa020, heal: 0x5aff9a,
+  spawn: 0x9ff0ff, sniper: 0xff2a2a, charge: 0xff7a1a, lunge: 0xffd02a, bomb: 0xff3a1a, fuse: 0xffa020, heal: 0x5aff9a, boss: 0xff4060, aim: 0xff5030,
 };
 
 const BOX = new THREE.BoxGeometry(1, 1, 1);
@@ -126,6 +128,14 @@ export class MarksLayer {
     }
   }
 
+  /**
+   * A challenge room's world markers (the run sets them each frame): the holdPad's pad (cyan ring, a
+   * disc filling with progress, brighter while stood on) and the carrier (a gold ring and a beam of light).
+   */
+  objective: { pad: readonly number[] | null; padRadius: number; on: boolean; progress01: number; carrier: readonly number[] | null } = {
+    pad: null, padRadius: 3, on: false, progress01: 0, carrier: null,
+  };
+
   sync(world: World | null, dt: number): void {
     this.time += dt;
 
@@ -175,6 +185,27 @@ export class MarksLayer {
         case 'lunge':
           this.ring(t.pos[0], 0.05, t.pos[2], Math.max(0.6, t.radius || 1), col, 0.9 * pulse);
           break;
+        case 'boss': {
+          // A boss winding up: a floor ring flaring and a second ring closing in on it as the attack nears.
+          const rad = Math.max(1, t.radius);
+          const k = 1 + Math.min(1, t.leftS) * 1.5;
+          this.ring(t.pos[0], 0.06, t.pos[2], rad, col, 0.95 * pulse);
+          this.ring(t.pos[0], 0.07, t.pos[2], rad * k, 0xffffff, 0.8);
+          this.disc(t.pos[0], 0.05, t.pos[2], rad, col, 0.18 + 0.15 * pulse);
+          break;
+        }
+        case 'aim': {
+          // A boss attack's path on the floor: thin, brightening as it nears.
+          if (!t.to) break;
+          this.a.set(t.pos[0], 0.06, t.pos[2]);
+          this.b.set(t.to[0], 0.06, t.to[2]).sub(this.a);
+          const len = this.b.length();
+          if (len < 1e-3) break;
+          this.b.divideScalar(len);
+          const u = 1 - Math.min(1, t.leftS);
+          this.line(len, Math.max(0.06, t.radius * 2), 0.02, col, 0.35 + 0.5 * u * pulse);
+          break;
+        }
         case 'bomb': {
           const rad = Math.max(0.6, t.radius || 1);
           const k = 1 + Math.min(1, t.leftS) * 1.2; // the ring closes on the blast's edge as the shell falls
@@ -255,6 +286,21 @@ export class MarksLayer {
           break;
         }
       }
+    }
+    // Objective markers.
+    const ob = this.objective;
+    if (ob.pad) {
+      const [x, y, z] = ob.pad as [number, number, number];
+      const py = Math.max(0.05, y + 0.05);
+      this.ring(x, py, z, ob.padRadius, 0x4af0ff, ob.on ? 1 : 0.6 + 0.3 * pulse);
+      this.disc(x, py - 0.01, z, ob.padRadius * Math.max(0.05, ob.progress01), 0x4af0ff, ob.on ? 0.4 : 0.22);
+    }
+    if (ob.carrier && this.li < LINES) {
+      const [x, y, z] = ob.carrier as [number, number, number];
+      this.ring(x, 0.06, z, 1.3, 0xffd02a, 0.95 * pulse);
+      this.a.set(x, y + 1.2, z);
+      this.b.set(0, 1, 0);
+      this.line(10, 0.25, 0.25, 0xffd02a, 0.35 + 0.2 * pulse);
     }
     for (let i = this.di; i < DISCS; i++) this.discs[i]!.m.visible = false;
     for (; cI < CHEVRONS; cI++) this.chevrons[cI]!.m.visible = false;

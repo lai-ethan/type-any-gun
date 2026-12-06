@@ -435,6 +435,37 @@ function buildSwarm(r: Rig): void {
   }
 }
 
+/** Each act's boss wears the Warden's frame in its own colours, with its own extras (bossExtras). */
+export const BOSS_LOOKS: Record<string, { body: number; dark: number; eye: number; glow: number }> = {
+  warden: ROBOT_COLORS.boss,
+  lamplighter: { body: 0x9a5a1c, dark: 0x22180e, eye: 0xffd070, glow: 0xff8a20 },
+  'foundry-mind': { body: 0x56606e, dark: 0x16191e, eye: 0x6af0ff, glow: 0xff3a2a },
+};
+
+/** The act's boss's extras on the Warden frame: the Lamplighter's lantern on a chain arm, the Foundry Mind's two arm turrets and core. */
+function bossExtras(r: Rig, look: string): void {
+  const P = r.pose;
+  if (look === 'lamplighter') {
+    const arm = pivot(P, 1.35, 0.3, 0.4);
+    add(arm, r.dark, 0.18, 0.18, 1.1, 0, 0, 0.45);
+    add(arm, r.dark, 0.5, 0.08, 0.5, 0, -0.25, 1.0);
+    r.p.lantern = add(arm, r.glow, 0.42, 0.55, 0.42, 0, -0.6, 1.0);
+    add(arm, r.dark, 0.5, 0.08, 0.5, 0, -0.95, 1.0);
+    // A brazier crown instead of spikes reads as fire from across the arena.
+    for (const x of [-0.6, 0, 0.6]) add(P, r.glow, 0.22, 0.35, 0.22, x, 1.15, -0.3);
+  } else if (look === 'foundry-mind') {
+    for (const s of [-1, 1]) {
+      const arm = pivot(P, s * 1.6, 0.6, 0);
+      add(arm, r.dark, 0.5, 0.5, 1.8, 0, 0, 0.2);
+      add(arm, r.body, 0.7, 0.7, 0.7, 0, 0, -0.5);
+      add(arm, r.glow, 0.3, 0.3, 0.12, 0, 0, 1.12);
+      r.legs.push(arm);
+    }
+    // The core: an exposed glowing block under the head.
+    r.p.core = add(P, r.glow, 0.9, 0.5, 0.2, 0, -0.45, 0.95);
+  }
+}
+
 function buildBoss(r: Rig): void {
   const P = r.pose;
   add(P, r.body, 2.0, 1.6, 1.7, 0, 0, 0);
@@ -660,6 +691,8 @@ const EYE_AT: Record<EnemyKind, [number, number, number]> = {
 const BEAMS = 16;
 
 export class RobotLayer {
+  /** Which act boss a 'boss' target is drawn as (BOSS_LOOKS); the scene sets it per room. */
+  bossLook = 'warden';
   private readonly rigs = new Map<number, Rig>();
   private readonly fx: SharedFx;
   private frame = 0;
@@ -802,7 +835,7 @@ export class RobotLayer {
   private make(tg: Target): Rig {
     const kind = tg.kind as EnemyKind;
     const real = kindOf(tg);
-    const col = VARIANT_COLORS[real] ?? ROBOT_COLORS[kind];
+    const col = kind === 'boss' ? (BOSS_LOOKS[this.bossLook] ?? ROBOT_COLORS.boss) : (VARIANT_COLORS[real] ?? ROBOT_COLORS[kind]);
     const root = new THREE.Group();
     const yaw = new THREE.Group();
     const pose = new THREE.Group();
@@ -846,6 +879,7 @@ export class RobotLayer {
       death: 'collapse', deathDx: 0, deathDz: 0, deathSeed: Math.random(), phaseT: -1, sink: 0, fidgetT: 0, fidgetAt: 3 + Math.random() * 5, pieces: [],
     };
     BUILD[real](r);
+    if (kind === 'boss') bossExtras(r, this.bossLook);
     this.dress(r, tg);
     this.outline(r);
     this.collectPieces(r);
