@@ -110,6 +110,25 @@ export function objectShotModel(base: ShotModel, look: Partial<Pick<Recipe['look
 }
 
 /**
+ * The typed thing's own model when the shot flies as a thing typed by name (projectile.thing or a typed
+ * object: a wooden boomerang, an anvil), else null. Such a shot keeps its own colours unless one was typed.
+ */
+export function thingShotModel(r: Pick<Recipe, 'projectile' | 'look' | 'emitter'>): ShotModel | null {
+  const obj = typedObject(typedOf(r) ?? '', r.look.name, r.projectile.thing);
+  if (obj) return obj.shot;
+  return r.projectile.thing ? findShotModel(r.projectile.thing) ?? null : null;
+}
+
+const HEX = /^#[0-9a-f]{6}$/i;
+/**
+ * A model's own colour, when it has one: its trail colour (a boomerang's pale wood, a bee's yellow). A model
+ * whose trail is the shot's own colour ('p') is made to be painted, and has none.
+ */
+export function ownColour(m: ShotModel): string | null {
+  return m.trail && HEX.test(m.trail) ? m.trail : null;
+}
+
+/**
  * The model a player's shot always flies as (never a letter, never a bare sphere): the recipe's
  * own model (a hand-made glyph model or its descriptor's), else the payload the gun is themed
  * from (guntheme.ts: a noun hint, an invented thing, or a slug / pellet / bolt / drop derived from

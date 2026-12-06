@@ -46,7 +46,7 @@ import {
 } from './projectile';
 import { impactFx, type ImpactFx } from './impacts';
 import { matterFx, type MatterFx } from './matterfx';
-import { shotPayloadModel } from './conceptlook';
+import { ownColour, shotPayloadModel, thingShotModel } from './conceptlook';
 import { TrapLayer, trapKindOf, type TrapView } from './traps3d';
 import { playerTyped } from './gunfamily';
 import { trapRadius } from '../../sim/traps';
@@ -84,15 +84,38 @@ const STREAM_MIN_THICK_M = 0.03;
 const STREAM_THICK_PER_M = 0.012;
 
 const playerLooks = new WeakMap<object, ShotLook>();
-/** A player's shot look: a plain plasma ball is drawn as the gun's payload model instead. */
-function playerLookOf(r: Shot['recipe']): ShotLook {
+/** Generic shapes a typed thing's own model replaces (a "wooden boomerang" is a boomerang, not a saw blade). */
+const GENERIC_STYLES: ReadonlySet<string> = new Set(['plasma', 'blade', 'crystal', 'block']);
+/**
+ * A player's shot look: a plain plasma ball is drawn as the gun's payload model instead, and so is a generic
+ * disc, shard or cube when the shot is a thing typed by name with a model of its own (thrown, orbiting or
+ * coming back alike: the same model).
+ */
+export function playerLookOf(r: Shot['recipe']): ShotLook {
   let l = playerLooks.get(r);
   if (!l) {
     const base = shotLookOf(r);
-    l = base.style === 'plasma' && r.emitter.kind !== 'beam' ? { style: 'glyph', trail: base.trail } : base;
+    const own = GENERIC_STYLES.has(base.style) && r.emitter.kind !== 'beam' && (base.style === 'plasma' || thingShotModel(r) !== null);
+    l = own ? { style: 'glyph', trail: base.trail } : base;
     playerLooks.set(r, l);
   }
   return l;
+}
+
+const ownColours = new WeakMap<object, THREE.Color | null>();
+/**
+ * The colour a player's shot is tinted: a typed thing keeps its own colours (its model's), unless the player
+ * typed a colour (look.paint); anything else its look's primary. Null: use look.primary.
+ */
+export function thingTint(r: Shot['recipe']): THREE.Color | null {
+  let c = ownColours.get(r);
+  if (c === undefined) {
+    const m = r.look.paint === undefined ? thingShotModel(r) : null;
+    const own = m ? ownColour(m) : null;
+    c = own ? new THREE.Color(own) : null;
+    ownColours.set(r, c);
+  }
+  return c;
 }
 
 /** One instanced mesh per drawn piece, capacity CAP; hidden while empty. */
@@ -462,8 +485,9 @@ export class ShotLayer implements ShotDrawer {
       const r = s.recipe;
       // A player's plain ball is drawn as its payload (a slug, a pellet, a bolt, a drop: shotPayloadModel), never a bare sphere.
       const look = s.hostile ? shotLookOf(r) : playerLookOf(r);
-      const color = this.c.copy(colorOf(s.hostile ? HOSTILE : r.look.primary));
-      const second = this.c2.copy(colorOf(s.hostile ? HOSTILE_STREAK : r.look.secondary));
+      const tint = s.hostile ? null : thingTint(r);
+      const color = tint ? this.c.copy(tint) : this.c.copy(colorOf(s.hostile ? HOSTILE : r.look.primary));
+      const second = tint ? this.c2.copy(tint).multiplyScalar(0.6) : this.c2.copy(colorOf(s.hostile ? HOSTILE_STREAK : r.look.secondary));
       const vx = s.vel[0], vy = s.vel[1], vz = s.vel[2];
       const speed = Math.sqrt(vx * vx + vy * vy + vz * vz);
       if (speed > 1e-4) this.dir.set(vx / speed, vy / speed, vz / speed);
