@@ -10,6 +10,7 @@
 import type { SpawnKind } from '../sim/enemies';
 import type { EnemyRank, Vec3 } from '../sim/types';
 import type { FeedItem } from '../sim/world';
+import { CHARGE_AUTO_S } from '../recipe/schema';
 
 // ---------------------------------------------------------------- kill feed
 
@@ -328,16 +329,23 @@ function sameGun(a: NoteRecipe, b: NoteRecipe): boolean {
 }
 
 /**
- * The note under the gun's description: "no change" after an edit that changed nothing
- * (the recipe says so itself, `noChange: true` or `changed: false`, or it equals the gun
- * before), else how a charge gun fires ("hold to charge · release to fire"), else none.
+ * The note under the gun's description: after an edit that changed nothing, the reader's
+ * reason (`reason`, InterpretResult.noChange: "no change: already homing") or plain
+ * "no change" (the recipe says so itself, `noChange: true` or `changed: false`, or it equals
+ * the gun before); else how a charge gun fires: "hold to charge" (a short charge fires by
+ * itself when full, sim CHARGE_AUTO_S), "hold to charge · release to fire" for a long typed
+ * one; else none.
  */
-export function gunNote(prevIn: unknown, nextIn: unknown, edited: boolean): string {
+export function gunNote(prevIn: unknown, nextIn: unknown, edited: boolean, reason?: string): string {
   if (!nextIn || typeof nextIn !== 'object') return '';
   const next = nextIn as NoteRecipe;
   const prev = prevIn && typeof prevIn === 'object' ? prevIn as NoteRecipe : null;
-  const said = next.noChange === true || next.changed === false;
+  if (edited && typeof reason === 'string' && reason.trim() !== '') return /^no change/i.test(reason) ? reason : `no change: ${reason}`;
+  const said = next.noChange === true || next.changed === false || (typeof next.noChange === 'string' && next.noChange !== '');
   if (edited && (said || (prev && sameGun(prev, next)))) return 'no change';
-  if (next.emitter?.kind === 'charge') return 'hold to charge · release to fire';
+  if (next.emitter?.kind === 'charge') {
+    const s = (next.emitter as { chargeS?: unknown }).chargeS;
+    return typeof s === 'number' && s > CHARGE_AUTO_S + 1e-6 ? 'hold to charge · release to fire' : 'hold to charge';
+  }
   return '';
 }

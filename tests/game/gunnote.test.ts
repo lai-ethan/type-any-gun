@@ -13,9 +13,17 @@ describe('the gun card note', () => {
     expect(gunNote(null, { ...STARTER, noChange: true }, true)).toBe('no change');
     expect(gunNote(null, { ...STARTER, changed: false }, true)).toBe('no change');
   });
-  it('tells a charge gun to hold and release', () => {
-    expect(gunNote(null, charge, false)).toBe('hold to charge · release to fire');
-    expect(gunNote(STARTER, charge, true)).toBe('hold to charge · release to fire');
+  it('tells a charge gun to hold (a short one fires itself when full; a long typed one fires on release)', () => {
+    expect(gunNote(null, charge, false)).toBe('hold to charge');
+    expect(gunNote(STARTER, charge, true)).toBe('hold to charge');
+    const long = { ...charge, emitter: { ...charge.emitter, chargeS: 3 } };
+    expect(gunNote(null, long, false)).toBe('hold to charge · release to fire');
+  });
+  it('shows the reader\'s reason when an edit changed nothing (InterpretResult.noChange)', () => {
+    expect(gunNote(null, STARTER, true, 'no change: already homing')).toBe('no change: already homing');
+    expect(gunNote(null, STARTER, true, 'already homing')).toBe('no change: already homing');
+    expect(gunNote(null, { ...STARTER, noChange: 'already homing' }, true)).toBe('no change');
+    expect(gunNote(null, STARTER, false, 'already homing')).toBe('');
   });
   it('never throws on odd input', () => {
     expect(gunNote(undefined, undefined, true)).toBe('');

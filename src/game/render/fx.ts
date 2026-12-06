@@ -90,6 +90,8 @@ const SCREEN_TINT: Partial<Record<EffectKind, number>> = {
   gravityWorld: 0.3, reveal: 0.25, thorns: 0.2, scoreMult: 0.2,
 };
 const CONFETTI = ['#ff4d6d', '#ffd23f', '#3bceac', '#4d96ff', '#c77dff', '#ffffff'];
+/** A silenced gun's (look.silent) muzzle flash, as a share of a normal one. */
+export const SILENT_FLASH = 0.35;
 /** Paper squares in one confetti pop. */
 export const CONFETTI_PIECES = 70;
 
@@ -470,7 +472,10 @@ export class Fx {
     this.light.color.copy(colorOf(look.secondary)).lerp(colorOf('#ffd8a0'), 0.4);
     // Beams barely flash; big kickers flash big.
     this.flashSize = emitter.kind === 'beam' ? 0.07 : 0.1 + 0.26 * emitter.kick + 0.012 * Math.min(8, emitter.count);
-    this.muzzleFx.setGun(muzzle, gunFamily(look, emitter, recipe), colorOf(look.secondary), emitter.kick, emitter.count, emitter.rate);
+    this.muzzleFx.setGun(muzzle, gunFamily(look, emitter, recipe), colorOf(look.secondary), emitter.kick, emitter.count, emitter.rate,
+      look.silent === 1 ? SILENT_FLASH : 1);
+    // A silenced gun (look.silent) barely flashes: a wisp at the muzzle, little light.
+    if (look.silent === 1) this.flashSize *= SILENT_FLASH;
   }
 
   /**
@@ -553,6 +558,18 @@ export class Fx {
       case 'matter':
         this.matterLook.onEvent(e);
         break;
+      case 'trap': {
+        // A laid trap (sim/traps.ts; drawn by Shots' TrapLayer): a puff of floor dust when set down, a bright
+        // ring the width of its reach and a snap of sparks and grit when it springs.
+        const tint = this.c.copy(colorOf(this.look?.primary ?? '#ffcc55'));
+        if (e.state === 'laid') this.burst(e.pos, this.c2.setRGB(0.7, 0.66, 0.58), 8, 0.6, 1.6, 0.4, 0.06, 4, false);
+        else if (e.state === 'sprung') {
+          this.ring(e.pos, Math.max(0.6, e.radius), 0.35, '#' + tint.getHexString(), false, 0.15);
+          this.burst(e.pos, tint, 22, 2, 6, 0.45, 0.08, 6, false);
+          this.trauma = Math.min(1, this.trauma + 0.12);
+        }
+        break;
+      }
       case 'playerHurt':
         this.trauma = Math.min(1, this.trauma + 0.5);
         this.screenTint('#ff2020', 0.55, 0.45);

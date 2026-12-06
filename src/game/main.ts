@@ -299,15 +299,20 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
 
   /** Answers what is being asked: in the run, the first gun or the change (restarting a dead run first). */
   function typeGun(text: string): Promise<InterpretResult> {
+    // An edit the reader says changed nothing (InterpretResult.noChange) puts its reason on the gun card.
+    const said = (p: Promise<InterpretResult>) => p.then((res) => {
+      if (typeof res.noChange === 'string' && res.noChange !== '') hud.setGunNote(gunNote(null, res.recipe, true, res.noChange));
+      return res;
+    });
     hud.cancelAsk();
-    if (mode === 'range') return range.type(text);
+    if (mode === 'range') return said(range.type(text));
     if (dead() || atHangar || run.state.phase === 'won') {
       restart();
       hud.cancelAsk();
       heldAsk = null;
     }
     if (run.state.phase === 'cleared' && text.trim() !== '') learn('changeTyped');
-    return run.answer(text);
+    return said(run.answer(text));
   }
 
   async function openBox(label: string): Promise<void> {
@@ -542,6 +547,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     gun.setDesperation(desp.level, desp.rate);
     hf.ammo = sim.ammo;
     hf.mag = sim.recipe.emitter.magazine;
+    hf.melee = sim.recipe.emitter.kind === 'melee';
     hf.reload01 = reloadProgress(sim.reloadLeft, sim.recipe.emitter.reloadS);
     hf.charge01 = chargeFraction();
     hf.dash01 = mo.dashReady01;
@@ -800,7 +806,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     eye[0] = me.pos[0] + s.x; eye[1] = me.pos[1] + PLAYER.eyeHeight + mo.eyeOffset + camFeel.drop + s.y; eye[2] = me.pos[2] + s.z;
     view.setFovKick(Math.max(mo.fovKick, camFeel.fov));
     // Aiming down sights with a scoped gun (Emitter.zoom) narrows the view on top of the speed kick.
-    adsZoom = adsZoomStep(adsZoom, input.ads && !dead(), sim.recipe.emitter.zoom, dt);
+    adsZoom = adsZoomStep(adsZoom, (debugInput?.ads ?? input.ads) && !dead(), sim.recipe.emitter.zoom, dt);
     view.setZoom(adsZoom);
     // Running buffs and boosts, seconds left.
     const timers: { name: string; s: number }[] = activeBuffs(sim);
@@ -942,7 +948,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
         const cur = active();
         cur.update();
         const events: SimEvent[] = [];
-        cur.sim.killEnemies(events);
+        cur.sim.killEnemies(events, true);
         settle(cur, events);
       },
       run: () => ({ ...run.state, prompts: [...run.state.prompts] }),

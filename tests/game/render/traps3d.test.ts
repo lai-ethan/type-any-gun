@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { TrapLayer, buildTrapModel, hasTrapModel, registerTrapModel } from '../../../src/game/render/traps3d';
+import { TrapLayer, buildTrapModel, hasTrapModel, registerTrapModel, trapKindOf } from '../../../src/game/render/traps3d';
 import { gunFamily } from '../../../src/game/render/gunfamily';
 import '../../../src/game/render/holdfamilies';
 import { biteClip, buttClip, kickClip } from '../../../src/game/render/gunview';
@@ -51,5 +51,31 @@ describe('body holds and clips', () => {
     expect(buttClip(0.18)[0]).toBeGreaterThan(0.1);
     expect(buttClip(0.05)[1]).toBeGreaterThan(0);
     expect(buttClip(0.5)).toEqual([0, 0]);
+  });
+});
+
+describe('laid traps (sim/traps.ts) drawn', () => {
+  it('a typed trap picks its kind; anything else is a bear trap', () => {
+    expect(trapKindOf('landmine Landmine Layer')).toBe('mine');
+    expect(trapKindOf('caltrops')).toBe('spike');
+    expect(trapKindOf('banana peel')).toBe('glue');
+    expect(trapKindOf('tripwire')).toBe('net');
+    expect(trapKindOf('bear trap Bear Launcher')).toBe('bear');
+    expect(trapKindOf('')).toBe('bear');
+  });
+  it('a trap shows its reach as a floor ring: faint until armed, brighter once armed, gone with the trap', () => {
+    const scene = new THREE.Scene();
+    const layer = new TrapLayer(scene);
+    const t = { id: 3, kind: 'mine', pos: [1, 0, 2] as const, radius: 0.45, ring: 2.2, armed: false, color: '#ff8800' };
+    layer.sync([t], 1 / 60);
+    const ring = layer.root.getObjectByName('trap-ring') as THREE.Mesh;
+    expect(ring).toBeTruthy();
+    expect(ring.scale.x).toBeCloseTo(2.2);
+    const faint = (ring.material as THREE.MeshBasicMaterial).opacity;
+    layer.sync([{ ...t, armed: true }], 1 / 60);
+    expect((ring.material as THREE.MeshBasicMaterial).opacity).toBeGreaterThan(faint);
+    layer.sync([], 1 / 60);
+    expect(layer.root.getObjectByName('trap-ring')).toBeUndefined();
+    expect(layer.root.children.length).toBe(0);
   });
 });

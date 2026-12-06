@@ -72,6 +72,8 @@ export interface HudFrame {
   bossPhase: number;
   ammo: number;
   mag: number;
+  /** A melee gun spends no ammo: the magazine count is hidden. */
+  melee?: boolean;
   /** 0..1 through a reload; -1 when not reloading. */
   reload01: number;
   /** Charge gun held, 0..1. */
@@ -135,7 +137,7 @@ export interface GameHud extends Hud {
   readonly arena: ArenaHud;
   /** The run's curses ("Dull Rounds (2 rooms)", run.curseText) under the top-left block; empty hides it. */
   setCurses(s: string): void;
-  /** The note under the gun's description (hudmodel.gunNote): "no change", "hold to charge · release to fire"; empty hides it. */
+  /** The note under the gun's description (hudmodel.gunNote): "no change: already homing", "hold to charge"; empty hides it. */
   setGunNote(s: string): void;
   /** The boss died: a big BOSS DEFEATED banner that punches in and fades (Fx.onBossDown; presentation only). */
   bossDefeated(): void;
@@ -411,7 +413,9 @@ export function createHud(root: HTMLElement): GameHud {
         }
       }
 
-      // Ammo and reload.
+      // Ammo and reload (none shown for a melee gun, which spends no ammo).
+      const melee = f.melee === true;
+      if (ammoBox.hidden !== melee) ammoBox.hidden = melee;
       const reloading = f.reload01 >= 0;
       const an = reloading ? '—' : String(f.ammo);
       if (an !== shown.ammo) { shown.ammo = an; ammoNow.textContent = an; ammoBox.classList.toggle('empty', !reloading && f.ammo === 0); }
@@ -672,8 +676,9 @@ export function createHud(root: HTMLElement): GameHud {
     setGunNote(s) {
       text(gunNoteEl, s);
       gunNoteEl.hidden = s === '';
-      gunNoteEl.classList.toggle('same', s === 'no change');
-      if (s === 'no change') gunNoteEl.animate([{ opacity: 0, transform: 'translateX(-6px)' }, { opacity: 1, transform: 'none' }], { duration: 220 });
+      const same = s.startsWith('no change');
+      gunNoteEl.classList.toggle('same', same);
+      if (same) gunNoteEl.animate([{ opacity: 0, transform: 'translateX(-6px)' }, { opacity: 1, transform: 'none' }], { duration: 220 });
     },
     setReadNotes(notes) {
       const line = notes.join(' · ');

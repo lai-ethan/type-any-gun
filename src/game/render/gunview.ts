@@ -58,6 +58,17 @@ export { Spring } from './spring';
 const ANCHOR = new THREE.Vector3(...VIEW_ANCHOR);
 const ANCHOR_TURN = new THREE.Euler(...VIEW_TURN);
 const ANCHOR_SCALE = VIEW_SCALE;
+/** How strongly a glowing gun's (look.glow) parts light themselves. */
+export const GLOW_LOOK_INTENSITY = 0.45;
+
+/**
+ * How much bigger the gun in view is drawn for look.scale (0.4-3, "make it huge"): the square root, held to
+ * 0.75-1.45, so a huge gun is plainly bigger and a tiny one plainly smaller while both stay inside the frame.
+ */
+export function gunViewScale(scale: number | undefined): number {
+  const s = typeof scale === 'number' && Number.isFinite(scale) && scale > 0 ? scale : 1;
+  return Math.min(1.45, Math.max(0.75, Math.sqrt(s)));
+}
 /** Arm paints: glove, cuff, sleeve (the same for every gun). */
 const ARM_PAINT: Record<PartSpec['paint'], number> = {
   dark: 0x1c1f24, secondary: 0x4a5462, primary: 0x323944, glow: 0x55606e, metal: 0x6a717c, white: 0xf2efe4,
@@ -198,7 +209,7 @@ export function viewKey(r: Pick<Recipe, 'look' | 'emitter' | 'rules'> & Partial<
   const family = gunFamily(r.look, r.emitter, r);
   const theme = gunTheme(r);
   const layout = themeLayout(gunLayout(r.look, r.emitter, r, family), family, familyDef(family).hold.grip, theme);
-  return `${viewSignature(family, theme, layout)}|${typedOf(r) ?? ''}|${r.look.primary}|${r.look.secondary}|${r.look.recoil}|${r.emitter.kind}|${r.emitter.rate}`;
+  return `${viewSignature(family, theme, layout)}|${typedOf(r) ?? ''}|${r.look.primary}|${r.look.secondary}|${r.look.recoil}|${r.emitter.kind}|${r.emitter.rate}|${r.look.glow ?? 0}|${r.look.scale ?? 1}`;
 }
 
 export class GunView implements GunDrawer {
@@ -439,7 +450,7 @@ export class GunView implements GunDrawer {
     this.holdWith(look, emitter, recipe, pal.accent);
     const layout = themeLayout(gunLayout(look, emitter, recipe, this.family), this.family, familyDef(this.family).hold.grip, theme);
     this.signature = viewSignature(this.family, theme, layout);
-    this.rig.scale.setScalar(layout.scale);
+    this.rig.scale.setScalar(layout.scale * gunViewScale(look.scale));
     this.muzzle.position.set(...layout.muzzle);
     // The payload's own model: held in bare hands, sitting in the muzzle, crawling over the body.
     const own = recipe?.projectile ? recipeModel({ projectile: recipe.projectile, look }) : null;
@@ -485,6 +496,14 @@ export class GunView implements GunDrawer {
       });
     }
     this.mats = [...byPaint.values()];
+    // look.glow ("glowing", "neon"): every painted part lights itself in its own colour, so the gun reads in the dark.
+    if (look.glow === 1) {
+      for (const m of this.mats) {
+        if (m.emissiveIntensity >= GLOW_LOOK_INTENSITY && m.emissive.getHex() !== 0) continue;
+        m.emissive.copy(m.color);
+        m.emissiveIntensity = Math.max(m.emissiveIntensity, GLOW_LOOK_INTENSITY);
+      }
+    }
     for (const part of this.parts) part.p.target = 1;
   }
 

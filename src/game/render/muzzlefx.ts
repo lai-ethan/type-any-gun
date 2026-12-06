@@ -138,10 +138,10 @@ export class MuzzleFx {
   }
 
   /** The gun now in hand: its muzzle, family, colour and kick. */
-  setGun(muzzle: THREE.Object3D, family: GunFamily, secondary: THREE.Color, kick: number, count: number, rate = 1): void {
+  setGun(muzzle: THREE.Object3D, family: GunFamily, secondary: THREE.Color, kick: number, count: number, rate = 1, scale = 1): void {
     if (muzzle !== this.muzzle) { muzzle.add(this.group); this.muzzle = muzzle; }
     this.style = muzzleStyle(family);
-    this.size = (0.13 + 0.12 * kick + 0.006 * Math.min(8, count)) * this.style.size * flashRateScale(rate);
+    this.size = (0.13 + 0.12 * kick + 0.006 * Math.min(8, count)) * this.style.size * flashRateScale(rate) * scale;
     this.hot.color.copy(secondary).lerp(this.c.setRGB(1, 0.95, 0.8), 0.5);
     this.fireMat.color.copy(secondary).lerp(this.c.setRGB(1, 0.75, 0.35), 0.55);
     this.glow.color.copy(secondary).lerp(this.c.setRGB(1, 1, 1), 0.25);

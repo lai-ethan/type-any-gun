@@ -4,7 +4,10 @@
 //                                   recipe model string ("ring.metal.sh.-.8a9098.5a6068"), or a
 //                                   builder returning an Object3D. Kinds are plain strings.
 //   TrapLayer.sync(traps, dt)       draws the traps given (by id), pooled: a trap keeps its
-//                                   object while it lies there; armed traps blink a light.
+//                                   object while it lies there; armed traps blink a light, and a
+//                                   faint ring on the floor shows how far it reaches (bright once
+//                                   armed). Shots.sync feeds it the gun's laid traps (Shot.trap).
+//   trapKindOf(words)               which built-in kind a typed trap is (bear, mine, spike, glue, net).
 //
 // The built-in kinds: bear (a toothed jaw trap), mine (a plate with a dome and a light),
 // spike (a plate of spikes), glue (a sticky puddle), net (a folded net on a weight). An
@@ -24,6 +27,8 @@ export interface TrapView {
   armed?: boolean;
   /** Radius it catches in, m (the model is drawn about this wide). Default 0.5. */
   radius?: number;
+  /** The reach of its spring, m: drawn as a ring on the floor. Absent: no ring. */
+  ring?: number;
   /** '#rrggbb' tint for the built-in models. */
   color?: string;
 }
@@ -142,7 +147,20 @@ function specDesc(s: string): PayloadDesc | null {
   return spec ? { shape: spec.shape, material: spec.material, ...(spec.surface ? { surface: spec.surface } : {}), alive: spec.alive, colours: [...spec.colours] } : null;
 }
 
-interface Placed { obj: THREE.Object3D; blink: THREE.Object3D | null; kind: string; seen: number }
+/** Which built-in kind a trap is, from what was typed or the gun's name: an unknown trap is a bear trap. */
+export function trapKindOf(text: string): string {
+  const t = text.toLowerCase();
+  if (/\b(land ?)?mines?\b|minelayer|claymore|explosive|bomb/.test(t)) return 'mine';
+  if (/spike|caltrop|punji|nail|thorn/.test(t)) return 'spike';
+  if (/glue|sticky|tar|goo|slime|honey|banana|peel|oil|grease/.test(t)) return 'glue';
+  if (/\bnets?\b|snare|tripwire|wire|lasso|rope/.test(t)) return 'net';
+  return 'bear';
+}
+
+const RING_GEO = new THREE.RingGeometry(0.94, 1, 40).rotateX(-Math.PI / 2);
+RING_GEO.userData.fill = 1 - 0.94 * 0.94;
+
+interface Placed { obj: THREE.Object3D; blink: THREE.Object3D | null; kind: string; seen: number; ring: THREE.Mesh | null }
 
 /** The traps in the world, pooled by id: no allocation while the same traps lie there. */
 export class TrapLayer {
@@ -163,8 +181,9 @@ export class TrapLayer {
       let p = this.placed.get(t.id);
       if (!p || p.kind !== t.kind) {
         if (p) this.root.remove(p.obj);
+        if (p?.ring) { this.root.remove(p.ring); (p.ring.material as THREE.Material).dispose(); }
         const obj = buildTrapModel(t.kind, t.color);
-        p = { obj, blink: obj.getObjectByName('blink') ?? null, kind: t.kind, seen: 0 };
+        p = { obj, blink: obj.getObjectByName('blink') ?? null, kind: t.kind, seen: 0, ring: null };
         this.placed.set(t.id, p);
         this.root.add(obj);
       }
@@ -172,16 +191,32 @@ export class TrapLayer {
       p.obj.position.set(t.pos[0], t.pos[1], t.pos[2]);
       p.obj.scale.setScalar(Math.max(0.3, (t.radius ?? 0.5) * 2));
       if (p.blink) p.blink.visible = t.armed !== false && Math.sin(this.time * 7 + t.id) > 0;
+      if (t.ring && t.ring > 0) {
+        if (!p.ring) {
+          p.ring = new THREE.Mesh(RING_GEO, new THREE.MeshBasicMaterial({ color: t.color ?? '#ffcc55', transparent: true,
+            depthWrite: false, blending: THREE.AdditiveBlending }));
+          p.ring.name = 'trap-ring';
+          this.root.add(p.ring);
+        }
+        p.ring.position.set(t.pos[0], t.pos[1] + 0.03, t.pos[2]);
+        p.ring.scale.setScalar(t.ring);
+        // Unarmed: a faint outline; armed: brighter, breathing slowly.
+        (p.ring.material as THREE.MeshBasicMaterial).opacity = t.armed === false ? 0.12 : 0.3 + 0.1 * Math.sin(this.time * 3 + t.id);
+      } else if (p.ring) { this.root.remove(p.ring); (p.ring.material as THREE.Material).dispose(); p.ring = null; }
     }
     for (const [id, p] of this.placed) {
       if (p.seen === this.frame) continue;
       this.root.remove(p.obj);
+      if (p.ring) { this.root.remove(p.ring); (p.ring.material as THREE.Material).dispose(); }
       this.placed.delete(id);
     }
   }
 
   clear(): void {
-    for (const p of this.placed.values()) this.root.remove(p.obj);
+    for (const p of this.placed.values()) {
+      this.root.remove(p.obj);
+      if (p.ring) { this.root.remove(p.ring); (p.ring.material as THREE.Material).dispose(); }
+    }
     this.placed.clear();
   }
 }

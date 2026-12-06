@@ -47,6 +47,9 @@ import {
 import { impactFx, type ImpactFx } from './impacts';
 import { matterFx, type MatterFx } from './matterfx';
 import { shotPayloadModel } from './conceptlook';
+import { TrapLayer, trapKindOf, type TrapView } from './traps3d';
+import { playerTyped } from './gunfamily';
+import { trapRadius } from '../../sim/traps';
 
 const Y_UP = new THREE.Vector3(0, 1, 0);
 const CAP = LIMITS.maxLive;
@@ -59,6 +62,15 @@ const FAST_TRACER = 60;
 /** A model shot's halo: at least this big on screen (radians of radius), from this far from the eye (m). */
 const HALO_MIN_ANGLE = 0.016;
 const HALO_NEAR_M = 2.5;
+/** The biggest a scaled-up (look.scale) payload model is drawn, m. */
+const SCALED_MODEL_MAX_M = 3.6;
+
+/** How much bigger a shot's model is drawn for look.scale (0.4-3); 1 when absent. */
+export function shotDrawScale(scale: number | undefined): number {
+  return typeof scale === 'number' && Number.isFinite(scale) && scale > 0 ? Math.min(3, Math.max(0.4, scale)) : 1;
+}
+/** A laid trap's model is drawn about twice this wide (m). */
+const TRAP_MODEL_HALF_M = 0.45;
 /** A hose's pour is at least this thick (m) at the eye, and this much more per metre away. */
 const STREAM_MIN_THICK_M = 0.03;
 const STREAM_THICK_PER_M = 0.012;
@@ -287,6 +299,10 @@ export class ShotLayer implements ShotDrawer {
   private readonly fwd = new THREE.Vector3(0, 0, 1);
   /** Whether the shot being drawn is still closing its muzzle gap (this.slot holds its gap). */
   private fromGunNow = false;
+  /** The gun's laid traps (Shot.trap, sim/traps.ts) are drawn here as trap models with their reach, not as shots. */
+  readonly traps: TrapLayer;
+  private readonly trapViews: TrapView[] = [];
+  private trapClock = -1;
   private readonly seen = new THREE.Vector3();
   private readonly e2v = new THREE.Vector3();
   private readonly c = new THREE.Color();
@@ -348,6 +364,7 @@ export class ShotLayer implements ShotDrawer {
     scene.add(this.ribbon);
     this.impacts = impactFx(scene);
     this.matter = matterFx(scene);
+    this.traps = new TrapLayer(scene);
   }
 
   /**
@@ -427,9 +444,11 @@ export class ShotLayer implements ShotDrawer {
     this.budget = TRAIL_BUDGET;
     this.time = performance.now() / 1000;
 
+    let nTraps = 0;
     for (let i = 0; i < shots.length; i++) {
       const s = shots[i]!;
       if (s.dead) continue;
+      if (s.trap && !s.hostile) { this.trapView(nTraps++, s); continue; }
       const r = s.recipe;
       // A player's plain ball is drawn as its payload (a slug, a pellet, a bolt, a drop: shotPayloadModel), never a bare sphere.
       const look = s.hostile ? shotLookOf(r) : playerLookOf(r);
@@ -694,11 +713,31 @@ export class ShotLayer implements ShotDrawer {
     this.ended();
     for (const mesh of this.all) this.finish(mesh, this.n.get(mesh) ?? 0);
     this.models.end();
+    this.trapViews.length = nTraps;
+    const dt = this.trapClock < 0 ? 0 : Math.min(0.1, Math.max(0, this.time - this.trapClock));
+    this.trapClock = this.time;
+    this.traps.sync(this.trapViews, dt);
     this.ribbon.count = this.nRibbon;
     this.ribbon.visible = this.nRibbon > 0;
     if (this.nRibbon > 0) { this.ribbon.instanceMatrix.needsUpdate = true; this.ribbon.instanceColor!.needsUpdate = true; }
   }
 
+
+  /** Fills trap view `k` from a laid trap shot: its kind from what was typed, drawn about a metre across, its reach ringed. */
+  private trapView(k: number, s: Shot): void {
+    const r = s.recipe;
+    let v = this.trapViews[k];
+    if (!v) { v = { id: 0, kind: 'bear', pos: [0, 0, 0] }; this.trapViews[k] = v; }
+    v.id = s.id;
+    v.kind = trapKindOf(`${playerTyped(r.look.name) ?? ''} ${r.look.name}`);
+    (v.pos as [number, number, number])[0] = s.pos[0];
+    (v.pos as [number, number, number])[1] = s.pos[1] - s.radius;
+    (v.pos as [number, number, number])[2] = s.pos[2];
+    v.armed = s.trap!.armed;
+    v.radius = TRAP_MODEL_HALF_M;
+    v.ring = trapRadius(s);
+    v.color = r.look.primary;
+  }
 
   /** The shot's slot: notes it live this frame, spots a bounce (a sharp turn of a bouncing shot) and sets its squash. */
   private track(s: Shot, speed: number, flags: number): number {
@@ -748,7 +787,10 @@ export class ShotLayer implements ShotDrawer {
    * boomerang always spins flat). Remembers what to pop into when it ends.
    */
   private drawModel(s: Shot, model: ShotModel, rad: number, eyeDist: number, speed: number, flags: number, color: THREE.Color): void {
-    const R = modelDrawRadius(s.radius, eyeDist) * (s.radius > 0 ? Math.min(1, rad / s.radius) : 1);
+    // look.scale ("make it huge"): the payload is drawn that much bigger (the sim's hit size is its own business).
+    const R0 = modelDrawRadius(s.radius, eyeDist) * (s.radius > 0 ? Math.min(1, rad / s.radius) : 1);
+    const big = shotDrawScale(s.recipe.look.scale);
+    const R = big === 1 ? R0 : big < 1 ? R0 * big : Math.max(R0, Math.min(SCALED_MODEL_MAX_M, R0 * big));
     const rate = model.rate ?? 6;
     const a = s.age;
     const yaw = Math.atan2(this.dir.x, this.dir.z);
@@ -844,7 +886,7 @@ export class ShotLayer implements ShotDrawer {
       this.sc.set(hr, hr, hr);
       this.m.compose(this.p2, this.q, this.sc);
       const tc = model.trail && model.trail !== 'p' ? this.trailC.copy(colorOf(model.trail)) : this.trailC.copy(color);
-      this.put(this.plasmaGlow, tc.multiplyScalar(Math.min(1, (eyeDist - HALO_NEAR_M) / 4) * 0.55));
+      this.put(this.plasmaGlow, tc.multiplyScalar(Math.min(1, (eyeDist - HALO_NEAR_M) / 4) * (s.recipe.look.glow === 1 ? 0.9 : 0.55)));
     }
     if (model.matter) this.matter.trail(this.p, this.dir, speed, model.matter, R);
   }
