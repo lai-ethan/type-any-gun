@@ -774,11 +774,10 @@ describe('Run: a boss kill always wins the room', () => {
 });
 
 describe('Run: a lone shield never stalls a room', () => {
-  it(`after ${25} s as the last enemy without a kill, shields drop their guard and come faster`, async () => {
+  it(`after ${LAST_STAND_S} s as the last enemy without a kill, shields drop their guard and come faster`, async () => {
     const r = rig();
     await reach(r, 1);
     const { run } = r;
-    const sim = run.sim;
     // Let every wave arrive (killing as they come), then leave one shield elite standing.
     let id = -1;
     for (let i = 0; i < 60 * 120 && run.state.phase === 'fighting'; i++) {

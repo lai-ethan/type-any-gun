@@ -99,6 +99,27 @@ export class BossFx {
   private readonly lanternGlass: THREE.MeshBasicMaterial;
   private readonly press: THREE.Group;
   private readonly pressGlow: THREE.MeshBasicMaterial;
+  private pressMats: THREE.Material[] = [];
+
+  /**
+   * The Arm Slam's press over the camera would fill the screen: when the camera stands under
+   * it (inside its footprint, below it) its metal turns a faint see-through grey, so the
+   * shadow, the glowing underside and the way out stay readable. Opaque again elsewhere.
+   */
+  private pressFade(r: number): void {
+    const p = this.press.position;
+    const k = r / 1.6;
+    const under = Math.hypot(this.eye.x - p.x, this.eye.z - p.z) < 1.6 * k + 1.2 && p.y - 0.6 * k > this.eye.y - 0.8;
+    const near = this.eye.distanceTo(p);
+    const a = under ? Math.min(1, Math.max(0.18, (near - 2) / 8)) : 1;
+    for (const m of this.pressMats) {
+      const mm = m as THREE.MeshLambertMaterial;
+      if (mm.opacity === a) continue;
+      mm.transparent = a < 1;
+      mm.depthWrite = a >= 1;
+      mm.opacity = a;
+    }
+  }
   private readonly shadow: THREE.Mesh;
   private readonly shadowMat: THREE.MeshBasicMaterial;
   private readonly arc: THREE.Mesh;
@@ -219,11 +240,14 @@ export class BossFx {
     const pb = (mat: THREE.Material, w: number, h: number, d: number, y: number) => {
       const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.y = y; this.press.add(m);
     };
+    // Its own copies of the metals: they turn see-through when the press hangs over the camera (pressFade).
+    const pIron = iron.clone(), pBrass = brass.clone();
+    this.pressMats = [steel, pIron, pBrass];
     pb(steel, 2.6, 0.7, 2.6, 0);
-    pb(iron, 2.8, 0.2, 2.8, -0.42);
+    pb(pIron, 2.8, 0.2, 2.8, -0.42);
     pb(this.pressGlow, 2.0, 0.06, 2.0, -0.55);
-    pb(iron, 1.0, 1.4, 1.0, 1.0);
-    pb(brass, 1.1, 0.12, 1.1, 0.6);
+    pb(pIron, 1.0, 1.4, 1.0, 1.0);
+    pb(pBrass, 1.1, 0.12, 1.1, 0.6);
     this.press.visible = false;
     scene.add(this.press);
     this.shadowMat = new THREE.MeshBasicMaterial({ map: glow, color: 0x000000, transparent: true, opacity: 0, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
@@ -587,6 +611,7 @@ export class BossFx {
         this.press.position.set(x, y0 + 9 - 4 * u * u, z);
         this.press.rotation.set(0, a.aim, 0);
         this.press.scale.setScalar(r / 1.6);
+        this.pressFade(r);
         this.pressGlow.color.setHex(0xff3a2a).multiplyScalar(0.5 + 0.5 * pulse * u);
         this.shadow.visible = true;
         this.shadow.position.set(x, y0 + 0.04, z);
@@ -722,6 +747,7 @@ export class BossFx {
         this.press.position.set(x, y0 + 0.4 + 9 * up * up, z);
         this.press.rotation.set(0, a.aim, 0);
         this.press.scale.setScalar(r / 1.6);
+        this.pressFade(r);
         this.pressGlow.color.setHex(0xff3a2a);
         break;
       }

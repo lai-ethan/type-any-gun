@@ -28,6 +28,7 @@ import {
   FLIGHT_AIRDROP, FLIGHT_ORBITING, FLIGHT_SLIDING, canHitTarget, flightHitTarget, flightHitWall, ignoresSolids, ignoresWalls, initFlight, stepFlight,
 } from './flight';
 import { lunge, type Critter, type Patch } from './matter';
+import { bossShapes, shapeAt } from './bosses';
 import { makeRng, type Rng } from './rng';
 import { layTrap, TRAP_LIFE_S } from './traps';
 import { tuneOf } from './world';
@@ -204,6 +205,7 @@ export class Sim {
   }
   /** A target's weak-point centre (findContact). */
   private readonly head: Vec3 = [0, 0, 0];
+  private readonly part: Vec3 = [0, 0, 0];
   /** Results of the last findContact. */
   private contactT = 0;
   private contactTarget: Target | null = null;
@@ -947,6 +949,15 @@ export class Sim {
         if (hr > 0) {
           const th = sweepSphereSphere(p, v, r, this.head, hr, maxT);
           if (th >= 0 && (t < 0 || th < t)) t = th;
+        }
+        // A boss's body as drawn (bosses.ts BOSS_HIT_SHAPES): armour, arms and all.
+        if (tg.kind === 'boss') {
+          const shapes = bossShapes(this, tg);
+          for (let k = 0; k < shapes.length; k++) {
+            const sr = shapeAt(tg, shapes[k]!, this.part);
+            const ts = sweepSphereSphere(p, v, r, this.part, sr, maxT);
+            if (ts >= 0 && (t < 0 || ts < t)) t = ts;
+          }
         }
         if (t >= 0 && t < best) {
           best = t;

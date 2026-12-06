@@ -487,3 +487,56 @@ export function bossTelegraphs(
     }
   }
 }
+
+// ---------------------------------------------------------------- hit shapes
+
+/**
+ * Each act boss's body as drawn (render/bossrigs.ts), as spheres beside its 1.5 m body
+ * sphere: [x, y, z, r] in the rig's pose space (metres at the standard boss radius
+ * ENEMY_STATS.boss.radius, +z forward, origin on the body centre), scaled by the
+ * target's radius and turned with its facing. A shot touching any of them hits the boss,
+ * so visible armour, pauldrons, chimneys and the Foundry Mind's arms are all hittable;
+ * the weak point stays HEAD_ZONES.boss (where every rig draws its eye, lantern or core).
+ * `arm`: the Foundry Mind's arm turrets (hits there are body hits).
+ */
+export const BOSS_HIT_SHAPES: Readonly<Record<string, readonly (readonly [number, number, number, number])[]>> = {
+  warden: [
+    [0, 0.65, -0.2, 1.05], [-1.8, 1.0, -0.2, 0.68], [1.8, 1.0, -0.2, 0.68], [-1.7, -0.65, 0, 0.55], [1.7, -0.65, 0, 0.55],
+    [0, -0.8, -0.2, 1.15], [0, 1.45, 0, 0.55], [-0.4, 1.55, -0.95, 0.45], [0.4, 1.55, -0.95, 0.45], [0, -1.35, -0.2, 0.75],
+  ],
+  lamplighter: [
+    [0, 1.0, -0.2, 0.75], [0, 2.15, 0.05, 0.6], [-0.95, 1.62, -0.08, 0.45], [0.95, 1.62, -0.08, 0.45],
+    [-0.3, 1.8, -0.7, 0.42], [0.3, 1.8, -0.7, 0.42], [-0.42, -1.1, -0.2, 0.5], [0.42, -1.1, -0.2, 0.5], [0, 2.7, 0, 0.4],
+  ],
+  'foundry-mind': [
+    [-1.3, -1.35, -0.3, 1.2], [1.3, -1.35, -0.3, 1.2], [-1.05, 0.4, -0.8, 0.8], [1.05, 0.4, -0.8, 0.8],
+    [-2.45, 0.35, 0.1, 0.78], [2.45, 0.35, 0.1, 0.78], [-2.7, 1.1, 1.0, 0.55], [2.7, 1.1, 1.0, 0.55], [-2.2, -0.45, -0.1, 0.5], [2.2, -0.45, -0.1, 0.5],
+    [0, 1.35, 0.3, 0.75], [0, 2.2, 0.2, 0.5],
+    // The plinth's corners and edges, the arm muzzles.
+    [-2.1, -1.45, 1.35, 0.8], [2.1, -1.45, 1.35, 0.8], [-2.1, -1.45, -1.95, 0.8], [2.1, -1.45, -1.95, 0.8],
+    [0, -1.5, 1.4, 0.9], [0, -1.5, -2.0, 0.9], [-2.75, 1.1, 1.6, 0.55], [2.75, 1.1, 1.6, 0.55], [-2.7, 1.15, 0.3, 0.5], [2.7, 1.15, 0.3, 0.5],
+  ],
+};
+/** The standard boss radius the shapes are written at (ENEMY_STATS.boss.radius). */
+export const BOSS_SHAPE_RADIUS = 1.5;
+
+/** The hit shapes of boss target `t` in `sim` (its program's id; the Warden's without one). */
+export function bossShapes(sim: Sim, t: Target): readonly (readonly [number, number, number, number])[] {
+  if (t.kind !== 'boss') return NO_SHAPES;
+  return BOSS_HIT_SHAPES[worldOf(sim).bossProgram?.id ?? 'warden'] ?? NO_SHAPES;
+}
+const NO_SHAPES: readonly (readonly [number, number, number, number])[] = [];
+
+/** Writes shape `s` of target `t` into `out` (world space) and returns its radius. */
+export function shapeAt(t: Target, s: readonly [number, number, number, number], out: Vec3): number {
+  const k = t.radius / BOSS_SHAPE_RADIUS;
+  const f = t.facing;
+  const fl = Math.hypot(f[0], f[2]);
+  const fx = fl > 1e-6 ? f[0] / fl : 0;
+  const fz = fl > 1e-6 ? f[2] / fl : 1;
+  // Pose +x (right) is (fz, 0, -fx) when +z turns to the facing.
+  out[0] = t.pos[0] + (s[0] * fz + s[2] * fx) * k;
+  out[1] = t.pos[1] + s[1] * k;
+  out[2] = t.pos[2] + (-s[0] * fx + s[2] * fz) * k;
+  return s[3] * k;
+}
