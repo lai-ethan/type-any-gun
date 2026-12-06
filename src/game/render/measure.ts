@@ -28,6 +28,8 @@ export interface FrameMeasure {
   enemyCover: number;
   /** Each living robot: distance (m), on-screen height (CSS px and fraction of the screen height). */
   enemies: EnemyMeasure[];
+  /** With opts.blame: the effects with the most strong cover, each measured alone. */
+  blame?: { what: string; cover: number }[];
 }
 
 export interface MeasureInput {
@@ -42,7 +44,6 @@ export interface MeasureInput {
   cssHeight: number;
 }
 
-let rt: THREE.WebGLRenderTarget | null = null;
 const box = new THREE.Box3();
 const c = new THREE.Vector3();
 const black = new THREE.Color(0, 0, 0);
@@ -78,72 +79,109 @@ export function classify(scene: THREE.Scene, gun: THREE.Object3D | null, enemyRo
   return out;
 }
 
-function read(renderer: THREE.WebGLRenderer, t: THREE.WebGLRenderTarget, buf: Uint8Array): void {
-  renderer.readRenderTargetPixels(t, 0, 0, t.width, t.height, buf);
+function visibleUp(o: THREE.Object3D): boolean {
+  for (let p: THREE.Object3D | null = o.parent; p; p = p.parent) if (!p.visible) return false;
+  return true;
+}
+
+/** A short label for an effect: its name chain, geometry, material colour and blending. */
+function describe(o: THREE.Object3D): string {
+  const names: string[] = [];
+  for (let p: THREE.Object3D | null = o; p && names.length < 3; p = p.parent) if (p.name) names.push(p.name);
+  const m = (o as THREE.Mesh).material as THREE.MeshBasicMaterial | undefined;
+  const g = (o as THREE.Mesh).geometry as THREE.BufferGeometry | undefined;
+  const col = m && !Array.isArray(m) && m.color ? m.color.getHexString() : '-';
+  const inst = (o as THREE.InstancedMesh).isInstancedMesh ? `x${(o as THREE.InstancedMesh).count}` : '';
+  return `${names.join('<') || o.type}|${g?.type ?? ''}${inst}|#${col}|${m && !Array.isArray(m) ? (m.blending === THREE.AdditiveBlending ? 'add' : 'norm') + ' op' + (m.opacity ?? 1).toFixed(2) : ''}|${o.parent?.type ?? ''}`;
+}
+
+let measuring = false;
+
+function read(renderer: THREE.WebGLRenderer, w: number, h: number, buf: Uint8Array): void {
+  const gl = renderer.getContext();
+  gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, buf);
 }
 
 /** Renders the frame's passes and reads them back (see the file comment). `alpha`: the strong-opacity threshold. */
-export function measureFrame(inp: MeasureInput, alpha = 0.35, width = 160): FrameMeasure {
+export function measureFrame(inp: MeasureInput, alpha = 0.35, width = 160, opts: { blame?: boolean } = {}): FrameMeasure {
   const { renderer, scene, camera } = inp;
   const size = renderer.getSize(new THREE.Vector2());
   const w = width, h = Math.max(8, Math.round((width * size.y) / Math.max(1, size.x)));
-  if (!rt || rt.width !== w || rt.height !== h) {
-    rt?.dispose();
-    rt = new THREE.WebGLRenderTarget(w, h, { depthBuffer: true });
-    rt.texture.colorSpace = THREE.SRGBColorSpace;
-  }
   const roots = new Set(inp.enemies.map((e) => e.root));
   const kinds = classify(scene, inp.gun, roots);
   const saved = new Map<THREE.Object3D, boolean>();
   for (const o of kinds.keys()) saved.set(o, o.visible);
   const show = (pred: (k: MeasureKind) => boolean) => { for (const [o, k] of kinds) o.visible = saved.get(o)! && pred(k); };
   const n = w * h;
-  const b0 = new Uint8Array(n * 4), b1 = new Uint8Array(n * 4), bv = new Uint8Array(n * 4);
-  const prevTarget = renderer.getRenderTarget();
+  const b0 = new Uint8Array(n * 4), b1 = new Uint8Array(n * 4);
   const prevAuto = renderer.autoClear;
   const prevClear = renderer.getClearColor(new THREE.Color());
   const prevAlpha = renderer.getClearAlpha();
   const bg = scene.background;
   renderer.autoClear = false;
+  // Particle sizes are in drawing-buffer pixels (particles.ts sets uScale, uMaxPx in onBeforeRender): scaled to the small target.
+  const k = h / Math.max(1, renderer.getDrawingBufferSize(new THREE.Vector2()).y);
+  const hooks: { o: THREE.Object3D; f: THREE.Object3D['onBeforeRender'] }[] = [];
+  for (const o of kinds.keys()) {
+    const u = (o as THREE.Points).isPoints ? ((o as THREE.Points).material as THREE.ShaderMaterial).uniforms : undefined;
+    if (!u?.uScale) continue;
+    const f = o.onBeforeRender;
+    hooks.push({ o, f });
+    o.onBeforeRender = function (this: THREE.Object3D, ...args: Parameters<THREE.Object3D['onBeforeRender']>) {
+      f.apply(this, args);
+      if (measuring) { u.uScale!.value *= k; if (u.uMaxPx) u.uMaxPx.value *= k; }
+    };
+  }
   try {
-    renderer.setRenderTarget(rt);
-    // Effects over black, then over white, each with the world's depth under them.
-    for (const [col, buf] of [[black, b0], [white, b1]] as const) {
-      renderer.setClearColor(0x000000, 1);
-      renderer.clear(true, true, true);
-      show((k) => k === 'world' || k === 'enemy');
-      renderer.render(scene, camera);
-      renderer.setClearColor(col, 1);
-      renderer.clear(true, false, false);
-      show((k) => k === 'fx');
-      renderer.render(scene, camera);
-      read(renderer, rt, buf);
-    }
+    // The passes draw into the canvas's own corner (w × h drawing-buffer px), blended exactly as the screen
+    // is (sRGB-encoded values), and are read straight back; the next frame redraws the whole canvas.
+    renderer.setRenderTarget(null);
+    const pr = renderer.getPixelRatio();
+    renderer.setViewport(0, 0, w / pr, h / pr);
+    renderer.setScissor(0, 0, w / pr, h / pr);
+    renderer.setScissorTest(true);
+    measuring = true;
+    // `layer` alone over black, then over white (with `depth`'s depth under it); per pixel the opacity it shows
+    // is 1 - (white - black), worst channel (exact for normal blending, the added brightness for additive).
+    const opacity = (layer: (k: MeasureKind) => boolean, depth: ((k: MeasureKind) => boolean) | null, only?: THREE.Object3D): Float32Array => {
+      for (const [col, buf] of [[black, b0], [white, b1]] as const) {
+        renderer.setClearColor(0x000000, 1);
+        renderer.clear(true, true, true);
+        if (depth) { show(depth); renderer.render(scene, camera); }
+        renderer.setClearColor(col, 1);
+        renderer.clear(true, false, false);
+        if (only) for (const x of kinds.keys()) x.visible = x === only;
+        else show(layer);
+        renderer.render(scene, camera);
+        read(renderer, w, h, buf);
+      }
+      const out = new Float32Array(n);
+      for (let i = 0; i < n; i++) {
+        let a = 0;
+        for (let ch = 0; ch < 3; ch++) a = Math.max(a, 1 - (b1[i * 4 + ch]! - b0[i * 4 + ch]!) / 255);
+        out[i] = a;
+      }
+      return out;
+    };
+    const solid = (k: MeasureKind) => k === 'world' || k === 'enemy';
+    const fxA = opacity((k) => k === 'fx', solid);
     let fx = 0, fxAny = 0, fxMax = 0;
     for (let i = 0; i < n; i++) {
-      let a = 0;
-      for (let ch = 0; ch < 3; ch++) a = Math.max(a, 1 - (b1[i * 4 + ch]! - b0[i * 4 + ch]!) / 255);
+      const a = fxA[i]!;
       if (a > alpha) fx++;
       if (a > 0.1) fxAny++;
       if (a > fxMax) fxMax = a;
     }
-    // The gun alone over a clear.
-    renderer.setClearColor(0x000000, 0);
-    renderer.clear(true, true, true);
-    show((k) => k === 'gun');
-    renderer.render(scene, camera);
-    read(renderer, rt, bv);
+    // The gun alone, and its pixel box.
+    const gunA = opacity((k) => k === 'gun', null);
     let view = 0, x0 = w, x1 = -1, y0 = h, y1 = -1;
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-      if (bv[(y * w + x) * 4 + 3]! > 25) { view++; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+      if (gunA[y * w + x]! > 0.5) { view++; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
     }
-    // Every enemy alone over a clear.
-    renderer.clear(true, true, true);
-    show((k) => k === 'enemy');
-    renderer.render(scene, camera);
-    read(renderer, rt, bv);
+    // Every enemy, over the world's depth (what is behind a wall is not seen).
+    const enA = opacity((k) => k === 'enemy', (k) => k === 'world');
     let enemy = 0;
-    for (let i = 0; i < n; i++) if (bv[i * 4 + 3]! > 25) enemy++;
+    for (let i = 0; i < n; i++) if (enA[i]! > 0.5) enemy++;
     const bw = x1 >= x0 ? (x1 - x0 + 1) / w : 0, bh = y1 >= y0 ? (y1 - y0 + 1) / h : 0;
     // Each robot's projected height (its visible meshes' box).
     show(() => true);
@@ -168,13 +206,32 @@ export function measureFrame(inp: MeasureInput, alpha = 0.35, width = 160): Fram
       box.getCenter(c);
       enemies.push({ id: e.id, kind: e.kind, dist: +c.distanceTo(camera.position).toFixed(1), px: Math.round(frac * inp.cssHeight), frac: +frac.toFixed(3) });
     }
+    // blame: each visible effect alone (over the world's depth), its strong cover; the largest first.
+    let blame: { what: string; cover: number }[] | undefined;
+    if (opts.blame) {
+      blame = [];
+      const fxs = [...kinds].filter(([o, k]) => k === 'fx' && saved.get(o) && visibleUp(o)).map(([o]) => o);
+      for (const o of fxs) {
+        const oa = opacity(() => false, solid, o);
+        let k = 0;
+        for (let i = 0; i < n; i++) if (oa[i]! > alpha) k++;
+        if (k > 0) blame.push({ what: describe(o), cover: +(k / n).toFixed(3) });
+      }
+      blame.sort((a, b) => b.cover - a.cover);
+      blame.length = Math.min(blame.length, 10);
+    }
     return {
+      blame,
       w, h, fx: fx / n, fxAny: fxAny / n, fxMax, view: view / n, viewBoxW: bw, viewBoxH: bh, viewBox: bw * bh,
       enemyCover: enemy / n, enemies,
     };
   } finally {
+    measuring = false;
+    renderer.setScissorTest(false);
+    renderer.setViewport(0, 0, size.x, size.y);
+    renderer.setScissor(0, 0, size.x, size.y);
+    for (const x of hooks) x.o.onBeforeRender = x.f;
     for (const [o, v] of saved) o.visible = v;
-    renderer.setRenderTarget(prevTarget);
     renderer.autoClear = prevAuto;
     renderer.setClearColor(prevClear, prevAlpha);
     scene.background = bg;

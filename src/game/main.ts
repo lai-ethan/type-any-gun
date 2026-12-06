@@ -1025,10 +1025,10 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
       view(v) { debugView = v ? [v[0], v[1], v[2], v[3], v[4]] : null; },
       glare() { const g = fx.glare; return { strong: g.last.strong, worst: g.last.worst, cuts: g.cuts }; },
       measure(opts = {}) {
-        const one = (): FrameMeasure => measureFrame({
+        const one = (blame = opts.blame): FrameMeasure => measureFrame({
           renderer: view.renderer, scene: view.scene, camera: view.camera, gun: gun.root,
           enemies: view.measureTargets(), cssHeight: view.renderer.domElement.clientHeight || window.innerHeight,
-        }, opts.alpha ?? 0.35, opts.width ?? 160);
+        }, opts.alpha ?? 0.35, opts.width ?? 160, { blame });
         const n = Math.max(0, Math.floor(opts.frames ?? 0));
         // snap: this frame as a JPEG (rendered to the canvas and read in the same task, so no preserved buffer is needed).
         const snap = (): string | undefined => {
@@ -1040,11 +1040,14 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
         const dt = opts.dt ?? DT;
         const series: { fx: number; view: number }[] = [];
         let run = 0, overFxMs = 0, peakFx = 0, peakView = 0;
-        let last = one();
+        let last = one(false);
+        let peak: FrameMeasure | undefined;
         let snapAt: string | undefined, best = -1;
         for (let i = 0; i < n; i++) {
           frames(1, dt);
-          last = one();
+          last = one(false);
+          // blame: the peak frame's effects, each alone.
+          if (opts.blame && last.fx > peakFx) peak = one(true);
           // The frame with the most effect cover (or the gun's, with snap 'view') is the one snapped.
           const score = opts.snap === 'view' ? last.view : last.fx;
           if (opts.snap && score > best) { best = score; snapAt = snap(); }
@@ -1053,7 +1056,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
           run = last.fx > (opts.cap ?? 0.15) ? run + dt * 1000 : 0;
           overFxMs = Math.max(overFxMs, run);
         }
-        return { last, series, peakFx, overFxMs, peakView, snap: snapAt };
+        return { last, series, peakFx, overFxMs, peakView, snap: snapAt, peak };
       },
       grant(g) {
         if (g.xp !== undefined || g.level !== undefined || g.chip !== undefined) { save = grantSave(save, g); persist(); }
