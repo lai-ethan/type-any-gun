@@ -236,12 +236,13 @@ export class GlareGuard {
       if (!visibleChain(it.obj) || this.scaled.has(mat)) continue;
       const sh = mat as unknown as THREE.ShaderMaterial;
       if (sh.isShaderMaterial) {
-        // A particle pool: thin it by its share of the excess (uGlare scales every point's alpha).
+        // A particle pool: fade it under strong (uGlare scales every point's alpha). Thinning by its share of
+        // the excess is not enough: a point at full alpha halved is still strong and covers just as much.
         const u = sh.uniforms?.uGlare;
         if (!u || this.scaledU.has(sh)) continue;
-        u.value = Math.max(0.2, Math.min(1, 1 - (left - GLARE.maxCover) / Math.max(1e-3, it.cover)));
+        u.value = GLARE.strongAlpha * 0.95;
         this.scaledU.add(sh);
-        left -= it.cover * (1 - u.value);
+        left -= it.cover;
         continue;
       }
       const k = (GLARE.strongAlpha * 0.95) / Math.max(1e-3, it.alpha);
