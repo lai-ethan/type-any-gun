@@ -262,7 +262,8 @@ describe('mergeTags', () => {
 
   it('look: name, emoji glyph (replacing the matcher\'s letter glyph) and colour', async () => {
     const base = await matchDetailed('fires a zorp');
-    expect(base.recipe.projectile.glyph).toBe('Z');
+    // Never a letter glyph (B7): the made-up word has a seeded model.
+    expect(base.recipe.projectile.glyph).not.toMatch(/^\p{Lu}$/u);
     const r = mergeTags(base, tags({ name: 'Bubble Trouble', emoji: '🫧', color: 'blue' }));
     expect(r.look.name).toBe('Bubble Trouble');
     expect(r.projectile.shape).toBe('glyph');

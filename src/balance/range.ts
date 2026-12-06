@@ -19,6 +19,7 @@ import { CHARGE_MIN_S, LIMITS, damageLimits, normalize, type Effect, type Emitte
 import { DT, EYE_HEIGHT, GRAVITY, MELEE_REACH_M, Sim, THROWN_MIN_GRAVITY, THROW_UP_SPEED } from '../sim/sim';
 import type { FireInput, Vec3 } from '../sim/types';
 import { DESPERATION_SHARE, fitToBudget, pullRate, utilityShare } from './budget';
+import { boundsFor, withinBounds } from './classes';
 
 export interface Measure { dps: number; coverage: number; selfPips: number; maxLive: number; ms: number }
 
@@ -250,7 +251,7 @@ function scaleDamage(r: Recipe, f: number): { recipe: Recipe; exact: boolean } {
   };
   const walk = (x: Recipe): Recipe => ({
     ...x,
-    projectile: { ...x.projectile, damage: scale(x.projectile.damage, damageLimits(x.emitter.kind)) },
+    projectile: { ...x.projectile, damage: scale(x.projectile.damage, damageLimits(x.emitter.kind, x.cls)) },
     rules: x.rules.map((rule) => {
       const e = rule.effect;
       const effect: Effect = { ...e };
@@ -263,7 +264,7 @@ function scaleDamage(r: Recipe, f: number): { recipe: Recipe; exact: boolean } {
   return { recipe, exact };
 }
 
-const finish = (r: Recipe): Recipe => {
+const finishIn = (r: Recipe): Recipe => {
   const out = normalize(r);
   return { ...out, description: describe(out) };
 };
@@ -271,7 +272,7 @@ const finish = (r: Recipe): Recipe => {
 /** Damage per shot that meets OWN_SHOT_SHARE of `target` dps, for `r`'s emitter. */
 export function shotFloor(r: Recipe, target: number): number {
   const pulls = pullRate(r.emitter) * Math.max(1, r.emitter.count);
-  return Math.min(damageLimits(r.emitter.kind)[1], (OWN_SHOT_SHARE * target) / Math.max(1e-9, pulls));
+  return Math.min(damageLimits(r.emitter.kind, r.cls)[1], (OWN_SHOT_SHARE * target) / Math.max(1e-9, pulls));
 }
 
 /**
@@ -363,6 +364,8 @@ function cheaperPrices(r: Recipe, factor: number, rateCap: number, chargeKeep: n
  * with a fresh description. `now` is only passed on to measure (for its `ms`).
  */
 export function calibrate(r: Recipe, budget: number, now: () => number = noClock): Recipe {
+  const bounds = boundsFor(normalize(r));
+  const finish = (x: Recipe): Recipe => finishIn(withinBounds(x, bounds));
   const target = rangeTargetDps(normalize(r), budget);
   const off = (x: number): number => Math.abs(x - target);
   const rateCap = MAX_RATE_GAIN * normalize(r).emitter.rate;

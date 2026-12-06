@@ -27,6 +27,7 @@ import type { Recipe } from '../recipe/schema';
 import { PUSH_SPEED } from './effect-handlers';
 import { knockDownTarget } from './matter';
 import { floorAt } from './nav';
+import { stepTrap } from './traps';
 import { DT, EYE_HEIGHT, shotLife, type Sim } from './sim';
 import { isEnemyTarget, type Shot, type ShotFate, type SimEvent, type Target, type Vec3 } from './types';
 
@@ -103,6 +104,8 @@ export function flightFlags(r: Recipe): number {
     else if (k === 'airdrop') f |= FLIGHT_AIRDROP;
     else if (k === 'sliding') f |= FLIGHT_SLIDING;
   }
+  // A laid trap sticks where it lands (traps.ts).
+  if (r.emitter.trap) f |= FLIGHT_STICKY;
   return f;
 }
 
@@ -288,6 +291,8 @@ export function ignoresSolids(s: Shot): boolean {
  * never hit again, except by an orbiting shot once ORBIT_REHIT_S has passed.
  */
 export function canHitTarget(sim: Sim, s: Shot, tg: Target): boolean {
+  // A trap never hits by touch: it springs on enemies near it (traps.ts).
+  if (s.trap) return false;
   if (s.hitIds.length === 0) return true;
   const i = s.hitIds.indexOf(tg.id);
   if (i < 0) return true;
@@ -302,6 +307,7 @@ export function canHitTarget(sim: Sim, s: Shot, tg: Target): boolean {
  */
 function stepStuck(sim: Sim, s: Shot, events: SimEvent[]): ShotFate {
   s.vel[0] = 0; s.vel[1] = 0; s.vel[2] = 0;
+  if (s.trap) return stepTrap(sim, s, events) ? 'remove' : 'keep';
   const p = s.pos;
   if (s.hostile) {
     const pp = sim.player.pos;

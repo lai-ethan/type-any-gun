@@ -212,7 +212,8 @@ describe('charge time and desperation', () => {
   it('a charge emitter\'s shot may hit up to CHARGE_DAMAGE_MAX; every other emitter\'s up to LIMITS.damage', () => {
     const shot = (kind: string, damage: number) => normalize({ ...STARTER, emitter: { ...STARTER.emitter, kind }, projectile: { ...STARTER.projectile, damage } }).projectile.damage;
     expect(CHARGE_DAMAGE_MAX).toBeGreaterThan(LIMITS.damage[1]);
-    expect(shot('charge', 250)).toBe(250);
+    expect(shot('charge', 190)).toBe(190);
+    expect(shot('charge', 250)).toBe(CHARGE_DAMAGE_MAX);
     expect(shot('charge', 9999)).toBe(CHARGE_DAMAGE_MAX);
     for (const kind of ['single', 'burst', 'spread', 'beam', 'thrown']) expect(shot(kind, 250)).toBe(LIMITS.damage[1]);
     expect(damageLimits('charge')[1]).toBe(CHARGE_DAMAGE_MAX);

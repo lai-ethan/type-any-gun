@@ -57,7 +57,8 @@ describe('matchRecipe: brief examples', () => {
     const b = await matchRecipe('now the bullets also freeze', { previous: a });
     expect(b.emitter.kind).toBe('spread');
     expect(b.rules.some((x) => x.effect.kind === 'freeze')).toBe(true);
-    expect(b.look.name).toBe(a.look.name);
+    // The name follows the edit (A4).
+    expect(b.look.name).toBe('Freezing Shotgun');
     expect(b.emitter.count).toBe(a.emitter.count);
   });
 
@@ -112,7 +113,7 @@ describe('matchRecipe: archetypes', () => {
 
 describe('matchRecipe: common prompts', () => {
   it.each([
-    ['fire gun', 'burn'], ['ice pistol', 'freeze'], ['lightning rifle', 'shock'], ['poison darts', 'burn'], ['acid sprayer', 'mark'],
+    ['fire gun', 'burn'], ['ice pistol', 'freeze'], ['lightning rifle', 'shock'], ['poison darts', 'poison'], ['acid sprayer', 'mark'],
     ['exploding bullets', 'explode'], ['a gun that explodes', 'explode'], ['splitting shots', 'split'], ['healing gun', 'heal'],
     ['shield gun', 'shield'], ['teleport gun', 'teleport'], ['black hole gun', 'pull'], ['vacuum cannon', 'pull'], ['push gun', 'push'],
     ['gravity gun', 'pull'], ['antigravity pistol', 'gravityFlip'], ['stun gun', 'shock'], ['shrink ray', 'shrink'],
@@ -310,7 +311,8 @@ describe('matchRecipe: review round 1 regressions', () => {
     expect(b.emitter.kind).toBe('single');
     expect(b.look.name).toBe('Poison Fire Pistol');
     expect(b.rules.filter((x) => x.effect.kind === 'burn').length).toBeGreaterThanOrEqual(1);
-    expect(ruleOf(b, 'burn')!.effect.durationS).toBe(3); // the poison burn, merged with the fire burn
+    // Poison is its own effect now (not a burn): both are there.
+    expect(kinds(b)).toEqual(expect.arrayContaining(['poison', 'burn']));
     expect(kinds(b)).not.toContain('spawn');
   });
 
@@ -373,7 +375,8 @@ describe('matchRecipe: edits', () => {
     const b = await matchRecipe('make it a shotgun', { previous: a });
     expect(b.emitter.kind).toBe('spread');
     expect(kinds(b)).toContain('freeze');
-    expect(b.look.name).toBe(a.look.name);
+    // The name follows the new weapon noun (A4).
+    expect(b.look.name).toBe('Freezing Shotgun');
   });
 
   it('does not duplicate a part the gun already has', async () => {
@@ -401,9 +404,10 @@ describe('matchRecipe: look', () => {
     }
   });
 
-  it('with no noun and no weapon word, the first unknown word gives a letter glyph', async () => {
+  it('with no noun and no weapon word, the shot is never a letter glyph (B7): it gets a model descriptor', async () => {
     const r = await matchRecipe('the wobbly philosophy of tuesdays');
-    expect(r.projectile).toMatchObject({ shape: 'glyph', glyph: 'W' });
+    expect(r.projectile.shape).not.toBe('glyph');
+    expect(r.projectile.model).toBeDefined();
   });
 
   it('a gun with a weapon word and no noun keeps its shape', async () => {

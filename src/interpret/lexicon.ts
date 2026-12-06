@@ -64,6 +64,8 @@ export interface LexiconEntry {
    * 'merge': this entry still applies, and the concept engine adds what the thing is on top.
    */
   concept?: 'replace' | 'merge';
+  /** A weapon noun's class (Recipe.cls, balance/classes.ts). */
+  cls?: string;
 }
 
 type EffectFields = Partial<Pick<Effect, 'power' | 'radius' | 'durationS' | 'count'>>;
@@ -237,9 +239,10 @@ export const ARCHETYPES: LexiconEntry[] = [
     apply: { emitter: { kind: 'charge', chargeS: 1.5, rate: 0.7, magazine: 1, reloadS: 1.5, kick: 0.9 },
       projectile: { size: 0.5, damage: 40, speed: 40, gravity: 0.4, lifeS: 3 }, addRules: boom(0.5, 3),
       look: { body: 'wide', sound: 'boom', recoil: 'heavy' } } },
+  // A held stream of fire, not a shotgun of embers.
   { phrases: ['flamethrower', 'flame thrower', 'flamer'],
-    apply: { emitter: { kind: 'spread', rate: 12, count: 6, spreadDeg: 15, magazine: 100, reloadS: 2.5, kick: 0.05 },
-      projectile: { size: 0.3, damage: 2, speed: 18, lifeS: 0.6 }, addRules: [fx('burn', 'onHit', { power: 0.4 })],
+    apply: { emitter: { kind: 'stream', rate: 14, count: 1, spreadDeg: 4, magazine: 100, reloadS: 2.2, kick: 0.05 },
+      projectile: { size: 0.3, damage: 4, speed: 18, gravity: 0.05, lifeS: 0.6 }, addRules: [fx('burn', 'onHit', { power: 0.5 })],
       look: { body: 'blocky', sound: 'whir', recoil: 'none', ...FIRE } } },
   { phrases: ['water gun', 'squirt gun', 'super soaker', 'water pistol'],
     apply: { emitter: { kind: 'beam', rate: 10, magazine: 80, kick: 0 }, projectile: { damage: 1, speed: 90, lifeS: 0.8 },
@@ -262,6 +265,15 @@ export const ARCHETYPES: LexiconEntry[] = [
       projectile: { shape: 'disc', size: 0.12, damage: 12, speed: 45, gravity: 0.1, flight: ['piercing'] },
       addRules: [fx('burn', 'onHit', { power: 0.2 })], look: { body: 'pistol', sound: 'whir', recoil: 'none', ...STEEL } } },
 ];
+
+/** Each weapon noun's class, by its first phrase (balance/classes.ts keeps the gun inside it). */
+const CLASSES: Readonly<Record<string, string>> = {
+  pistol: 'pistol', magnum: 'magnum', shotgun: 'shotgun', sniper: 'sniper', minigun: 'minigun', smg: 'smg', rifle: 'rifle',
+  grenade: 'grenade', 'grenade launcher': 'launcher', launcher: 'launcher', 'rocket launcher': 'launcher', 'missile launcher': 'launcher',
+  laser: 'laser', bow: 'bow', railgun: 'railgun', 'flak cannon': 'flak', cannon: 'cannon', cannonball: 'cannon',
+  flamethrower: 'flamethrower', 'water gun': 'water', 'nail gun': 'nailgun', harpoon: 'harpoon',
+};
+for (const a of ARCHETYPES) { const c = CLASSES[a.phrases[0]!]; if (c) a.cls = c; }
 
 /** Words that make a prompt "about a gun" without naming an archetype. */
 export const GUN_WORDS: readonly string[] = ['gun', 'weapon', 'firearm', 'gat', 'shooter', 'boomstick'];
@@ -370,8 +382,8 @@ export const LEXICON: LexiconEntry[] = [
 
   // ── Poison, acid, gas ──────────────────────────────────────────────────────
   on(['poison', 'poisonous', 'poisoned', 'poisoning', 'toxic', 'toxin', 'toxins', 'venom', 'venomous', 'snake venom', 'deadly nightshade',
-    'poision', 'posion'], 'burn', 'onHit',
-    { power: 0.5, durationS: 3 }, { look: POISON }),
+    'poision', 'posion'], 'poison', 'onHit',
+    { power: 0.6, durationS: 3 }, { look: POISON }),
   on(['acid', 'acidic', 'corrosive', 'corrode', 'corrodes', 'caustic', 'melt', 'melts', 'melting', 'dissolve', 'dissolves'], 'mark',
     'onHit', { power: 0.6 }, { look: ACID, addRules: [fx('burn', 'onHit', { power: 0.4 })] }),
   on(['gas', 'poison gas', 'toxic cloud', 'cloud', 'smoke', 'fumes', 'miasma', 'smog', 'spores'], 'zone', 'onHit',
@@ -552,8 +564,22 @@ export const LEXICON: LexiconEntry[] = [
     'tracking', 'tracker', 'follow', 'follows', 'following', 'guided', 'heat seeking', 'heatseeking', 'lock on', 'locks on',
     'smart', 'hunt', 'hunts', 'hunting', 'hunter', 'stalker', 'stalks', 'magic missile',
     'bloodhound', 'sniffs'], { flight: ['homing'] }),
-  projectile(['bee', 'bees', 'hornet', 'hornets', 'wasp', 'wasps', 'killer bees', 'bumblebee', 'swarm of bees'], { flight: ['homing'] },
-    { look: colours('#ffd21f', '#1a1a1a'), addRules: [fx('burn', 'onHit', { power: 0.2, durationS: 1 })] }),
+  // Bees sting (a mild poison) and come as a swarm of small homing shots, named for the bees.
+  { ...projectile(['bee', 'bees', 'hornet', 'hornets', 'wasp', 'wasps', 'bumblebee'],
+    { flight: ['homing'], size: 0.1 },
+    { look: colours('#ffd21f', '#1a1a1a'), addRules: [fx('poison', 'onHit', { power: 0.35, durationS: 2 })] }), noun: 'Bee Blaster', concept: 'merge' },
+  // Ants: a swarm of tiny biters that run at enemies.
+  { ...projectile(['ant', 'ants', 'fire ants', 'army ants', 'ant swarm', 'swarm of ants', 'ant colony'], { flight: ['homing'], size: 0.06, speed: 30 },
+    { emitter: { kind: 'spread', count: 6, spreadDeg: 30 }, look: colours('#8a2b10', '#1a1a1a'),
+      addRules: [fx('critter', 'onExpire', { durationS: 4 }), fx('poison', 'onHit', { power: 0.3, durationS: 2 })] }), noun: 'Ant Swarm', concept: 'merge' },
+  // Popcorn: kernels that pop apart when they hit.
+  { ...projectile(['popcorn', 'pop corn', 'popcorn kernels', 'kernels', 'kernel'], { size: 0.12 },
+    { look: colours('#fff4c0', '#e0a030'), addRules: [fx('split', 'onHit', { count: 3 }), fx('confetti', 'onHit', { power: 0.3 })] }),
+    noun: 'Popcorn Popper', concept: 'merge' },
+  { ...projectile(['swarm of bees', 'bee swarm', 'killer bees', 'swarm of hornets', 'swarm of wasps', 'a hive of bees', 'beehive'],
+    { flight: ['homing'], size: 0.08 },
+    { emitter: { kind: 'spread', count: 6, spreadDeg: 30 }, look: colours('#ffd21f', '#1a1a1a'),
+      addRules: [fx('poison', 'onHit', { power: 0.35, durationS: 2 })] }), noun: 'Bee Swarm', concept: 'merge' },
   projectile(['smart bullet', 'laser guided', 'missile lock'], { flight: ['homing'], speed: 80 },
     { addRules: [fx('mark', 'onHit', { power: 0.3 })] }),
   projectile(['bounc*', 'rubber', 'rubbery', 'springy', 'boing', 'trampoline', 'superball', 'super ball', 'bouncy ball',
@@ -627,11 +653,11 @@ export const LEXICON: LexiconEntry[] = [
     name: 'Biting' },
 
   // ── Shape ──────────────────────────────────────────────────────────────────
-  // Sharp things pierce; thorny ones also leave enemies bleeding.
+  // Sharp things pierce; thorny ones also leave a sting (a mild poison, not fire).
   projectile(['spike', 'spikes', 'spiky', 'nail', 'nails', 'stake', 'stakes', 'rivet', 'rivets', 'tack', 'tacks'],
     { shape: 'shard', size: 0.06, speed: 90, flight: ['piercing'] }),
-  on(['needle', 'needles', 'dart', 'darts', 'thorny', 'quill', 'quills', 'barb', 'barbs', 'barbed'], 'burn', 'onHit',
-    { power: 0.2 }, { projectile: { shape: 'shard', size: 0.06, speed: 90, flight: ['piercing'] } }),
+  on(['needle', 'needles', 'dart', 'darts', 'thorny', 'quill', 'quills', 'barb', 'barbs', 'barbed'], 'poison', 'onHit',
+    { power: 0.3, durationS: 2 }, { projectile: { shape: 'shard', size: 0.06, speed: 90, flight: ['piercing'] } }),
   projectile(['arrow', 'arrows', 'quarrel', 'crossbow bolt'], { shape: 'shard', size: 0.08, speed: 80, gravity: 0.3, flight: ['piercing'] }),
   projectile(['spear', 'spears', 'javelin', 'javelins', 'pike', 'pikes', 'pitchfork'], { shape: 'shard', size: 0.1, speed: 60, gravity: 0.3,
     flight: ['piercing'] }),

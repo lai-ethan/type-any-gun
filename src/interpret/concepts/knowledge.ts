@@ -269,13 +269,16 @@ export function stemsOf(w: string): string[] {
   if (w === 'geese') add('goose');
   if (w.endsWith('ing')) {
     const b = w.slice(0, -3);
-    add(b); add(`${b}e`);
-    if (/(.)\1$/.test(b)) add(b.slice(0, -1));
+    add(b);
+    // "stepping" is "step", never "steppe": a doubled consonant means the stem is undoubled, with no e.
+    if (/([^aeiouls])\1$/.test(b)) add(b.slice(0, -1));
+    else add(`${b}e`);
   }
   if (w.endsWith('ed')) {
     const b = w.slice(0, -2);
-    add(b); add(`${b}e`); add(w.slice(0, -1));
-    if (/(.)\1$/.test(b)) add(b.slice(0, -1));
+    add(b);
+    if (/([^aeiouls])\1$/.test(b)) add(b.slice(0, -1));
+    else { add(`${b}e`); add(w.slice(0, -1)); }
     if (w.endsWith('ied')) add(`${w.slice(0, -3)}y`);
   }
   if (w.endsWith('er') && w.length > 4) { add(w.slice(0, -2)); add(w.slice(0, -1)); }

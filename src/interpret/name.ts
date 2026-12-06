@@ -36,7 +36,7 @@ export interface NameParts {
 }
 
 /** Adjective for an effect, used when the typed phrase does not read as a modifier ("that freezes" → "Freezing"). */
-const EFFECT_ADJ: Record<EffectKind, string> = {
+export const EFFECT_ADJ: Record<EffectKind, string> = {
   spawn: 'Cloning', explode: 'Exploding', freeze: 'Freezing', burn: 'Burning', shock: 'Shocking', pull: 'Magnetic',
   push: 'Knockback', swap: 'Swapping', shrink: 'Shrinking', grow: 'Growing', slowTime: 'Chrono', split: 'Splitting',
   teleport: 'Teleporting', heal: 'Healing', shield: 'Shielding', zone: 'Lingering', charm: 'Charming', damageBoost: 'Raging',
@@ -54,7 +54,7 @@ const EFFECT_ADJ: Record<EffectKind, string> = {
   knockDown: 'Bowling', glue: 'Gluey', repelAura: 'Stinky', shatter: 'Shattering', puddle: 'Sloshing', gasCloud: 'Gassy',
   poison: 'Venomous', blind: 'Blinding', critter: 'Critter', eat: 'Hungry', slam: 'Slamming',
 };
-const FLIGHT_ADJ: Record<Flight, string> = {
+export const FLIGHT_ADJ: Record<Flight, string> = {
   straight: 'Straight', homing: 'Homing', bouncing: 'Bouncing', orbiting: 'Orbiting', boomerang: 'Boomerang', piercing: 'Piercing', sticky: 'Sticky',
   phasing: 'Phasing', accelerating: 'Accelerating', airdrop: 'Orbital', sliding: 'Sliding',
 };
@@ -65,7 +65,7 @@ const AGENT: Record<string, string> = {
   deploys: 'Launcher',
 };
 /** A noun for the gun when the text names none. */
-const KIND_NOUN: Record<EmitterKind, string> = {
+export const KIND_NOUN: Record<EmitterKind, string> = {
   single: 'Gun', burst: 'Gun', spread: 'Scattergun', beam: 'Ray', charge: 'Cannon', thrown: 'Launcher', melee: 'Blade', stream: 'Hose',
 };
 /** Written in capitals. */
@@ -89,6 +89,8 @@ const VERB_WORDS = new Set(['throw', 'throws', 'thrown', 'throwing', 'toss', 'to
 /** Every word a name can contain that the prompt need not: adjectives, agents, kind nouns, payload nouns and "of". */
 export const NAMER_WORDS: ReadonlySet<string> = new Set(
   [...Object.values(EFFECT_ADJ), ...Object.values(FLIGHT_ADJ), ...Object.values(AGENT), ...Object.values(KIND_NOUN), 'of',
+    // Seeded guns' kind nouns (concept.ts SEEDED_NOUN) and shot-count prefixes (edits.ts).
+    'blaster', 'scattergun', 'burster', 'lobber', 'hose', 'cannon', 'ray', 'blade', 'twin', 'triple', 'quad',
     ...LEXICON.flatMap((e) => (e.name ? [e.name] : [])),
     ...LEXICON.flatMap((e) => (e.noun ? e.noun.split(' ').filter((w) => w !== '*') : []))].map((w) => w.toLowerCase()));
 

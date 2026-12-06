@@ -138,6 +138,24 @@ export function correctTypo(w: string): string | undefined {
   return bestD <= max ? best : undefined;
 }
 
+/** True when `a` is `b` with two neighbouring letters swapped. */
+function swapped(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  const diff: number[] = [];
+  for (let i = 0; i < a.length && diff.length <= 2; i++) if (a[i] !== b[i]) diff.push(i);
+  return diff.length === 2 && diff[1] === diff[0]! + 1 && a[diff[0]!] === b[diff[1]!] && a[diff[1]!] === b[diff[0]!];
+}
+
+/** A weapon word (head) one edit or one swap away from `w` ("shotgnu" → "shotgun"), if any. */
+function weaponTypo(w: string): string | undefined {
+  if (w.length < 5) return undefined;
+  for (const name of knowledge().byPos.w.keys()) {
+    if (name.includes(' ') || name[0] !== w[0] || Math.abs(name.length - w.length) > 1) continue;
+    if (swapped(w, name) || editDistance(w, name, 1) <= 1) return name;
+  }
+  return undefined;
+}
+
 /** Splits a made-up word into a known part and a weapon head ending ("fartzooka"). */
 function splitHead(w: string): { stem: string; head: Entry; headWord: string } | undefined {
   for (const [suffix, headWord] of HEAD_SUFFIXES) {
@@ -279,6 +297,10 @@ export interface InferOptions {
   order?: readonly Pos[];
 }
 
+/** Words read elsewhere (the matcher's lexicon): never corrected as typos. Set by concept.ts. */
+let externalKnown: (w: string) => boolean = () => false;
+export function setExternalKnown(fn: (w: string) => boolean): void { externalKnown = fn; }
+
 /** Reads one word, or returns undefined when it is unknown and guessing is off. */
 export function infer(word: string, opts: InferOptions = {}): Reading | undefined {
   const w = word.toLowerCase();
@@ -310,6 +332,9 @@ export function infer(word: string, opts: InferOptions = {}): Reading | undefine
       }
     }
   }
+  // A typo of a weapon word beats a split into two words ("shotgnu" is a shotgun, not shot + gnu).
+  const wt = externalKnown(w) ? undefined : weaponTypo(w);
+  if (wt) return fromEntry(word, 'typo', [wt], known(wt, 'w')!.entry);
   const cp = splitCompound(w);
   if (cp) {
     const [a, b] = cp;
@@ -318,7 +343,8 @@ export function infer(word: string, opts: InferOptions = {}): Reading | undefine
     const props = donate(b.props, a.props);
     return { word, how: 'compound', via: [a.via[0]!, b.via[0]!], pos: b.pos, entry: b.entry, props };
   }
-  const t = correctTypo(w);
+  // A real word (one the matcher reads) is never corrected into a different word ("spike" is not "spice").
+  const t = externalKnown(w) ? undefined : correctTypo(w);
   if (t) {
     const r = knownAny(t, order);
     if (r) return fromEntry(word, 'typo', [r.stem], r.entry);

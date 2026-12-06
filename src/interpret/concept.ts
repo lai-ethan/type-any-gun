@@ -16,14 +16,18 @@
 // - Edits ("make it sticky", "now it's a cat") are read the same way, on the previous gun.
 // Loaded lazily by matcher.ts (its word data is its own chunk).
 
-import { LIMITS, normalize, type Flight, type Recipe, type Rule } from '../recipe/schema';
+import { LIMITS, STARTER, normalize, type Flight, type Recipe, type Rule } from '../recipe/schema';
+import { lookup } from './concepts/knowledge';
+import { seededGun, seededModel } from './seeded';
 import { encodeModel } from '../recipe/model';
 import { applyEdit } from '../recipe/edit';
 import { describe } from '../recipe/describe';
 import { toRecipe, understand, type Understanding } from './concepts';
+import { setExternalKnown } from './concepts/infer';
 import { singular } from './name';
-import { LEXICON } from './lexicon';
-import { isGlyphNoun, isThingWord, isPartNoun, isStructureWord, isWeaponWord, knowsWord, tokenize, withoutRename, type MatchDetail, type MatchOptions } from './matcher';
+import { LEXICON, THEME_GLYPHS } from './lexicon';
+import { REWRITES, isGlyphNoun, isThingWord, isPartNoun, isStructureWord, isWeaponWord, knowsWord, tokenize, withoutRename, type MatchDetail, type MatchOptions } from './matcher';
+import { inWordList, loadWords } from './words';
 
 type MatchFn = (text: string, opts: MatchOptions) => Promise<MatchDetail>;
 
@@ -86,7 +90,7 @@ function ownedWords(u: Understanding, d: MatchDetail, text: string): Owned {
   const toks = tokenize(text);
   const heard = new Set((d.heard?.words ?? []).map(norm));
   // Words the matcher only guessed at ("fart → fire (guess)") and words of its concept entries (lexicon `concept`).
-  const guessed = new Set(d.readNotes.map((n) => / → .*\(guess\)$/.test(n) ? n.split(' → ')[0]! : '').flatMap(splitWords));
+  const guessed = new Set(d.readNotes.map((n) => / → .*\(guess\)$/.test(n) ? n.split(' → ')[0]! : FLAVOUR_NOTE.exec(n)?.[1] ?? '').flatMap(splitWords));
   const conceptEntries = new Set(toks.filter((t) => !heard.has(t) && (conceptEntry(t, 'replace') || conceptEntry(t, 'merge'))));
   const ok = (w: string) => conceptWord(w, toks, guessed, conceptEntries);
   const archetype = new Set((d.heard?.archetype ?? []).map(norm));
@@ -106,7 +110,10 @@ function ownedWords(u: Understanding, d: MatchDetail, text: string): Owned {
     // matcher's gun and reading stay, the concept adds what the thing itself does and looks like.
     const heardThing = (w: string) => heard.has(w) && (isThingWord(w) || isThingWord(singular(w))) && !isWeaponWord(w) && !isWeaponWord(singular(w))
       && !isPartNoun(w) && !isStructureWord(w) && !isStructureWord(singular(w));
-    if (noun.some((w) => heardThing(w) ? false : (heard.has(w) && !conceptEntry(w, 'merge')) || !ok(w))) return;
+    // A thing of several words the knowledge base knows whole ("giant squid", "fire extinguisher") is the concept's,
+    // even where the matcher read one of its words as a part ("giant" → size, "fire" → burn).
+    const whole = noun.length > 1 && (p.how === 'known' || p.how === 'stem') && noun.some((w) => !knowsWord(w) || guessed.has(w));
+    if (!whole && noun.some((w) => heardThing(w) ? false : (heard.has(w) && !conceptEntry(w, 'merge')) || !ok(w))) return;
     // "refuses to look": a word before "to" is a verb, whatever the dictionary says.
     if (noun.some((w) => toks[toks.indexOf(w) + 1] === 'to')) return;
     // A word the concept engine only guessed at or took for a typo is the matcher's to guess (noted as a guess).
@@ -193,7 +200,7 @@ function withLook(r: Recipe, u: Understanding, hold: boolean): Recipe {
 /** The concept's rules and flights that come from its payload (not from how it is delivered). */
 function payloadParts(u: Understanding): { rules: Rule[]; flights: Flight[] } {
   const keys = new Set(u.behaviours.filter((b) => b.part.startsWith('rule:') && PAYLOAD_FROM.test(b.from)).map((b) => b.part.slice(5)));
-  const rules = u.parts.rules.filter((r) => keys.has(`${r.trigger}:${r.effect.kind}`));
+  const rules = u.parts.rules.filter((r) => keys.has(`${r.trigger}:${r.effect.kind}`)).map((r) => ({ ...r, of: 'thing' as const }));
   const flights = u.behaviours.filter((b) => b.part.startsWith('flight:') && PAYLOAD_FROM.test(b.from)).map((b) => b.part.slice(7) as Flight);
   return { rules, flights };
 }
@@ -282,6 +289,117 @@ const dedupe = (notes: string[]) => [...new Set(notes)].filter((n) => !knowsWord
  * (on the text without the concept's words). Returns `plain` when the concept adds nothing.
  */
 export async function mergeConcept(text: string, opts: MatchOptions, plain: MatchDetail, match: MatchFn): Promise<MatchDetail> {
+  setExternalKnown(knowsWord);
+  await loadWords();
+  const made = opts.previous ? [] : madeUpWords(withoutRename(text), plain);
+  if (made.length > 0) return seeded(text, opts, plain, match, made[0]!);
+  const out = await mergeInner(text, opts, plain, match);
+  return opts.previous ? out : drawn(out);
+}
+
+/** A real word: one the matcher reads, or one the knowledge base knows (as itself or a stem). */
+function realWord(w: string): boolean {
+  return knowsWord(w) || (['n', 'a', 'v', 'w'] as const).some((p) => lookup(w, p) !== undefined);
+}
+
+/** Words nothing knows ("zorblax"): letters only, not a typo the matcher corrected, not a number. */
+function madeUpWords(text: string, plain: MatchDetail): string[] {
+  // Words the matcher corrected or read by a synonym or stem ("relaod → reload"): known after all.
+  const fixed = new Set(plain.readNotes.map((n) => /^[\p{L}\p{N}]+ → [\p{L}\p{N} ]+$/u.test(n) && !/ → (?:a theme|what it fires|the \w+)$/.test(n) ? n.split(' → ')[0]! : '').filter(Boolean));
+  // Words the matcher read inside one of its phrases ("goes brrr") are known too.
+  const heard = new Set(plain.heard?.words ?? []);
+  // The matcher's own rewrites first ("goes brrr" is rapid fire).
+  const said = REWRITES.reduce((x, [re, to]) => x.replace(re, to), text);
+  return [...new Set(tokenize(said).filter((t) => t !== BREAK && /^[a-z]{3,}$/.test(t) && !fixed.has(t) && !heard.has(t) && !realWord(t) && !realWord(singular(t))
+    && !understandsAsPart(t) && !KNOWN_NAMES.has(t) && !COMMON.has(t) && !inWordList(t) && !inWordList(singular(t)) && !englishShaped(t)))];
+}
+/** Everyday words the matcher only reads inside its phrases ("the last shot", "die near me"). */
+const COMMON = new Set(('about above across after again against ago all almost alone along already also although always among another any anyone '
+  + 'anything anywhere around away back because been before behind being below beneath beside besides between beyond both but can cannot '
+  + 'could did does doing done down during each either else enough even ever every everyone everything except far few first for from '
+  + 'further had has have having her here hers herself him himself his how however into its itself just last later least less let lets '
+  + 'like little lot lots many maybe mine more most much must myself near nearby nearly neither never next nobody none nor not nothing now '
+  + 'off often once one only onto other others our ours out over own per perhaps please quite rather really same several she should since '
+  + 'some somebody someone something sometimes somewhere soon still such than that the their theirs them themselves then there these they '
+  + 'thing things this those though through thru till too toward towards under unless until upon very was were what whatever when '
+  + 'whenever where wherever whether which while who whoever whole whom whose why will with within without would yet you your yours '
+  + 'yourself yourselves time times way ways kind sort stuff whatnot gonna wanna gotta kinda sorta dude bro bruh yeah yep nope okay '
+  + 'cool awesome epic sick dope lit insane crazy wild super mega ultra hyper basically literally actually totally seriously honestly').split(' '));
+/** Built from a real word ("unread", "reloader", "blasty"): English, not made up. */
+function englishShaped(w: string): boolean {
+  const known = (x: string): boolean => x.length >= 3 && (realWord(x) || COMMON.has(x) || inWordList(x));
+  for (const pre of ['un', 're', 'dis', 'non', 'over', 'under', 'out', 'pre', 'mis', 'anti', 'super', 'mega', 'ultra']) {
+    if (w.startsWith(pre) && known(w.slice(pre.length))) return true;
+  }
+  for (const suf of ['ed', 'd', 'ing', 'ly', 'ness', 'er', 'ers', 'est', 'y', 'ish', 'ful', 'less', 'able', 'ible', 'ment', 'ments', 'tion', 'ous', 'ies', 's', 'es']) {
+    if (w.endsWith(suf) && w.length > suf.length + 2) {
+      const stem = w.slice(0, -suf.length);
+      if (known(stem) || known(`${stem}e`) || known(stem.replace(/(.)\1$/, '$1')) || (suf === 'ies' && known(`${stem}y`))) return true;
+    }
+  }
+  return false;
+}
+/** Names everyone knows (games, films, characters): flavour for the name, never a made-up word to seed from. */
+const KNOWN_NAMES = new Set(['mario', 'luigi', 'wario', 'bowser', 'yoshi', 'peach', 'toad', 'zelda', 'sonic', 'tails', 'knuckles', 'pikachu',
+  'pokemon', 'kirby', 'samus', 'metroid', 'megaman', 'pacman', 'tetris', 'minecraft', 'creeper', 'fortnite', 'halo', 'doom', 'quake',
+  'kratos', 'mjolnir', 'gandalf', 'sauron', 'voldemort', 'hogwarts', 'batman', 'superman', 'spiderman', 'ironman', 'hulk', 'thanos',
+  'yoda', 'vader', 'jedi', 'sith', 'ghostbusters', 'goku', 'naruto', 'shrek', 'godzilla', 'rambo', 'terminator', 'xenomorph', 'gundam',
+  'minion', 'minions', 'bros', 'nintendo', 'roblox', 'valorant', 'overwatch', 'borderlands', 'skyrim', 'elden', 'zombies']);
+/** A made-up word built from known parts ("fartzooka", "snotrocket") is the concept engine's reading, not a seed. */
+function understandsAsPart(w: string): boolean {
+  const p = understand(w).payloads[0];
+  if (p === undefined || p.how === 'guess' || p.how === 'typo') return false;
+  // A part that says nothing about the thing ("bonk" in "bonkinator") seeds it all the same.
+  return Boolean(p.props.material || p.props.element || p.props.traits.length > 0 || p.props.surface.length > 0);
+}
+
+/** Kind nouns for a seeded gun's name. */
+const SEEDED_NOUN: Record<string, string> = {
+  single: 'Blaster', spread: 'Scattergun', burst: 'Burster', thrown: 'Lobber', stream: 'Hose', charge: 'Cannon', beam: 'Ray', melee: 'Blade',
+};
+
+/**
+ * A made-up word seeds a weapon of its own (seeded.ts): the rest of the text is read as usual, then the
+ * word's delivery (unless a weapon noun or a firing word set one), flight, effect and look go on top.
+ */
+async function seeded(text: string, opts: MatchOptions, plain: MatchDetail, match: MatchFn, word: string): Promise<MatchDetail> {
+  const s = seededGun(word);
+  const restText = residual(text, new Set([word]));
+  const base = blank(restText) ? null : await match(restText, { ...opts, guess: false });
+  const r0 = base?.recipe ?? normalize(STARTER);
+  const keep = base !== null && (base.archetypeFound || base.kindWord === true);
+  const flight = new Set<Flight>(r0.projectile.flight);
+  if (s.flight !== 'straight') { flight.add(s.flight); flight.delete('straight'); }
+  const kind = keep ? r0.emitter.kind : s.emitter.kind!;
+  const head = keep ? (base!.defaultName ?? r0.look.name).split(' ').slice(-1)[0]! : SEEDED_NOUN[kind] ?? 'Blaster';
+  const cap = (w: string) => w.charAt(0).toUpperCase() + w.slice(1);
+  let recipe = normalize({
+    ...r0,
+    emitter: keep ? r0.emitter : { ...r0.emitter, ...s.emitter },
+    projectile: { ...r0.projectile, ...(keep ? {} : s.projectile), shape: 'sphere', glyph: '', model: s.model, flight: [...flight] },
+    rules: [...r0.rules, ...s.rules].slice(-LIMITS.maxRules),
+    look: { ...r0.look, primary: s.colours[0], secondary: s.colours[1], name: `${cap(word)} ${head}` },
+  });
+  recipe = applyEdit(recipe, {});
+  const note = `'${word}' is new to me: made it ${keep ? `fire ${s.shotSummary}` : `a gun that ${s.summary}`}`;
+  return {
+    // The seeded delivery is a guess: a model's tags may still say how it fires (kindWord only for typed firing words).
+    ...(base ?? plain), recipe, archetypeFound: base?.archetypeFound ?? false, kindWord: keep, themed: undefined, readParts: true,
+    coverage: plain.coverage, colourWord: base?.colourWord ?? false, ...(keep ? {} : { seeded: word }), unreadWords: [], defaultName: recipe.look.name,
+    readNotes: dedupe([note, ...(base?.readNotes ?? [])]),
+  };
+}
+
+/** A fresh gun drawn as itself: a shot that would be a letter gets a seeded model of the word instead. */
+function drawn(d: MatchDetail): MatchDetail {
+  const p = d.recipe.projectile;
+  if (p.shape !== 'glyph' || !/^\p{Lu}$/u.test(p.glyph) || p.model) return d;
+  const recipe = normalize({ ...d.recipe, projectile: { ...p, shape: 'sphere', glyph: '', model: seededModel(d.recipe.look.name.toLowerCase()) } });
+  recipe.description = describe(recipe);
+  return { ...d, recipe };
+}
+
+async function mergeInner(text: string, opts: MatchOptions, plain: MatchDetail, match: MatchFn): Promise<MatchDetail> {
   // "new: …" / "change: …" only says what kind of request it is (the matcher drops it the same way).
   text = text.replace(/^\s*(?:new|new\s+gun|change|edit|update)\s*:\s*/i, '');
   const cut = withoutRename(text);
@@ -305,7 +423,15 @@ export async function mergeConcept(text: string, opts: MatchOptions, plain: Matc
   const trap = !opts.previous && !plain.archetypeFound && u.delivery === 'trap' && (u.deliveryFrom === 'head' || u.deliveryFrom === 'verb')
     && u.payloads.length > 0 && plain.kindWord !== true && u.payloads.every((p) => (p.source === 'typed' || p.source === 'donor') && TRUSTED.has(p.how)
       && !splitWords(p.words.noun).some((w) => isWeaponWord(w) || isStructureWord(w) || isPartNoun(w) || GENERIC.has(singular(w))));
-  if (!owned.any && !body && !trap) {
+  // The matcher made only a theme of it (nothing it reads): what the concept engine knows the words to be leads.
+  // A mood or an abstract idea ("regret", "deadlines") stays the matcher's theme; a typo the concept engine
+  // made up ("stepping" → steppe) is no reading at all.
+  const mainP = u.payloads[0];
+  const themeLead = !opts.previous && plain.themed === true && !plain.archetypeFound
+    && (mainP ? (TRUSTED.has(mainP.how) || (mainP.how === 'guess' && tokenize(cut).filter((t) => t !== BREAK).length <= 2))
+      && !splitWords(mainP.words.noun).some((w) => Object.hasOwn(THEME_GLYPHS, w)) : u.deliveryFrom === 'verb' || u.deliveryFrom === 'head');
+  if (themeLead) for (const p of u.payloads) for (const w of splitWords(p.words.noun)) owned.tokens.add(w);
+  if (!owned.any && !body && !trap && !themeLead) {
     // The matcher made nothing of it but a plain gun ("heavy baby gun"): the concept's reading of the thing
     // still says what it does.
     const thing = u.payloads.some((p) => p.source === 'typed' && TRUSTED.has(p.how) && (p.props.shape || p.props.material)
@@ -322,7 +448,7 @@ export async function mergeConcept(text: string, opts: MatchOptions, plain: Matc
   const concept = { coverage: owned.tokens.size > 0 || body ? Math.max(plain.coverage, u.confidence) : plain.coverage, themed: undefined, readParts: true };
 
   // An edit, or a weapon noun the matcher keeps: the matcher's gun plus the concept's payload.
-  if (previous || (!trap && !leads(u, plain, owned, body))) {
+  if (previous || (!trap && !themeLead && !leads(u, plain, owned, body))) {
     const rest = residual(text, owned.tokens);
     const base = blank(rest) ? (previous ? { ...plain, recipe: normalize(previous) } : plain) : await match(rest, opts);
     const head = u.words.delivery !== undefined ? norm(u.words.delivery) : '';

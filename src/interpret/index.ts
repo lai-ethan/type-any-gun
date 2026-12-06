@@ -18,6 +18,8 @@ export interface InterpretResult {
   unreadWords: string[];
   /** How words outside the lexicon were read, for the HUD's muted line under the description. */
   readNotes: string[];
+  /** A change that changed nothing: what to tell the player ("no change: already homing"). Absent when it changed the gun. */
+  noChange?: string;
 }
 /**
  * `confidentAt`: at or above this coverage the matcher answers alone, weapon noun or not
@@ -66,7 +68,8 @@ async function askModel(model: GunModel, text: string, previous: Recipe | undefi
 type Outcome = Omit<InterpretResult, 'ms'>;
 
 const fromMatcher = (d: MatchDetail, modelMs: number | null = null): Outcome =>
-  ({ recipe: finish(d.recipe), via: 'matcher', coverage: d.coverage, modelMs, unreadWords: d.unreadWords, readNotes: d.readNotes });
+  ({ recipe: finish(d.recipe), via: 'matcher', coverage: d.coverage, modelMs, unreadWords: d.unreadWords, readNotes: d.readNotes,
+    ...(d.noChange ? { noChange: d.noChange } : {}) });
 
 async function run(input: unknown, previousInput: unknown, deps: InterpretDeps): Promise<Outcome> {
   const text = cut(typeof input === 'string' ? input.trim() : '', MAX_TEXT);

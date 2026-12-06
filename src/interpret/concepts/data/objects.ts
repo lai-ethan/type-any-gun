@@ -236,7 +236,7 @@ freezer<fridge +cold !ice #c0e0f0
 dishwasher<appliance @box s5 m5 !water #a0a8b0
 washing_machine,washer,clothes_washer<appliance @box +loud +spinning !water s5 m5 #f0f0f0 #4060c0
 dryer,clothes_dryer<appliance @box +loud +spinning +hot s5 m5 #f0f0f0
-vacuum,vacuum_cleaner<appliance @stick +loud s4 m3 !wind #c04040 #303030
+vacuum,vacuum_cleaner<appliance @stick +loud +magnetic s4 m3 #c04040 #303030
 robot_vacuum<vacuum @disc s3 m2 +cute #303030 #40c0ff
 fan,electric_fan<appliance !wind +spinning +loud s4 m2 #e0e0e0
 ceiling_fan<fan s5 m3

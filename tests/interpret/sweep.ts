@@ -281,8 +281,10 @@ export const MECHANICS: readonly Mechanic[] = [
     unless: /\b(rocket jump|magic missile)\b/, ok: (f) => anyKind(f, 'explode') },
   { name: 'freeze', re: /\b(freez\w*|frozen|ice|icy|icicles?|frost\w*|cryo|snowballs?|stun\w*|taser|tranquilizer|sleep|web)\b/,
     unless: /\b(freezes? time|time freezes)\b/, ok: (f) => anyKind(f, 'freeze') },
-  { name: 'burn', re: /\b(fire|fiery|flam\w*|burn\w*|incendiar\w*|napalm|lava|magma|molten|inferno|blaze|blazing|dragon|poison\w*|toxic|venom\w*|acid\w*|bleed\w*|fireball)\b/,
-    unless: /\b(rapid fire|burst fire|fires? faster)\b(?!.*\b(fire|flam|burn|poison|toxic|acid|lava|napalm|dragon)\w*\b.*)/, ok: (f) => anyKind(f, 'burn', 'zone') },
+  { name: 'burn', re: /\b(fire|fiery|flam\w*|burn\w*|incendiar\w*|napalm|lava|magma|molten|inferno|blaze|blazing|dragon|acid\w*|bleed\w*|fireball)\b/,
+    unless: /\b(rapid fire|burst fire|fires? faster)\b(?!.*\b(fire|flam|burn|acid|lava|napalm|dragon)\w*\b.*)/, ok: (f) => anyKind(f, 'burn', 'zone') },
+  // Poison is its own damage over time now (not a burn).
+  { name: 'poison', re: /\b(poison\w*|toxic\w*|venom\w*|noxious)\b/, ok: (f) => anyKind(f, 'poison', 'gasCloud', 'burn') },
   { name: 'shock', re: /\b(lightning|electric\w*|shocks?|shocking|tesla|zap\w*|thunder\w*|volts?|emp|taser|stun gun)\b/, ok: (f) => anyKind(f, 'shock') },
   { name: 'homing', re: /\b(homing|seek\w*|tracking|guided|heat seeking|bees|hornets?|wasps?|drones?|never misses|aimbot|magic missile)\b/,
     ok: (f) => anyFlight(f, 'homing') || (f.top.emitter.aimAssist ?? 0) > 0 },

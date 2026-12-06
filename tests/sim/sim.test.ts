@@ -212,11 +212,23 @@ describe('Sim firing', () => {
     // Held 59 steps (just short of 1 s), then released: nothing.
     expect(fireSteps(s, [...Array(59).fill(HOLD), IDLE])).toEqual([]);
     expect(s.chargeLeft).toBe(1);
-    // Held 60 steps: still nothing while held, fires on release.
+    // Held 60 steps: a charge up to CHARGE_AUTO_S fires by itself the step it is full (C12), no release needed.
     const steps = fireSteps(s, [...Array(60).fill(HOLD), IDLE, IDLE]);
-    expect(steps).toEqual([60]);
+    expect(steps).toEqual([59]);
     expect(s.chargeLeft).toBe(1);
     expect(s.shots.length).toBe(1);
+  });
+
+  it('a charge longer than CHARGE_AUTO_S (a typed time) waits for the release', () => {
+    const s = sim(recipe({ kind: 'charge', chargeS: 2, rate: 20 }));
+    const steps = fireSteps(s, [...Array(150).fill(HOLD), IDLE, IDLE]);
+    expect(steps).toEqual([150]);
+  });
+
+  it('a short charge held down keeps firing at full charge (C12: hold to charge)', () => {
+    const s = sim(recipe({ kind: 'charge', chargeS: 0.8, rate: 20 }));
+    const steps = fireSteps(s, Array(200).fill(HOLD));
+    expect(steps.length).toBeGreaterThanOrEqual(3);
   });
 
   it('spread fires count shots within spreadDeg', () => {

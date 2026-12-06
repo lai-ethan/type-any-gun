@@ -36,7 +36,11 @@ export function grantSave(save: SaveData, g: Grant): SaveData {
 export const resetSaveData = (): SaveData => freshSave();
 
 export type Mode = 'run' | 'range';
-export interface DebugInput { fwd: number; right: number; jump: boolean; dash: boolean; crouch: boolean; /** Same as crouch. */ slide: boolean; fire: boolean; reload: boolean; yaw: number; pitch: number }
+export interface DebugInput {
+  fwd: number; right: number; jump: boolean; dash: boolean; crouch: boolean; /** Same as crouch. */ slide: boolean; fire: boolean; reload: boolean; yaw: number; pitch: number;
+  /** Aim down sights (right mouse): a scoped gun's tighter spread (FireInput.ads). */
+  ads: boolean;
+}
 
 export interface Tag {
   /** The active sim: the run's current room, or the range. */
@@ -59,7 +63,7 @@ export interface Tag {
   debug: {
     /** true: the sim runs without pointer lock or window focus (an open text box still pauses). */
     play(on: boolean): void;
-    /** Overrides these input fields every step until input(null); fire holds the trigger; crouch holds crouch (slides when fast); yaw/pitch set the aim. */
+    /** Overrides these input fields every step until input(null); fire holds the trigger; ads aims down sights; crouch holds crouch (slides when fast); yaw/pitch set the aim. */
     input(i: Partial<DebugInput> | null): void;
     /**
      * Runs `n` whole game frames now at a fixed `dt` (default 1/60), paused or not (an open
@@ -73,7 +77,7 @@ export interface Tag {
      * "dummy" stands a range dummy there. Returns its id (a swarm's first).
      */
     spawn(kind: string, x: number, z: number, room?: number, rank?: string): number;
-    /** Lets due waves arrive, then kills every living enemy through the sim's damage path (kill events fire). */
+    /** Lets due waves arrive, then kills every living enemy and range dummy through the sim's damage path (kill events fire; main.ts passes dummies=true to Sim.killEnemies). */
     killAll(): void;
     /** A copy of the run's state. */
     run(): RunState;
@@ -116,6 +120,7 @@ export function overrideInput(d: Partial<DebugInput>, move: MoveInput, fire: Fir
   if (d.crouch !== undefined) move.crouch = d.crouch;
   if (d.slide !== undefined) move.crouch = d.slide;
   if (d.reload !== undefined) fire.reload = d.reload;
+  if (d.ads !== undefined) fire.ads = d.ads;
   if (d.fire === undefined) return fireWasDown;
   fire.held = d.fire;
   fire.pressed = d.fire && !fireWasDown;

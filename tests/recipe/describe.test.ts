@@ -71,8 +71,9 @@ group('describe', () => {
   it('states prices as plain consequences', () => {
     const charge = (chargeS: number): Recipe => withEmitter({ kind: 'charge', chargeS });
     expect(describe(charge(6))).toBe('Fires single shots. Takes 6 s to charge.');
-    expect(describe(charge(1.1))).toMatch(/Takes 1\.1 s to charge/);
-    expect(describe(charge(0.5))).toMatch(/Takes 0\.5 s to charge/);
+    // Up to CHARGE_AUTO_S the gun fires by itself once full: the player only holds.
+    expect(describe(charge(1.1))).toMatch(/Hold 1\.1 s to charge/);
+    expect(describe(charge(0.5))).toMatch(/Hold 0\.5 s to charge/);
     // Only the charge emitter charges; the sim ignores chargeS on the others.
     expect(describe(withEmitter({ chargeS: 6 }))).not.toMatch(/charge/);
     expect(describe(withEmitter({ magazine: 3 }))).toBe('Fires single shots. Only 3 shots before reloading.');
@@ -85,7 +86,9 @@ group('describe', () => {
     expect(describe(withEmitter({ selfDamage: 0.5 }))).toBe('Fires single shots. Hurts you to fire.');
     expect(describe(STARTER)).not.toMatch(/hurts you/i);
     expect(describe(withEmitter({ kind: 'charge', chargeS: 1.1, magazine: 3, selfDamage: 0.5 })))
-      .toBe('Fires single shots. Takes 1.1 s to charge, only 3 shots before reloading, hurts you to fire.');
+      .toBe('Fires single shots. Hold 1.1 s to charge, only 3 shots before reloading, hurts you to fire.');
+    expect(describe(charge(1.2))).toMatch(/Hold 1\.2 s to charge/);
+    expect(describe(charge(3))).toMatch(/Takes 3 s to charge/);
   });
 
   it('uses the singular for a count of 1 and names split pieces', () => {

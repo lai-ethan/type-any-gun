@@ -54,6 +54,12 @@ export interface Emitter {
   rear?: number;
   /** 0-6 m: a melee swing first dashes the player this far toward the enemy nearest the crosshair (bites, tackles). Absent = 0. */
   lunge?: number;
+  /**
+   * 1: a laid trap (landmine, bear trap, tripwire): each pull sets one down at the player's feet (or throws it a
+   * short way), it arms after TRAP_ARM_S, waits, and springs when an enemy comes near, doing its on-hit rules to
+   * everything in reach. At most TRAP_MAX_LIVE wait at once (the oldest goes). Absent = an ordinary gun.
+   */
+  trap?: 1;
 }
 /**
  * wave: an expanding arc of sound that sweeps through every enemy once and pushes it.
@@ -79,7 +85,13 @@ export interface Effect {
 /** Akimbo (emitter.hands 2) fires this much faster: the hands take turns. */
 export const AKIMBO_RATE = 1.25;
 
-export interface Rule { trigger: Trigger; effect: Effect; everyS: number; n?: number }
+/**
+ * `of` (optional): where the rule came from. 'thing': what the gun shoots or is (a rocket's blast, a bee's
+ * sting, a weapon noun's own rule), replaced when an edit makes it a different thing; absent: a mechanic
+ * the player typed ("explodes on kill"), kept through such edits. 'arch': a weapon noun's own rule (a rocket
+ * launcher's blast), replaced when an edit names another weapon or another thing.
+ */
+export interface Rule { trigger: Trigger; effect: Effect; everyS: number; n?: number; of?: 'thing' | 'arch' }
 export interface Look {
   name: string; primary: string; secondary: string;
   sound: 'thump' | 'zap' | 'pew' | 'boom' | 'whir' | 'chime'; recoil: 'snap' | 'heavy' | 'float' | 'none';
@@ -87,6 +99,12 @@ export interface Look {
   body: 'pistol' | 'long' | 'wide' | 'orb' | 'blocky' | 'blade' | 'hammer' | 'fist' | 'saw';
   /** Optional hints from the concept reading: what the player holds (HOLD_KINDS), the shot's trail and impact flavour. */
   hold?: Hold; trail?: TrailKind; impact?: ImpactKind;
+  /** 1: the gun and its shots glow (emissive) in the dark. */
+  glow?: 1;
+  /** 1: silenced: a muffled shot sound, and enemies are alerted by the shots only close by (sim SILENT_ALERT_M). */
+  silent?: 1;
+  /** 0.4-3: how big the gun and its shot models are drawn, relative to normal ("make it huge"). Absent = 1. */
+  scale?: number;
 }
 export type Hold = 'launcher' | 'gun' | 'cannon' | 'sprayer' | 'hose' | 'hands' | 'teeth' | 'glove' | 'boot' | 'held' | 'wand' | 'bow'
   | 'blade' | 'hammer' | 'whip' | 'megaphone' | 'box' | 'none';
@@ -97,7 +115,19 @@ export type ImpactKind = 'splat' | 'shatter' | 'puff' | 'bonk' | 'slice' | 'scor
 export interface Recipe {
   v: 1; emitter: Emitter; projectile: Projectile; rules: Rule[];
   look: Look; description: string;
+  /**
+   * The weapon class a weapon noun gave the gun ('sniper', 'shotgun' ...; see balance CLASS_BOUNDS): fitting
+   * and calibration keep its magazine, reload, rate and spread inside that class's sane ranges. Absent: no class.
+   */
+  cls?: string;
+  /** The gun before the last change ("undo" goes back to it). At most UNDO_DEPTH levels are kept. */
+  undo?: Recipe;
 }
+
+/** Changes "undo" can walk back. */
+export const UNDO_DEPTH = 5;
+/** What a class name may be. */
+const CLS_RE = /^[a-z]{2,16}$/;
 
 /**
  * A charge emitter always takes at least this long to charge, so it is a wind-up the
@@ -110,13 +140,16 @@ export const CHARGE_MIN_S = 0.6;
  * charged shot that must keep its wind-up buys its damage per second with harder shots
  * (see balance/range.ts, calibrate).
  */
-export const CHARGE_DAMAGE_MAX = 300;
+/** A charge gun winds up at most this long unless the player typed a time; up to it, it fires by itself at full charge. */
+export const CHARGE_AUTO_S = 1.2;
+export const CHARGE_DAMAGE_MAX = 200;
 
 export const LIMITS = {
   rate: [0.2, 20], count: [1, 24], spreadDeg: [0, 60], magazine: [1, 200],
   reloadS: [0.2, 8], chargeS: [CHARGE_MIN_S, 6], kick: [0, 1], selfDamage: [0, 2], desperation: [0, 1], speed: [2, 120], size: [0.05, 3],
   gravity: [-0.5, 2], lifeS: [0.1, 10], damage: [0, 100], power: [0, 1], radius: [0, 12], durationS: [0, 10],
   effectCount: [1, 12], everyS: [0.2, 10], ruleN: [2, 20], aimAssist: [0, 1], zoom: [1, 4], hands: [1, 2], critBonus: [0, 2], rear: [0, 1], lunge: [0, 6], maxRules: 8, maxDepth: 3, maxLive: 400,
+  scale: [0.4, 3],
 } as const;
 
 export const STARTER: Recipe = {
@@ -228,6 +261,7 @@ function normalizeEmitter(input: unknown): Emitter {
     ...passive('critBonus', e.critBonus, 0, LIMITS.critBonus),
     ...passive('rear', e.rear, 0, LIMITS.rear, true),
     ...passive('lunge', kind === 'melee' ? e.lunge : undefined, 0, LIMITS.lunge),
+    ...(e.trap === 1 && kind !== 'melee' && kind !== 'beam' && kind !== 'stream' ? { trap: 1 as const } : {}),
   };
 }
 
@@ -238,12 +272,25 @@ function passive(key: string, x: unknown, none: number, lim: readonly [number, n
   return v === none ? {} : { [key]: v };
 }
 
-/** The damage range of a shot fired by an emitter of `kind`: a charge emitter's goes to CHARGE_DAMAGE_MAX. */
-export function damageLimits(kind: EmitterKind): readonly [number, number] {
-  return kind === 'charge' ? [LIMITS.damage[0], CHARGE_DAMAGE_MAX] : LIMITS.damage;
+/**
+ * Heavy single-shot classes (Recipe.cls) whose one shot may hit past LIMITS.damage: a sniper or a
+ * rocket keeps hitting like one at late rooms instead of turning into a bullet hose to make its dps.
+ */
+export const CLASS_DAMAGE_MAX: Readonly<Record<string, number>> = {
+  magnum: 160, sniper: 200, launcher: 160, bow: 160, railgun: 200, cannon: 200, harpoon: 160,
+};
+
+/**
+ * The damage range of a shot fired by an emitter of `kind`: a charge emitter's goes to CHARGE_DAMAGE_MAX,
+ * a heavy class's (`cls`) to CLASS_DAMAGE_MAX.
+ */
+export function damageLimits(kind: EmitterKind, cls?: string): readonly [number, number] {
+  const heavy = cls !== undefined && Object.hasOwn(CLASS_DAMAGE_MAX, cls) ? CLASS_DAMAGE_MAX[cls]! : 0;
+  const top = Math.max(kind === 'charge' ? CHARGE_DAMAGE_MAX : LIMITS.damage[1], heavy);
+  return top === LIMITS.damage[1] ? LIMITS.damage : [LIMITS.damage[0], top];
 }
 
-function normalizeProjectile(input: unknown, kind: EmitterKind): Projectile {
+function normalizeProjectile(input: unknown, kind: EmitterKind, cls?: string): Projectile {
   const p = asObj(input);
   const d = STARTER.projectile;
   const flight: Flight[] = [];
@@ -259,7 +306,7 @@ function normalizeProjectile(input: unknown, kind: EmitterKind): Projectile {
     size: num(p.size, d.size, LIMITS.size),
     gravity: num(p.gravity, d.gravity, LIMITS.gravity),
     lifeS: num(p.lifeS, d.lifeS, LIMITS.lifeS),
-    damage: num(p.damage, d.damage, damageLimits(kind)),
+    damage: num(p.damage, d.damage, damageLimits(kind, cls)),
     flight: flight.length > 0 ? flight : [...d.flight],
     // A model descriptor is kept only when it is well formed, so old recipes and stray text load unchanged.
     ...(typeof p.model === 'string' && p.model.length > 0 && p.model.length <= MODEL_MAX && MODEL_RE.test(p.model) ? { model: p.model } : {}),
@@ -288,6 +335,7 @@ function normalizeRule(input: unknown, depth: number): Rule | null {
   const rule: Rule = { trigger, effect, everyS: num(input.everyS, EVERY_S_DEFAULT, LIMITS.everyS) };
   if (typeof input.n === 'number' && Number.isFinite(input.n) && input.n >= 2) rule.n = num(input.n, 3, LIMITS.ruleN, true);
   else if (trigger === 'everyNthShot') rule.n = 3;
+  if (input.of === 'thing' || input.of === 'arch') rule.of = input.of;
   return rule;
 }
 
@@ -306,6 +354,9 @@ function normalizeLook(input: unknown): Look {
     ...(HOLD_KINDS.includes(l.hold as Hold) ? { hold: l.hold as Hold } : {}),
     ...(TRAIL_KINDS.includes(l.trail as TrailKind) && l.trail !== 'none' ? { trail: l.trail as TrailKind } : {}),
     ...(IMPACT_KINDS.includes(l.impact as ImpactKind) ? { impact: l.impact as ImpactKind } : {}),
+    ...(l.glow === 1 ? { glow: 1 as const } : {}),
+    ...(l.silent === 1 ? { silent: 1 as const } : {}),
+    ...passive('scale', l.scale, 1, LIMITS.scale),
   };
 }
 
@@ -321,15 +372,23 @@ function normalizeRecipe(input: unknown, depth: number): Recipe {
     }
   }
   const emitter = normalizeEmitter(r.emitter);
-  return {
+  const out: Recipe = {
     v: 1,
     emitter,
-    projectile: normalizeProjectile(r.projectile, emitter.kind),
+    projectile: normalizeProjectile(r.projectile, emitter.kind, typeof r.cls === 'string' && CLS_RE.test(r.cls) ? r.cls : undefined),
     rules,
     look: normalizeLook(r.look),
     description: typeof r.description === 'string' ? r.description : STARTER.description,
   };
+  if (typeof r.cls === 'string' && CLS_RE.test(r.cls)) out.cls = r.cls;
+  // Only the gun itself keeps a history, and only UNDO_DEPTH changes of it.
+  if (depth === 1 && isObj(r.undo) && undoDepth > 0) {
+    undoDepth--;
+    try { out.undo = normalizeRecipe(r.undo, 1); } finally { undoDepth++; }
+  }
+  return out;
 }
+let undoDepth = UNDO_DEPTH;
 
 /**
  * Turns anything into a valid Recipe: missing or invalid fields come from STARTER,

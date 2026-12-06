@@ -70,9 +70,10 @@ group('A: the matcher reads these prompts', () => {
   it.each([
     'poison pistol', 'poisoned darts', 'a gun that poisons enemies', 'venom shotgun', 'venomous bullets', 'toxic rifle',
     'a gun with toxic bullets', 'snake venom', 'toxins', 'crossbow with poison bolts', 'crossbow with poision bolts',
-  ])('A6 %s reads as burn (damage over time), not shock', async (text) => {
+  ])('A6 %s reads as poison (damage over time, not fire), not shock', async (text) => {
     const r = await matchRecipe(text);
-    expect(r.rules.some((x) => x.effect.kind === 'burn')).toBe(true);
+    expect(r.rules.some((x) => x.effect.kind === 'poison')).toBe(true);
+    expect(r.rules.some((x) => x.effect.kind === 'burn')).toBe(false);
     expect(r.rules.some((x) => x.effect.kind === 'shock')).toBe(false);
   });
 
@@ -328,8 +329,8 @@ group('B: gun names', () => {
     expect(d.defaultName).toBe(d.recipe.look.name);
   });
 
-  it('an edit keeps the gun\'s name', async () => {
+  it('an edit\'s name follows the edit (A4)', async () => {
     const a = await matchRecipe('freezing shotgun');
-    expect((await matchRecipe('make it explode too', { previous: a })).look.name).toBe('Freezing Shotgun');
+    expect((await matchRecipe('make it explode too', { previous: a })).look.name).toBe('Exploding Freezing Shotgun');
   });
 });

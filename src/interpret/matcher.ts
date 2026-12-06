@@ -18,13 +18,15 @@ import {
   type LexiconEntry,
 } from './lexicon';
 import { SYNONYMS, buildIndex, correctTypo, guessFor, readWord, stems } from './ladder';
+import { CLASS_BOUNDS } from '../balance/classes';
 import { NAMER_WORDS, shortName, singular, type NameParts } from './name';
 
 export { LEXICON, NAMER_WORDS };
 
 export type Embedder = (texts: string[]) => Promise<number[][]>;
 /** `guess: false` leaves words nothing read unguessed (the model's tags read them instead; see interpret). */
-export interface MatchOptions { previous?: Recipe; embed?: Embedder; guess?: boolean }
+/** `plainEdit`: read an edit as parts only, without the edit layer (edits.ts); the edit layer itself sets it. */
+export interface MatchOptions { previous?: Recipe; embed?: Embedder; guess?: boolean; plainEdit?: boolean }
 
 /** The gun's damage, fire rate, shot size and speed: the numbers the tagger's knobs scale. */
 export interface KnobStats { damage: number; rate: number; size: number; speed: number }
@@ -61,6 +63,10 @@ export interface MatchDetail {
    * which of them are a weapon noun. For the concept merge (concept.ts): explicit words beat inferred ones.
    */
   heard?: { words: string[]; archetype: string[] };
+  /** An edit that changed nothing: what to tell the player ("no change: already homing"). */
+  noChange?: string;
+  /** A made-up word seeded the gun (concept.ts seeded, seeded.ts): its delivery is the word's, not a firing word's. */
+  seeded?: string;
 }
 
 /** Words and phrases that say shots release other shots or things. */
@@ -107,6 +113,24 @@ const DESPERATION_RE = new RegExp(String.raw`\b(?:(?:shoots|shoot|fires|fire|hit
   + String.raw`|the\s+closer\s+(?:i\s+am\s+|you\s+are\s+)?to\s+death|the\s+more\s+(?:hurt|damaged|wounded)\s+(?:i|you)\s+(?:am|are|get)`
   + String.raw`|the\s+more\s+damage\s+(?:i|you)\s+(?:take|have\s+taken)|as\s+(?:i|you)\s+(?:get|am|are)\s+(?:hurt|damaged|weaker|wounded)`
   + String.raw`|with\s+missing\s+health|missing\s+health|desperat\w*|last\s+stand)\b`);
+/** A number of seconds: "1.5", "one", "half a", "a" (one). */
+const SECONDS_NUM = String.raw`(\d+(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|half\s+a|a|an)`;
+const SECONDS_UNIT = String.raw`\s*(?:-\s*)?(?:seconds?|secs?|s)\b`;
+/**
+ * Explicit times: "charges for one second", "a 2 second charge", "reloads in half a second", "3 s reload".
+ * Group 1 (or 2) is the number. Read on the whole text and the number words removed (the charge or
+ * reload word stays for the phrase that reads it), so "one second" is a quantity, never a guessed part.
+ */
+const CHARGE_TIME_RE = new RegExp(String.raw`\b(?:(?:charg\w*|winds?\s+up|winding\s+up|spins?\s+up)\s+(?:up\s+)?(?:for|in|over|after|takes|taking)?\s*(?:about\s+|around\s+|exactly\s+)?${SECONDS_NUM}${SECONDS_UNIT}`
+  + String.raw`|${SECONDS_NUM}${SECONDS_UNIT}\s+(?:of\s+)?(?:charge|charging|wind\s+up|windup|charge\s+up))`);
+const RELOAD_TIME_RE = new RegExp(String.raw`\b(?:reload\w*\s+(?:takes\s+|in\s+|for\s+|of\s+)?(?:only\s+|just\s+|about\s+)?${SECONDS_NUM}${SECONDS_UNIT}`
+  + String.raw`|${SECONDS_NUM}${SECONDS_UNIT}\s+reload\w*)`);
+function secondsOf(word: string): number {
+  if (word === 'a' || word === 'an') return 1;
+  if (/^half\s+a$/.test(word)) return 0.5;
+  return parseNumber(word) ?? 1;
+}
+
 /**
  * Through walls: "pierces walls", "goes through walls", "ignores cover", "through walls and
  * enemies", "pierces enemies and walls". Phasing, plus piercing when enemies are named with
@@ -131,7 +155,7 @@ const RENAME_RE = new RegExp(String.raw`\b(?:(?:call|name|rename)\s+(?:it|this|t
  * piece by piece into the wrong thing ("enemies explode when they die" is not an explosion
  * when the shot ends). Each turns its match into words the lexicon reads.
  */
-const REWRITES: readonly [RegExp, string][] = [
+export const REWRITES: readonly [RegExp, string][] = [
   [/\b(?:(?:the\s+)?(?:enemies|they|targets|bodies|foes|monsters)\s+)?(?:explode|blow\s+up|burst|pop)\s+(?:when|after|once|as|if)\s+(?:they|enemies|it|targets)\s+(?:die|dies|are\s+killed|get\s+killed|is\s+killed)\b/gi,
     'corpse explosion'],
   [/\b(?:enemies|they|targets)\s+(?:explode|blow\s+up)\s+on\s+death\b/gi, 'corpse explosion'],
@@ -355,8 +379,24 @@ const KNOWN_WORDS: ReadonlySet<string> = new Set([
   ...NEGATIONS, ...INTENSIFIERS, ...DIMINISHERS, ...COUNT_NOUNS, ...CONDITION_WORDS,
 ]);
 const KNOWN_PREFIXES: readonly string[] = [...ARCHETYPES, ...LEXICON].flatMap((e) => e.phrases).filter((p) => p.endsWith('*')).map((p) => p.slice(0, -1));
-/** Typo candidates: known words of four letters or more. */
-const TYPO_TARGETS: readonly string[] = [...KNOWN_WORDS].filter((w) => w.length >= 4 && !/\d/.test(w));
+/** Typo candidates: known words of four letters or more, weapon words first (a near tie goes to the weapon). */
+const TYPO_TARGETS: readonly string[] = [...new Set([...ARCHETYPES.flatMap((e) => e.phrases.flatMap((p) => p.split(' '))), ...GUN_WORDS, ...KNOWN_WORDS])]
+  .filter((w) => w.length >= 4 && !/\d/.test(w) && !w.endsWith('*'));
+/**
+ * Real words the concept engine knows (its knowledge base, loaded with the first reading): a typo is
+ * only corrected when it is not one of these, so "cleaner" never becomes "cleaver".
+ */
+let realWord: (w: string) => boolean = () => false;
+/** A real thing (a noun the knowledge base knows): the concept engine reads what it is; the matcher never guesses at it. */
+let realNoun: (w: string) => boolean = () => false;
+let realWords: Promise<void> | undefined;
+async function loadRealWords(): Promise<void> {
+  realWords ??= import('./concepts/knowledge').then((k) => {
+    realWord = (w) => (['n', 'a', 'v', 'w'] as const).some((p) => k.lookup(w, p) !== undefined);
+    realNoun = (w) => k.lookup(w, 'n') !== undefined && k.lookup(w, 'a') === undefined && k.lookup(w, 'v') === undefined;
+  }).catch(() => {});
+  await realWords;
+}
 
 /** True when the matcher reads `t` as it is: a known word, its plural, a prefix phrase's word, or a stem of one. */
 function knownWord(t: string): boolean {
@@ -395,6 +435,12 @@ function hasWeaponWord(toks: Tok[]): boolean {
 /** True when the tokens hold a weapon noun (an ARCHETYPES phrase), not just "gun". */
 function hasArchetype(toks: Tok[]): boolean {
   return toks.some((_, pos) => WEAPON_PHRASES.some((ph) => ph.archetype && phraseAt(ph, toks, pos)));
+}
+
+/** Units a number is counted in ("one second", "3 shots", "twice"): a quantity, never a guessed part. */
+const QUANTITY_WORDS = words('second seconds sec secs s ms millisecond milliseconds minute minutes shot shots time times twice thrice once meter meters metre metres m percent');
+function isQuantityWord(t: string): boolean {
+  return QUANTITY_WORDS.has(t);
 }
 
 function isNumber(t: string): boolean {
@@ -648,12 +694,22 @@ export function withoutRename(text: string): string {
 
 /** The concept merge (concept.ts) is loaded on first use, so its word data is its own chunk. */
 let conceptMerge: Promise<typeof import('./concept')> | undefined;
+let editLayer: Promise<typeof import('./edits')> | undefined;
 
 /**
  * matchRecipe plus what was understood: whether a weapon noun was found and the word coverage. Never throws.
  * The concept engine (concepts/) reads what the words MEAN as well; explicit mechanic words still win (concept.ts).
  */
 export async function matchDetailed(text: string, opts: MatchOptions = {}): Promise<MatchDetail> {
+  if (opts.previous && !opts.plainEdit && typeof text === 'string' && text.trim() !== '') {
+    try {
+      editLayer ??= import('./edits');
+      const { readEdit } = await editLayer;
+      return await readEdit(text, opts, (t, o) => matchDetailed(t, { ...o, plainEdit: true }));
+    } catch {
+      // The plain reading below.
+    }
+  }
   const plain = await matchLexicon(text, opts);
   if (typeof text !== 'string' || text.trim() === '') return plain;
   try {
@@ -668,6 +724,7 @@ export async function matchDetailed(text: string, opts: MatchOptions = {}): Prom
 /** The lexicon matcher alone (no concept reading). */
 export async function matchLexicon(text: string, opts: MatchOptions = {}): Promise<MatchDetail> {
   try {
+    await loadRealWords();
     const m = await matchAt(typeof text === 'string' ? text : '', 1, opts.previous, opts.embed, undefined, opts.guess !== false);
     const t = typeof text === 'string' ? text : '';
     return {
@@ -809,7 +866,9 @@ async function matchAt(fullText: string, depth: number, previous: Recipe | undef
   const typoNotes: string[] = [];
   for (let i = 0; i < raw.length; i++) {
     const t = raw[i]!;
-    if (t === BREAK || t.length < 5 || knownWord(t)) continue;
+    if (t === BREAK || t.length < 5 || knownWord(t) || realWord(t)) continue;
+    // Part of a two-word thing the knowledge base knows ("vacuum cleaner").
+    if ((i > 0 && realWord(`${raw[i - 1]} ${t}`)) || (i + 1 < raw.length && realWord(`${t} ${raw[i + 1]}`))) continue;
     const fixed = correctTypo(t, TYPO_TARGETS, KNOWN_PREFIXES);
     if (fixed !== undefined && fixed !== t) { raw[i] = fixed; typoNotes.push(`${t} → ${fixed}`); }
   }
@@ -869,6 +928,21 @@ async function matchAt(fullText: string, depth: number, previous: Recipe | undef
       shotCount = count;
       toks = [...toks.slice(0, countAt), ...toks.slice(countAt + 1)];
     }
+  }
+
+  // Explicit times ("charges for one second", "reloads in 0.5 s"): the number and unit are read and removed.
+  let chargeTime: number | undefined;
+  let reloadTime: number | undefined;
+  for (const [re, set] of [[CHARGE_TIME_RE, (v: number) => { chargeTime = v; }], [RELOAD_TIME_RE, (v: number) => { reloadTime = v; }]] as const) {
+    const joined = toks.map((t) => t.t).join(' ');
+    const m = re.exec(joined);
+    if (!m) continue;
+    const num = m[1] ?? m[2]!;
+    set(secondsOf(num));
+    // Remove the number and its unit words only.
+    const numStart = joined.slice(0, m.index).split(' ').length - 1 + m[0].split(" ").findIndex((_w, k, all) => all.slice(k).join(' ').startsWith(num));
+    const unitLen = num.split(' ').length + 1;
+    toks = [...toks.slice(0, numStart), ...toks.slice(numStart + unitLen)];
   }
 
   // Desperation: "faster the lower my health". Its words are understood and removed.
@@ -987,6 +1061,8 @@ async function matchAt(fullText: string, depth: number, previous: Recipe | undef
   segments.forEach((seg, s) => seg.toks.forEach((tok, pos) => {
     if (seg.used[pos] || !isContent(tok.t) || SHOOT_VERBS.has(tok.t) || glyphFor(tok.t) !== undefined) return;
     const read = readWord(tok.t, LADDER_INDEX);
+    // A real word is never read as a typo of another ("cleaner" is not "cleaver").
+    if (read?.rung === 'typo' && realWord(tok.t)) return;
     const ph = read && PHRASE_BY_TEXT.get(read.phrase);
     if (!read || !ph) return;
     seg.used[pos] = true;
@@ -1039,7 +1115,18 @@ async function matchAt(fullText: string, depth: number, previous: Recipe | undef
   } else if (guessing) {
     // One idea per clause: its unread words together pick it ("knocking things off the table" is one guess, not three).
     const bySeg = new Map<number, typeof leftover>();
-    for (const c of leftover) bySeg.set(c.seg, [...(bySeg.get(c.seg) ?? []), c]);
+    for (const c of leftover) {
+      // A real word the lexicon does not read is the concept engine's to read (what it is), never a guessed part.
+      const at = raw.indexOf(c.tok.t);
+      const inPair = (at > 0 && realWord(`${raw[at - 1]} ${c.tok.t}`)) || (at >= 0 && at + 1 < raw.length && realWord(`${c.tok.t} ${raw[at + 1]}`));
+      if (realNoun(c.tok.t) || inPair || isQuantityWord(c.tok.t)) {
+        const seg = segments[c.seg]!;
+        seg.used[seg.toks.findIndex((t) => t.i === c.tok.i)] = true;
+        notes.push(`'${c.tok.t}' kept for flavour only`);
+        continue;
+      }
+      bySeg.set(c.seg, [...(bySeg.get(c.seg) ?? []), c]);
+    }
     for (const [s, words] of bySeg) {
       const seg = segments[s]!;
       const first = words[0]!;
@@ -1094,7 +1181,8 @@ async function matchAt(fullText: string, depth: number, previous: Recipe | undef
       size: STARTER.projectile.size, damage: STARTER.projectile.damage, speed: STARTER.projectile.speed,
       lifeS: STARTER.projectile.lifeS, gravity: STARTER.projectile.gravity, ...a.projectile, flight,
     } : { ...a.projectile, flight };
-    base = applyEdit(base, { ...a, emitter: fresh, projectile: shot });
+    base = applyEdit(base, { ...a, emitter: fresh, projectile: shot, addRules: (a.addRules ?? []).map((x) => ({ ...x, of: 'arch' as const })) });
+    if (archetype.entry.cls) base.cls = archetype.entry.cls; else delete base.cls;
   }
   const archetypeStats = knobStats(base);
 
@@ -1169,6 +1257,12 @@ async function matchAt(fullText: string, depth: number, previous: Recipe | undef
     }
     // A melee word that does not set how the gun fires ("cleaver longbow"): its swing's numbers (a wide arc of
     // short-lived blades) stay off the gun; its rules and look still apply.
+    // "an smg that sprays bullets": with a gun that fires one shot at a time, spraying is how fast, not pellets.
+    if (archetype && !seg.trigger && hit.typed.length === 1 && /^spray(?:s|ing|ed)?$/.test(hit.typed[0]!)
+      && (archetype.entry.apply.emitter?.kind ?? 'single') !== 'spread') {
+      emitter.rate = Math.min(LIMITS.rate[1], emitter.rate * 1.25);
+      continue;
+    }
     const swingOff = a.emitter?.kind === 'melee' && hit !== kindHit;
     for (const [key, value] of Object.entries(swingOff ? {} : a.emitter ?? {}) as [keyof Emitter, Emitter[keyof Emitter]][]) {
       if (key === 'kind') { if (hit === kindHit) emitter.kind = value as Emitter['kind']; continue; }
@@ -1221,6 +1315,8 @@ async function matchAt(fullText: string, depth: number, previous: Recipe | undef
       }
       if (r.trigger === seg.trigger && seg.n !== undefined) r.n = seg.n;
       if (r.effect.kind === 'damageBoost' && r.trigger === 'onRoomStart') { rules.push(fx('rampDamage', 'onRoomStart')); continue; }
+      // A thing's own doing (a bee's sting, a fireball's blast) is the thing's (Rule.of); a mechanic word's is the player's.
+      if (hit.entry.noun !== undefined || hit.entry.concept !== undefined) r.of = 'thing';
       if (hit.entry === ORBIT && r.effect.kind === 'spawn') satellites.push(r);
       if (hit.entry === AIRSTRIKE && r.effect.kind === 'spawn') strikes.push(r);
       rules.push(r);
@@ -1245,7 +1341,27 @@ async function matchAt(fullText: string, depth: number, previous: Recipe | undef
     ? { entry: { phrases: [], apply: {}, name: COUNT_NAMES[shotCount] ?? 'Multi' }, archetype: false, seg: -1, at: Math.max(0, verbAt),
       len: 1, typed: [String(shotCount)], negated: false, intensity: 1 }
     : undefined;
+  // A weapon noun's class keeps the words' side effects sane ("rapid fire smg" fires faster, not 117 rounds a
+  // magazine); what the words name (fire rate, shot count, spread) and a value a word sets outright (a LIMITS
+  // bound: "infinite ammo") stay.
+  const bounds = base.cls ? CLASS_BOUNDS[base.cls] : undefined;
+  if (bounds) {
+    const outright = new Set<string>();
+    for (const h of live) for (const [k, v] of Object.entries(h.entry.apply.emitter ?? {})) {
+      const lim = (EMITTER_LIMITS as Record<string, readonly [number, number]>)[k];
+      if (lim && (v === lim[0] || v === lim[1])) outright.add(k);
+    }
+    for (const k of ['magazine', 'reloadS'] as const) {
+      const range = bounds[k];
+      if (!range || outright.has(k) || emitter[k] === base.emitter[k]) continue;
+      if (emitter.kind !== base.emitter.kind) continue;
+      const v = Math.min(Math.max(emitter[k], range[0], Math.min(base.emitter[k], range[0])), Math.max(range[1], base.emitter[k]));
+      emitter[k] = k === 'magazine' ? Math.round(v) : v;
+    }
+  }
   if (shotCount !== undefined) emitter.count = shotCount;
+  if (chargeTime !== undefined) { emitter.kind = 'charge'; emitter.chargeS = Math.min(LIMITS.chargeS[1], Math.max(LIMITS.chargeS[0], chargeTime)); }
+  if (reloadTime !== undefined) emitter.reloadS = Math.min(LIMITS.reloadS[1], Math.max(LIMITS.reloadS[0], reloadTime));
   if (desperation > 0) emitter.desperation = Math.max(emitter.desperation ?? 0, desperation);
   if (rules.some((r) => r.trigger === 'onBounce')) flights.add('bouncing');
   // A beam lives a split second, so it cannot fly out and back: a boomerang laser throws its shots instead.

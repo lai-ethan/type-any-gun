@@ -17,7 +17,7 @@
 // `makeRoom(n)` first, which removes the oldest shots (no onExpire) and emits
 // `cull`. A shot removed mid-step is flagged `dead` and dropped by the shot loop.
 
-import { AKIMBO_RATE, LIMITS, STARTER, normalize, type Recipe, type Trigger } from '../recipe/schema';
+import { AKIMBO_RATE, CHARGE_AUTO_S, LIMITS, STARTER, normalize, type Recipe, type Trigger } from '../recipe/schema';
 import { GROW_DAMAGE, active, maxPips, power } from './buffs';
 import { stepCompanions } from './companions';
 import { sweepSphereAABBInto, sweepSphereExit, sweepSphereSphere } from './collide';
@@ -29,6 +29,7 @@ import {
 } from './flight';
 import { lunge, type Critter, type Patch } from './matter';
 import { makeRng, type Rng } from './rng';
+import { layTrap, TRAP_LIFE_S } from './traps';
 import { tuneOf } from './world';
 import type { AABB, FireInput, Orb, PlayerState, Shot, ShotFate, SimEvent, Target, TriggerCtx, Vec3, Zone } from './types';
 
@@ -90,6 +91,8 @@ type Contact = typeof CONTACT_NONE | typeof CONTACT_WALL | typeof CONTACT_TARGET
 
 /** Seconds a shot of this recipe lives. */
 export function shotLife(r: Recipe): number {
+  // A laid trap waits for an enemy (traps.ts).
+  if (r.emitter.trap) return Math.max(r.projectile.lifeS, TRAP_LIFE_S);
   if (r.emitter.kind === 'melee') return Math.min(r.projectile.lifeS, MELEE_REACH_M / Math.max(1, r.projectile.speed));
   return r.emitter.kind === 'beam' ? Math.min(r.projectile.lifeS, BEAM_LIFE_S) : r.projectile.lifeS;
 }
@@ -262,14 +265,14 @@ export class Sim {
   }
 
   /**
-   * Kills every living enemy (not dummies) through the damage path, so each
-   * gets `hit` and `kill` events; no rules fire. For the game's debug surface.
+   * Kills every living enemy (and range dummies too with `dummies`, as debug.killAll does) through
+   * the damage path, so each gets `hit` and `kill` events; no rules fire. For the game's debug surface.
    * Returns the number killed.
    */
-  killEnemies(events: SimEvent[]): number {
+  killEnemies(events: SimEvent[], dummies = false): number {
     let n = 0;
     for (const tg of this.targets) {
-      if (!tg.alive || tg.kind === 'dummy') continue;
+      if (!tg.alive || (tg.kind === 'dummy' && !dummies)) continue;
       // Enough that the mark / shrink multiplier cannot leave it standing.
       dealDamage(this, tg, (Math.max(0, tg.hp) + 1) / targetDamageTaken(tg), events, true);
       if (!tg.alive) n++;
@@ -582,6 +585,13 @@ export class Sim {
       if (down && (this.charging || ready)) {
         this.charging = true;
         this.chargeLeft = Math.max(0, this.chargeLeft - DT);
+        // A short charge fires by itself once full (hold to charge); a long typed one waits for the release.
+        if (this.chargeLeft <= EPS && ready && e.chargeS <= CHARGE_AUTO_S + EPS) {
+          this.charging = false;
+          this.chargeLeft = e.chargeS;
+          this.pull(events);
+          fired = true;
+        }
       } else if (!down && this.charging) {
         const full = this.chargeLeft <= EPS;
         this.charging = false;
@@ -687,6 +697,7 @@ export class Sim {
       this.spreadDir(aim, spread, this.dir);
       const shot = this.spawnShot(r, muzzle, this.dir, 1, false, events, i, n);
       shot.damage *= hurt;
+      if (e.trap) layTrap(this, shot, i, n, events);
       if (fast !== 1) { shot.vel[0] *= fast; shot.vel[1] *= fast; shot.vel[2] *= fast; }
       lead ??= shot;
       this.trigger(r, 'onFire', shot.pos, this.dir, 1, events, undefined, shot);

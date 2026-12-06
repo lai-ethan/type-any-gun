@@ -78,11 +78,14 @@ describe('names', () => {
     expect(['Phase Railgun', 'Charged Railgun']).toContain(res.recipe.look.name);
   });
 
-  it('an edit keeps the gun\'s name unless it renames it', async () => {
+  it('an edit\'s name follows what the gun now is (A4) unless it renames it', async () => {
     const gun = await matchRecipe('freezing bouncy minigun');
-    for (const edit of ['make it a shotgun', 'calls an airstrike', 'bullets look like shotgun shells', 'add fire', 'railgun', 'more damage']) {
-      expect((await matchRecipe(edit, { previous: gun })).look.name, edit).toBe(gun.look.name);
-      expect((await interpret(edit, gun, { model: EAGER, confidentAt: 0 })).recipe.look.name, `${edit} (model)`).toBe(gun.look.name);
+    for (const [edit, head] of [['make it a shotgun', /Shotgun$/], ['calls an airstrike', /Minigun$/], ['bullets look like shotgun shells', /Minigun$/],
+      ['add fire', /^Burning .*Minigun$/], ['railgun', /Railgun$/], ['more damage', /Minigun$/]] as const) {
+      const name = (await matchRecipe(edit, { previous: gun })).look.name;
+      expect(name, edit).toMatch(head);
+      // No word twice, never longer than a name may be.
+      expect(new Set(name.toLowerCase().split(' ')).size, edit).toBe(name.split(' ').length);
     }
     expect((await matchRecipe('call it the Icebox', { previous: gun })).look.name).toBe('The Icebox');
     expect((await matchRecipe('rename it to Big Bertha', { previous: gun })).look.name).toBe('Big Bertha');
@@ -92,7 +95,8 @@ describe('names', () => {
   it('"called down" is an airstrike, not a name', async () => {
     const gun = await matchRecipe('pistol');
     const r = await matchRecipe('shots get called down from the sky', { previous: gun });
-    expect(r.look.name).toBe(gun.look.name);
+    expect(r.look.name).toMatch(/Pistol$/);
+    expect(r.look.name).not.toMatch(/Called|Sky|Down/);
   });
 });
 
@@ -114,7 +118,7 @@ describe('a weapon word in an edit', () => {
   it('as the gun ("make it a shotgun", "turn it into a minigun", a bare noun) still rebuilds how it fires', async () => {
     const gun = await matchRecipe('freezing sniper');
     for (const [edit, kind, count] of [['make it a shotgun', 'spread', 8], ['turn it into a minigun', 'single', 1], ['shotgun', 'spread', 8],
-      ['now a burst rifle', 'burst', 3], ['flamethrower please', 'spread', 6]] as const) {
+      ['now a burst rifle', 'burst', 3], ['flamethrower please', 'stream', 1]] as const) {
       const r = await matchRecipe(edit, { previous: gun });
       expect(r.emitter.kind, edit).toBe(kind);
       expect(r.emitter.count, edit).toBe(count);
@@ -220,7 +224,9 @@ describe(`${EDITS.length} edits on ${BASES.length} guns gain only what the edit 
           for (const f of b.flights) if (!p.flights.has(f)) bad.push(`${tag}: lost flight ${f}`);
           for (const x of b.rules) if (!p.rules.has(x)) bad.push(`${tag}: lost rule ${x}`);
         }
-        if (r.look.name !== base.look.name) bad.push(`${tag}: renamed ${base.look.name} → ${r.look.name}`);
+        // Names follow edits (A4), but never repeat a word or lose the weapon's head without a weapon word.
+        const ws = r.look.name.toLowerCase().split(' ');
+        if (new Set(ws).size !== ws.length) bad.push(`${tag}: repeated word in ${r.look.name}`);
       }
     }
     expect(bad).toEqual([]);

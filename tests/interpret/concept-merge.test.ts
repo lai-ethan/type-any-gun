@@ -185,7 +185,8 @@ describe('edits go through the concept engine too', () => {
     expect(r.emitter.kind).toBe(pistol.emitter.kind);
     expect(parseModel(r.projectile.model)?.shape).toBe('creature');
     expect(r.rules.length).toBeGreaterThan(0);
-    expect(r.look.name).toBe(pistol.look.name);
+    // The typed thing heads the name (A4).
+    expect(r.look.name).toBe('Cat Pistol');
   });
 
   it('"make it sticky" glues', async () => {

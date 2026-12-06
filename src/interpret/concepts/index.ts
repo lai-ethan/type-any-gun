@@ -372,7 +372,8 @@ export function toRecipe(u: Understanding): Recipe {
     ...STARTER,
     emitter: { ...STARTER.emitter, ...u.parts.emitter },
     projectile: { ...STARTER.projectile, ...u.parts.projectile },
-    rules: u.parts.rules,
+    // What the thing does is the thing's: an edit that makes it another thing replaces these (Rule.of).
+    rules: u.parts.rules.map((r) => ({ ...r, of: 'thing' as const })),
     look: u.look.recipe,
     description: u.notes.slice(0, 2).join('; '),
   });

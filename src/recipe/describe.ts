@@ -3,6 +3,7 @@
 // consequences ("Takes 1.5 s to charge, only 3 shots before reloading.").
 
 import type { Effect, EffectKind, EmitterKind, Flight, Recipe, Rule, Trigger } from './schema';
+import { CHARGE_AUTO_S } from './schema';
 
 const MAX = 140;
 const ELLIPSIS = '…';
@@ -215,7 +216,10 @@ const SLOW_RELOAD_S = 2;
 function prices(r: Recipe): string[] {
   const e = r.emitter;
   const out: string[] = [];
-  if (e.kind === 'charge' && e.chargeS > 0) out.push(`takes ${n(e.chargeS)} s to charge`);
+  if (e.kind === 'charge' && e.chargeS > 0) {
+    // A short charge fires by itself once full (sim.ts): the player only has to hold.
+    out.push(e.chargeS <= CHARGE_AUTO_S + 1e-9 ? `hold ${n(e.chargeS)} s to charge` : `takes ${n(e.chargeS)} s to charge`);
+  }
   const slow = e.reloadS >= SLOW_RELOAD_S;
   const s = n(e.reloadS);
   if (e.magazine === 1) out.push(slow ? `reloads after every shot (${s} s)` : 'reloads after every shot');

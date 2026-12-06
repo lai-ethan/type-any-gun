@@ -131,6 +131,8 @@ export interface Shot {
   orbitAngle: number;
   /** Sticky: true once it has landed on a solid or the bounds; it then sits still until it goes off. */
   stuck: boolean;
+  /** A laid trap (Emitter.trap, sim/traps.ts): arms at sim age `armAt`, then springs on an enemy nearby. */
+  trap?: { armAt: number; armed: boolean };
   // Effect state (Task 8, src/sim/effects.ts); set by Sim.spawnShot.
   /** Removed without onExpire (culled, or replaced by a split); the shot loop drops it. */
   dead: boolean;
@@ -240,7 +242,10 @@ export type SimEvent =
   // matter (sim/matter.ts): puddle / cloud / repel (a patch formed; `<kind>Gone` when it ends), ignite (a fuel
   // patch went up), knockDown / standUp, glue / root, blind, shatter, critter / critterGone / bite, chomp /
   // eatHeal, slam, lunge. `target` names the enemy when there is one.
-  | { t: 'matter'; kind: string; pos: Vec3; radius: number; target?: number };
+  | { t: 'matter'; kind: string; pos: Vec3; radius: number; target?: number }
+  // trap (sim/traps.ts): a laid trap (shot id `shot`, drawn as that shot) was set down, armed, sprang on
+  // enemies within `radius`, or was removed as the oldest past TRAP_MAX (gone).
+  | { t: 'trap'; shot: number; state: 'laid' | 'armed' | 'sprung' | 'gone'; pos: Vec3; radius: number };
 
 /** What a contact or flight handler decides for a shot. */
 export type ShotFate = 'keep' | 'remove';
