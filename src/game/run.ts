@@ -1128,7 +1128,8 @@ export class Run {
       if (alive > 0 && alive + units > LIVE_CAP) break;
       this.queued.shift();
       const k = this.spawnCount++;
-      const at = pickSpawn(this.layout, this.sim.player.pos, k);
+      // A boss arena says where its boss arrives (rooms.ts BOSS_ARENAS).
+      const at = q.kind === 'boss' && this.layout.bossSpawn ? this.layout.bossSpawn : pickSpawn(this.layout, this.sim.player.pos, k);
       const elite = !q.rank && q.kind !== 'swarm' && q.kind !== 'boss' && hash01(seed, room, k, 7) < chance;
       queueSpawn(this.sim, q.kind, [at[0], 0, at[2]], scaling, SPAWN_TELL_S, q.rank ?? (elite ? 'elite' : undefined), q.affix);
       alive += units;

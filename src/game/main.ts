@@ -79,7 +79,7 @@ const MATCHER_BUILD_S = 0.5;
 const RANGE_KEYS: ReadonlySet<string> = new Set(['F1', 'Backquote']);
 
 
-const arenaOf = (layout: Layout): ArenaLayout => ({ bounds: ARENA_BOUNDS, wallHeight: WALL_HEIGHT, solids: layout.solids, name: layout.name });
+const arenaOf = (layout: Layout): ArenaLayout => ({ bounds: ARENA_BOUNDS, wallHeight: WALL_HEIGHT, solids: layout.solids, name: layout.name, landmark: layout.landmark, dress: layout.dress });
 const makeSim = (layout: Layout, seed: number) => new Sim({ seed, bounds: ARENA_BOUNDS, solids: layout.solids });
 const newSeed = () => Date.now() % 2 ** 31;
 
@@ -272,7 +272,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
 
   /** The player, camera and arena move into `sim`'s world (a new room, or switching run ↔ range). */
   function enterSim(sim: Sim, layout: Layout, faceForward: boolean): void {
-    view.setArena({ ...arenaOf(layout), room: mode === 'run' ? themeRoom() : 0 });
+    view.setArena({ ...arenaOf(layout), room: mode === 'run' ? themeRoom() : 0, biome: mode === 'run' ? run.progress.map.biome : undefined });
     hud.arena.reset();
     heat = 0;
     shownCombo = 0;
@@ -794,6 +794,8 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   }
 
   const eye: Vec3 = [0, 0, 0];
+  /** debug.view's parked camera: x, y, z, yaw, pitch (null: the player's eye). */
+  let debugView: [number, number, number, number, number] | null = null;
   const eyeW = new THREE.Vector3();
   const muzzleW = new THREE.Vector3();
   function draw(dt: number): void {
@@ -825,7 +827,10 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     view.setDarkness(mode === 'run' && run.state.modifiers.includes('darkness'));
     updateArrows(eye, input.yaw, input.pitch);
     // The shots are drawn against this frame's camera and gun: a gun's shot leaves its barrel.
-    const yaw = input.yaw + fx.shakeYaw, pitch = input.pitch + fx.shakePitch + camFeel.pitch;
+    let yaw = input.yaw + fx.shakeYaw, pitch = input.pitch + fx.shakePitch + camFeel.pitch;
+    // debug.view: a parked camera for captures (the gun hides).
+    if (debugView) { eye[0] = debugView[0]; eye[1] = debugView[1]; eye[2] = debugView[2]; yaw = debugView[3]; pitch = debugView[4]; }
+    gun.setVisible(!debugView);
     view.pose(eye, yaw, pitch, camFeel.roll);
     gun.muzzle.getWorldPosition(muzzleW);
     shots.setSolids(active().layout.solids);
@@ -981,6 +986,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
         settle(run, events);
       },
       headZones(on) { view.setHeadZones(on); },
+      view(v) { debugView = v ? [v[0], v[1], v[2], v[3], v[4]] : null; },
       grant(g) {
         if (g.xp !== undefined || g.level !== undefined || g.chip !== undefined) { save = grantSave(save, g); persist(); }
         if (g.scrap !== undefined || g.perk !== undefined) run.debugGrant(g);

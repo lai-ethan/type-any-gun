@@ -27,7 +27,18 @@ export interface Layout {
   barrels?: Vec3[];
   /** Practice dummies (the range): where each stands, and a strafing path for a moving one. */
   dummies?: RangeDummy[];
+  /** Where a boss arrives in this room (boss arenas); otherwise a far spawn point. */
+  bossSpawn?: Vec3;
+  /** Dressing points the renderer builds on (render/arenadress.ts): purely visual, never solid unless also in `solids`. */
+  dress?: Dress[];
+  /** The layout's landmark (a tall, unique silhouette): its footprint is a solid; the renderer draws it by `kind`. */
+  landmark?: { kind: LandmarkKind; at: [number, number]; size: [number, number]; h: number };
 }
+
+/** Landmark silhouettes the renderer knows (render/arenadress.ts). */
+export type LandmarkKind = 'clocktower' | 'mast' | 'crane' | 'beacon' | 'obelisk' | 'watertower' | 'forge' | 'statue' | 'gate' | 'pylon' | 'chimney';
+/** A dressing prop: braziers and lamp posts (light pools), banners, vents, cables, crates, rubble. */
+export interface Dress { kind: 'brazier' | 'lamppost' | 'banner' | 'vent' | 'pipe' | 'statue' | 'seat'; at: [number, number]; y?: number; ry?: number; s?: number }
 
 /**
  * A practice dummy: its hit centre `pos`; `strafe` moves it to and fro along x
@@ -120,8 +131,14 @@ function spawnsFor(solids: readonly AABB[], hazards: readonly Hazard[] = []): Ve
   return out;
 }
 
-function layout(name: string, solids: AABB[], playerStart: Vec3, extra: { hazards?: Hazard[]; barrels?: Vec3[] } = {}): Layout {
-  return { name, solids, playerStart, spawns: spawnsFor(solids, extra.hazards), ...extra };
+type LayoutExtra = { hazards?: Hazard[]; barrels?: Vec3[]; bossSpawn?: Vec3; dress?: Dress[]; landmark?: Layout['landmark'] };
+function layout(name: string, solids: AABB[], playerStart: Vec3, extra: LayoutExtra = {}): Layout {
+  const all = extra.landmark ? [...solids, landmarkBox(extra.landmark)] : solids;
+  return { name, solids: all, playerStart, spawns: spawnsFor(all, extra.hazards), ...extra };
+}
+/** A landmark's footprint as a solid. */
+function landmarkBox(l: NonNullable<Layout['landmark']>): AABB {
+  return block(l.at[0], l.at[1], l.size[0], l.size[1], l.h);
 }
 
 // ---------------------------------------------------------------- the layouts
@@ -270,6 +287,87 @@ export const LAYOUTS: readonly Layout[] = [
     hazards: [spikes(-3, 16, 3, 18), spikes(-3, -18, 3, -16), spikes(16, -3, 18, 3), spikes(-18, -3, -16, 3)],
   }),
 ];
+
+// ---------------------------------------------------------------- boss arenas
+
+/** Points round a circle of radius r (n of them, starting at angle a0). */
+const around = (n: number, r: number, a0 = 0): [number, number][] =>
+  Array.from({ length: n }, (_, i) => { const a = a0 + (i / n) * Math.PI * 2; return [Math.round(Math.cos(a) * r * 100) / 100, Math.round(Math.sin(a) * r * 100) / 100]; });
+
+/**
+ * Each act boss fights in its own arena (BossSpec.arena names one), never in the act's
+ * ordinary rooms:
+ *   warden-coliseum      a sand floor ringed by eight tall pillars (cover from rings and
+ *                        fans), tiered stands along every wall to fight from, a royal box.
+ *   lamplighter-bastion  a walled courtyard with gates and four corner towers; braziers on
+ *                        pedestals in each quadrant and lamp posts along the walls are the
+ *                        room's light pools when its phase 3 puts the lights out.
+ *   foundry-caldera      the Mind on an island in a lava moat (four bridges), lava channels
+ *                        running east, west and north split the floor; raised slag shelves.
+ */
+export const BOSS_ARENAS: readonly Layout[] = [
+  layout('warden-coliseum', [
+    // Eight pillars round the sand (6 m, 2 m square).
+    ...around(8, 13, Math.PI / 8).map(([x, z]) => block(x, z, 2, 2, 6)),
+    // Stands: two tiers along each wall, gaps at the middles for the gates.
+    ...spin4([box(-25, 25.5, -6, 30, STEP_H), box(-25, 27.6, -6, 30, 2 * STEP_H), box(6, 25.5, 25, 30, STEP_H), box(6, 27.6, 25, 30, 2 * STEP_H)]),
+    // The royal box over the north gate: a 2.1 m balcony with steps either side.
+    box(-4, -30, 4, -26.5, 3 * STEP_H), ...stairs(-5.4, -28, 1, 0, 1, 3, 1.4), ...stairs(5.4, -28, -1, 0, 1, 3, 1.4),
+  ], [0, 0, 22], {
+    bossSpawn: [0, 0, -6],
+    landmark: { kind: 'gate', at: [0, -28.25], size: [8, 3.5], h: 3 * STEP_H },
+    dress: [
+      ...around(8, 13, Math.PI / 8).map(([x, z]): Dress => ({ kind: 'banner', at: [x, z], y: 6 })),
+      ...[-18, -12, 12, 18].flatMap((x): Dress[] => [{ kind: 'seat', at: [x, 27.5] }, { kind: 'seat', at: [x, -27.5] }]),
+    ],
+  }),
+
+  layout('lamplighter-bastion', [
+    // The courtyard wall (2.5 m) with a gate in the middle of each side.
+    ...spin4([box(-16, -16.8, -3, -16, 2.5), box(3, -16.8, 16, -16, 2.5)]),
+    // Corner towers (2.8 m) with stairs up the outside.
+    ...sym4([block(23, 23, 5, 5, 4 * STEP_H), ...stairs(16.6, 23, 1, 0, 3, 2.4, 1.4)]),
+    // Brazier pedestals in the courtyard's four quadrants (low: hopped over, shot over).
+    ...sym4([block(8, 8, 1.2, 1.2, 0.9)]),
+    // Low walls outside the courtyard to duck behind.
+    ...spin4([box(-6, 22, 6, 23, 1)]),
+  ], [0, 0, 26], {
+    bossSpawn: [0, 0, 0],
+    landmark: { kind: 'beacon', at: [-23, -23], size: [5, 5], h: 4 * STEP_H },
+    dress: [
+      ...sym4Points([8, 8]).map(([x, z]): Dress => ({ kind: 'brazier', at: [x, z], y: 0.9 })),
+      ...[-10, 10].flatMap((t): Dress[] => [
+        { kind: 'lamppost', at: [t, -17.6] }, { kind: 'lamppost', at: [t, 17.6] }, { kind: 'lamppost', at: [-17.6, t] }, { kind: 'lamppost', at: [17.6, t] },
+      ]),
+    ],
+  }),
+
+  layout('foundry-caldera', [
+    // Slag shelves in the four quadrants (1.4 m, steps up), cover from the lattice's beams.
+    ...sym4([box(14, 14, 22, 20, 2 * STEP_H), ...stairs(12.6, 17, 1, 0, 1, 2.4, 1.4)]),
+    // Ingot stacks to duck behind.
+    ...sym4([block(16, 6, 3, 1.2, 1.2)]),
+  ], [0, 0, 24], {
+    bossSpawn: [0, 0, 0],
+    hazards: [
+      // The moat round the Mind's island, a bridge (gap) in the middle of each side.
+      lava(-8, -8, -1.2, -5.6), lava(1.2, -8, 8, -5.6), lava(-8, 5.6, -1.2, 8), lava(1.2, 5.6, 8, 8),
+      lava(-8, -5.6, -5.6, -1.2), lava(-8, 1.2, -5.6, 5.6), lava(5.6, -5.6, 8, -1.2), lava(5.6, 1.2, 8, 5.6),
+      // Channels east, west and north, each with a crossing.
+      lava(8, -1, 15, 1), lava(18, -1, 27, 1), lava(-15, -1, -8, 1), lava(-27, -1, -18, 1), lava(-1, -15, 1, -8), lava(-1, -27, 1, -18),
+    ],
+    landmark: { kind: 'chimney', at: [0, -27], size: [6, 2.5], h: 7 },
+    dress: [
+      ...sym4Points([18, 17]).map(([x, z]): Dress => ({ kind: 'vent', at: [x, z], y: 2 * STEP_H })),
+      ...around(4, 10, Math.PI / 4).map(([x, z]): Dress => ({ kind: 'pipe', at: [x, z] })),
+    ],
+  }),
+];
+
+/** (x, z) in all four quadrants. */
+function sym4Points([x, z]: [number, number]): [number, number][] {
+  return [[x, z], [-x, z], [x, -z], [-x, -z]];
+}
 
 /** A hazard rectangle with a gap of `gap` metres cut out of its middle (where crate bridges sit). */
 function splitAround(h: Hazard, gap: number): Hazard[] {
@@ -431,7 +529,7 @@ export function eliteChance(room: number, mods: readonly RoomModifier[] = []): n
 
 /** The layout called `name` (a map node's or a boss arena's), or null. */
 export function layoutNamed(name: string | null | undefined): Layout | null {
-  return LAYOUTS.find((l) => l.name === name) ?? null;
+  return LAYOUTS.find((l) => l.name === name) ?? BOSS_ARENAS.find((l) => l.name === name) ?? null;
 }
 
 /**

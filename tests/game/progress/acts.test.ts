@@ -6,7 +6,7 @@ import {
 import { CLAMPS, TELL_MIN_S } from '../../../src/game/progress/mods';
 import { makeRng } from '../../../src/game/progress/rng';
 import { ENEMY_KINDS, SPLIT_COUNT as SIM_SPLIT, SWARM_GROUP as SIM_SWARM } from '../../../src/sim/enemies';
-import { LAYOUTS, LIVE_CAP as RUN_LIVE_CAP, MODIFIERS, wavesFor } from '../../../src/game/rooms';
+import { LAYOUTS, BOSS_ARENAS, LIVE_CAP as RUN_LIVE_CAP, MODIFIERS, wavesFor } from '../../../src/game/rooms';
 
 const NODES: CombatNode[] = ['fight', 'elite', 'challenge', 'boss'];
 const plans = (n = 200) => {
@@ -34,7 +34,10 @@ describe('acts: constants agree with the sim and the rooms', () => {
     const used = new Set(BIOMES.filter((b) => !b.unlock).flatMap((b) => b.layouts));
     for (const n of names) expect(used.has(n), n).toBe(true);
     for (const a of ACTS) expect(BIOMES.filter((b) => b.act === a && !b.unlock).length).toBeGreaterThanOrEqual(1);
-    for (const boss of BOSSES) expect(names.has(boss.arena), boss.id).toBe(true);
+    // Each boss fights in its own arena (rooms.ts BOSS_ARENAS), never in an ordinary room.
+    const arenas = new Set(BOSS_ARENAS.map((l) => l.name));
+    for (const boss of BOSSES) { expect(arenas.has(boss.arena), boss.id).toBe(true); expect(names.has(boss.arena), boss.id).toBe(false); }
+    expect(new Set(BOSSES.map((b) => b.arena)).size).toBe(BOSSES.length);
   });
 });
 

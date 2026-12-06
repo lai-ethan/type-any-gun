@@ -80,6 +80,50 @@ export const BOSS_THEME: RoomTheme = {
 };
 
 /**
+ * Each act boss's own arena palette (rooms.ts BOSS_ARENAS, by layout name):
+ *   warden-coliseum      sun-baked sand and terracotta under a hot gold sky, crimson banners.
+ *   lamplighter-bastion  soot stone at blue dusk, the braziers' amber the only warm light.
+ *   foundry-caldera      black basalt and slag under an ash-red sky, lava in the channels.
+ */
+export const BOSS_THEMES: Readonly<Record<string, RoomTheme>> = {
+  'warden-coliseum': {
+    name: 'coliseum', skyTop: 0x3c6ab8, skyHorizon: 0xffd08a, fog: 0xf2c48a,
+    floor: 0xd9b07a, floorAlt: 0xc49862, wall: 0xb8714a, wallTrim: 0x5a2e22, block: 0xe8d2a8,
+    accent: 0xffc23a, sun: 0xfff0c8, sunIntensity: 2.5, hemiSky: 0xffe2b0, hemiGround: 0x7a4a30, lamp: 0xffc070, lava: 0xff6a1e,
+  },
+  'lamplighter-bastion': {
+    name: 'bastion', skyTop: 0x141c3a, skyHorizon: 0x5a6aa0, fog: 0x3e4a74,
+    floor: 0x6e7282, floorAlt: 0x5a5e6e, wall: 0x4a4c58, wallTrim: 0x1c1c24, block: 0x8a7a64,
+    accent: 0xffa84a, sun: 0xb8c8ff, sunIntensity: 1.2, hemiSky: 0x8a9ad0, hemiGround: 0x2a2630, lamp: 0xffa040, lava: 0xff7a24,
+  },
+  'foundry-caldera': {
+    name: 'caldera', skyTop: 0x2a0e10, skyHorizon: 0xc8502a, fog: 0x8a3a24,
+    floor: 0x4e4a4c, floorAlt: 0x3e3a3c, wall: 0x34302e, wallTrim: 0x141010, block: 0x6a6460,
+    accent: 0xff6a1a, sun: 0xffb080, sunIntensity: 1.7, hemiSky: 0xff9070, hemiGround: 0x301818, lamp: 0xff6a2a, lava: 0xff5a12,
+  },
+};
+
+/** Palettes per act biome (progress/acts.ts BIOMES ids): the act's rooms cycle through their own set. */
+export const BIOME_THEMES: Readonly<Record<string, readonly string[]>> = {
+  yards: ['dust', 'mint', 'snow'], glasshouse: ['mint', 'snow', 'dust'],
+  works: ['dusk', 'neon', 'toxic'], undercroft: ['neon', 'dusk', 'toxic'],
+  core: ['lava', 'toxic', 'dusk'], skyworks: ['snow', 'dusk', 'lava'],
+};
+
+/**
+ * The palette for a room: a boss arena's own (by layout name), else the biome's set cycled
+ * by room (neighbours differ), else roomTheme.
+ */
+export function themeFor(room: number, opts: { name?: string; biome?: string; boss?: boolean } = {}): RoomTheme {
+  const own = opts.name ? BOSS_THEMES[opts.name] : undefined;
+  if (own) return own;
+  const set = opts.biome ? BIOME_THEMES[opts.biome] : undefined;
+  const r = Math.max(0, Math.trunc(room) || 0);
+  if (set && r > 0 && !opts.boss) return THEMES.find((t) => t.name === set[(r - 1) % set.length])!;
+  return roomTheme(room, opts.boss);
+}
+
+/**
  * The palette for `room` (0 = the practice range). Rooms 1.. cycle through the
  * run palettes so neighbouring rooms always differ; boss rooms get BOSS_THEME.
  */

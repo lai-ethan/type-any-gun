@@ -18,12 +18,13 @@ import * as THREE from 'three';
 import type { Emitter, Look } from '../../recipe/schema';
 import type { AABB, Orb, Shot, SimEvent, Target } from '../../sim/types';
 import { MAX_ORBS } from '../../sim/enemies';
-import { isBossRoom } from '../rooms';
+import { isBossRoom, type Layout } from '../rooms';
 import type { World } from '../../sim/world';
 import { MarksLayer } from './marks';
 import { sharedFx, type SharedFx } from './particles';
 import { RobotLayer } from './robots';
-import { enemyOutline, layoutSeed, roomTheme, type RoomTheme } from './theme';
+import { enemyOutline, layoutSeed, roomTheme, themeFor, type RoomTheme } from './theme';
+import { animateDress, buildDress, type DressBuild } from './arenadress';
 import { buildWorld, floorGeometry, FLOOR_TILE, type WorldBuild } from './world';
 import { HazardLayer } from './hazards';
 import { setLavaRects } from './impactpool';
@@ -45,7 +46,11 @@ export interface GunDrawer {
  * An arena to draw. `room` picks the palette (0 or absent: the practice range;
  * boss rooms get the boss palette); `name` varies the prop placement.
  */
-export interface ArenaLayout { bounds: AABB; wallHeight: number; solids: AABB[]; room?: number; name?: string }
+export interface ArenaLayout {
+  bounds: AABB; wallHeight: number; solids: AABB[]; room?: number; name?: string;
+  /** rooms.ts Layout dressing: the landmark, dress points, and the act biome (palette and floor props). */
+  landmark?: Layout['landmark']; dress?: Layout['dress']; biome?: string;
+}
 
 /** Vertical field of view, degrees: wide for a fast arena shooter. */
 export const FOV = 80;
@@ -391,10 +396,14 @@ export class GameScene {
   /** The world for `layout`, painted by its room's theme; recolours the sky, fog and lights to match. */
   private buildArena(layout: ArenaLayout): THREE.Group {
     const room = layout.room ?? 0;
-    const theme = roomTheme(room, room > 0 && isBossRoom(room));
+    const theme = themeFor(room, { name: layout.name, biome: layout.biome, boss: room > 0 && isBossRoom(room) });
     this.theme = theme;
     const w = buildWorld(layout.bounds, layout.wallHeight, layout.solids, theme, layoutSeed(layout.name ?? 'arena', room));
     this.built = w;
+    // The layout's landmark, dress points and the biome's floor props (arenadress.ts).
+    const accent = layout.name === 'warden-coliseum' ? 0xb8283c : undefined;
+    this.dress = buildDress({ solids: layout.solids, bounds: layout.bounds, theme, seed: layoutSeed(layout.name ?? 'arena', room), landmark: layout.landmark, dress: layout.dress, biome: layout.biome, accent });
+    w.group.add(this.dress.group);
     this.floorY = layout.bounds.min[1];
     this.clouds = w.group.children.find((o) => o.userData.drift) ?? null;
     const u = this.skyMat.uniforms;
@@ -408,6 +417,7 @@ export class GameScene {
     this.sun.color.setHex(theme.sun);
     this.sun.intensity = theme.sunIntensity;
     // Lamps at two opposite corners.
+    this.lampDistance0 ||= this.lamps[0]!.distance;
     this.lamps[0]!.position.copy(w.lampSpots[0]!);
     this.lamps[1]!.position.copy(w.lampSpots[3] ?? w.lampSpots[0]!);
     for (const l of this.lamps) l.color.setHex(theme.lamp);
@@ -421,6 +431,9 @@ export class GameScene {
   }
 
   private lampHome = new THREE.Vector3();
+  private dress: DressBuild | null = null;
+  private dressT = 0;
+  private lampDistance0 = 0;
 
   /** The BLACKOUT modifier: dims the room (render-only). Cheap to call every frame; works only on a change. */
   /** The challenge room's world markers (render/marks.ts MarksLayer.objective). */
@@ -457,6 +470,7 @@ export class GameScene {
     this.sun.intensity = on ? t.sunIntensity * 0.06 : t.sunIntensity;
     // Lamp 0 stays a far beacon; lamp 1 becomes the player's own light.
     this.lamps[0]!.intensity = on ? 40 : 30;
+    if (!on) { this.lamps[0]!.color.setHex(t.lamp); this.lamps[0]!.distance = this.lampDistance0; }
     this.lamps[1]!.intensity = on ? 22 : 30;
     this.lamps[1]!.distance = on ? 16 : 34;
     this.lamps[1]!.color.setHex(on ? 0xc8d8ff : t.lamp);
@@ -600,6 +614,19 @@ export class GameScene {
     this.camera.position.set(eye[0], eye[1], eye[2]);
     this.camera.rotation.set(pitch, yaw, roll);
     if (this.dark) this.lamps[1]!.position.set(eye[0], eye[1] + 0.6, eye[2]);
+    if (this.dress) {
+      this.dressT += dt;
+      animateDress(this.dress, this.dressT);
+      // In the dark the far lamp hangs over the nearest brazier or lamp post: the room's light pools.
+      const L = this.dress.lights;
+      if (this.dark && L.length > 0) {
+        let best = L[0]!, bd = Infinity;
+        for (const p of L) { const d = (p.x - eye[0]) ** 2 + (p.z - eye[2]) ** 2; if (d < bd) { bd = d; best = p; } }
+        this.lamps[0]!.position.set(best.x, best.y + 0.4, best.z);
+        this.lamps[0]!.color.setHex(0xffa040);
+        this.lamps[0]!.distance = 14;
+      }
+    }
     this.marks.sync(world, dt);
     const lavaChanged = this.hazards.sync(world, dt);
     // Impacts and puddles skip the lava pools (impactpool.overLava); robots wade into them.

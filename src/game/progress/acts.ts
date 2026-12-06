@@ -404,7 +404,7 @@ export interface BossSpec {
 
 export const BOSSES: readonly BossSpec[] = [
   {
-    id: 'warden', name: 'The Warden', title: 'Keeper of the Yards', act: 1, hpMul: 1, speed: 2.5, radius: 1.5, arena: 'coliseum',
+    id: 'warden', name: 'The Warden', title: 'Keeper of the Yards', act: 1, hpMul: 1, speed: 2.5, radius: 1.5, arena: 'warden-coliseum',
     weakPoint: 'the glowing eye on its front face (crit ×1.5)',
     notes: 'The existing boss (sim/enemies.ts stepBoss), kept as act 1’s teacher. Changes: every pattern gets the tell below '
       + '(today rings fire with no wind-up), and the phase-2 swarm call respects maxAlive. Hovers, turns to face the player.',
@@ -429,7 +429,7 @@ export const BOSSES: readonly BossSpec[] = [
   },
   {
     // hpMul 0.79: 1500 × 0.79 × 2.1 (room 12) × 2 (act II enemy hp) = 4977, ×2.2 the Warden (it was 1.6: 10080, ×4.5).
-    id: 'lamplighter', name: 'The Lamplighter', title: 'Tender of the Works', act: 2, hpMul: 0.79, speed: 4, radius: 1.3, arena: 'bastion',
+    id: 'lamplighter', name: 'The Lamplighter', title: 'Tender of the Works', act: 2, hpMul: 0.79, speed: 4, radius: 1.3, arena: 'lamplighter-bastion',
     weakPoint: 'the lantern it carries (crit ×1.5; hitting it during Lantern Toss staggers it for 1.5 s)',
     notes: 'A walking boss that controls space with fire. It moves between the arena’s quadrants, leaves burning trails, '
       + 'and lobs mortars whose landing circles are drawn first. Burning ground uses the existing hazard tiles (lava kind, '
@@ -456,7 +456,7 @@ export const BOSSES: readonly BossSpec[] = [
   },
   {
     // hpMul 0.85: 1500 × 0.85 × 2.7 (room 18) × 2.6 (act III enemy hp) = 8951, ×1.8 the Lamplighter (it was 2.4: 25272).
-    id: 'foundry-mind', name: 'The Foundry Mind', title: 'Heart of the Core', act: 3, hpMul: 0.85, speed: 0, radius: 2.2, arena: 'caldera',
+    id: 'foundry-mind', name: 'The Foundry Mind', title: 'Heart of the Core', act: 3, hpMul: 0.85, speed: 0, radius: 2.2, arena: 'foundry-caldera',
     weakPoint: 'the core, exposed only while an arm is down or during Overload (crit ×1.5; armored otherwise: 50% less damage)',
     notes: 'A stationary core with two arm turrets (separate targets, 25% of boss hp each). Destroying an arm exposes the core '
       + 'for 6 s and removes that arm’s patterns until the next phase rebuilds it. Phase 3 shrinks the safe floor: the outer '

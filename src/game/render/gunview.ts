@@ -216,6 +216,8 @@ export class GunView implements GunDrawer {
   /** Muzzle point, a child of the moving gun; Fx hangs the flash and light here. */
   readonly muzzle = new THREE.Object3D();
   private readonly anchor = new THREE.Group();
+  /** Shows or hides the whole held gun (debug.view's parked camera hides it). */
+  setVisible(on: boolean): void { this.anchor.visible = on; }
   private readonly rig = new THREE.Group();
   private parts: Part[] = [];
   private thrown: Thrown[] = [];

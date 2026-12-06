@@ -93,6 +93,8 @@ export interface Tag {
     die(): void;
     /** Draws every living enemy's weak point (the sim's head zone) as a wire sphere, to check against the robots' heads. */
     headZones(on: boolean): void;
+    /** Parks the rendered camera at [x, y, z, yaw, pitch] (the gun hides) until view(null); the sim is untouched. */
+    view(v: readonly [number, number, number, number, number] | null): void;
     /** Gives XP / a pilot level / a chip (to the save, written) and scrap / a perk (to the run in progress). */
     grant(g: Grant): void;
     /** Jumps the run to a node of `type` in the current act (a combat room starts; a cache, workshop or rest opens its screen); a challenge takes `objective`. */
