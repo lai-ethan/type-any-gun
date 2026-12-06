@@ -9,14 +9,14 @@
 
 export const IDEAS = `
 # ── animals ──
-throw cats | d=throw +alive f=homing
+throw cats | d=throw +alive
 a cat | d=summon r=summonPet +pet
 a dog | d=summon r=summonPet
 a puppy | d=summon +cute
 a dragon | d=summon r=summonPet +scary
 a t rex | d=summon +biting
 bee gun | d=shoot +swarm c=3 +alive
-gun that shoots bees | d=shoot f=homing +stinging
+gun that shoots bees | d=shoot r=poison +stinging
 wasp launcher | d=launch +stinging r=poison
 hornet spray | d=spray +alive
 throw frogs | d=throw f=bouncing/homing +hopping
@@ -75,7 +75,7 @@ custard pie toss | +edible
 cake cannon | +sweet
 donut gun | @ring
 cupcake launcher | +sweet
-candy cannon | +sweet r=charm
+candy cannon | +sweet r=glue/charm
 gummy bear gun | +sweet
 jawbreaker slingshot | ~hard
 lollipop | +sweet
@@ -106,7 +106,7 @@ baguette sword | d=swing
 salami bat | d=swing
 fish stick gun | +edible
 # ── gross and bodily ──
-poop launcher | d=launch @blob +gross r=glue r=puddle r=repelAura
+poop launcher | d=launch @blob +gross r=glue/puddle/repelAura
 poo cannon | +gross
 dookie blaster | +gross
 poopoo gun | +gross
@@ -120,7 +120,7 @@ pee hose | d=stream %liquid
 pee | d=stream
 snot rocket | +gross ~sticky
 flick boogers | d=whip +gross ~sticky
-booger launcher | +gross r=slowEnemies
+booger launcher | +gross r=slowEnemies/glue
 sneeze | d=spray b=nose
 sneeze on them | d=spray b=nose +gross
 vomit spray | d=spray +gross
@@ -149,7 +149,7 @@ bite | d=bite b=mouth r=eat lunge
 chomp | d=bite
 nibble | d=bite
 bite them | d=bite
-vampire bite | d=bite r=leech
+vampire bite | d=bite r=leech/eat
 punch | d=punch r=push melee
 punch with my fist | d=punch b=fist h=hands
 slap them | d=punch b=hand
@@ -203,7 +203,7 @@ throw shoes | d=throw
 boot launcher | model
 stapler gun | p=stapler
 paper airplane | %paper
-paper cannon | %paper r=mark
+paper cannon | %paper r=mark/push
 book launcher | %paper
 pencil gun | ~sharp f=piercing
 scissors | ~sharp
@@ -211,7 +211,7 @@ fork launcher | ~sharp f=piercing
 knife throw | f=piercing
 plate launcher | ~brittle r=shatter
 glass bottle | ~brittle
-throw glass | ~brittle r=shatter
+throw glass | ~brittle f=piercing
 mirror shards | ~brittle/sharp
 vase launcher | ~brittle
 light bulb grenade | ~brittle
@@ -260,7 +260,7 @@ whoopee cushion | +funny
 rubber chicken | +funny
 confetti cannon | +party r=confetti
 party popper | +party
-fireworks launcher | +explosive r=explode
+fireworks launcher | +explosive r=explode/confetti
 marbles | ~hard
 building bricks | ~hard
 dice | @box
@@ -298,7 +298,7 @@ poison dart | !poison
 toxic sludge | +toxic
 radioactive goo | !radiation
 bubble gun | +floaty
-smoke bomb | r=blind
+smoke bomb | r=blind/explode
 steam cannon | %gas
 sun ray | +glowing
 moon launcher | m=5
@@ -332,7 +332,7 @@ ufo | +glowing
 laser sword | d=swing
 plasma gun | p=plasma
 nanobots | +swarm
-cursed skull | +cursed r=mark
+cursed skull | +cursed r=mark/leech
 holy water | !holy
 # ── modifiers and compositions ──
 giant poop launcher | +gross

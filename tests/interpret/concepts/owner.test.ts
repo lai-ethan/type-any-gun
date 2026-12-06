@@ -33,9 +33,9 @@ describe("the owner's examples", () => {
     expect(p.traits).toEqual(expect.arrayContaining(['gross', 'smelly']));
     expect(u.feel.impact).toBe('splat');
     expect(u.feel.trail).toBe('stink');
-    expect(hasRule(u, 'glue', 'onHit')).toBe(true); // sticks
-    expect(hasRule(u, 'puddle', 'onExpire')).toBe(true); // slippery puddle
+    // One intrinsic effect per typed noun (the standing ruling): the stink that repels, not also glue and a puddle.
     expect(hasRule(u, 'repelAura')).toBe(true); // the stink repels
+    expect(hasRule(u, 'glue', 'onHit') || hasRule(u, 'puddle', 'onExpire')).toBe(false);
     expect(u.wishes).toEqual([]);
     expect(u.feel.tone).toBe('silly');
     expect(u.name).toBe('Poop Launcher');

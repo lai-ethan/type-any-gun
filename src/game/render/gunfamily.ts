@@ -115,6 +115,12 @@ export function companionHold(look: Partial<Pick<Look, 'name'>>, recipe?: Pick<R
   return hold;
 }
 
+/** The family a named weapon class or a thing the gun is (Look.frame / Look.object) is drawn as (gunframes.ts registers it). */
+let frameFamily: ((look: Partial<Look>) => GunFamily | undefined) | null = null;
+export function registerFrameFamilies(f: (look: Partial<Look>) => GunFamily | undefined): void {
+  frameFamily = f;
+}
+
 const HOLD_FAMILIES = new Map<string, GunFamily>();
 /** Set once holdfamilies.ts registers its trap hold (gunfamily stays usable on its own). */
 const TRAP_FAMILY = new Set<string>();
@@ -125,13 +131,16 @@ export function registerHoldFamily(hold: string, family: GunFamily): void {
 }
 
 /** The weapon family for a gun: the concept's hold first, then name words, then what it does, then the look's body. */
-export function gunFamily(look: Pick<Look, 'body'> & Partial<Pick<Look, 'name' | 'hold'>>, e: Pick<Emitter, 'kind' | 'rate' | 'kick' | 'count'> & Partial<Pick<Emitter, 'trap'>>,
+export function gunFamily(look: Pick<Look, 'body'> & Partial<Pick<Look, 'name' | 'hold' | 'frame' | 'object'>>, e: Pick<Emitter, 'kind' | 'rate' | 'kick' | 'count'> & Partial<Pick<Emitter, 'trap'>>,
   recipe?: Pick<Recipe, 'rules'>): GunFamily {
   // A gun that lays traps holds the trap it lays (a banana peel too, whatever hold its concept wished for).
   if (e.trap === 1 && TRAP_FAMILY.has('trap')) return 'trap';
   // A companion that is the whole gun ("pet dog", "drone", "turret") is called with a whistle or a remote, not shot.
   const calls = companionHold(look, recipe);
   if (calls) return calls;
+  // The weapon the player named, or the thing the gun is: its own silhouette (a melee swing keeps its weapon).
+  const framed = e.kind !== 'melee' ? frameFamily?.(look) : undefined;
+  if (framed) return framed;
   const held = look.hold ? HOLD_FAMILIES.get(look.hold) : undefined;
   // Bare hands that hit rather than throw are a fist.
   if (held === 'hands' && e.kind === 'melee') return 'fist';

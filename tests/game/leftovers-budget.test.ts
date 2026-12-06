@@ -103,9 +103,9 @@ describe('every costly word keeps its own row across edits', () => {
     await r.type('new: a huge shotgun with infinite ammo that sings opera');
     const first = rowWords(hud);
     expect(first).toEqual(expect.arrayContaining(['shotgun (base)', 'huge', 'infinite ammo']));
-    // "sings opera" is honest: not understood, or a guess that says what it became.
-    const opera = hud.budget!.items.find((i) => i.words.startsWith('sings opera'));
-    expect(opera ? opera.guess === true && /→ .+ \(guess\)$/.test(opera.words) : hud.budget!.unknown.includes('sings opera')).toBe(true);
+    // "sings opera" is honest: a sound, flavour only, so it costs nothing (intent.ts).
+    const opera = hud.budget!.items.find((i) => /sings|opera/.test(i.words));
+    expect(opera === undefined || Number(opera.cost.replace(/[+−]/, '')) === 0).toBe(true);
     await r.type('faster reload and bigger magazine');
     const after = rowWords(hud);
     expect(after).not.toContain('Bottomless Shotgun (base)');

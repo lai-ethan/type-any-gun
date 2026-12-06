@@ -70,6 +70,23 @@ function shield(t: string): { rest: string; apply: Apply } | undefined {
   };
 }
 
+// ── Reflecting their shots ───────────────────────────────────────────────────
+// "a mirror that reflects bullets": enemy shots that reach you are sent back (emitter.guard 2, the held guard
+// plate that reflects), not a ricochet of your own shots.
+const REFLECT_SHOTS = /\b(?:that |which |and |to )?(?:reflect\w*|deflect\w*|bounces? back|sends? back|returns?)\s+(?:enemy |enemies |enemys |their |incoming |the |all |any )*(?:bullets?|shots?|projectiles?|attacks?|fire|lasers?|missiles?|rockets?)(?:\s+back)?(?:\s+at\s+(?:them|enemies|the\s+enemy))?\b/g;
+
+function reflectShots(t: string): { rest: string; apply: Apply } | undefined {
+  if (!new RegExp(REFLECT_SHOTS.source).test(t)) return undefined;
+  return {
+    rest: t.replace(REFLECT_SHOTS, ' '),
+    apply: (r, prev) => {
+      const out = dropNew(r, prev, (x) => ['ricochet', 'shield', 'shatter', 'split'].includes(x.effect.kind));
+      const flight = prev?.projectile.flight.includes('bouncing') ? out.projectile.flight : without(out.projectile.flight, 'bouncing');
+      return { ...out, emitter: { ...out.emitter, guard: 2 }, projectile: { ...out.projectile, flight: flight.length ? flight : ['straight'] } };
+    },
+  };
+}
+
 // ── Bayonets ─────────────────────────────────────────────────────────────────
 const BAYONET = /\b(?:(?:with|and|plus) )?(?:a |an )?bayonets?\b|\b(?:that |which )?(?:also|and|can) (?:slash|slashes|stab|stabs|slice|slices|cut|cuts)(?: (?:too|up close|as well))?\b|\b(?:with )?(?:a )?(?:blade|knife) (?:on|under) (?:it|the end|the barrel|the front)\b/g;
 
@@ -96,6 +113,16 @@ const ORBIT_COUNT = /\b(two|three|four|five|six|[2-6])\b/;
 export const ORBIT_LIFE_S = 8;
 export const ORBIT_DEFAULT_COUNT = 3;
 
+/** Things that orbit you, as the shot they are: drawn as that model, named for them, without the extras their word brings elsewhere. */
+const ORBITERS: readonly { re: RegExp; thing: string; shape: 'disc' | 'shard' | 'sphere'; name: string; drop?: string[]; keepIf?: RegExp; colours?: { primary: string; secondary: string } }[] = [
+  { re: /\b(?:saw\s*blades?|buzz\s*saws?|circular\s*saws?|saws)\b/, thing: 'saw', shape: 'disc', name: 'Saw Blades', drop: ['burn'], keepIf: /\b(?:burn\w*|fire|fiery|flam\w*|bleed\w*)\b/ },
+  { re: /\b(?:blades?|swords?|knife|knives|daggers?)\b/, thing: 'blade', shape: 'shard', name: 'Blades', drop: ['burn'], keepIf: /\b(?:burn\w*|fire|fiery|flam\w*|bleed\w*)\b/ },
+  { re: /\bfireballs?\b/, thing: 'fireball', shape: 'sphere', name: 'Fireballs', drop: ['explode'], keepIf: /\b(?:explo\w*|boom\w*|blow\w* up)\b/ },
+  { re: /\bshields?\b/, thing: 'shield', shape: 'disc', name: 'Shields' },
+  // A wooden boomerang, as the one in the hand (not tinted in the gun's colours).
+  { re: /\bboomerangs?\b/, thing: 'boomerang', shape: 'disc', name: 'Boomerangs', colours: { primary: '#b27640', secondary: '#e8d2a8' } },
+];
+
 function orbit(t: string, armed: boolean): { rest: string; apply: Apply } | undefined {
   const me = new RegExp(ORBIT_ME.source).test(t);
   if ((!me && !new RegExp(ORBITING.source).test(t)) || ORBIT_NOT.test(t) || armed || /\bin a (?:circle|ring)\b/.test(t)) return undefined;
@@ -106,7 +133,10 @@ function orbit(t: string, armed: boolean): { rest: string; apply: Apply } | unde
   return {
     rest,
     apply: (r, prev) => {
-      const out = dropNew(r, prev, (x) => (x.effect.kind === 'spawn' && x.trigger === 'onFire') || x.effect.kind === 'thorns');
+      // What orbits is the thing named (N blades, fireballs, boomerangs), drawn as itself, with only what was typed.
+      const orb = ORBITERS.find((o) => o.re.test(t));
+      const out = dropNew(r, prev, (x) => (x.effect.kind === 'spawn' && x.trigger === 'onFire') || x.effect.kind === 'thorns'
+        || (!!orb && (orb.drop ?? []).includes(x.effect.kind) && !(orb.keepIf?.test(t) ?? false)));
       const flight = without(out.projectile.flight, 'boomerang', 'bouncing', 'homing', 'straight', 'orbiting', 'sliding', 'airdrop');
       const p = out.projectile;
       return {
@@ -115,8 +145,9 @@ function orbit(t: string, armed: boolean): { rest: string; apply: Apply } | unde
           magazine: Math.max(out.emitter.magazine, n * 3), chargeS: 0, trap: undefined },
         projectile: { ...p, flight: ['orbiting', ...flight.filter((f) => f === 'piercing')], lifeS: ORBIT_LIFE_S, gravity: 0,
           speed: Math.max(8, Math.min(p.speed, 20)), damage: Math.max(p.damage, 10), size: Math.min(Math.max(p.size, 0.25), 0.5),
-          ...(BOOMERANG.test(t) ? { thing: 'boomerang', shape: 'disc' as const, model: undefined } : {}) },
-        look: { ...out.look, name: /\borbit/i.test(out.look.name) ? out.look.name : `Orbiting ${out.look.name}`.slice(0, 40) },
+          ...(orb ? { thing: orb.thing, shape: orb.shape, model: undefined } : {}) },
+        look: { ...out.look, ...(orb?.colours ?? {}),
+          name: orb ? `Orbiting ${orb.name}` : /\borbit/i.test(out.look.name) ? out.look.name : `Orbiting ${out.look.name}`.slice(0, 40) },
       };
     },
   };
@@ -270,7 +301,9 @@ export function mechanicsOf(text: string, weapon: (w: string) => boolean = () =>
   const o = orbit(rest, armedBy(/^(?:boomerangs?|blades?|fireballs?|orbs?|knives|knife|swords?|axes?|discs?|saws?)$/));
   take(o);
   take(boomerang(rest, o !== undefined, armedBy(/^boomerangs?$/)));
-  take(shield(rest));
+  // Shields that orbit you are the orbiters, not a shield held up.
+  if (!(o && /\bshields?\b/.test(t))) take(shield(rest));
+  take(reflectShots(rest));
   take(bayonet(rest));
   take(between(rest));
   take(bounces(rest));

@@ -7,7 +7,7 @@
 // Pure and deterministic.
 
 import { describe } from '../recipe/describe';
-import { LIMITS, normalize, type EffectKind, type Emitter, type Recipe } from '../recipe/schema';
+import { LIMITS, damageLimits, normalize, type EffectKind, type Emitter, type Recipe } from '../recipe/schema';
 
 export type StatKey = 'reload' | 'charge' | 'magazine' | 'damage' | 'rate' | 'range' | 'recoil' | 'spread' | 'speed' | 'weight' | 'duration' | 'effect';
 
@@ -410,7 +410,8 @@ export function applyStat(r: Recipe, op: StatOp): { recipe: Recipe; change: Stat
       break;
     }
     case 'damage': {
-      const to = clamp(p.damage * f, LIMITS.damage[1] < p.damage ? [0, p.damage * f] : LIMITS.damage);
+      const lim = damageLimits(e.kind, r.cls);
+      const to = clamp(p.damage * f, lim[1] < p.damage ? [0, p.damage * f] : lim);
       out = normalize({ ...r, projectile: { ...p, damage: to } });
       text = `damage ${fmt(p.damage)} → ${fmt(out.projectile.damage)}`;
       break;

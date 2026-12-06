@@ -50,8 +50,9 @@ describe('mario bros shell launcher', () => {
 });
 
 describe('poop launcher', () => {
+  // One intrinsic effect per typed noun: poop alone brings its stink; "sticky" and "slippery" typed bring the glue and the puddle.
   it('a lobbed blob splats into a puddle that slows and slips enemies, and its stink keeps them off', async () => {
-    const r = (await matchDetailed('poop launcher')).recipe;
+    const r = (await matchDetailed('sticky slippery poop launcher')).recipe;
     expect(r.emitter.kind).toBe('thrown');
     expect(r.projectile.gravity).toBeGreaterThan(0);
     expect(parseModel(r.projectile.model)?.material).toBe('goo');
@@ -69,7 +70,7 @@ describe('poop launcher', () => {
   });
 
   it('a direct hit glues the enemy and the stink drives the rest away', async () => {
-    const r = (await matchDetailed('poop launcher')).recipe;
+    const r = (await matchDetailed('sticky slippery poop launcher')).recipe;
     expect(r.rules.some((x) => x.effect.kind === 'glue')).toBe(true);
     expect(r.rules.some((x) => x.effect.kind === 'repelAura')).toBe(true);
     const s = play(r);

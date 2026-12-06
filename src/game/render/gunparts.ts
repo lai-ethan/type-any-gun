@@ -135,8 +135,8 @@ function long(e: Emitter): GunLayout {
  * glowing bore ring at the muzzle; a vented heat shield bridges them, a chunky
  * choke block caps them, shells sit in a side saddle and a pump hangs below.
  */
-function wide(e: Emitter): GunLayout {
-  const n = Math.max(2, Math.min(6, e.count));
+function wide(e: Emitter, look?: Look): GunLayout {
+  const n = Math.max(2, Math.min(6, look?.barrels !== undefined && look.barrels > 1 ? look.barrels : e.count));
   const span = Math.min(0.2, 0.05 * (n - 1));
   const by = 0.06;
   const bz = -0.24;
@@ -266,9 +266,9 @@ function sniper(e: Emitter): GunLayout {
 }
 
 /** Launcher: a fat tube on the shoulder with a flared back, clamps, a flip sight, a warhead in the mouth, two grips under it. */
-function launcher(e: Emitter): GunLayout {
+function launcher(e: Emitter, look?: Look): GunLayout {
   const ty = 0.07;
-  const tubes = e.count >= 3 ? 2 : 1;
+  const tubes = look?.barrels !== undefined && look.barrels > 1 ? 2 : e.count >= 3 ? 2 : 1;
   const out: PartSpec[] = [];
   for (let i = 0; i < tubes; i++) {
     const x = tubes === 1 ? 0 : (i - 0.5) * 0.1;
@@ -441,10 +441,18 @@ const MELEE_SHOWS = ['thrown', 'single', 'burst', 'spread', 'beam', 'charge', 'm
 
 /** A family's model: its parts, where the hands hold it, and which emitter kinds it already shows (no extras for those). */
 export interface FamilyDef {
-  layout: (e: Emitter) => GunLayout;
+  layout: (e: Emitter, look?: Look) => GunLayout;
   hold: Hold;
   /** Emitter kinds whose extra parts (gunparts extras) this family already has. */
   shows?: readonly Emitter['kind'][] | readonly string[];
+  /** A named weapon's own silhouette (gunframes.ts): no emitter extras (fins, brakes, drums) beyond what was typed. */
+  plain?: boolean;
+  /** Has its own scope (a sniper): a typed scope is not added twice. */
+  scoped?: boolean;
+  /** Draws its own barrels from Look.barrels (a double barrel, a minigun, a shotgun's fan, a launcher's tubes). */
+  barrels?: boolean;
+  /** Takes no attachments at all (a bow, a staff, a wand: a scope or a bayonet has nowhere to go). */
+  bare?: boolean;
 }
 
 /** Where the hands hold a gun, in gun space: the grip hand, the off hand, and how the off hand closes. */
@@ -458,11 +466,11 @@ export type HandPose = 'fist' | 'cup' | 'flat';
 const FAMILIES = new Map<string, FamilyDef>([
   ['pistol', { layout: pistol, hold: { grip: [0, -0.085, 0.05], off: [-0.03, -0.11, 0.035], offPose: 'cup' } }],
   ['rifle', { layout: long, hold: { grip: [0, -0.095, 0.1], off: [0, -0.05, -0.24], offPose: 'cup' } }],
-  ['shotgun', { layout: wide, hold: { grip: [0, -0.1, 0.09], off: [0, -0.07, -0.2], offPose: 'cup' }, shows: ['spread'] }],
+  ['shotgun', { layout: wide, hold: { grip: [0, -0.1, 0.09], off: [0, -0.07, -0.2], offPose: 'cup' }, shows: ['spread'], barrels: true }],
   ['orb', { layout: orb, hold: { grip: [0, -0.09, 0.03], off: [-0.07, -0.07, -0.06], offPose: 'flat' } }],
   ['heavy', { layout: blocky, hold: { grip: [0, -0.11, 0.05], off: [0, -0.07, -0.15], offPose: 'cup' } }],
   ['smg', { layout: smg, hold: { grip: [0, -0.088, 0.05], off: [0, -0.08, -0.2], offPose: 'fist' } }],
-  ['sniper', { layout: sniper, hold: { grip: [0, -0.09, 0.09], off: [0, -0.05, -0.2], offPose: 'cup' } }],
+  ['sniper', { layout: sniper, hold: { grip: [0, -0.09, 0.09], off: [0, -0.05, -0.2], offPose: 'cup' }, scoped: true }],
   ['launcher', { layout: launcher, hold: { grip: [0, -0.065, 0.05], off: [0, -0.04, -0.2], offPose: 'fist' }, shows: ['charge', 'single', 'burst', 'spread'] }],
   ['beam', { layout: beamGun, hold: { grip: [0, -0.1, 0.06], off: [0, -0.06, -0.12], offPose: 'cup' }, shows: ['beam'] }],
   ['rail', { layout: rail, hold: { grip: [0, -0.1, 0.07], off: [0, -0.06, -0.2], offPose: 'cup' }, shows: ['charge'] }],
@@ -549,6 +557,65 @@ function scopeParts(e: Emitter, top: number, mz: number): PartSpec[] {
   ];
 }
 
+/**
+ * What was typed onto the gun, each one visible and countable: extra barrels round the muzzle (Look.barrels: a
+ * grid of up to three a row, each with a glowing bore, held by a clamp), a drum magazine, a bayonet under the
+ * muzzle, a silencer on it (the muzzle moves to its end), a laser sight. Moves `base.muzzle` for a silencer.
+ */
+function attachParts(look: Look, e: Emitter, base: GunLayout, def: FamilyDef): PartSpec[] {
+  const out: PartSpec[] = [];
+  const attach = new Set(look.attach ?? []);
+  const [mx, my, mz] = base.muzzle;
+  const n = Math.max(1, Math.min(8, look.barrels ?? 1));
+  if (n > 1 && !def.barrels) {
+    const len = Math.min(0.2, Math.max(0.12, -mz * 0.45));
+    const cells = barrelGridAt(n, mx, my, 0.032);
+    for (const [x, y] of cells) {
+      if (Math.abs(x - mx) > 1e-6 || Math.abs(y - my) > 1e-6) out.push(barrel(0.012, len, [x, y, mz + len / 2 - 0.01], 'metal'));
+      out.push(part('ring', [0.014, 0.014, 0.014], [x, y, mz - 0.012], 'glow'));
+    }
+    const xs = cells.map((c) => c[0]), ys = cells.map((c) => c[1]);
+    out.push(part('box', [Math.max(...xs) - Math.min(...xs) + 0.034, Math.max(...ys) - Math.min(...ys) + 0.034, 0.02],
+      [(Math.max(...xs) + Math.min(...xs)) / 2, (Math.max(...ys) + Math.min(...ys)) / 2, mz + len * 0.6], 'secondary'));
+  }
+  if (attach.has('drum') && e.magazine < 50) {
+    const z = Math.min(-0.02, mz * 0.3);
+    out.push(part('cyl', [0.05, 0.04, 0.05], [mx, -0.075, z], 'secondary', [0, 0, HALF_PI], 1.5, 'mag'));
+    out.push(part('cyl', [0.03, 0.044, 0.03], [mx, -0.075, z], 'dark', [0, 0, HALF_PI], 1.5, 'mag'));
+  }
+  if (attach.has('bayonet')) {
+    out.push(part('box', [0.006, 0.022, 0.14], [mx, my - 0.03, mz - 0.05], 'metal')); // blade
+    out.push(part('box', [0.008, 0.006, 0.12], [mx, my - 0.02, mz - 0.045], 'glow')); // edge
+    out.push(part('box', [0.016, 0.02, 0.03], [mx, my - 0.02, mz + 0.02], 'dark')); // mount
+  }
+  if (attach.has('laser')) {
+    out.push(part('box', [0.018, 0.018, 0.06], [mx, my - 0.03, mz + 0.06], 'dark'));
+    out.push(part('ball', [0.007, 0.007, 0.007], [mx, my - 0.03, mz + 0.028], 'glow'));
+  }
+  if (attach.has('silencer')) {
+    out.push(part('cyl', [0.022, 0.1, 0.022], [mx, my, mz - 0.045], 'dark', [HALF_PI, 0, 0]));
+    out.push(part('ring', [0.023, 0.023, 0.023], [mx, my, mz - 0.005], 'secondary'));
+    base.muzzle = [mx, my, mz - 0.095];
+  }
+  return out;
+}
+
+/** Barrel centres for `n` barrels round (x, y): rows of up to three, stacked, the first on (x, y) itself. */
+export function barrelGridAt(n: number, x: number, y: number, gap: number): [number, number][] {
+  const cols = n <= 3 ? n : n === 4 ? 2 : 3;
+  const rows = Math.ceil(n / cols);
+  const out: [number, number][] = [];
+  for (let i = 0; i < n; i++) {
+    const r = Math.floor(i / cols), c = i % cols;
+    const inRow = r === rows - 1 ? n - cols * (rows - 1) : cols;
+    out.push([(c - (inRow - 1) / 2) * gap, ((rows - 1) / 2 - r) * gap]);
+  }
+  // Shift so the cell nearest the centre sits on the gun's own barrel.
+  let best = out[0]!;
+  for (const p of out) if (Math.hypot(...p) < Math.hypot(...best)) best = p;
+  return out.map(([px, py]) => [px - best[0] + x, py - best[1] + y]);
+}
+
 /** The rear twin (emitter.rear): a short reversed barrel under the gun with a glowing ring, pointing back past the hand. */
 function rearParts(e: Emitter, bottom: number): PartSpec[] {
   if (!(e.rear && e.rear > 0)) return [];
@@ -566,14 +633,18 @@ function rearParts(e: Emitter, bottom: number): PartSpec[] {
  */
 export function gunLayout(look: Look, emitter: Emitter, recipe?: Pick<Recipe, 'rules'>, family: GunFamily = gunFamily(look, emitter, recipe)): GunLayout {
   const def = familyDef(family);
-  const base = def.layout(emitter);
+  const base = def.layout(emitter, look);
   const melee = family === 'thrown' || family === 'blade' || family === 'hammer' || family === 'saw' || family === 'fist';
   // A body (a mouth, a foot, a head) wears no magazines, scopes or barrels.
-  if (!melee && !def.hold.gripHidden) base.parts.push(...extras(emitter, base.muzzle, def.shows ?? []));
-  if (!melee && !(def.hold.gripHidden)) {
+  if (!melee && !def.hold.gripHidden && !def.plain) base.parts.push(...extras(emitter, base.muzzle, def.shows ?? []));
+  if (!melee && !def.hold.gripHidden && !def.bare) {
     let top = -Infinity, bottom = Infinity;
     for (const p of base.parts) { top = Math.max(top, p.pos[1]); bottom = Math.min(bottom, p.pos[1]); }
-    base.parts.push(...scopeParts(emitter, top, base.muzzle[2]), ...rearParts(emitter, Math.max(bottom, -0.06)));
+    // A typed scope shows even when the gun does not zoom (a sniper has its own already).
+    const scoped = !def.scoped && (look.attach ?? []).includes('scope') ? { ...emitter, zoom: Math.max(emitter.zoom ?? 1, 2.5) } : emitter;
+    // A typed scope sits low on a tall gun (it rides the receiver), so it stays below the crosshair.
+    base.parts.push(...scopeParts(scoped, scoped === emitter ? top : Math.min(top, 0.05), base.muzzle[2]), ...rearParts(emitter, Math.max(bottom, -0.06)));
+    base.parts.push(...attachParts(look, emitter, base, def));
   }
   return base;
 }

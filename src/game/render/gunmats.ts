@@ -39,8 +39,19 @@ function tone(c: THREE.Color, maxSat: number, light: readonly [number, number], 
 
 export interface GunPalette { primary: THREE.Color; secondary: THREE.Color; accent: THREE.Color; metal: THREE.Color }
 
-/** The four paints for a gun of these colours. */
-export function gunMaterialColors(primary: THREE.Color, secondary: THREE.Color, accent: THREE.Color): GunPalette {
+/**
+ * The four paints for a gun of these colours. `vivid`: the player typed the colour (Look.paint), so it is shown
+ * as typed (purple is purple, gold is gold), only kept out of pure black and white so it still takes light.
+ */
+export function gunMaterialColors(primary: THREE.Color, secondary: THREE.Color, accent: THREE.Color, vivid = false): GunPalette {
+  if (vivid) {
+    return {
+      primary: tone(primary, 1, [0.08, 0.72], 0, new THREE.Color()),
+      secondary: tone(secondary, 1, [0.08, 0.72], 0.05, new THREE.Color()),
+      accent: accent.clone(),
+      metal: new THREE.Color(0x6e7580),
+    };
+  }
   return {
     primary: tone(primary, BODY_MAX_SAT, BODY_LIGHT, 0.3, new THREE.Color()),
     secondary: tone(secondary, BODY_MAX_SAT + 0.1, [0.22, 0.55], 0.2, new THREE.Color()),

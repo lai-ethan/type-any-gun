@@ -324,8 +324,12 @@ function run(text: string, opts: UnderstandOptions): Understanding {
   if (!main && verbProps) {
     composeProps = { ...composeProps, traits: [...new Set([...composeProps.traits, ...verbProps.traits])], element: composeProps.element ?? verbProps.element };
   }
+  // Each typed describing word's facts (it brings at most one behaviour of its own; compose.ts).
+  const factsOf = (x: Props): string[] => [...x.traits.map((v) => `trait:${v}`), ...x.surface.map((v) => `surface:${v}`),
+    ...(x.element ? [`element:${x.element}`] : []), ...(x.material ? [`material:${x.material}`] : [])];
+  const typed = [...[...(main?.mods ?? []), ...(main?.donors ?? []), ...p.looseMods, ...p.looseDonors].map((m) => factsOf(m.props)), ...propsList.slice(1).map(factsOf)].filter((g) => g.length > 0);
   const { fragment, behaviours, wishes } = compose({
-    delivery, body, props: composeProps, extra: propsList.slice(1), chain: payloads[0]?.chain, count: main?.count, verbProps,
+    delivery, body, props: composeProps, extra: propsList.slice(1), chain: payloads[0]?.chain, count: main?.count, verbProps, typed,
   });
 
   // ── look and name ──

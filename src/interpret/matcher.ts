@@ -22,6 +22,8 @@ import { CLASS_BOUNDS } from '../balance/classes';
 import { NAMER_WORDS, shortName, singular, type NameParts } from './name';
 import { applyStats, readStats, type StatChange } from './stats';
 import { mechanicsOf, meleeBody, onlyFiller as onlyMechanicFiller, plainEffects } from './mechanics';
+import { readIntent, type IntentNote } from './intent';
+import { withFrame } from './frame';
 
 export { LEXICON, NAMER_WORDS };
 
@@ -71,6 +73,8 @@ export interface MatchDetail {
   seeded?: string;
   /** Stat edits read before the rest ("faster reload": stats.ts), in the order typed, and what each changed. */
   statChanges?: StatChange[];
+  /** What the intent pass (intent.ts) took out or rewrote, for the readback. */
+  intent?: IntentNote[];
 }
 
 /** Words and phrases that say shots release other shots or things. */
@@ -751,6 +755,30 @@ let editLayer: Promise<typeof import('./edits')> | undefined;
  * The concept engine (concepts/) reads what the words MEAN as well; explicit mechanic words still win (concept.ts).
  */
 export async function matchDetailed(text0: string, opts: MatchOptions = {}): Promise<MatchDetail> {
+  if (typeof text0 !== 'string') return matchPlain(text0, opts);
+  await loadRealWords();
+  // What the player meant (intent.ts): typos, sounds, similes, idioms and conditions said plainly first.
+  const intent = readIntent(text0, (w) => knownWord(w) || realWord(w));
+  const d = await matchPlain(intent.text, opts);
+  // What the gun looks like in the hand (frame.ts): the weapon class, its barrels, attachments, colours.
+  const recipe = withFrame(text0, intent.text, opts.previous, d.recipe);
+  const notes = intent.notes.map((n) => `${n.words.join(' ')}: ${n.note}`);
+  // An edit whose look already was what it asks ("make it red" on a red gun) changed nothing: say so.
+  let noChange = d.noChange;
+  if (!noChange && opts.previous && sameGun(recipe, normalize(opts.previous))) {
+    const what = text0.toLowerCase().replace(/^\s*(?:please\s+)?(?:now\s+)?(?:make|turn|paint|change)\s+(?:it|the\s+gun)\s+(?:into\s+)?(?:an?\s+)?/, '').trim();
+    noChange = `no change: already ${what && what.length <= 40 ? what : `the ${opts.previous.look.name}`}`;
+  }
+  return { ...d, recipe, ...(noChange ? { noChange } : {}), ...(notes.length ? { readNotes: [...notes, ...d.readNotes], intent: intent.notes } : {}) };
+}
+
+/** Two recipes that play and look the same (name, description and history aside). */
+function sameGun(a: Recipe, b: Recipe): boolean {
+  const key = (r: Recipe) => { const { description: _d, undo: _u, guess: _g, ...rest } = r; return JSON.stringify({ ...rest, look: { ...rest.look, name: '' } }); };
+  return key(a) === key(b);
+}
+
+async function matchPlain(text0: string, opts: MatchOptions = {}): Promise<MatchDetail> {
   // "add a freezing slow effect to every hit": the effect sentence's frame words made plain (mechanics.ts plainEffects).
   const text = typeof text0 === 'string' ? plainEffects(text0) : text0;
   // Mechanic phrases (mechanics.ts) are read exactly: the rest of the text is read as usual, then they are set.
@@ -777,7 +805,7 @@ async function matchCore(text: string, opts: MatchOptions): Promise<MatchDetail>
   // A fresh gun gets the tidy pass (tidy.ts); an edit, and the edit layer's own fresh reading, do not.
   if (opts.previous || opts.plainEdit || typeof clean !== 'string' || clean.trim() === '') return cleanName(d, clean, opts);
   try {
-    return cleanName(await tidy.tidyNew(clean, d, (t) => matchDetailed(t, {})), clean, opts);
+    return cleanName(await tidy.tidyNew(clean, d, (t) => matchPlain(t, {})), clean, opts);
   } catch {
     return d;
   }
@@ -856,7 +884,7 @@ async function readWhole(text: string, opts: MatchOptions): Promise<MatchDetail>
     try {
       editLayer ??= import('./edits');
       const { readEdit } = await editLayer;
-      return await readEdit(text, opts, (t, o) => matchDetailed(t, { ...o, plainEdit: true }));
+      return await readEdit(text, opts, (t, o) => matchPlain(t, { ...o, plainEdit: true }));
     } catch {
       // The plain reading below.
     }

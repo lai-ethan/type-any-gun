@@ -78,7 +78,9 @@ const fitted = (r: Recipe) => { const f = fitToBudget(r, 100); return cost(f) <=
  */
 // untraceable 58 → 100: the round-4 ruling drops the unasked statuses many payloads were traced by (a pizza no
 // longer glues, a rubber duck no longer blinds); they are still drawn as themselves and fire as their delivery says.
-const CEILING = { plain: 1, untraceable: 100, model: 99, hold: 28 };
+// untraceable 100 → 111: one intrinsic effect per typed noun (compose.ts) leaves a noun only its single most obvious
+// behaviour, so a few more ideas are traced by one fewer property.
+const CEILING = { plain: 1, untraceable: 111, model: 99, hold: 28 };
 
 describe('300 ideas, end to end', () => {
   it('there are 300', () => expect(IDEAS.length).toBeGreaterThanOrEqual(300));
@@ -115,6 +117,7 @@ describe('2,000 generated prompts (delivery × noun × modifier), end to end', (
     }
     expect(bad).toEqual([]);
     // A handful read as a plain gun on purpose ("heavy baby gun": the matcher's heavy pistol). At most 0.25%.
-    expect(plain.length, plain.join('; ')).toBeLessThanOrEqual(5);
+    // 5 → 6: one intrinsic effect per noun (a red panda or a baby has no obvious behaviour of its own left).
+    expect(plain.length, plain.join('; ')).toBeLessThanOrEqual(6);
   }, 120_000);
 });

@@ -108,6 +108,32 @@ export interface ComposeInput {
   count?: number;
   /** The verb's own traits ("tickle" → funny, dizzy). */
   verbProps?: Props;
+  /**
+   * The facts each typed describing word brought ("melted" → surface:sticky, trait:stretchy), as `from` keys
+   * ('trait:x', 'element:x', 'surface:x', 'material:x'). Every typed word (the noun and each of these) brings
+   * at most ONE intrinsic behaviour: fire burns, ice freezes, heavy knocks back, bees sting.
+   */
+  typed?: string[][];
+}
+
+/** A `from` key's fact, without its value detail ("trait:alive" stays, "mass:4" → "mass"). */
+const factKey = (from: string): string => from;
+/** How strongly a fact says what the thing does, for picking a word's one behaviour (generic life and shape last). */
+const SIGNATURE_TRAITS = new Set(['explosive', 'magnetic', 'party', 'love', 'smoky', 'healing', 'transform', 'shrinking', 'growing',
+  'returning', 'seeking', 'spinning', 'stretchy', 'sleepy', 'dizzy', 'cursed', 'valuable', 'lucky', 'angry', 'ghostly', 'stinging',
+  'venomous', 'toxic', 'blinding', 'cold', 'spicy', 'floaty']);
+/** Surfaces that say what a thing does when it lands (a ball bounces, a peel slips, glue sticks, glass shatters). */
+const ACTIVE_SURFACES = new Set(['bouncy', 'slippery', 'sticky', 'brittle', 'sharp', 'spiky']);
+function intrinsicRank(from: string, prio: number): number {
+  const [kind, what] = from.split(':') as [string, string];
+  if (kind === 'trait' && what === 'party') return prio + 40;
+  if (kind === 'trait' && what === 'explosive') return prio + 25;
+  if (kind === 'element' && what !== 'dark' && what !== 'magic') return prio + 20;
+  if (kind === 'surface' && ACTIVE_SURFACES.has(what)) return prio + 12;
+  if (kind === 'trait' && SIGNATURE_TRAITS.has(what)) return prio + 10;
+  if (kind === 'trait' && (what === 'alive' || what === 'hot' || what === 'gross' || what === 'funny' || what === 'loud' || what === 'cute' || what === 'sweet' || what === 'hatching' || what === 'musical')) return prio - 10;
+  if (kind === 'shape' || kind === 'size' || kind === 'chain') return prio - 10;
+  return prio;
 }
 
 export interface Composed { fragment: Fragment; behaviours: Behaviour[]; wishes: WishId[] }
@@ -395,6 +421,44 @@ export function compose(input: ComposeInput): Composed {
     if (hardish) addRule({ trigger: 'onHit', kinds: ['push'], power: 0.3, radius: 1.2, prio: 1, from: `material:${props.material ?? 'hard'}`, note: 'solid: knocks them back' });
     else if (fluid) addRule({ trigger: 'onExpire', kinds: ['puddle', 'slowEnemies'], power: 0.3, radius: 2, durationS: 3, ...fuel, prio: 1, from: `material:${props.material ?? 'liquid'}`, note: 'splashes into a puddle' });
     else addRule({ trigger: 'onHit', kinds: ['push'], power: 0.2, radius: 1, prio: 1, from: `shape:${props.shape ?? 'blob'}`, note: 'thumps them back' });
+  }
+
+  // ── one intrinsic behaviour per typed noun ──
+  // The payload's own facts (not the delivery's, the verb's or the body's) are grouped by the word that brought
+  // them; the noun keeps only its strongest behaviour (a rule or a flight).
+  {
+    const groups = [...(input.typed ?? []), ...(input.verbProps ? [[...input.verbProps.traits.map((x) => `trait:${x}`), ...(input.verbProps.element ? [`element:${input.verbProps.element}`] : [])]] : [])];
+    const groupOf = (from: string): number => {
+      const i = groups.findIndex((g) => g.includes(factKey(from)));
+      return i;
+    };
+    const best = new Map<number, { rank: number; rule?: RuleDraft; flight?: Flight }>();
+    const payloadFlights = behaviours.filter((b) => b.part.startsWith('flight:') && PAYLOAD_FROM.test(b.from));
+    const free = (r: RuleDraft) => !PAYLOAD_FROM.test(r.from) || r.kind.startsWith('summon');
+    for (const r of rules) {
+      if (free(r)) continue;
+      const g = groupOf(r.from), rank = intrinsicRank(r.from, r.prio);
+      const cur = best.get(g);
+      if (!cur || rank > cur.rank) best.set(g, { rank, rule: r });
+    }
+    for (const b of payloadFlights) {
+      const g = groupOf(b.from), rank = intrinsicRank(b.from, 7);
+      const cur = best.get(g);
+      if (!cur || rank > cur.rank) best.set(g, { rank, flight: b.part.slice('flight:'.length) as Flight });
+    }
+    // A describing word typed with it says what it does ("explosive", "melted"): those are kept as said; the
+    // noun's own facts (group -1) give it its one obvious behaviour.
+    const keepRules = new Set([...best.values()].map((x) => x.rule).filter(Boolean));
+    const keepFlights = new Set([...best.values()].map((x) => x.flight).filter(Boolean));
+    for (let i = rules.length - 1; i >= 0; i--) if (!free(rules[i]!) && groupOf(rules[i]!.from) < 0 && !keepRules.has(rules[i]!)) rules.splice(i, 1);
+    for (const b of payloadFlights) {
+      const f = b.part.slice('flight:'.length) as Flight;
+      if (keepFlights.has(f) || groupOf(b.from) >= 0) continue;
+      // A flight another (kept) fact also gives stays.
+      if (behaviours.some((o) => o !== b && o.part === b.part && !payloadFlights.includes(o))) continue;
+      flights.splice(flights.indexOf(f), 1);
+      behaviours.splice(behaviours.indexOf(b), 1);
+    }
   }
 
   // ── assemble ──

@@ -37,10 +37,18 @@ describe('readback: every span of the prompt is accounted for', () => {
   });
 
   it('a made-up word that the reader guessed at is reported as a guess, not as understood', async () => {
+    const r = await read('shotgun that is very glorptastic');
+    const s = r.readback!.find((x) => /glorptastic/.test(x.text))!;
+    expect(['guess', 'unknown']).toContain(s.status);
+    expect(s.became).toMatch(/guess|not built/);
+  });
+
+  it('a sound is said as flavour only and costs nothing', async () => {
     const r = await read('shotgun that sings opera');
     const s = r.readback!.find((x) => /sings/.test(x.text))!;
-    expect(s.status).toBe('guess');
-    expect(s.became).toMatch(/guess/);
+    expect(s.status).toBe('merged');
+    expect(s.became).toMatch(/flavour only/);
+    expect(r.budget!.items.some((i) => /sings|opera/.test(i.words) && i.cost !== 0)).toBe(false);
   });
 
   it('a content word that does nothing is NOT understood (never silently dropped)', async () => {

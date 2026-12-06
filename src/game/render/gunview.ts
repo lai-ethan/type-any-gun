@@ -41,6 +41,7 @@ import { HELD_PAYLOAD } from './holdfamilies';
 import { GuardPlate } from './guardplate';
 import { recipeModel } from './conceptlook';
 import { typedObject } from './objectmodels';
+import { objectGunModel, paintModel } from './gunframes';
 import { buildTrapModel, trapKindOf } from './traps3d';
 import { modelGeometries } from './shotmesh';
 import type { ShotModel } from './shotmodels';
@@ -178,6 +179,8 @@ export const HELD_TRAP_SCALE = 0.13;
 const HELD_TRAP_AT: readonly [number, number, number] = [0, 0.03, -0.07];
 /** The size a held payload is drawn at, m (models fit the unit sphere). */
 export const HELD_SIZE = 0.06;
+/** The paints a rainbow gun spreads its hues over. */
+const BODY_PAINTS = new Set<PartSpec['paint']>(['primary', 'secondary', 'main', 'accent', 'dark']);
 const heldGeo = new WeakMap<ShotModel, THREE.BufferGeometry>();
 let heldMat: THREE.MeshLambertMaterial | null = null;
 /** A payload model as one mesh for the hand (lit and glow parts together; geometry cached per model). */
@@ -272,7 +275,7 @@ export function viewKey(r: Pick<Recipe, 'look' | 'emitter' | 'rules'> & Partial<
   const family = gunFamily(r.look, r.emitter, r);
   const theme = gunTheme(r);
   const layout = themeLayout(gunLayout(r.look, r.emitter, r, family), family, familyDef(family).hold.grip, theme);
-  return `${viewSignature(family, theme, layout)}|${typedOf(r) ?? ''}|${r.look.primary}|${r.look.secondary}|${r.look.recoil}|${r.emitter.kind}|${r.emitter.rate}|${r.look.glow ?? 0}|${r.look.scale ?? 1}`;
+  return `${viewSignature(family, theme, layout)}|${typedOf(r) ?? ''}|${r.look.primary}|${r.look.secondary}|${r.look.recoil}|${r.emitter.kind}|${r.emitter.rate}|${r.look.glow ?? 0}|${r.look.scale ?? 1}|${r.look.paint ?? 0}|${r.look.object ?? ''}`;
 }
 
 export class GunView implements GunDrawer {
@@ -526,9 +529,11 @@ export class GunView implements GunDrawer {
     this.theme = theme;
     // Paints: the look's colours toned toward gunmetal (no toy plastic), the accent from the element (gunmats.ts);
     // a payload's theme paints the body in the payload's own colours and finish.
-    const pal = gunMaterialColors(colorOf(look.primary), colorOf(look.secondary), accentOf(recipe, colorOf(theme.derived ? look.secondary : theme.colours[1])));
+    const typedPaint = (look.paint ?? 0) > 0;
+    const pal = gunMaterialColors(colorOf(look.primary), colorOf(look.secondary), accentOf(recipe, colorOf(theme.derived ? look.secondary : theme.colours[1])), typedPaint);
     const fin = FINISH_MAT[theme.finish];
-    const tc = theme.colours.map((c) => colorOf(c).clone());
+    // A typed colour is the colour shown, over a payload's own colours too.
+    const tc = typedPaint ? [pal.primary.clone(), pal.secondary.clone(), colorOf(theme.colours[2]).clone()] : theme.colours.map((c) => colorOf(c).clone());
     const themed = !theme.derived;
     const mat = (paint: PartSpec['paint']): THREE.MeshStandardMaterial => {
       switch (paint) {
@@ -585,10 +590,22 @@ export class GunView implements GunDrawer {
       new THREE.Vector3(rand(-0.2, 0.9), rand(-1.1, -0.6), rand(0.1, 0.6)),
       new THREE.Quaternion().setFromEuler(new THREE.Euler(rand(-3, 3), rand(-3, 3), rand(-3, 3))),
     ];
+    // Rainbow (Look.paint 2): each body part its own hue round the wheel.
+    const rainbow = look.paint === 2;
+    const hues = new Map<number, THREE.MeshStandardMaterial>();
+    const rainbowMat = (i: number): THREE.MeshStandardMaterial => {
+      const k = i % 6;
+      let m = hues.get(k);
+      if (!m) { m = new THREE.MeshStandardMaterial({ color: new THREE.Color().setHSL(k / 6, 0.85, 0.55), flatShading: true, roughness: 0.4, metalness: 0.2 }); hues.set(k, m); }
+      return m;
+    };
+    // A gun that is a thing (a duck cannon, a vacuum) is drawn as that thing, in a typed colour when one was typed.
+    const own0 = this.family === 'objectgun' ? objectGunModel(look.object) : null;
+    const thing = own0 ? paintModel(own0, look.primary, !!look.paint, look.object) : null;
     this.parts = specs.map((spec, i) => {
       const model = spec.role === 'loaded' || spec.role === 'crawl';
-      const body = spec.role === 'object' && obj ? obj.body ?? obj.shot : null;
-      const mesh = body ? heldMesh(body) : model ? heldMesh(payload) : new THREE.Mesh(GEO[spec.shape], paint(spec.paint));
+      const body = spec.role === 'object' ? (this.family === 'objectgun' ? thing : obj ? obj.body ?? obj.shot : null) : null;
+      const mesh = body ? heldMesh(body) : model ? heldMesh(payload) : new THREE.Mesh(GEO[spec.shape], rainbow && BODY_PAINTS.has(spec.paint) ? rainbowMat(i) : paint(spec.paint));
       // A typed tool fills its box: the model (radius 1) as long as the box, facing down the barrel.
       if (body) mesh.scale.setScalar(objectScale(body, spec.size));
       else if (model) mesh.scale.setScalar(spec.size[0]);
@@ -637,7 +654,7 @@ export class GunView implements GunDrawer {
         spin: 0, spinAngle: 0, spinAxis: Y_AXIS, phase: rand(0, Math.PI * 2), role: 'payload', baseScale: mesh.scale.clone(),
       });
     }
-    this.mats = [...byPaint.values()];
+    this.mats = [...byPaint.values(), ...hues.values()];
     // look.glow ("glowing", "neon"): every painted part lights itself in its own colour, so the gun reads in the dark.
     if (look.glow === 1) {
       for (const m of this.mats) {

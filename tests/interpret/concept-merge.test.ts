@@ -23,11 +23,12 @@ describe("the owner's four examples, through the matcher", () => {
     expect(d.readNotes.join(' ')).toMatch(/'shell' read as/);
   });
 
-  it('poop launcher: glue on hit, a puddle where it lands, a stink that repels; a goo blob model', async () => {
+  // Ruling (one intrinsic effect per typed noun): poop brings its one obvious behaviour, the stink that repels
+  // (it used to bring glue, a puddle and the stink at once).
+  it('poop launcher: a stink that repels, and nothing more unasked; a goo blob model', async () => {
     const r = await matchRecipe('poop launcher');
-    expect(has(r, 'glue', 'onHit')).toBe(true);
-    expect(has(r, 'puddle', 'onExpire')).toBe(true);
     expect(has(r, 'repelAura')).toBe(true);
+    expect(kinds(r).filter((k) => ['glue', 'puddle', 'repelAura'].includes(k))).toHaveLength(1);
     expect(r.emitter.kind).toBe('thrown');
     const m = parseModel(r.projectile.model)!;
     expect(m.shape).toBe('blob');
@@ -110,7 +111,7 @@ describe('precedence: explicit words beat inferred ones', () => {
   it('a mechanic word the matcher reads stays the matcher\'s, alongside the concept', async () => {
     const r = await matchRecipe('homing poop launcher');
     expect(r.projectile.flight).toContain('homing');
-    expect(kinds(r)).toEqual(expect.arrayContaining(['glue', 'puddle']));
+    expect(kinds(r)).toContain('repelAura');
     const e = await matchRecipe('poop launcher that explodes when I reload');
     expect(e.rules.some((x) => x.effect.kind === 'explode' && x.trigger === 'onReload')).toBe(true);
   });
@@ -127,7 +128,9 @@ describe('precedence: explicit words beat inferred ones', () => {
       'bullets that look like shotgun shells', 'freezing pistol', 'flamethrower', 'rocket launcher', 'mines behind me when i dash']) {
       const a = await matchLexicon(t);
       const b = await matchDetailed(t);
-      expect(b.recipe, t).toEqual(a.recipe);
+      // The in-hand shape (frame.ts: the weapon class, barrels, attachments) is drawn from the words, not a payload.
+      const plainLook = ({ frame: _f, barrels: _b, attach: _a, object: _o, paint: _p, ...look }: typeof b.recipe.look) => look;
+      expect({ ...b.recipe, look: plainLook(b.recipe.look) }, t).toEqual({ ...a.recipe, look: plainLook(a.recipe.look) });
     }
   });
 
@@ -163,7 +166,7 @@ describe('precedence: explicit words beat inferred ones', () => {
   it('a typed name wins over the concept\'s', async () => {
     const r = await matchRecipe('poop launcher called the stinker');
     expect(r.look.name).toBe('The Stinker');
-    expect(kinds(r)).toContain('glue');
+    expect(kinds(r)).toContain('repelAura');
   });
 
   it('a "new:" prefix is only the kind of request', async () => {
@@ -201,7 +204,7 @@ describe('edits go through the concept engine too', () => {
     const shotgun = await matchRecipe('shotgun');
     const r = await matchRecipe('make it shoot poop', { previous: shotgun });
     expect(r.emitter.kind).toBe('spread');
-    expect(kinds(r)).toEqual(expect.arrayContaining(['glue']));
+    expect(kinds(r)).toEqual(expect.arrayContaining(['repelAura']));
   });
 });
 

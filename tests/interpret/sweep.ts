@@ -286,7 +286,7 @@ export const MECHANICS: readonly Mechanic[] = [
   // Poison is its own damage over time now (not a burn).
   { name: 'poison', re: /\b(poison\w*|toxic\w*|venom\w*|noxious)\b/, ok: (f) => anyKind(f, 'poison', 'gasCloud', 'burn') },
   { name: 'shock', re: /\b(lightning|electric\w*|shocks?|shocking|tesla|zap\w*|thunder\w*|volts?|emp|taser|stun gun)\b/, ok: (f) => anyKind(f, 'shock') },
-  { name: 'homing', re: /\b(homing|seek\w*|tracking|guided|heat seeking|bees|hornets?|wasps?|drones?|never misses|aimbot|magic missile)\b/,
+  { name: 'homing', re: /\b(homing|seek\w*|tracking|guided|heat seeking|drones?|never misses|aimbot|magic missile)\b/,
     ok: (f) => anyFlight(f, 'homing') || (f.top.emitter.aimAssist ?? 0) > 0 },
   { name: 'bounce', re: /\b(bounc\w*|ricochet\w*|rubber|pinball)\b/, unless: /\bbouncing betty\b/, ok: (f) => anyFlight(f, 'bouncing') },
   { name: 'pierce', re: /\b(pierc\w*|penetrat\w*|through enemies|through everything|railgun|drill\w*)\b/, ok: (f) => anyFlight(f, 'piercing', 'phasing') },

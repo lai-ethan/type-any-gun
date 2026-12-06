@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { armLayout, eulerToward, gunLayout, placed, GRIP_ARM_DIR, OFF_ARM_DIR } from '../../../src/game/render/gunparts';
 import { BUILTIN_FAMILIES } from '../../../src/game/render/gunfamily';
+import { FRAME_FAMILIES } from '../../../src/game/render/gunframes';
 import { layoutExtent, MAX_VIEW_WIDTH, viewExtent, type RigPose } from '../../../src/game/render/viewbounds';
 import { EQUIP, EMPTY_CLICK, INSPECT, familyStyle, fireClip, reloadClip, type Channel } from '../../../src/game/render/viewanim';
 import { sample, type Clip } from '../../../src/game/render/curve';
@@ -55,7 +56,7 @@ describe('the gun in view stays in its corner', () => {
   });
 
   // Every weapon family, unnamed (so the family is forced, not picked by a name).
-  const unnamed = { ...STARTER.look, name: '' };
+  const unnamedPlain: Look = { ...STARTER.look, name: '' };
   /** The rig pose a clip gives at progress `t` (as GunView sums its channels; `lower` drops and tips the gun). */
   function poseAt(c: Clip<Channel>, t: number): RigPose {
     const v = (ch: Channel) => { const tr = c.tracks[ch]; return tr ? sample(tr, t) : 0; };
@@ -63,8 +64,10 @@ describe('the gun in view stays in its corner', () => {
     return { pos: [v('x'), v('y') - 0.26 * lower, v('z')], rot: [v('pitch') - 0.6 * lower, v('yaw'), v('roll')] };
   }
 
-  for (const family of BUILTIN_FAMILIES) {
-    it(`${family}: at rest within ${MAX_VIEW_WIDTH * 100}% of the width, below and right of the crosshair; with its arms under 30%`, () => {
+  // Every family, plain and with everything that can be typed onto it (8 barrels, a scope, a drum, a bayonet, a silencer, a laser).
+  const loaded = { ...unnamedPlain, barrels: 8, attach: ['scope', 'drum', 'bayonet', 'silencer', 'laser'] } as Look;
+  for (const family of [...BUILTIN_FAMILIES, ...FRAME_FAMILIES]) for (const unnamed of [unnamedPlain, loaded]) {
+    it(`${family}${unnamed === loaded ? ' (every attachment)' : ''}: at rest within ${MAX_VIEW_WIDTH * 100}% of the width, below and right of the crosshair; with its arms under 30%`, () => {
       for (const e of emitters()) {
         const l = gunLayout(unnamed, e, undefined, family);
         const x = layoutExtent(l);
@@ -77,7 +80,7 @@ describe('the gun in view stays in its corner', () => {
       }
     });
 
-    it(`${family}: through every clip (fire, reload, equip, inspect, dry click) it stays under 30% wide and never reaches the camera`, () => {
+    it(`${family}${unnamed === loaded ? ' (every attachment)' : ''}: through every clip (fire, reload, equip, inspect, dry click) it stays under 30% wide and never reaches the camera`, () => {
       for (const e of emitters()) {
         const l = gunLayout(unnamed, e, undefined, family);
         const style = familyStyle(family, e, unnamed);

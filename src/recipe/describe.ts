@@ -379,6 +379,8 @@ export function describe(r: Recipe): string {
   }
   // A companion gun names its creature ("summons a golden retriever").
   const c = r.look.companion;
-  const line = c && c !== 'pet' ? best.line.replace(/\bsummons a (?:pet|drone)\b/, `summons a ${c}`).replace(/\bplaces a turret\b/, `places a ${c}`) : best.line;
-  return line.length <= MAX ? line : line.slice(0, MAX - 1) + ELLIPSIS;
+  let line = c && c !== 'pet' ? best.line.replace(/\bsummons a (?:pet|drone)\b/, `summons a ${c}`).replace(/\bplaces a turret\b/, `places a ${c}`) : best.line;
+  // A gun read from words the reader guessed at says so first ("(guess from "tuesday") Fires ...").
+  if (r.guess) line = `(guess from ${r.guess}) ${line}`;
+  return line.length <= MAX + (r.guess ? r.guess.length + 14 : 0) ? line : line.slice(0, MAX - 1) + ELLIPSIS;
 }

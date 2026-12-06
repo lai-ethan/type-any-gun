@@ -102,6 +102,11 @@ export interface Projectile {
 export interface Effect {
   kind: EffectKind; power: number; radius: number; durationS: number;
   count: number; child?: Recipe; fuel?: 1;
+  /**
+   * What the area this effect leaves is (optional, a lowercase noun: 'black hole', 'lava', 'tar'), for the
+   * renderer to draw it as that thing; one that does not know it draws the effect's usual look.
+   */
+  thing?: string;
 }
 /**
  * `n` (2-20, optional): the rule fires only on every n-th time its trigger happens ("every 3 kills",
@@ -135,7 +140,27 @@ export interface Look {
    * "turret"): what the renderer draws its companions as. Absent: no companion of its own.
    */
   companion?: string;
+  /**
+   * The weapon class the player named, as the silhouette the hand holds (FRAME_KINDS: a revolver's cylinder,
+   * a bolt rifle's handle, a bow's limbs). Set by the interpreter from the typed weapon noun; absent: the
+   * renderer picks a family from what the gun does.
+   */
+  frame?: Frame;
+  /** 1-8: how many barrels the gun shows ("double barrel", "3 more barrels"). Absent: the frame's own. */
+  barrels?: number;
+  /** Attachments typed (ATTACH_KINDS): drawn on the gun, each one visible. */
+  attach?: Attach[];
+  /** The typed thing the gun IS ("rubber duck cannon", "vacuum gun", "mirror gun"): drawn as the gun's body. */
+  object?: string;
+  /** 1: the colours were typed (the hand shows them as they are); 2: rainbow (every part its own hue). */
+  paint?: 1 | 2;
 }
+export type Frame = 'pistol' | 'revolver' | 'smg' | 'rifle' | 'bolt' | 'sniper' | 'shotgun' | 'double' | 'pump' | 'minigun'
+  | 'launcher' | 'bow' | 'crossbow' | 'flamer' | 'staff' | 'wand';
+export const FRAME_KINDS: readonly Frame[] = ['pistol', 'revolver', 'smg', 'rifle', 'bolt', 'sniper', 'shotgun', 'double', 'pump', 'minigun',
+  'launcher', 'bow', 'crossbow', 'flamer', 'staff', 'wand'];
+export type Attach = 'scope' | 'drum' | 'bayonet' | 'silencer' | 'laser';
+export const ATTACH_KINDS: readonly Attach[] = ['scope', 'drum', 'bayonet', 'silencer', 'laser'];
 export type Hold = 'launcher' | 'gun' | 'cannon' | 'sprayer' | 'hose' | 'hands' | 'teeth' | 'glove' | 'boot' | 'held' | 'wand' | 'bow'
   | 'blade' | 'hammer' | 'whip' | 'megaphone' | 'box' | 'none'
   /** A companion's caller: a dog whistle, a drone or turret remote. A held shield (a block). */
@@ -154,6 +179,8 @@ export interface Recipe {
   cls?: string;
   /** The gun before the last change ("undo" goes back to it). At most UNDO_DEPTH levels are kept. */
   undo?: Recipe;
+  /** The words the reading guessed from (a made-up word, a theme), as the description says them: '"tuesday"'. */
+  guess?: string;
 }
 
 /** Changes "undo" can walk back. */
@@ -181,7 +208,7 @@ export const LIMITS = {
   reloadS: [0.2, 8], chargeS: [CHARGE_MIN_S, 6], kick: [0, 1], selfDamage: [0, 2], desperation: [0, 1], speed: [2, 120], size: [0.05, 3],
   gravity: [-0.5, 2], lifeS: [0.1, 10], damage: [0, 100], power: [0, 1], radius: [0, 12], durationS: [0, 10],
   effectCount: [1, 12], everyS: [0.2, 10], ruleN: [2, 20], aimAssist: [0, 1], zoom: [1, 4], hands: [1, 2], critBonus: [0, 2], rear: [0, 1], ring: [0, 1], lunge: [0, 6], maxRules: 8, maxDepth: 3, maxLive: 400,
-  scale: [0.4, 3], guard: [0, 2], reach: [1.2, 8], bayonet: [0, 1], bounces: [1, 10],
+  scale: [0.4, 3], guard: [0, 2], reach: [1.2, 8], bayonet: [0, 1], bounces: [1, 10], barrels: [1, 8],
 } as const;
 
 export const STARTER: Recipe = {
@@ -220,6 +247,8 @@ export const EFFECT_KINDS: readonly EffectKind[] = ['spawn', 'explode', 'freeze'
   'knockDown', 'glue', 'repelAura', 'shatter', 'puddle', 'gasCloud', 'poison', 'blind', 'critter', 'eat', 'slam'];
 /** The matter and creature effects (sim/matter.ts); the tagger's model is not offered them (its prompt stays short). */
 export const MATTER_KINDS: readonly EffectKind[] = ['knockDown', 'glue', 'repelAura', 'shatter', 'puddle', 'gasCloud', 'poison', 'blind', 'critter', 'eat', 'slam'];
+/** Effects that leave an area on the ground or in the air, which can say what it is (Effect.thing). */
+export const AREA_KINDS: readonly EffectKind[] = ['zone', 'puddle', 'gasCloud', 'pull'];
 /** Effects that leave something that can carry `fuel`. */
 export const FUEL_KINDS: readonly EffectKind[] = ['puddle', 'gasCloud', 'zone'];
 /** The effects that summon a companion (sim/companions.ts). */
@@ -369,6 +398,10 @@ function normalizeRule(input: unknown, depth: number): Rule | null {
     count: num(e.count, EFFECT_DEFAULTS.count, LIMITS.effectCount, true),
   };
   if (e.fuel === 1 && FUEL_KINDS.includes(kind)) effect.fuel = 1;
+  if (typeof e.thing === 'string' && AREA_KINDS.includes(kind)) {
+    const thing = e.thing.toLowerCase().replace(/[^a-z ]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 24);
+    if (thing) effect.thing = thing;
+  }
   // Children only belong to spawn, and the recipe at maxDepth may not have one.
   if (kind === 'spawn' && isObj(e.child) && depth < LIMITS.maxDepth) {
     effect.child = normalizeRecipe(e.child, depth + 1);
@@ -399,6 +432,12 @@ function normalizeLook(input: unknown): Look {
     ...(l.silent === 1 ? { silent: 1 as const } : {}),
     ...passive('scale', l.scale, 1, LIMITS.scale),
     ...(noun(l.companion) ? { companion: noun(l.companion)! } : {}),
+    ...(FRAME_KINDS.includes(l.frame as Frame) ? { frame: l.frame as Frame } : {}),
+    ...(typeof l.barrels === 'number' && Number.isFinite(l.barrels) ? { barrels: num(l.barrels, 1, LIMITS.barrels, true) } : {}),
+    ...(Array.isArray(l.attach) && l.attach.some((a) => ATTACH_KINDS.includes(a as Attach))
+      ? { attach: ATTACH_KINDS.filter((a) => (l.attach as unknown[]).includes(a)) } : {}),
+    ...(noun(l.object) ? { object: noun(l.object)! } : {}),
+    ...(l.paint === 1 || l.paint === 2 ? { paint: l.paint } : {}),
   };
 }
 
@@ -425,6 +464,7 @@ function normalizeRecipe(input: unknown, depth: number): Recipe {
     description: typeof r.description === 'string' ? r.description : STARTER.description,
   };
   if (typeof r.cls === 'string' && CLS_RE.test(r.cls)) out.cls = r.cls;
+  if (depth === 1 && typeof r.guess === 'string' && r.guess.trim() !== '') out.guess = cut(r.guess.trim(), 60);
   // A companion is named only while something summons it.
   if (out.look.companion !== undefined && !rules.some((x) => SUMMON_KINDS.includes(x.effect.kind))) delete out.look.companion;
   // Only the gun itself keeps a history, and only UNDO_DEPTH changes of it.

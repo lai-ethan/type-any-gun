@@ -1,0 +1,194 @@
+// The intent pass: what the player MEANT, said plainly before the matcher reads the words. It runs
+// on every reading (matchDetailed), so the readback's per-span re-reads see the same thing.
+//
+//   - short typos of everyday words ("taht" → that, "beez" → bees, "teh" → the): a swap of two
+//     neighbouring letters, or a trailing z for s, onto a short list of common words. Longer typos are the
+//     ladder's (ladder.ts). A made-up word is never "corrected": only words on the list are targets.
+//   - sounds ("hoots", "hums a lullaby", "quacks"): a flavour note, never a mechanic, costing nothing.
+//   - similes ("kicks like a mule", "hits like a truck"): the likeness says HOW the verb is done; the
+//     animal or thing is not added to the gun. A kick like a mule is a heavy kick: recoil and knockback.
+//   - idioms: "fan the hammer" is rapid fire; "shoots holes" is piercing.
+//   - conditions the gun cannot switch on: aiming ("when I aim") — "becomes a sniper when I aim" is a
+//     scope (it zooms and steadies the gun while aiming); anything else is said to apply all the time.
+//   - drawbacks with no mechanic ("jams if it overheats"): said as not built, and free.
+//   - a shot's adjectives that would make a companion ("fires a loyal corgi"): the corgi is the shot.
+//
+// Pure and deterministic: text in, text out, with notes for the readback.
+
+import { flatten } from './stats';
+
+/** A typed phrase the pass took out or turned into something else, and what to tell the player. */
+export interface IntentNote {
+  /** The words as typed (lower case), so the readback can find their spans. */
+  words: string[];
+  /** What the player reads: "flavour only: ...", "not built: ...", "read as ...". */
+  note: string;
+  /** flavour and notBuilt cost nothing and change nothing; read: the words became other words. */
+  kind: 'flavour' | 'notBuilt' | 'read';
+}
+
+export interface Intent { text: string; notes: IntentNote[] }
+
+/** Short everyday words a swap of letters or a z for an s is read as. */
+const SHORT_WORDS = new Set(('that this then than them they with when what fire fires shot shots bees bee gun guns ammo from into '
+  + 'have make more fast slow big huge tiny ice acid bomb nuke dogs cats bats rats ants and the your shoots bullets bullet').split(' '));
+/** Common misspellings no letter rule finds. */
+const FIXES: Record<string, string> = {
+  teh: 'the', adn: 'and', nad: 'and', taht: 'that', thta: 'that', wiht: 'with', whit: 'with', fiers: 'fires', shoting: 'shooting',
+  bulets: 'bullets', bullts: 'bullets', beez: 'bees', bes: 'bees', gunn: 'gun', shotgn: 'shotgun', shotgnu: 'shotgun', pistl: 'pistol',
+  rocekt: 'rocket', rockt: 'rocket', lazer: 'laser', lazers: 'lasers', lazor: 'laser',
+  firey: 'fiery', freezy: 'freezing', snipre: 'sniper', snyper: 'sniper', minigunn: 'minigun', revolvr: 'revolver', homming: 'homing',
+};
+
+function swapped(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  const d: number[] = [];
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) d.push(i);
+  return d.length === 2 && d[1] === d[0]! + 1 && a[d[0]!] === b[d[1]!] && a[d[1]!] === b[d[0]!];
+}
+
+/** The everyday word a short typo stands for, or undefined. `known` says the reader knows a word as it is. */
+export function shortTypo(w: string, known: (w: string) => boolean): string | undefined {
+  if (Object.hasOwn(FIXES, w)) return FIXES[w];
+  if (w.length < 3 || w.length > 6 || known(w)) return undefined;
+  for (const c of SHORT_WORDS) if (swapped(w, c)) return c;
+  if (w.endsWith('z') && SHORT_WORDS.has(`${w.slice(0, -1)}s`)) return `${w.slice(0, -1)}s`;
+  return undefined;
+}
+
+// ---------------------------------------------------------------- sounds
+
+/** Sound verbs: a flavour, never a mechanic. */
+const SOUND_VERB = String.raw`(?:hum|hums|humming|hoot|hoots|hooting|quack|quacks|quacking|sing|sings|singing|buzz|buzzes|buzzing|roar|roars|roaring`
+  + String.raw`|meow|meows|meowing|bark|barks|barking|chirp|chirps|chirping|tweet|tweets|beep|beeps|beeping|moo|moos|mooing|oink|oinks`
+  + String.raw`|squeak|squeaks|squeaking|purr|purrs|purring|growl|growls|growling|howl|howls|howling|honk|honks|honking|cluck|clucks|neigh|neighs`
+  + String.raw`|ribbit|ribbits|croak|croaks|croaking|chime|chimes|jingle|jingles|whirr|whirrs|whirs|dings|giggle|giggles|giggling|laugh|laughs|laughing`
+  + String.raw`|cackle|cackles|whistles|yodel|yodels|hiss|hisses|hissing|squeals|squawk|squawks|caw|caws|baa|baas|bleat|bleats|trills|warbles|plays)`;
+const SONG = String.raw`(?:(?:a|an|the|some|its|his|her|little|soft|sad|happy|sweet|gentle|quiet|loud|catchy|tiny|cute)\s+)*`
+  + String.raw`(?:lullaby|lullabies|song|songs|tune|tunes|melody|melodies|jingle|hymn|anthem|music|shanty|ditty|ballad|opera|aria|chorus|note|notes|serenade|theme|rap|jazz)`;
+const SOUND_RE = new RegExp(String.raw`(?:\b(?:that|which|who|and|it|also|always|constantly|softly|loudly|quietly)\s+)?\b(${SOUND_VERB})\b(?:\s+${SONG})?(?:\s+(?:when|while|as|whenever)\s+(?:it\s+|i\s+)?\w+)?`, 'g');
+/** "plays" alone is not a sound; only "plays a song". */
+const PLAYS_ALONE = /^(?:(?:that|which|who|and|it|also)\s+)?plays$/;
+
+// ---------------------------------------------------------------- similes
+
+const SIMILE_VERB = String.raw`(kicks?|kicking|hits?|hitting|punch(?:es)?|slams?|smacks?|smashes|bites?|stings?|burns?|shoots?|fires?|sounds?|moves?|runs?|flies|fly|works?|feels?|roars?|screams?|goes|hurts?|explodes?|spits?|sprays?)`;
+const SIMILE_RE = new RegExp(String.raw`\b${SIMILE_VERB}\s+(?:just\s+)?(?:like|as\s+hard\s+as|as\s+fast\s+as|as\s+much\s+as)\s+(?:a|an|the|some)?\s*([a-z]+(?:\s+[a-z]+)?)\b`, 'g');
+/** Similes whose likeness IS a weapon or a mechanic word: the matcher's likeness reading keeps them ("fires like a shotgun"). */
+const KEEP_LIKENESS = /^(?:shotgun|sniper|machine\s*gun|minigun|laser|rocket|cannon|rifle|pistol|smg|uzi|bow|crossbow|flamethrower|railgun|boomerang|grenade|bomb|missile|homing|magnet|vampire|bullet|sword|knife)s?$/;
+
+/** What a strength simile does to its verb: the plain words for it. */
+function similePlain(verb: string): string {
+  if (/^kick/.test(verb)) return 'heavy recoil knockback';
+  if (/^(hit|punch|slam|smack|smash)/.test(verb)) return 'hits hard knockback';
+  if (/^(bite|sting|hurt)/.test(verb)) return 'hits hard';
+  if (/^burn/.test(verb)) return 'burns';
+  if (/^explode/.test(verb)) return 'explodes';
+  if (/^(fly|flies|move|run|goes)/.test(verb)) return 'fast shots';
+  return '';
+}
+
+// ---------------------------------------------------------------- conditions and drawbacks
+
+const AIM = String.raw`(?:aim|aims|aiming|ads|ad\s*s|scope\s+in|scoped|scoping|zoom\s+in|zoomed\s+in|zooming|look\s+down\s+the\s+sights?|aim\s+down\s+(?:the\s+)?sights?|right\s+click)`;
+const AIM_SNIPER_RE = new RegExp(String.raw`\b(?:becomes?|turns?\s+into|transforms?\s+into|is|acts?\s+like|works?\s+like|switches\s+to)\s+(?:a|an)\s+(?:sniper(?:\s+rifle)?|scoped\s+rifle|marksman\s+rifle)\s+(?:when|while|whenever|if)\s+(?:i\s*(?:'?m)?|you(?:'re)?|we)?\s*${AIM}\b`, 'g');
+const AIM_RE = new RegExp(String.raw`\b(?:when|while|whenever|if|as)\s+(?:i\s*(?:'?m|\s+am)?|you(?:'re|\s+are)?|we)?\s*${AIM}\b`, 'g');
+const JAM_RE = /\b(?:(?:and\s+|but\s+|it\s+|that\s+)?(?:sometimes\s+|randomly\s+|occasionally\s+)?(?:jams?|jamming|misfires?|misfiring)(?:\s+(?:if|when|whenever|once)\s+(?:it\s+)?(?:over\s*heats?|gets\s+(?:too\s+)?hot|is\s+(?:too\s+)?hot|fires\s+too\s+(?:much|fast)))?|(?:and\s+|but\s+)?(?:it\s+)?over\s*heats?(?:\s+(?:if|when)\s+(?:i|you)\s+(?:fire|shoot)\s+too\s+(?:much|fast|long))?)\b/g;
+const HAMMER_RE = /\b(?:can\s+|lets?\s+(?:me|you)\s+)?fan(?:s|ning)?\s+(?:the\s+)?hammer\b/g;
+const HOLES_RE = /\b(?:shoots|fires|punches|makes|leaves|blows|puts|shoot|fire|punch)\s+holes(?:\s+(?:in|into|through)\s+(?:them|enemies|things|everything|everyone|walls))?\b/g;
+const LOYAL_RE = /\b((?:fires|shoots|launches|throws|spits|lobs|fire|shoot|launch|throw)\s+(?:a|an|the|some)?\s*)(loyal|faithful|trusty|devoted|obedient|good|friendly|brave)\s+(?=[a-z])/g;
+const SHOULDER_RE = /\b(an?\s+|the\s+|my\s+)?([a-z]+)\s+(?:that\s+)?(?:sits|sitting|perched|riding|rides)?\s*on\s+(?:my|your|the)\s+shoulders?\b/gi;
+
+const NUMBER_WORD: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, another: 1, an: 1 };
+const BARRELS_RE = /\b(\d|one|two|three|four|five|six|seven|eight|another)\s+(?:more\s+|extra\s+|additional\s+)?barrels?\b/gi;
+
+/** "kicks like a mule" kept the gun gun-shaped: "kick" here is the gun's kick, not a melee kick. */
+
+/**
+ * Reads `text0` for intent: returns the text the matcher should read and a note for every phrase it
+ * took out or rewrote. `known` is the reader's own vocabulary (matcher.knowsWord), so a word it reads as
+ * it is is never "corrected".
+ */
+export function readIntent(text0: string, known: (w: string) => boolean = () => false): Intent {
+  if (typeof text0 !== 'string' || text0.trim() === '') return { text: text0, notes: [] };
+  const notes: IntentNote[] = [];
+  let t = flatten(text0).replace(/[’`]/g, '\'');
+  const wordsOf = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}' ]+/gu, ' ').trim().split(/\s+/).filter(Boolean);
+
+  // Short typos, word by word.
+  t = t.replace(/[\p{L}]+/gu, (w) => {
+    const fix = shortTypo(w.toLowerCase(), known);
+    if (fix === undefined || fix === w.toLowerCase()) return w;
+    notes.push({ words: [w.toLowerCase()], note: `read as "${fix}" (a typo)`, kind: 'read' });
+    return fix;
+  });
+
+  // Aim: a sniper while aiming is a scope; anything else while aiming applies all the time.
+  t = t.replace(AIM_SNIPER_RE, (m) => {
+    notes.push({ words: wordsOf(m), note: 'read as a scope: aiming (right mouse) zooms in and steadies the gun', kind: 'read' });
+    return ' with a scope ';
+  });
+  t = t.replace(AIM_RE, (m) => {
+    notes.push({ words: wordsOf(m), note: 'not built: "when I aim" (nothing can switch on aiming yet), so the rest is always on', kind: 'notBuilt' });
+    return ' ';
+  });
+
+  // Idioms.
+  t = t.replace(HAMMER_RE, (m) => {
+    notes.push({ words: wordsOf(m), note: 'read as rapid fire (fanning the hammer)', kind: 'read' });
+    return ' rapid fire ';
+  });
+  t = t.replace(HOLES_RE, (m) => {
+    notes.push({ words: wordsOf(m), note: 'read as piercing shots (they punch holes through)', kind: 'read' });
+    return ' piercing ';
+  });
+  t = t.replace(LOYAL_RE, (_m, lead: string, adj: string) => {
+    notes.push({ words: [adj], note: `flavour only: "${adj}" (it is the shot, not a pet)`, kind: 'flavour' });
+    return lead;
+  });
+
+  // "an owl on my shoulder": a companion that rides with you (a pet), not a shot.
+  t = t.replace(SHOULDER_RE, (m, a: string, who: string) => {
+    notes.push({ words: wordsOf(m).filter((w) => w !== who && !['a', 'an', 'the', 'my', 'on'].includes(w)), note: `read as a pet ${who} at your side (it rides on your shoulder)`, kind: 'read' });
+    return ` ${a ?? ''}pet ${who} `;
+  });
+
+  // Drawbacks with no mechanic.
+  t = t.replace(JAM_RE, (m) => {
+    if (m.trim() === '') return m;
+    notes.push({ words: wordsOf(m).filter((w) => !['and', 'but', 'it', 'that', 'if', 'when', 'i', 'you'].includes(w)), note: `not built: "${m.trim()}" (there is no jamming or heat mechanic)`, kind: 'notBuilt' });
+    return ' ';
+  });
+
+  // Similes.
+  t = t.replace(SIMILE_RE, (m, verb: string, like: string) => {
+    if (KEEP_LIKENESS.test(like)) return m;
+    const plain = similePlain(verb);
+    const likeWords = wordsOf(m).slice(1).filter((w) => !['a', 'an', 'the', 'some', 'like', 'as', 'just', 'hard', 'fast', 'much'].includes(w));
+    notes.push({ words: likeWords, note: `flavour only: "like a ${like}" says how it ${verb.replace(/s$/, '')}s${plain ? ` (read as ${plain})` : ''}`, kind: 'flavour' });
+    return plain ? ` ${plain} ` : ` ${verb} `;
+  });
+
+  // A count of barrels is one idea ("3 more barrels": one row, one price), not a number and a noun.
+  for (const m of t.matchAll(BARRELS_RE)) {
+    const n = NUMBER_WORD[m[1]!.toLowerCase()] ?? Number(m[1]);
+    const more = /more|extra|additional|another/i.test(m[0]);
+    notes.push({ words: wordsOf(m[0]), note: `${more ? `adds ${n}` : `${n} in all`}, one shot from each barrel`, kind: "read" });
+  }
+
+  // Sounds.
+  t = t.replace(SOUND_RE, (m) => {
+    const ws = wordsOf(m);
+    if (PLAYS_ALONE.test(m.trim())) return m;
+    const sound = ws.find((w) => new RegExp(`^${SOUND_VERB}$`).test(w)) ?? ws[0]!;
+    const song = ws.filter((w) => w !== sound && !['that', 'which', 'who', 'and', 'it', 'also', 'a', 'an', 'the', 'some', 'when', 'while', 'as', 'whenever', 'i'].includes(w));
+    notes.push({ words: [sound, ...song], note: `flavour only: it ${sound}${song.length ? ` ${song.join(' ')}` : ''} (a sound, no mechanic, free)`, kind: 'flavour' });
+    return ' ';
+  });
+
+  t = t.replace(/\s{2,}/g, ' ').replace(/\s+([,.!?])/g, '$1').trim();
+  if (notes.length === 0) return { text: text0, notes };
+  // Nothing left: the gun is a plain one (the notes still say what was typed).
+  if (!/[\p{L}\p{N}]/u.test(t)) t = 'gun';
+  return { text: t, notes };
+}

@@ -121,7 +121,10 @@ describe('interpret', () => {
     expect(calls).toHaveLength(1);
     expect(res.via).toBe('matcher');
     expect(res.modelMs).not.toBeNull();
-    expect(res.recipe).toEqual(finish(await matchRecipe(ODD)));
+    // The matcher's gun, its guess said in the description ("(guess from ...)", index.ts markGuesses).
+    expect(res.recipe.guess).toBeDefined();
+    expect(res.recipe.description).toMatch(/^\(guess from /);
+    expect({ ...res.recipe, guess: undefined, description: '' }).toEqual({ ...finish(await matchRecipe(ODD)), guess: undefined, description: '' });
   });
 
   it('falls back on timeout', async () => {
@@ -130,7 +133,7 @@ describe('interpret', () => {
     expect(res.via).toBe('matcher');
     expect(res.ms).toBeLessThan(500);
     expect(calls[0]!.signal!.aborted).toBe(true);
-    expect(res.recipe).toEqual(finish(await matchRecipe(ODD)));
+    expect({ ...res.recipe, guess: undefined, description: '' }).toEqual({ ...finish(await matchRecipe(ODD)), guess: undefined, description: '' });
   });
 
   it('falls back on junk and truncated replies', async () => {

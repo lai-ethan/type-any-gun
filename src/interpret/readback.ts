@@ -17,6 +17,7 @@ import { normalize, type Recipe } from '../recipe/schema';
 import { ARCHETYPES, LEXICON } from './lexicon';
 import { CONDITIONS, withoutRename, type MatchDetail, type MatchOptions } from './matcher';
 import { flatten, readStats } from './stats';
+import type { IntentNote } from './intent';
 
 export type ReadStatus = 'applied' | 'guess' | 'merged' | 'filler' | 'unknown';
 export interface ReadSpan {
@@ -40,6 +41,9 @@ const FILLER = new Set(('the a an of to and or with that which it its it\'s is a
   + 'one gun weapon thing thingy deal deals dealing dealt does do').split(/\s+/));
 /** Kept out of FILLER: "one" and "gun", "like", "on", "at" ... can be meaningful; these are only filler when nothing else reads them. */
 const SOFT_FILLER = new Set(['one', 'gun', 'weapon', 'like', 'on', 'at', 'in', 'into', 'for', 'from', 'as', 'thing', 'thingy', 'that', 'which', 'it', 'its']);
+
+/** Joining words: they shape how the others are read, never an idea (or a price) of their own. */
+const STRUCTURE = new Set('whose who whom if when while whenever once until unless because since then after before so each every also but though although than while where wherever'.split(' '));
 
 /** Lexicon phrases by first word: grouped spans ("big explosion", "infinite ammo") are read and priced as one. */
 const PHRASES: Map<string, string[][]> = (() => {
@@ -170,6 +174,24 @@ const playKey = (r: Recipe): string => {
     n.look.companion ?? '']);
 };
 const colourKey = (r: Recipe): string => `${r.look.primary}${r.look.secondary}`;
+/** What the hand shows (frame.ts): the weapon's silhouette, barrels, attachments, the thing it is. */
+const shapeKey = (r: Recipe): string => `${r.look.frame ?? ''}|${r.look.barrels ?? ''}|${(r.look.attach ?? []).join('+')}|${r.look.object ?? ''}`;
+const FRAME_SAID: Record<string, string> = {
+  pistol: 'a pistol', revolver: 'a revolver with its cylinder', smg: 'an SMG', rifle: 'a rifle', bolt: 'a bolt-action rifle', sniper: 'a sniper rifle',
+  shotgun: 'a shotgun', double: 'a double-barrelled shotgun', pump: 'a pump shotgun', minigun: 'a minigun with its barrel cluster',
+  launcher: 'a launcher tube', bow: 'a bow', crossbow: 'a crossbow', flamer: 'a flamethrower with its tank', staff: 'a staff', wand: 'a wand',
+};
+/** How the gun in hand changed, in a few words ("in hand: a scope, 4 barrels"). */
+function shapeSummary(a: Recipe, b: Recipe): string {
+  const parts: string[] = [];
+  if (b.look.frame && b.look.frame !== a.look.frame) parts.push(`held as ${FRAME_SAID[b.look.frame] ?? b.look.frame}`);
+  const itself = b.look.object && b.look.object !== a.look.object ? `the gun itself (${/^[aeiou]/.test(b.look.object) ? 'an' : 'a'} ${b.look.object} with a barrel)` : '';
+  if ((b.look.barrels ?? 0) !== (a.look.barrels ?? 0) && b.look.barrels) parts.push(`${b.look.barrels} barrels`);
+  for (const x of b.look.attach ?? []) if (!(a.look.attach ?? []).includes(x)) parts.push(`a ${x === 'laser' ? 'laser sight' : x === 'drum' ? 'drum magazine' : x} on it`);
+  for (const x of a.look.attach ?? []) if (!(b.look.attach ?? []).includes(x)) parts.push(`the ${x} taken off`);
+  const hand = parts.length ? `in hand: ${parts.join(', ')}` : '';
+  return [itself, hand].filter(Boolean).join('; ') || 'how it looks';
+}
 
 const TRIGGER_WORDS: Record<string, string> = {
   onHit: 'on hit', onExpire: 'where it lands', onKill: 'on kill', onFire: 'when fired', always: 'always', onReload: 'on reload',
@@ -191,6 +213,7 @@ export function changeSummary(without: Recipe, full: Recipe): string {
   const ga = a.emitter.guard ?? 0;
   const gb = b.emitter.guard ?? 0;
   if (gb > ga) parts.push(gb >= 2 && ga >= 1 ? 'the shield sends shots back' : `a held shield: hold aim (right mouse) or crouch to raise it${gb >= 2 ? ', it sends shots back' : ''}`);
+  if ((b.emitter.aimAssist ?? 0) > (a.emitter.aimAssist ?? 0)) parts.push('a laser sight: shots pull a little toward the crosshair');
   if ((b.emitter.bayonet ?? 0) > (a.emitter.bayonet ?? 0)) parts.push('a bayonet: stabs what is in reach instead of shooting it');
   const bb = b.projectile.bounces;
   if (bb !== undefined && bb !== a.projectile.bounces) parts.push(bb === 1 ? 'bounces once' : `bounces ${bb} times`);
@@ -244,7 +267,7 @@ function noteFor(notes: readonly string[], words: string): { guess: boolean; to:
     const m = /^(.+?) → (.+?)( \(guess\))?$/.exec(n);
     if (!m) continue;
     const typed = m[1]!.replace(/^'|'$/g, '').toLowerCase();
-    if (typed === words || words.split(' ').includes(typed)) return { guess: m[3] !== undefined, to: m[2]! };
+    if (typed === words || words.split(' ').includes(typed)) return { guess: m[3] !== undefined || m[2] === 'a theme', to: m[2]! };
   }
   return undefined;
 }
@@ -277,8 +300,53 @@ export async function readBack(text: string, previous: Recipe | undefined, full:
     named = { start: i, end: i + text.length - cut.length + 1 };
   }
   let namedSaid = false;
+  // What the intent pass (intent.ts) took out or rewrote: flavour and unbuilt words are said as such and cost
+  // nothing; a phrase it rewrote ("fan the hammer", "becomes a sniper when I aim") is read and priced as one.
+  const intents = full.intent ?? [];
+  const intentOf = (ws: string[]): IntentNote | undefined => {
+    const content = ws.filter((w) => !FILLER.has(w));
+    if (content.length === 0) return undefined;
+    return intents.find((n) => content.every((w) => n.words.includes(w)));
+  };
+  const intentDone = new Set<IntentNote>();
+  const phraseEnd = new Map<IntentNote, number>();
   for (const s of spans) {
     const typed = text.slice(s.start, s.end);
+    const iws = flatten(typed).replace(/'/g, '').trim().split(/\s+/);
+    const intent = !s.stat ? intentOf(iws) : undefined;
+    if (intent && (intent.kind !== 'read' || intent.words.length > 1)) {
+      if (intent.kind === 'flavour') { out.push({ text: typed, start: s.start, end: s.end, status: 'merged', became: intent.note }); continue; }
+      if (intent.kind === 'notBuilt') { out.push({ text: typed, start: s.start, end: s.end, status: 'unknown', became: intent.note }); continue; }
+      if (intentDone.has(intent)) {
+        // A later span of a phrase already said (adjacent: one row; apart: "part of").
+        if (!phraseEnd.has(intent) || s.start > phraseEnd.get(intent)!) out.push({ text: typed, start: s.start, end: s.end, status: 'merged', became: `part of "${intent.words.join(' ')}"` });
+        continue;
+      }
+      intentDone.add(intent);
+      // Every span of the rewritten phrase taken out together; the row covers the run of them that starts here.
+      let rest = text;
+      let end = s.end, run = true;
+      for (const o of spans) {
+        const ows = flatten(text.slice(o.start, o.end)).replace(/'/g, '').trim().split(/\s+/);
+        const mine = !o.stat && intentOf(ows) === intent;
+        if (mine) rest = blank(rest, o.start, o.end);
+        if (o.start >= s.end && run) {
+          if (mine || ows.every((w) => FILLER.has(w))) { if (mine) end = o.end; } else run = false;
+        }
+      }
+      phraseEnd.set(intent, end);
+      const phrase = text.slice(s.start, end);
+      const without = /[\p{L}\p{N}]/u.test(rest) ? (await read(rest, previous ? { previous } : {})).recipe : previous ? normalize(previous) : (await read('pistol', {})).recipe;
+      const became = playKey(without) !== fullKey ? `${intent.note}: ${changeSummary(without, full.recipe)}` : intent.note;
+      out.push({ text: phrase, start: s.start, end, status: 'applied', became });
+      if (playKey(without) !== fullKey) priced.push({ words: phrase, became, full: full.recipe, without });
+      continue;
+    }
+    // A typo of a joining word ("taht") joins like the word it stands for.
+    if (intent && intent.kind === 'read' && /^read as "(.+)" \(a typo\)$/.test(intent.note)) {
+      const to = /^read as "(.+)" \(a typo\)$/.exec(intent.note)![1]!;
+      if (FILLER.has(to) || STRUCTURE.has(to)) { out.push({ text: typed, start: s.start, end: s.end, status: 'merged', became: intent.note }); continue; }
+    }
     if (named && s.start >= named.start && s.end <= named.end) {
       if (!namedSaid) {
         namedSaid = true;
@@ -316,12 +384,26 @@ export async function readBack(text: string, previous: Recipe | undefined, full:
       out.push({ text: typed, start: s.start, end: s.end, status: 'applied', became: `the base gun: ${words}`, kind: 'damage' });
       continue;
     }
+    if (changed && STRUCTURE.has(words)) {
+      // A joining word ("whose", "if", "then") shapes how the others are read: it is not an idea of its own.
+      out.push({ text: typed, start: s.start, end: s.end, status: 'merged', became: 'joins the words around it' });
+      continue;
+    }
     if (changed) {
       const became = changeSummary(without!, full.recipe);
       const guess = note?.guess === true;
       out.push({ text: typed, start: s.start, end: s.end, status: guess ? 'applied' : 'applied', became: guess ? `${became} (guess)` : became });
       if (guess) out[out.length - 1]!.status = 'guess';
       priced.push({ words: typed, became, full: full.recipe, without: without! });
+      continue;
+    }
+    if (without && shapeKey(without) !== shapeKey(full.recipe)) {
+      // A thing that is the gun and fires the shots, with no weapon noun, is the base ("toaster (base)").
+      if (full.recipe.look.object && without.look.object !== full.recipe.look.object && !base && !previous
+        && new RegExp(`\\b${words}\\s+(?:that|which|who)\\s+(?:shoots|fires|throws|launches|spits|lobs|sprays)\\b`, 'i').test(flatten(text))) {
+        base = { words: typed, became: 'the base gun: the thing that fires the shots' };
+      }
+      out.push({ text: typed, start: s.start, end: s.end, status: 'applied', became: shapeSummary(without, full.recipe), kind: 'look' });
       continue;
     }
     if (without && colourKey(without) !== colourKey(full.recipe) && ws.some((w) => COLOUR_WORDS.has(w))) {
@@ -346,7 +428,7 @@ export async function readBack(text: string, previous: Recipe | undefined, full:
     const knows = ws.every((w) => known(w));
     if (note && !note.guess) out.push({ text: typed, start: s.start, end: s.end, status: 'merged', became: `read as ${note.to}` });
     else if (knows) out.push({ text: typed, start: s.start, end: s.end, status: 'merged', became: 'already said by the words around it' });
-    else out.push({ text: typed, start: s.start, end: s.end, status: 'unknown', became: 'not understood' });
+    else out.push({ text: typed, start: s.start, end: s.end, status: 'unknown', became: `not built: ${words} (not understood; it changed nothing and costs nothing)` });
   }
   // No weapon noun: the thing the gun is or shoots ("a toaster", "a pet dog") is the base gun, not an extra.
   if (!base && !previous) {
@@ -384,6 +466,10 @@ export async function readBack(text: string, previous: Recipe | undefined, full:
     if (it && sp.status === 'guess') it.guess = true;
     if (it) sp.kind = it.kind;
     else if (!sp.kind) sp.kind = 'look';
+  }
+  // "pulls then flings": "then" orders the effects; the rules run in the order typed.
+  if (full.recipe.rules.length >= 2) {
+    for (const row of out) if (row.status === 'filler' && /^(?:and\s+)?then$/i.test(row.text.trim())) { row.status = 'merged'; row.became = 'orders them: each hit does these in the order typed'; }
   }
   return { readback: out, budget };
 }

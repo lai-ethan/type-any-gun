@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { matchRecipe } from '../../../src/interpret/matcher';
 import { BUILTIN_FAMILIES, gunFamily } from '../../../src/game/render/gunfamily';
 import { familyDef, gunLayout, type GunLayout } from '../../../src/game/render/gunparts';
+import { FRAME_FAMILIES } from '../../../src/game/render/gunframes';
 import { gunTheme, themeLayout } from '../../../src/game/render/guntheme';
 import { MAX_VIEW_AREA, viewArea, viewExtent, type RigPose } from '../../../src/game/render/viewbounds';
 import { fireClip, familyStyle, type Channel } from '../../../src/game/render/viewanim';
@@ -41,14 +42,15 @@ describe('viewmodel screen budget', () => {
 
   it(`every family with the bulkiest emitters stays within ${MAX_VIEW_AREA * 100}%, at rest and through its fire kick`, () => {
     const over: string[] = [];
-    for (const family of BUILTIN_FAMILIES) {
+    const loaded = { ...STARTER.look, barrels: 8, attach: ['scope', 'drum', 'bayonet', 'silencer', 'laser'] } as Recipe['look'];
+    for (const family of [...BUILTIN_FAMILIES, ...FRAME_FAMILIES]) for (const look of [STARTER.look, loaded]) {
       for (const kind of EMITTER_KINDS) {
         for (const e of [{ ...STARTER.emitter, kind }, { ...STARTER.emitter, kind, count: 6, magazine: 80, rate: 14, kick: 1, spreadDeg: 60 }] as Emitter[]) {
-          const l = gunLayout(STARTER.look, e, undefined, family);
+          const l = gunLayout(look, e, undefined, family);
           let a = viewArea(viewExtent(l.parts, l.scale));
           const c = fireClip(familyStyle(family, e, STARTER.look));
           if (c) for (let t = 0; t <= 1; t += 0.05) a = Math.max(a, viewArea(viewExtent(l.parts, l.scale, 16 / 9, undefined, poseAt(c, t))));
-          if (a > MAX_VIEW_AREA) over.push(`${family}/${kind}/${e.count} ${(a * 100).toFixed(1)}%`);
+          if (a > MAX_VIEW_AREA) over.push(`${family}${look === loaded ? '+all' : ''}/${kind}/${e.count} ${(a * 100).toFixed(1)}%`);
         }
       }
     }

@@ -4,6 +4,8 @@
 // merged over the matcher's reading. Any model failure leaves the matcher's gun.
 
 import { STARTER, normalize, type Recipe } from '../recipe/schema';
+import { describe } from '../recipe/describe';
+import { lostIdeas, nameWithout } from './replaced';
 import type { Budget } from '../balance/ledger';
 import { knowsWord, matchDetailed, type Embedder, type MatchDetail } from './matcher';
 import { readBack, type ReadSpan } from './readback';
@@ -32,6 +34,11 @@ export interface InterpretResult {
   budget?: Budget;
   /** The stat edits the words asked for ("double the damage", "a 3 second charge"), for the run's pins (game/gunbudget.ts). */
   asked?: { stat: StatKey; factor: number; set?: number }[];
+  /**
+   * An edit: the ideas the gun had before that it no longer has, in the player's words ("revolver", "bees",
+   * "homing"); the readback says them as "replaced: ..." (or "removed: ..."). Their budget rows should go.
+   */
+  replaced?: string[];
 }
 /**
  * `confidentAt`: at or above this coverage the matcher answers alone, weapon noun or not
@@ -89,13 +96,66 @@ const fromMatcher = (d: MatchDetail, modelMs: number | null = null): Outcome =>
 /** The readback and the budget of `text` (see readback.ts); never throws. */
 async function withReadback(o: Outcome, text: string, previous: Recipe | undefined, deps: InterpretDeps): Promise<Outcome> {
   try {
+    // An undo is one row: back to the gun before the last change, exactly as it was (Recipe.undo).
+    if (previous && /^\s*(?:undo|revert|go\s+back|change\s+it\s+back|put\s+it\s+back|take\s+(?:that|it)\s+back|ctrl\s*z)\b/i.test(text)) {
+      const back = previous.undo !== undefined;
+      return { ...o, readback: [{ text, start: 0, end: text.length, status: back ? 'applied' : 'unknown',
+        became: back ? `back to "${o.recipe.look.name}" exactly as it was before the last change` : 'nothing to undo yet', kind: 'look' }],
+      budget: { total: 100, spent: 100, items: [{ words: o.recipe.look.name, became: 'your gun as it was before the last change', cost: 100, share: 1, kind: 'damage', base: true }] } };
+    }
     const d = o.detail ?? await matchDetailed(text, { previous, embed: deps.embed });
     const full = { ...d, recipe: o.recipe };
     const { readback, budget } = await readBack(text, previous, full, (t, opts) => matchDetailed(t, { ...opts, embed: deps.embed }), knowsWord);
-    return { ...o, readback, budget };
+    return markGuesses({ ...o, readback, budget });
   } catch {
     return o;
   }
+}
+
+/** The words the reader guessed at (a made-up word, a theme read from a word it does not know), from its notes. */
+export function guessedWords(notes: readonly string[]): string[] {
+  const out: string[] = [];
+  for (const n of notes) {
+    const m = /^'?(.+?)'? → (?:.+ \(guess\)|a theme)$/.exec(n) ?? /^'(.+?)' is new to me/.exec(n);
+    if (m) for (const w of m[1]!.toLowerCase().split(/\s+/)) if (w && !out.includes(w)) out.push(w);
+  }
+  return out;
+}
+
+/**
+ * A guess is said where the player reads first: the description line starts "(guess from ...)", and every
+ * span the guess came from is marked a guess in the readback.
+ */
+function markGuesses(o: Outcome): Outcome {
+  const guessed = guessedWords(o.readNotes);
+  if (guessed.length === 0 || !o.readback || o.via === 'model') return o;
+  const readback = o.readback.map((s) => {
+    const ws = s.text.toLowerCase().split(/\s+/);
+    if (s.status !== 'applied' || !ws.some((w) => guessed.includes(w))) return s;
+    return { ...s, status: 'guess' as const, became: /\(guess\)$/.test(s.became) ? s.became : `${s.became} (guess)` };
+  });
+  const guess = guessed.slice(0, 3).map((w) => `"${w}"`).join(', ');
+  const recipe = { ...o.recipe, guess };
+  return { ...o, readback, recipe: { ...recipe, description: describe(recipe) } };
+}
+
+/**
+ * An edit that took ideas away says exactly which ("replaced: revolver, bees, homing, poison"), on the readback
+ * row of the words that replaced them and in the notes; an undo says what it brought back instead.
+ */
+function sayReplaced(o: Outcome, text: string, previous: Recipe): Outcome {
+  if (/^\s*(?:undo|revert|go\s+back|ctrl\s*z)/i.test(text)) return o;
+  const lost = lostIdeas(previous, o.recipe);
+  if (lost.length === 0) return { ...o, replaced: [] };
+  const removing = /\b(?:remove|removes|no|without|take\s+off|take\s+away|lose|get\s+rid|stop|drop|minus)\b/i.test(text);
+  const said = `${removing ? 'removed' : 'replaced'}: ${lost.join(', ')}`;
+  const readback = o.readback ? o.readback.map((x) => ({ ...x })) : undefined;
+  const row = readback?.find((x) => x.status === 'applied' || x.status === 'guess');
+  if (row) row.became = `${row.became} (${said})`;
+  // The name loses the words of what went ("Poison Sniper" → "Sniper"), unless the player named it.
+  const name = nameWithout(o.recipe.look.name, lost.filter((x) => !new RegExp(`\\b${x.split(' ')[0]}`, 'i').test(text) || removing));
+  const recipe = name === o.recipe.look.name ? o.recipe : { ...o.recipe, look: { ...o.recipe.look, name } };
+  return { ...o, recipe, readback, replaced: lost, readNotes: [said, ...o.readNotes] };
 }
 
 async function run(input: unknown, previousInput: unknown, deps: InterpretDeps): Promise<Outcome> {
@@ -134,6 +194,7 @@ export async function interpret(text: string, previous: Recipe | undefined, deps
     result = await run(text, previous, d);
     const t = cut(typeof text === 'string' ? text.trim() : '', MAX_TEXT);
     if (t !== '') result = await withReadback(result, t, isObj(previous) ? finish(previous) : undefined, d);
+    if (t !== '' && isObj(previous)) result = sayReplaced(result, t, finish(previous));
     delete result.detail;
   } catch {
     result = { recipe: finish(isObj(previous) ? previous : STARTER), via: 'matcher', coverage: 0, modelMs: null, unreadWords: [], readNotes: [] };

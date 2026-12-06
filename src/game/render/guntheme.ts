@@ -48,6 +48,8 @@ export interface GunTheme {
    */
   object?: string;
   objectBody?: boolean;
+  /** The player named the weapon (Look.frame) or typed its colour (Look.paint): its silhouette stays, never shelled, stretched or dressed. */
+  named?: boolean;
 }
 
 export type ThemeInput = { look: Pick<Look, 'name' | 'primary' | 'secondary'> & Partial<Look>; emitter: Pick<Emitter, 'kind' | 'rate'> & Partial<Emitter> }
@@ -314,6 +316,8 @@ const STRETCH: Record<PayloadShape, [number, number, number]> = {
 /** Families whose model is a body part or a melee weapon: themed in colour and parts but not stretched or loaded. */
 const BODY_FAMILIES = new Set(['mouth', 'foot', 'fist', 'head']);
 const MELEE_FAMILIES = new Set(['blade', 'hammer', 'saw']);
+/** A named weapon's own silhouette (gunframes.ts): recoloured by its theme but never stretched, shelled or dressed. */
+const FRAMED = new Set(['revolver', 'bolt', 'double', 'pump', 'minigun', 'bow', 'crossbow', 'flamer', 'staff', 'wand', 'objectgun']);
 /** Families that show the loaded payload sitting in their muzzle (and how big, m). */
 export function loadedSize(family: GunFamily): number {
   switch (family) {
@@ -356,9 +360,10 @@ export function gunTheme(input: ThemeInput): GunTheme {
   }
   // A tool typed by name is the body itself (its own colours, no signature parts on it).
   const obj = typedObject(r.typed, name, r.projectile?.thing);
-  if (obj?.body) return { desc, derived: false, seed, colours, finish, stretch: [1, 1, 1], parts: [], object: obj.id, objectBody: true };
-  if (obj) return { desc, derived, seed, colours, finish, stretch: [1, 1, 1], parts: [], object: obj.id, objectBody: false };
-  return { desc, derived, seed, colours, finish, stretch, parts };
+  const named = r.look.frame !== undefined || r.look.object !== undefined || (r.look.paint ?? 0) > 0 ? { named: true } : {};
+  if (obj?.body) return { desc, derived: false, seed, colours, finish, stretch: [1, 1, 1], parts: [], object: obj.id, objectBody: true, ...named };
+  if (obj) return { desc, derived, seed, colours, finish, stretch: [1, 1, 1], parts: [], object: obj.id, objectBody: false, ...named };
+  return { desc, derived, seed, colours, finish, stretch, parts, ...named };
 }
 
 // ------------------------------------------------------------------ parts
@@ -618,7 +623,8 @@ export function themeLayout(layout: GunLayout, family: GunFamily, grip: readonly
   const melee = MELEE_FAMILIES.has(family);
   // Hands and a trap hold the thing itself: never stretched, shelled or dressed.
   const holds = family === 'hands' || family === 'trap' || family === 'whistle' || family === 'remote' || family === 'shield';
-  const stretch = body || melee || holds ? [1, 1, 1] as const : theme.stretch;
+  const framed = FRAMED.has(family) || !!theme.named;
+  const stretch = body || melee || holds || framed ? [1, 1, 1] as const : theme.stretch;
   const [sx, sy, sz] = stretch;
   const g = grip;
   const at = (p: readonly [number, number, number]): [number, number, number] => [g[0] + (p[0] - g[0]) * sx, g[1] + (p[1] - g[1]) * sy, g[2] + (p[2] - g[2]) * sz];
@@ -632,7 +638,9 @@ export function themeLayout(layout: GunLayout, family: GunFamily, grip: readonly
   // A payload's theme wraps the gun's upper body in a shell shaped like the payload (a toaster's box,
   // a loaf, a blob, a creature's body): the family keeps the grip, hands and muzzle; the payload is the gun.
   let box = bodyBox(parts);
-  if (theme.object && theme.objectBody && !body && !melee && !holds && family !== 'thrown') {
+  if (family === 'objectgun') {
+    // The gun is the thing already (its own `object` part): nothing more on it.
+  } else if (theme.object && theme.objectBody && !body && !melee && !holds && family !== 'thrown' && !framed) {
     // A typed tool is the gun: one `object` part (GunView draws the thing's own model there) in place of the gun's upper body.
     const ob = objectBox(bodyBox(parts.filter((p) => p.pos[1] > g[1] + 0.045 * sy)), muzzle);
     for (let i = parts.length - 1; i >= 0; i--) {
@@ -649,7 +657,7 @@ export function themeLayout(layout: GunLayout, family: GunFamily, grip: readonly
     const hb = bodyBox(parts.filter((p) => p.rot.every((v) => Math.abs(v) < 0.3) && Math.abs(p.pos[1] - muzzle[1]) < 0.09));
     const s = Math.min(0.11, Math.max(0.07, (hb.z1 - hb.z0) * 0.4));
     parts.push(part('box', [s, s, s], [(hb.x0 + hb.x1) / 2, hb.y1 + s * 0.42, hb.z0 + (hb.z1 - hb.z0) * 0.55], 'main', [0, 0, 0], 'object'));
-  } else if (!theme.derived && !body && !melee && !holds && family !== 'thrown') {
+  } else if (!theme.derived && !body && !melee && !holds && family !== 'thrown' && !framed) {
     const upper = bodyBox(parts.filter((p) => p.pos[1] > g[1] + 0.045 * sy));
     const shell = shellParts(theme.desc.shape, upper, muzzle, r);
     // The gun's own upper parts inside the shell go (their corners would poke through it).
@@ -662,7 +670,7 @@ export function themeLayout(layout: GunLayout, family: GunFamily, grip: readonly
     box = shell.box;
     if (shell.muzzle) muzzle = shell.muzzle;
   }
-  if (theme.parts.length > 0 && !holds) {
+  if (theme.parts.length > 0 && !holds && !framed) {
     for (const k of theme.parts) parts.push(...sigParts(k, box, r));
   }
   const ls = loadedSize(family);
