@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { Run, clipPrompts, gunDescription, promptLines, type Interpreter, type Phase } from '../../src/game/run';
 import { LIVE_CAP, MIN_SPAWN_DIST, layoutFor, wavesFor, type Layout } from '../../src/game/rooms';
 import { EARLY_GAP_S, SPAWN_TELL_S } from '../../src/game/run';
-import { kindOf } from '../../src/sim/enemies';
+import { BOUNTY_SCORE, kindOf, spawnEnemy } from '../../src/sim/enemies';
+import { buff, perksOf } from '../../src/sim/buffs';
+import { companionsOf, summon } from '../../src/sim/companions';
 import { worldOf } from '../../src/sim/world';
 import { budgetForRoom } from '../../src/balance/budget';
 import { calibrate } from '../../src/balance/range';
@@ -560,5 +562,101 @@ describe('read notes under the description', () => {
     expect(r.hud.readNotes.some((n) => n.startsWith('zesty →') && n.endsWith('(guess)'))).toBe(true);
     await r.run.start(SEED, 0);
     expect(r.hud.readNotes).toEqual([]);
+  });
+});
+
+describe('Run: what carries from room to room', () => {
+  it('run-long perks (bonus pips, spare lives, ramp) carry into the next room; a new run starts fresh', async () => {
+    const r = rig();
+    await reach(r, 1);
+    const perks = perksOf(r.run.sim);
+    perks.bonusPips = 1; perks.lives = 1; perks.ramp = 1.3;
+    clearRoom(r.run);
+    await r.run.answer('x');
+    expect(r.run.state.room).toBe(2);
+    expect(perksOf(r.run.sim)).toMatchObject({ bonusPips: 1, lives: 1, ramp: 1.3 });
+    await r.run.start(SEED + 1, 0);
+    await r.run.answer('a pistol');
+    expect(perksOf(r.run.sim)).toMatchObject({ bonusPips: 0, lives: 0, ramp: 1 });
+  });
+
+  it('timed pickups banked at a clear wait near the start of the next fight, for the player to take', async () => {
+    const r = rig();
+    await reach(r, 1);
+    worldOf(r.run.sim).drops.push({ id: 99, kind: 'overcharge', pos: [5, 0.5, 5], ageS: 0 });
+    clearRoom(r.run);
+    expect(perksOf(r.run.sim).banked).toContain('overcharge');
+    await r.run.answer('x');
+    expect(r.run.state.phase).toBe('fighting');
+    expect(perksOf(r.run.sim).banked).toEqual([]);
+    const start = r.run.sim.player.pos;
+    const back = worldOf(r.run.sim).drops.find((d) => d.kind === 'overcharge' && Math.hypot(d.pos[0] - start[0], d.pos[2] - start[2]) < 4);
+    expect(back).toBeDefined();
+    expect(back!.placed).toBe(true);
+    expect(r.run.sim.damageBoostS).toBe(0);
+  });
+
+  it('every room places 1-3 pickups on its ledges, the same for the same seed', async () => {
+    const counts: number[] = [];
+    for (const pass of [0, 1]) {
+      const r = rig();
+      await reach(r, 1);
+      for (let room = 1; room <= 4; room++) {
+        // Not counting banked pickups put back near the start.
+        const st = r.run.layout.playerStart;
+        const n = worldOf(r.run.sim).drops.filter((d) => d.placed && Math.hypot(d.pos[0] - st[0], d.pos[2] - st[2]) > 3.5).length;
+        if (pass === 0) counts.push(n); else expect(n).toBe(counts[room - 1]);
+        expect(n).toBeGreaterThanOrEqual(1);
+        expect(n).toBeLessThanOrEqual(3);
+        clearRoom(r.run);
+        await r.run.answer('x');
+      }
+    }
+  }, 60_000);
+
+  it('the boss pip is capped at the max pips with bonus pips counted', async () => {
+    const r = rig();
+    await reach(r, 8);
+    perksOf(r.run.sim).bonusPips = 1;
+    r.run.sim.player.pips = 5;
+    worldOf(r.run.sim).mods.dropChance = 0;
+    clearRoom(r.run);
+    expect(r.run.sim.player.pips).toBe(6);
+  }, 60_000);
+
+  it('companions do not follow the player out of a cleared room', async () => {
+    const r = rig();
+    await reach(r, 1);
+    summon(r.run.sim, 'summonPet', 1, 10, [0, 0, 0], []);
+    expect(companionsOf(r.run.sim)).toHaveLength(1);
+    clearRoom(r.run);
+    expect(companionsOf(r.run.sim)).toHaveLength(0);
+  });
+});
+
+describe('Run: score from the gun', () => {
+  async function killScore(scoreBuff: boolean): Promise<number> {
+    const r = rig();
+    await reach(r, 1);
+    if (scoreBuff) buff(r.run.sim, 'score', 10, 1);
+    const id = spawnEnemy(r.run.sim, 'chaser', [0, 0, -10], 1);
+    const before = r.run.state.score;
+    r.run.onSimEvents([{ t: 'kill', target: id, pos: [0, 0, -10] }]);
+    return r.run.state.score - before;
+  }
+
+  it('kills score double while a score boost runs', async () => {
+    const plain = await killScore(false);
+    expect(plain).toBeGreaterThan(0);
+    expect(await killScore(true)).toBe(plain * 2);
+  });
+
+  it('a bounty pays its own points, not a pickup\'s', async () => {
+    const r = rig();
+    await reach(r, 1);
+    const before = r.run.state.score;
+    worldOf(r.run.sim).feed.push({ t: 'pickup', pos: [0, 0, 0], kind: 'bounty', value: BOUNTY_SCORE });
+    r.run.update();
+    expect(r.run.state.score - before).toBe(BOUNTY_SCORE);
   });
 });

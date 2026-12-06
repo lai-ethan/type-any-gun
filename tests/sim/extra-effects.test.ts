@@ -590,6 +590,16 @@ describe('pickups', () => {
     expect(perksOf(s).banked).toEqual(['overcharge']);
   });
 
+  it('pickups the room placed on its ledges are not handed over at the clear: reaching them is the point', () => {
+    const s = sim();
+    worldOf(s).drops.push({ id: 1, kind: 'pip', pos: [5, 3.5, 5], ageS: 0, placed: true });
+    worldOf(s).drops.push({ id: 2, kind: 'speed', pos: [5, 3.5, 5], ageS: 0, placed: true });
+    s.player.pips = 3;
+    expect(endFight(s)).toBe(0);
+    expect(s.player.pips).toBe(3);
+    expect(perksOf(s).banked).toEqual([]);
+  });
+
   it('walking over a drop collects it and emits a pickup event; a magnet pulls drops in', () => {
     const s = sim();
     enemy(s, [0, 0, -30]);

@@ -1868,9 +1868,12 @@ export function endFight(sim: Sim): number {
   const w = worldOf(sim);
   sim.orbs.length = 0;
   w.blasts.length = 0;
-  const n = w.drops.length;
+  let n = 0;
   // Hearts and shields now; timed pickups wait for the next fight (collected at the clear, they would run out unused).
+  // Pickups the room placed on its ledges stay there: reaching them is the point.
   for (const d of w.drops) {
+    if (d.placed) continue;
+    n++;
     if (timedPickup(d.kind)) {
       perksOf(sim).banked.push(d.kind);
       w.feed.push({ t: 'pickup', pos: [d.pos[0], d.pos[1], d.pos[2]], kind: d.kind, value: 0 });

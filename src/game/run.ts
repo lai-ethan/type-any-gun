@@ -22,9 +22,11 @@
 import { interpret as interpretText, type InterpretDeps, type InterpretResult } from '../interpret/index';
 import { STARTER, normalize, type Recipe } from '../recipe/schema';
 import { deathsPending, endFight, kindOf, pendingUnits, queueSpawn, setupRoom, type SpawnKind } from '../sim/enemies';
+import { maxPips, perksOf, power } from '../sim/buffs';
+import { clearCompanions } from '../sim/companions';
 import type { Sim } from '../sim/sim';
 import type { EnemyRank, SimEvent } from '../sim/types';
-import { worldOf } from '../sim/world';
+import { PICKUP_KINDS, addDrop, worldOf, type DropKind } from '../sim/world';
 import { arm, type Calibrator } from './arm';
 import type { Hud } from './hud';
 import { PLAYER } from './player';
@@ -59,6 +61,10 @@ export const RANK_POINTS: Record<EnemyRank, number> = { elite: 3, miniboss: 10 }
 /** Points per room cleared × the room, and the same again for clearing it without losing a pip. */
 export const CLEAR_POINTS = 250;
 export const PICKUP_POINTS = 50;
+/** Pickups a room places on its ledges: 1 to this many, hashed from the seed and room. */
+export const PLACED_PICKUPS_MAX = 3;
+/** Banked pickups come back this far from the player's start. */
+export const BANKED_RING_M = 3;
 /** When the room is empty, the next wave entry comes this long after (if it was due later). */
 export const EARLY_GAP_S = 1.5;
 /** Seconds a spawn is telegraphed before it arrives. */
@@ -274,7 +280,8 @@ export class Run {
     this.lastKillAt = now;
     st.bestCombo = Math.max(st.bestCombo, st.combo);
     const base = t ? KILL_POINTS[kindOf(t)] * (t.rank ? RANK_POINTS[t.rank] : 1) : 100;
-    st.score += Math.round(base * comboMultiplier(st.combo));
+    // A score boost (the score pickup, a scoreMult effect) multiplies kills by 1 + its strength.
+    st.score += Math.round(base * comboMultiplier(st.combo) * (1 + power(this.sim, 'score')));
   }
 
   /** After each sim step: waves that are due arrive, the counter updates, the room clears. */
@@ -284,7 +291,8 @@ export class Run {
     if (this.state.phase !== 'fighting') return;
     const st = this.state;
     const w = worldOf(this.sim);
-    for (const f of w.feed) if (f.t === 'pickup') st.score += PICKUP_POINTS;
+    // A bounty pays its own points (the feed item's value); other pickups PICKUP_POINTS.
+    for (const f of w.feed) if (f.t === 'pickup') st.score += f.kind === 'bounty' ? f.value ?? 0 : PICKUP_POINTS;
     st.comboS = st.combo > 0 ? Math.max(0, COMBO_WINDOW_S - (this.sim.time - this.lastKillAt)) : 0;
     if (st.comboS <= 0) st.combo = 0;
     let boss: RunState['boss'] = null;
@@ -367,6 +375,8 @@ export class Run {
   /** A new sim for `room`: its layout, the player at the start, pips and gun carried over from the last sim. */
   private loadRoom(room: number, notify = true, forceLayout?: Layout, forceMods?: RoomModifier[]): void {
     const pips = this.sim ? this.sim.player.pips : PLAYER.pips;
+    // Run-long perks (bonus pips, spare lives, ramp, banked pickups) go with the player; a new run starts without.
+    const perks = this.sim && room > 1 ? perksOf(this.sim) : undefined;
     this.state.room = room;
     this.layout = forceLayout ?? layoutFor(this.state.seed, room);
     this.sim = this.deps.makeSim(this.layout, this.state.seed + room);
@@ -374,6 +384,7 @@ export class Run {
     const p = this.sim.player;
     p.pos = [...this.layout.playerStart];
     p.vel = [0, 0, 0];
+    if (perks) p.perks = { ...perks, banked: [...perks.banked] };
     p.pips = room === 1 ? PLAYER.pips : pips;
     const mods = forceMods ? [...forceMods] : modifiersFor(this.state.seed, room);
     this.state.modifiers = mods;
@@ -388,6 +399,7 @@ export class Run {
         lift: mods.includes('lowGravity') ? PLAYER.gravity * 0.55 : 0,
         harmless: this.state.phase !== 'fighting',
       },
+      pickups: 1 + Math.floor(hash01(this.state.seed, room, 0, 11) * PLACED_PICKUPS_MAX),
     });
     this.waves = [];
     this.nextWave = 0;
@@ -407,6 +419,16 @@ export class Run {
     this.skipS = 0;
     this.fightStartS = this.sim.time;
     this.pipsAtFight = this.sim.player.pips;
+    // Timed pickups banked at the last clear wait on the floor in a ring a few metres from the start, for the
+    // player to take when they choose (they do not age away). Started at once, they would be spent on an empty room.
+    const perks = perksOf(this.sim);
+    const kinds = perks.banked.filter((k): k is DropKind => (PICKUP_KINDS as readonly string[]).includes(k));
+    const at = this.layout.playerStart;
+    kinds.forEach((k, i) => {
+      const a = (i / kinds.length) * Math.PI * 2;
+      addDrop(worldOf(this.sim), k, [at[0] + Math.cos(a) * BANKED_RING_M, 0.5, at[2] + Math.sin(a) * BANKED_RING_M], true);
+    });
+    perks.banked = [];
     this.setPhase('fighting');
   }
 
@@ -438,13 +460,14 @@ export class Run {
     const room = this.state.room;
     // Leftover orbs and shells go, drops still on the floor are taken (the next room is a new sim).
     this.state.score += PICKUP_POINTS * endFight(this.sim);
+    clearCompanions(this.sim);
     this.state.score += CLEAR_POINTS * room * (this.sim.player.pips >= this.pipsAtFight ? 2 : 1);
     this.state.combo = 0;
     this.state.comboS = 0;
     this.state.boss = null;
     if (isBossRoom(this.state.room)) {
       const p = this.sim.player;
-      p.pips = Math.min(PLAYER.pips, p.pips + 1);
+      p.pips = Math.min(maxPips(this.sim), p.pips + 1);
     }
     this.state.fightS += this.fightSeconds();
     this.setPhase('cleared');
