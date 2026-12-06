@@ -220,6 +220,20 @@ function run(text: string, opts: UnderstandOptions): Understanding {
 
   // ── payloads ──
   let nps = p.payloads;
+  let holder: string | undefined;
+  // "a toaster that shoots bagels": what comes after the shooting verb is the shot; the thing before it is
+  // what fires them (kept as a later payload, so it still themes the look and name).
+  if (verb && nps.length >= 2 && ['launch', 'shoot', 'spray', 'stream', 'throw'].includes(verb.entry?.delivery ?? '')) {
+    const at = (w: string) => p.tokens.indexOf(w);
+    const v = at(verb.word);
+    const after = nps.findIndex((x) => at(x.noun.word) > v);
+    // "gun that shoots bike pumps": the gun word itself is no holder.
+    const gunWord = (w: string) => /^(?:guns?|weapons?|blasters?|things?|launchers?|cannons?)$/.test(w);
+    if (v > 0 && after > 0 && at(nps[0]!.noun.word) < v && !nps.slice(0, after).some((x) => gunWord(x.noun.word))) {
+      holder = nps[after - 1]!.noun.word;
+      nps = [...nps.slice(after), ...nps.slice(0, after)];
+    }
+  }
   let source: PayloadOut['source'] = 'typed';
   let impliedFrom: string | undefined;
   if (nps.length === 0 && p.looseDonors.length === 0 && p.looseMods.length > 0 && p.heads.length > 0) {
@@ -323,7 +337,7 @@ function run(text: string, opts: UnderstandOptions): Understanding {
   const modWord = main?.mods[0]?.word ?? (!main ? p.looseMods[0]?.word : undefined);
   const name = nameFor({
     delivery, noun: compound ? undefined : nounWord?.replace(/_/g, ' '), nounIsWeapon: isWeaponEntry(main?.noun.entry), theme: themeWord, mod: modWord,
-    head: compound ? undefined : deliveryFrom === 'head' ? head?.word : undefined, compound,
+    head: compound ? undefined : deliveryFrom === 'head' ? head?.word : holder, compound,
     verb: deliveryFrom === 'verb' || deliveryFrom === 'body' ? (deliveryFrom === 'verb' ? verb?.via[0] : verb?.via[0] ?? (delivery === 'bite' ? 'bite' : undefined)) : undefined,
   });
   const flying = !melee && delivery !== 'aura';

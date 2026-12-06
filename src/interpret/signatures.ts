@@ -19,6 +19,10 @@ export interface Signature {
   rules: () => Rule[];
   model: { shape: string; material: string; surface?: string; alive?: boolean; colours: [string, string] };
   hold?: Hold; trail?: TrailKind; impact?: ImpactKind;
+  /** The renderer's noun key for one shot, when it is not the phrase typed ("meteor shower" → "meteor"). */
+  thing?: string;
+  /** Name the gun as typed ("Riot Shield", "Tower Shield") rather than with `name`. */
+  asTyped?: boolean;
   /** What it does, for the read note ("a hot gust that burns and blows enemies back"). */
   what: string;
 }
@@ -42,9 +46,10 @@ export const SIGNATURES: readonly Signature[] = [
     rules: () => [fx('fear', 'onHit', { power: 0.5, durationS: 2 }), fx('push', 'onHit', { power: 0.5, radius: 2 })],
     model: { shape: 'ring', material: 'sound', colours: ['#f0f0ff', '#8080ff'] }, hold: 'megaphone', trail: 'notes', impact: 'ring' },
   // ── Laid traps (Emitter.trap, sim/traps.ts) ──
-  { phrases: ['tripwire', 'trip wire', 'tripwires'], name: 'Tripwire', what: 'a laid tripwire that knocks enemies down',
-    emitter: TRAP, projectile: { size: 0.3, speed: 2, damage: 14, lifeS: 10 },
-    rules: () => [fx('knockDown', 'onHit', { power: 0.7, radius: 2.5 })],
+  // A wire strung across the floor (a line of three posts), unlike a banana peel (one slippery spot).
+  { phrases: ['tripwire', 'trip wire', 'tripwires', 'trip wires'], name: 'Tripwire', what: 'a wire strung across the floor that trips enemies who cross it',
+    emitter: { ...TRAP, count: 3, spreadDeg: 40 }, projectile: { size: 0.2, speed: 2, damage: 14, lifeS: 10 },
+    rules: () => [fx('knockDown', 'onHit', { power: 0.7, radius: 2.5 }), fx('glue', 'onHit', { power: 0.3, radius: 1, durationS: 1 })],
     model: { shape: 'stick', material: 'metal', colours: ['#c0c0c8', '#ff4040'] }, hold: 'hands', impact: 'bonk' },
   { phrases: ['landmine', 'land mine', 'landmines', 'land mines', 'mine layer', 'minelayer'], name: 'Landmine', what: 'a laid mine that blows up under enemies',
     emitter: TRAP, projectile: { size: 0.35, speed: 2, damage: 30, lifeS: 10 },
@@ -115,11 +120,22 @@ export const SIGNATURES: readonly Signature[] = [
     emitter: { kind: 'spread', rate: 1, count: 4, spreadDeg: 25, magazine: 6, reloadS: 1.8 }, projectile: { ...WEATHER, size: 0.2, damage: 10 },
     rules: () => [fx('shock', 'onHit', { power: 0.5, count: 3 })],
     model: { shape: 'cloud', material: 'energy', colours: ['#404060', '#ffff60'] }, hold: 'wand', trail: 'spark', impact: 'zap' },
+  { phrases: ['meteor shower', 'meteor showers', 'meteor storm', 'meteorite shower', 'meteor rain', 'asteroid shower', 'asteroid storm', 'starfall'],
+    name: 'Meteor Shower', thing: 'meteor', what: 'burning rocks raining down on an area from above',
+    emitter: { kind: 'spread', rate: 0.8, count: 6, spreadDeg: 30, magazine: 5, reloadS: 2 }, projectile: { ...WEATHER, size: 0.3, damage: 14 },
+    rules: () => [fx('explode', 'onHit', { power: 0.4, radius: 2.5 }), fx('burn', 'onHit', { power: 0.3, durationS: 2 })],
+    model: { shape: 'ball', material: 'stone', surface: 'rough', colours: ['#603020', '#ff7020'] }, hold: 'wand', trail: 'fire', impact: 'blast' },
   { phrases: ['dragon', 'dragons', 'dragon breath', 'dragons breath', 'fire breath'], name: 'Dragon Breath', what: 'a stream of fire breath',
     emitter: { ...STREAM, rate: 14, spreadDeg: 8 }, projectile: { size: 0.32, speed: 20, gravity: 0, lifeS: 0.6, damage: 4 },
     rules: () => [fx('burn', 'onHit', { power: 0.6, durationS: 3 })],
     model: { shape: 'cloud', material: 'fire', colours: ['#ff6020', '#ffd040'] }, hold: 'teeth', trail: 'fire', impact: 'scorch' },
   // ── Objects ──
+  // A shield is a block: raised, it stops the next hit; swung, it bashes enemies back (only a shield on its own).
+  { phrases: ['shield', 'riot shield', 'tower shield', 'kite shield', 'round shield', 'buckler', 'shield bash', 'captain shield'], name: 'Shield', asTyped: true,
+    what: 'a shield held up to block hits, and bashed into enemies to shove them back',
+    emitter: { kind: 'melee', rate: 1.2, count: 1, spreadDeg: 60, magazine: 200, reloadS: 0.2 }, projectile: { size: 0.5, speed: 30, damage: 18 },
+    rules: () => [fx('shield', 'onFire', {}), fx('push', 'onHit', { power: 0.7, radius: 2 })],
+    model: { shape: 'disc', material: 'metal', surface: 'hard', colours: ['#8090a0', '#d0d8e0'] }, hold: 'shield', impact: 'bonk' },
   { phrases: ['baseball bat', 'cricket bat', 'cudgel', 'golf club', 'hockey stick'], name: 'Baseball Bat', what: 'a club that knocks enemies flying',
     emitter: { kind: 'melee', rate: 1.6, count: 3, spreadDeg: 60, magazine: 200, reloadS: 0.2 }, projectile: { size: 0.4, speed: 30, damage: 30 },
     rules: () => [fx('push', 'onHit', { power: 0.6, radius: 1.5 }), fx('knockDown', 'onHit', { power: 0.5, radius: 1.5 })],
@@ -159,9 +175,13 @@ export function signatureIn(words: readonly string[]): { sig: Signature; at: num
     for (let at = 0; at + len <= words.length; at++) {
       const sig = BY_PHRASE.get(words.slice(at, at + len).join(' '));
       // "rain of arrows", "rains down": an airstrike of something (lexicon AIRSTRIKE), not the weather.
-      if (sig && len === 1 && /^rains?$/.test(words[at]!) && /^(?:of|down)$/.test(words[at + 1] ?? '')) continue;
+      if (sig && len === 1 && /^rains?$/.test(words[at]!) && /^(?:of|down|from)$/.test(words[at + 1] ?? '')) continue;
       // "traps enemies", "a trap made of glue", "banana peel trap": a verb, or the trap of another thing.
       if (sig && len === 1 && /^traps?$/.test(words[at]!) && (at > 0 || words.length > 1)) continue;
+      // "shield gun", "shields me", "a pistol with a shield": the shield effect, not a shield held as the weapon.
+      // "a shield that burns" is still a shield; "shield gun", "shields me", "pistol that shields" are not.
+      if (sig && sig.name === 'Shield' && (!/^(?:that|which|with|and)?$/.test(words[at + len] ?? '')
+        || words.slice(0, at).some((w) => /^(?:me|my|i|gun|pistol|rifle|shotgun|smg|when|while|that|on|every|with|drop|drops|dropping|enemies|they|it|get|gets|give|gives|spawn|spawns|pickup|pickups|add|adds)$/.test(w)))) continue;
       if (sig) return { sig, at, len };
     }
   }

@@ -9,9 +9,11 @@
 //   - names: no verbs ("Toaster Shoots"), no look words, a big idea named for itself ("Meteor Shower");
 //   - a party gun is a light hitter ("confetti cannon"); mines thrown out fly out.
 import { LIMITS, normalize, type Recipe, type Rule } from '../recipe/schema';
-import { fx } from './lexicon';
+import { GLYPHS, fx } from './lexicon';
 import { signatureIn } from './signatures';
-import { CONDITIONS, type MatchDetail } from './matcher';
+import { CONDITIONS, withoutRename, type MatchDetail } from './matcher';
+import { companionGun, companionIn, petBeside } from './companion';
+import { describe } from '../recipe/describe';
 
 /**
  * Kinds of effect a thing brings by itself, at most. Three, not two: the owner's poop launcher glues,
@@ -26,12 +28,15 @@ const ODD: ReadonlySet<string> = new Set(['freeze', 'charm', 'blind', 'mark', 'c
 /** A ring of shots all the way around the player. */
 export const RING_RE = /\b(?:in\s+a\s+(?:circle|ring)(?:\s+around\s+(?:me|you|myself))?|(?:all\s+(?:the\s+way\s+)?)?around\s+(?:me|you|myself)\s+in\s+a\s+(?:circle|ring)|in\s+all\s+directions|(?:in\s+)?every\s+direction|360(?:\s*(?:degrees?|°))?|ring\s+of\s+(?:bullets|shots|fire|lasers)|nova)\b/i;
 const RING_COUNT = 8;
+/** Companion phrases the companion reading owns (companion.ts), taken out before the rest is read. */
+const COMPANION_REST = /\b(?:(?:that|which|who)\s+)?(?:fetch(?:es|ing)?|follows?\s+me|by\s+my\s+side|guards?\s+me|protects?\s+me|helps?\s+me|fights?\s+for\s+me|good\s+(?:boy|girl))\b/g;
 const DRONE_RE = /^(?:an?\s+|my\s+)?(?:combat\s+|attack\s+|helper\s+)?drones?$/i;
 const BOMB_RE = /\b(?:nukes?|nuclear|atom(?:ic)?\s+bombs?|h[- ]bombs?)\b/i;
 const SLANG_RE = /\b(?:fr\s*fr|fr|no\s+cap|on\s+god|ong|deadass|lowkey|highkey|ngl|tbh|bruh|istg|frfr)\b/gi;
 /** Text with slang that only says "for real" taken out (kept the same length of words otherwise). */
 export function stripSlang(text: string): string {
-  return text.replace(SLANG_RE, ' ').replace(/\s{2,}/g, ' ').trim();
+  return text.replace(SLANG_RE, ' ').replace(/\byo[\s-]+yo(s?)\b/gi, 'yoyo$1').replace(/\bhot[\s-]+dog(s?)\b/gi, 'hotdog$1')
+    .replace(/\s{2,}/g, ' ').trim();
 }
 
 const GLOW_RE = /\b(?:glowing|glowy|glows|luminous|glow[- ]in[- ]the[- ]dark)\b/i;
@@ -87,7 +92,7 @@ const STATUS: Readonly<Record<string, RegExp>> = {
   critter: /\b(?:swarm\w*|bees|wasps|hornets|rats|mice|spiders|ants|critters?|chickens|frogs|bugs|insects|locusts|bats|snakes|piranhas)\b/i,
   heal: /\b(?:heal\w*|medic\w*|bandages?|potions?|health\w*|first aid|herbs?|life|vitamins?|doctor|nurse)\b/i,
   charm: /\b(?:love\w*|hearts?|charm\w*|cupid|flowers?|roses?|valentine|kiss\w*)\b/i,
-  mark: /\b(?:mark\w*|targets?|paint\w*|tag\w*|emails?|mail|letters?|spot\w*|dogs?|puppy|bites?)\b/i,
+  mark: /\b(?:mark\w*|targets?|paint\w*|tag\w*|emails?|mail|letters?|spot\w*|dogs?|puppy|bites?|cact(?:us|i|uses)|spik\w*|thorn\w*|needles?|porcupines?|hedgehogs?|prickl\w*)\b/i,
   fear: /\b(?:scar\w*|fear\w*|ghosts?|skulls?|horror|yell\w*|scream\w*|roar\w*|shout\w*|howl\w*|dogs?|bark\w*|clowns?|spooky|haunted)\b/i,
   stunDance: /\b(?:disco|danc\w*|music\w*|boogie|groov\w*|trombones?|guitars?|songs?|sing\w*|tunes?|stun\w*)\b/i,
   reveal: /\b(?:reveal\w*|radar|sonar|x[- ]?ray|eyes?|eyeballs?|see\w*|scan\w*)\b/i,
@@ -188,6 +193,35 @@ export function trimThingRules(rules: readonly Rule[], text = ''): Rule[] {
 /** The tidy pass on a fresh gun's reading (see the header). Never throws past its caller's try. */
 export async function tidyNew(text: string, d: MatchDetail, read: Read): Promise<MatchDetail> {
   const t = text.trim();
+  // A companion typed as the gun ("pet dog", "drone"): the creature fights beside you, called with a whistle or remote.
+  if (depth === 0) {
+    const plainText = withoutRename(t);
+    const c = companionIn(plainText, d);
+    if (c) {
+      const owned = new Set(c.words);
+      const restText = plainText.toLowerCase().replace(/['’]/g, '').replace(COMPANION_REST, ' ').split(/\s+/)
+        .filter((w) => w !== '' && !owned.has(w)).join(' ').replace(/^(?:(?:a|an|the|that|which|who|and|gun|weapon)\b\s*)+$/, '').trim();
+      const rest = /[a-z]{3,}/.test(restText.replace(/\b(?:that|which|who|and|gun|weapon|with|the|an?)\b/g, '')) ? (await nested(() => read(restText))).recipe : null;
+      let recipe = companionGun(c, rest, d.recipe);
+      if (plainText !== t) recipe = { ...recipe, look: { ...recipe.look, name: d.recipe.look.name } };
+      recipe = normalize(recipe);
+      recipe.description = describe(recipe);
+      return { ...d, recipe, defaultName: recipe.look.name, readParts: true, kindWord: true, themed: undefined };
+    }
+    // "assault rifle with a pet cat": the weapon fires as usual and the cat fights beside it (not a cat shot).
+    const pet = d.archetypeFound && d.recipe.rules.some((x) => x.effect.kind === 'summonPet') ? petBeside(plainText) : undefined;
+    if (pet) {
+      const p = d.recipe.projectile;
+      const shotIsPet = p.shape === 'glyph' && p.glyph === (GLYPHS[pet.split(' ').at(-1)!] ?? p.glyph);
+      const arch = (d.heard?.archetype ?? []).join(' ');
+      const cap = (w: string) => w.split(' ').map((x) => x.charAt(0).toUpperCase() + x.slice(1)).join(' ');
+      let recipe = normalize({ ...d.recipe,
+        projectile: shotIsPet ? { ...p, shape: 'sphere', glyph: '' } : p,
+        look: { ...d.recipe.look, companion: pet, ...(plainText === t && arch ? { name: `Pet ${cap(pet)} ${cap(arch)}` } : {}) } });
+      recipe.description = describe(recipe);
+      d = { ...d, recipe, defaultName: recipe.look.name };
+    }
+  }
   let r: Recipe = { ...d.recipe, rules: trimThingRules(d.recipe.rules, t) };
 
   // "anvil cannon": a thing before a weapon noun that the readers dropped is the weapon's shot.

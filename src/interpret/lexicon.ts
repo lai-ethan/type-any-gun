@@ -174,14 +174,31 @@ const CHICK = child('Chick', { spreadDeg: 40 },
 
 /** Weapon nouns. The first one in the text sets the gun's base, on top of STARTER. */
 export const ARCHETYPES: LexiconEntry[] = [
-  { phrases: ['pistol', 'handgun', 'revolver', 'six shooter', 'glock', 'sidearm', 'derringer', 'peashooter'],
+  { phrases: ['pistol', 'handgun', 'glock', 'sidearm', 'derringer', 'peashooter'],
     apply: { emitter: { kind: 'single' }, look: { body: 'pistol', sound: 'pew', recoil: 'snap' } } },
+  // A revolver holds six, hits harder than a pistol and fires a little slower.
+  { phrases: ['revolver', 'six shooter', 'sixshooter', 'six gun', 'colt revolver'],
+    apply: { emitter: { kind: 'single', rate: 2.5, magazine: 6, reloadS: 1.6, kick: 0.5 }, projectile: { damage: 20, speed: 70 },
+      look: { body: 'pistol', sound: 'boom', recoil: 'heavy' } } },
   { phrases: ['magnum', 'hand cannon', 'desert eagle'],
     apply: { emitter: { kind: 'single', rate: 2, magazine: 6, kick: 0.7 }, projectile: { damage: 30, speed: 80 },
       look: { body: 'pistol', sound: 'boom', recoil: 'heavy' } } },
-  { phrases: ['shotgun', 'scattergun', 'blunderbuss', 'boomstick', 'double barrel'],
+  { phrases: ['shotgun', 'scattergun', 'blunderbuss', 'boomstick'],
     apply: { emitter: { kind: 'spread', rate: 1.2, count: 8, spreadDeg: 25, magazine: 6, reloadS: 1.8, kick: 0.7 },
       projectile: { size: 0.1, damage: 8, speed: 50, lifeS: 0.8 }, look: { body: 'wide', sound: 'thump', recoil: 'heavy' } } },
+  // Two shells, both barrels fired fast, then a reload.
+  { phrases: ['double barrel', 'double barrel shotgun', 'double barreled shotgun', 'double barrelled shotgun', 'sawed off',
+    'sawed off shotgun', 'sawn off', 'sawn off shotgun', 'coach gun'],
+  apply: { emitter: { kind: 'spread', rate: 2, count: 10, spreadDeg: 28, magazine: 2, reloadS: 1.6, kick: 0.85 },
+    projectile: { size: 0.1, damage: 9, speed: 50, lifeS: 0.7 }, look: { body: 'wide', sound: 'boom', recoil: 'heavy' } } },
+  // A pump is racked between shots: slower, heavier pulls than a plain shotgun.
+  { phrases: ['pump shotgun', 'pump action', 'pump action shotgun', 'riot shotgun'],
+    apply: { emitter: { kind: 'spread', rate: 0.9, count: 8, spreadDeg: 22, magazine: 6, reloadS: 2.2, kick: 0.85 },
+      projectile: { size: 0.1, damage: 10, speed: 50, lifeS: 0.8 }, look: { body: 'wide', sound: 'boom', recoil: 'heavy' } } },
+  // One strong round, then the bolt is worked (a magazine of one: the reload is the bolt).
+  { phrases: ['bolt action', 'bolt action rifle', 'bolt action sniper', 'bolt rifle', 'hunting rifle'],
+    apply: { emitter: { kind: 'single', rate: 0.9, count: 1, spreadDeg: 0, magazine: 1, reloadS: 1.1, kick: 0.8 },
+      projectile: { size: 0.08, damage: 50, speed: 110, lifeS: 3 }, look: { body: 'long', sound: 'boom', recoil: 'heavy' } } },
   { phrases: ['sniper', 'sniper rifle', 'marksman rifle', 'long rifle', 'musket', 'flintlock'],
     apply: { emitter: { kind: 'single', rate: 0.8, magazine: 5, reloadS: 2.2, kick: 0.8 },
       projectile: { size: 0.08, damage: 60, speed: 120, lifeS: 3 }, look: { body: 'long', sound: 'boom', recoil: 'heavy' } } },
@@ -191,7 +208,11 @@ export const ARCHETYPES: LexiconEntry[] = [
   { phrases: ['smg', 'uzi', 'submachine gun', 'sub machine gun', 'tommy gun', 'machine pistol'],
     apply: { emitter: { kind: 'single', rate: 11, magazine: 35, reloadS: 1.4, spreadDeg: 4, kick: 0.2 },
       projectile: { size: 0.1, damage: 6 }, look: { body: 'pistol', sound: 'pew', recoil: 'snap' } } },
-  { phrases: ['rifle', 'assault rifle', 'ak47', 'ak', 'carbine', 'battle rifle', 'burst rifle', 'm16'],
+  // An assault rifle is full auto.
+  { phrases: ['assault rifle', 'ak47', 'ak', 'm16', 'ar15', 'kalashnikov', 'automatic rifle', 'auto rifle'],
+    apply: { emitter: { kind: 'single', rate: 9, count: 1, spreadDeg: 3, magazine: 30, reloadS: 1.8, kick: 0.3 },
+      projectile: { size: 0.1, damage: 8, speed: 85 }, look: { body: 'long', sound: 'pew', recoil: 'snap' } } },
+  { phrases: ['rifle', 'carbine', 'battle rifle', 'burst rifle'],
     apply: { emitter: { kind: 'burst', rate: 2.5, count: 3, magazine: 30, reloadS: 1.6, kick: 0.35 },
       projectile: { size: 0.1, damage: 10, speed: 85 }, look: { body: 'long', sound: 'pew', recoil: 'snap' } } },
   { phrases: ['grenade', 'hand grenade', 'frag grenade', 'grenade belt'],
@@ -261,7 +282,7 @@ export const ARCHETYPES: LexiconEntry[] = [
     apply: { emitter: { kind: 'charge', chargeS: 0.5, rate: 1, magazine: 1, reloadS: 1 },
       projectile: { shape: 'shard', size: 0.15, damage: 25, speed: 50, gravity: 0.2 },
       addRules: [fx('pull', 'onHit', { power: 0.6, radius: 2 })], look: { body: 'long', sound: 'thump', recoil: 'heavy' } } },
-  { phrases: ['shuriken', 'throwing stars', 'throwing knives', 'kunai'],
+  { phrases: ['shuriken', 'throwing stars', 'throwing star', 'ninja stars', 'ninja star', 'throwing knives', 'kunai'],
     apply: { emitter: { kind: 'thrown', rate: 3, count: 3, spreadDeg: 15, magazine: 12 },
       projectile: { shape: 'disc', size: 0.12, damage: 12, speed: 45, gravity: 0.1, flight: ['piercing'] },
       addRules: [fx('burn', 'onHit', { power: 0.2 })], look: { body: 'pistol', sound: 'whir', recoil: 'none', ...STEEL } } },
@@ -269,7 +290,8 @@ export const ARCHETYPES: LexiconEntry[] = [
 
 /** Each weapon noun's class, by its first phrase (balance/classes.ts keeps the gun inside it). */
 const CLASSES: Readonly<Record<string, string>> = {
-  pistol: 'pistol', magnum: 'magnum', shotgun: 'shotgun', sniper: 'sniper', minigun: 'minigun', smg: 'smg', rifle: 'rifle',
+  pistol: 'pistol', revolver: 'pistol', magnum: 'magnum', shotgun: 'shotgun', 'double barrel': 'shotgun', 'pump shotgun': 'shotgun',
+  'bolt action': 'sniper', 'assault rifle': 'rifle', sniper: 'sniper', minigun: 'minigun', smg: 'smg', rifle: 'rifle',
   grenade: 'grenade', 'grenade launcher': 'launcher', launcher: 'launcher', 'rocket launcher': 'launcher', 'missile launcher': 'launcher',
   laser: 'laser', bow: 'bow', railgun: 'railgun', 'flak cannon': 'flak', cannon: 'cannon', cannonball: 'cannon',
   flamethrower: 'flamethrower', 'water gun': 'water', 'nail gun': 'nailgun', harpoon: 'harpoon',
@@ -301,7 +323,8 @@ export const AIRSTRIKE: LexiconEntry = {
     'artillery strike', 'artillery barrage', 'mortar strike', 'bombing run', 'carpet bombing', 'from the sky', 'from above',
     'out of the sky', 'call down', 'calls down', 'call in', 'calls in', 'rain down', 'rains down', 'raining down', 'rain of',
     'rains from the sky', 'sky laser', 'ion cannon', 'satellite strike', 'satellite laser', 'death from above', 'meteor shower',
-    'strike from above'],
+    'strike from above', 'dropped from the sky', 'drops from the sky', 'drop from the sky', 'falling from the sky', 'falls from the sky',
+    'fall from the sky', 'rain from the sky', 'raining from the sky', 'dropped from above', 'falling from above', 'falls from above'],
   apply: { addRules: impact('spawn', { count: 3 }) },
   keepTriggers: true,
   name: 'Orbital',
@@ -594,7 +617,9 @@ export const LEXICON: LexiconEntry[] = [
     'flubber', 'pogo'], { flight: ['bouncing'] }, { look: { sound: 'thump' } }),
   ORBIT,
   AIRSTRIKE,
-  projectile(['boomerang', 'return', 'returns', 'returning', 'comes back', 'come back', 'coming back', 'back to me', 'yo yo', 'yoyo',
+  // A yo-yo goes out and comes back on its string, named for itself.
+  { ...projectile(['yo yo', 'yoyo', 'yo yos', 'yoyos'], { flight: ['boomerang'] }), noun: 'Yo-Yo', concept: 'merge' },
+  projectile(['boomerang', 'return', 'returns', 'returning', 'comes back', 'come back', 'coming back', 'back to me',
     'round trip', 'recall', 'recalls', 'mjolnir', 'thors hammer'], { flight: ['boomerang'] }),
   projectile(['pierc*', 'penetrat*', 'goes through', 'go through', 'going through', 'passes through', 'pass through',
     'through enemies', 'armor piercing', 'drill', 'drills', 'drilling', 'ghost', 'ghostly', 'spectral',
@@ -723,7 +748,7 @@ export const LEXICON: LexiconEntry[] = [
   { look: { sound: 'whir' } })), atLeast: { rate: 8 } },
   { ...emitter(['bullet storm', 'bullet hell', 'thousand bullets', 'million bullets', 'wall of bullets', 'insanely fast firing'],
     { rate: 20, magazine: 200 }, { look: { sound: 'whir' } }), atLeast: { rate: 12 } },
-  emitter(['slow firing', 'slow fire rate', 'low fire rate', 'single shot', 'one at a time', 'bolt action', 'semi auto',
+  emitter(['slow firing', 'slow fire rate', 'low fire rate', 'single shot', 'one at a time', 'semi auto',
     'semi automatic', 'methodical', 'deliberate', 'patient'], { rate: 1.5 }),
   emitter(['quick draw', 'quickdraw', 'fast draw', 'gunslinger', 'fan the hammer'], { rate: 8, reloadS: 0.8 }),
   { ...emitter(['burst', 'bursts', 'burst fire', 'burst mode', 'three round burst', 'triple burst', 'double tap', 'burst shot', 'burst shots'],
@@ -837,7 +862,7 @@ export const LEXICON: LexiconEntry[] = [
   on(['double score', 'score multiplier', 'score boost', 'more score', 'more points', 'double points', 'bonus points', 'extra points',
     'triple score', 'points multiplier', 'combo multiplier', 'high score'], 'scoreMult', 'always'),
   on(['thorns', 'thorn armor', 'thorn armour', 'spiky armor', 'spiky armour', 'reflect damage', 'reflects damage', 'damage back',
-    'hurts enemies that touch me', 'retaliate', 'retaliates', 'retaliation', 'cactus', 'porcupine', 'spiked armor'], 'thorns', 'always'),
+    'hurts enemies that touch me', 'retaliate', 'retaliates', 'retaliation', 'cactus armor', 'porcupine', 'spiked armor'], 'thorns', 'always'),
   on(['armor', 'armour', 'armor plate', 'armour plate', 'plating', 'extra armor', 'body armor', 'kevlar', 'bulletproof vest',
     'armored', 'armoured', 'plate armor', 'chainmail'], 'armor', 'onRoomStart'),
   on(['stronger each room', 'stronger every room', 'stronger each fight', 'stronger every fight', 'stronger over time', 'ramps up',
@@ -901,7 +926,7 @@ export const LEXICON: LexiconEntry[] = [
 
   // ── Companions ─────────────────────────────────────────────────────────────
   named('Pet', on(['pet', 'pets', 'pet dog', 'pet cat', 'pet wolf', 'pet dragon', 'companion', 'companions', 'sidekick', 'familiar',
-    'minion', 'minions', 'buddy', 'helper', 'guard dog', 'attack dog', 'hound', 'hounds', 'doggo', 'good boy'], 'summonPet', 'onRoomStart',
+    'minion', 'minions', 'buddy', 'helper', 'guard dog', 'attack dog', 'hound', 'hounds', 'doggo', 'good boy', 'loyal', 'faithful companion', 'fetch', 'fetches', 'fetching'], 'summonPet', 'onRoomStart',
   { durationS: 20 })),
   named('Turret', on(['turret', 'turrets', 'sentry', 'sentries', 'sentry gun', 'auto turret', 'deploy a turret', 'deploys a turret',
     'place a turret', 'places turrets', 'deployable', 'gun emplacement', 'tower', 'towers'], 'summonTurret', 'onRoomStart')),
@@ -924,10 +949,10 @@ export const LEXICON: LexiconEntry[] = [
   { phrases: ['sword', 'swords', 'katana', 'sabre', 'saber', 'broadsword', 'longsword', 'greatsword', 'rapier', 'machete', 'scythe',
     'cleaver', 'halberd', 'slash', 'slashes', 'slashing', 'sword slash', 'excalibur', 'claymore sword', 'zweihander', 'cutlass',
     'scimitar', 'glaive sword'],
-  apply: { emitter: { kind: 'melee', count: 5, spreadDeg: 60, rate: 2.5, kick: 0.3 },
-    projectile: { shape: 'shard', size: 0.35, speed: 40, lifeS: 0.3, damage: 22, flight: ['piercing'] },
-    // The blade's bleed is the weapon's own: a typed element ("an ice sword") replaces it.
-    addRules: [{ ...fx('burn', 'onHit', { power: 0.3 }), of: 'arch' }], look: { ...STEEL, sound: 'whir', recoil: 'heavy', body: 'blade' } }, name: 'Blade' },
+  // One strong slash: a narrow arc that hits hard, a little slower than a fist. No fire of its own.
+  apply: { emitter: { kind: 'melee', count: 3, spreadDeg: 40, rate: 1.4, kick: 0.4 },
+    projectile: { shape: 'shard', size: 0.35, speed: 40, lifeS: 0.3, damage: 40, flight: ['piercing'] },
+    look: { ...STEEL, sound: 'whir', recoil: 'heavy', body: 'blade' } }, name: 'Blade' },
   { phrases: ['lightsaber', 'light saber', 'laser sword', 'beam sword', 'energy sword', 'plasma sword', 'deflects shots', 'deflects bullets',
     'deflect shots', 'deflect bullets', 'parry', 'parries', 'parrying', 'blocks shots', 'blocks bullets', 'reflects shots', 'reflects bullets'],
   apply: { emitter: { kind: 'melee', count: 5, spreadDeg: 60, rate: 3, kick: 0.1 },
@@ -1091,7 +1116,7 @@ export const LEXICON: LexiconEntry[] = [
 
 /** Noun → emoji for the projectile glyph. Every glyph is at most two code points. */
 export const GLYPHS: Readonly<Record<string, string>> = {
-  email: '✉️', mail: '✉️', letter: '✉️', envelope: '✉️', bee: '🐝', fish: '🐟', cat: '🐱', kitten: '🐱', dog: '🐶', puppy: '🐶',
+  hotdog: '🌭', email: '✉️', mail: '✉️', letter: '✉️', envelope: '✉️', bee: '🐝', fish: '🐟', cat: '🐱', kitten: '🐱', dog: '🐶', puppy: '🐶',
   heart: '❤️', star: '⭐', skull: '💀', money: '💵', cash: '💵', dollar: '💵', coin: '🪙', pizza: '🍕', banana: '🍌', apple: '🍎',
   rocket: '🚀', bomb: '💣', ghost: '👻', duck: '🦆', chicken: '🐔', frog: '🐸', snake: '🐍', spider: '🕷️', bird: '🐦', egg: '🥚',
   cookie: '🍪', donut: '🍩', burger: '🍔', taco: '🌮', cake: '🎂', flower: '🌸', poop: '💩', music: '🎵', note: '🎵', book: '📖',

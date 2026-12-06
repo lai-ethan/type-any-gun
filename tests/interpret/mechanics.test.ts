@@ -166,7 +166,8 @@ describe('blades, swords and other objects do what they are', () => {
     expect(r.emitter.kind).not.toBe('melee');
     expect(r.projectile.flight).toContain('piercing');
     expect(r.projectile.lifeS).toBeGreaterThan(0.4);
-    expect(has(r, 'onHit', 'burn')).toBe(true);
+    // A plain blade has no fire of its own (round 5: "one strong slash").
+    expect(has(r, 'onHit', 'burn')).toBe(false);
   });
 
   it.each(['sword gun', 'katana gun'])('%s: a wide short arc that pierces', async (p) => {
@@ -175,7 +176,7 @@ describe('blades, swords and other objects do what they are', () => {
     expect(r.emitter.count).toBeGreaterThanOrEqual(3);
     expect(r.emitter.spreadDeg).toBeGreaterThanOrEqual(30);
     expect(r.projectile.lifeS).toBeLessThanOrEqual(0.4);
-    expect(has(r, 'onHit', 'burn')).toBe(true);
+    expect(has(r, 'onHit', 'burn')).toBe(false);
   });
 
   it.each(['shoots drones', 'drone swarm', 'drone gun'])('%s home in', async (p) => {

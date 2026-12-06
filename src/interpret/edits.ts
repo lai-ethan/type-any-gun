@@ -20,6 +20,7 @@ import { ARCHETYPES, fx } from './lexicon';
 import { intrinsicOnly } from './tidy';
 import { EFFECT_ADJ, FLIGHT_ADJ, KIND_NOUN, singular } from './name';
 import type { MatchDetail, MatchOptions } from './matcher';
+import { companionIn } from './companion';
 
 type Read = (text: string, opts: MatchOptions) => Promise<MatchDetail>;
 
@@ -344,6 +345,18 @@ export async function readEdit(text: string, opts: MatchOptions, read: Read): Pr
   }
 
   let recipe = normalize(out.recipe);
+  // "add a pet dog": the dog fights beside you (Look.companion); it is not what the gun now shoots.
+  const pal = companionIn(t, { ...out, archetypeFound: false });
+  if (pal) {
+    const key = (x: Rule) => `${x.trigger}:${x.effect.kind}`;
+    const had = new Set(prev.rules.filter((x) => x.of === 'thing').map(key));
+    const rules = recipe.rules.filter((x) => x.of !== 'thing' || had.has(key(x)));
+    if (!rules.some((x) => x.effect.kind === pal.kind)) rules.push(fx(pal.kind, pal.kind === 'summonTurret' ? 'onReload' : 'onRoomStart', { durationS: 20 }));
+    const p0 = prev.projectile;
+    recipe = normalize({ ...recipe, rules: rules.slice(-LIMITS.maxRules),
+      projectile: { ...recipe.projectile, shape: p0.shape, glyph: p0.glyph, model: p0.model, thing: p0.thing, flight: p0.flight },
+      look: { ...recipe.look, companion: pal.creature } });
+  }
   recipe.undo = prev;
   // A typed name stays; otherwise the name follows what the gun now is.
   const renamed = recipe.look.name !== prev.look.name && /\b(?:call|name|rename|named|called)\b/.test(t);

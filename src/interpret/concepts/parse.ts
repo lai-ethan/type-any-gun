@@ -53,6 +53,8 @@ const STOP = new Set(['a', 'an', 'the', 'my', 'your', 'his', 'her', 'their', 'ou
   'please', 'want', 'wanna', 'gonna', 'kinda', 'sorta', 'type', 'one', 'ones', 'mine', 'own', 'full', 'filled', 'loaded',
 ]);
 
+/** Things that are also body verbs, read as the thing when they stand alone (see bodyVerb below). */
+const THING_FIRST = new Set(['sock', 'socks', 'scarf', 'scarves', 'rake', 'vacuum', 'watch', 'gong', 'cuff', 'wolf', 'wolves', 'hawk', 'hawks', 'squash']);
 /** Words after which a word reads as a verb ("I bite", "that shoots", "to throw"). */
 const VERB_LEAD = new Set(['i', 'to', 'that', 'which', 'who', 'it', 'can', 'will', 'and', 'then', 'me', 'you', 'they', 'lets',
   'let', 'just', 'gun', 'weapon', 'thing', 'shooter', 'launcher', 'cannon', 'blaster', 'and', 'or']);
@@ -280,7 +282,8 @@ function scan(tokens: string[], out: Parsed, opts: InferOptions, butClause: bool
     const { byPos } = c;
     let pos: Pos;
     const verbSpot = clauseStart || (prev !== undefined && VERB_LEAD.has(prev));
-    const bodyVerb = Boolean(byPos.v && (byPos.v.entry.body || byPos.v.entry.implies));
+    // A thing that is also a body verb ("sock" = punch, "wolf" = gobble) is the thing when it stands alone.
+    const bodyVerb = Boolean(byPos.v && (byPos.v.entry.body || byPos.v.entry.implies)) && !THING_FIRST.has(c.words);
     const exact = (q: Pos) => byPos[q]?.stem === c.words;
     // A describing word right before a thing is a modifier: "bouncy poop", "cursed bananas", "flaming poop".
     const modifierSpot = (nx.noun || nx.adj) && !nx.head;

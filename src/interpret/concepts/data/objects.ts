@@ -8,7 +8,7 @@ quilt,duvet,comforter<blanket s4 #e0a0b0 #f0f0e0
 sheet,bedsheet<blanket m1 #f8f8f8
 lamp,desk_lamp<object s3 m2 %metal #e0c060 #f0f0e0
 lampshade<object @cone %cloth ~soft s3 m1 #f0e0c0
-lava_lamp<lamp @cone %glass +glowing +funny #e04080 #f0a020
+lava_lamp<lamp @cone %glass !fire +glowing +hot +funny #e04080 #f0a020
 night_light<lamp s1 m1 +glowing +cute #f0e0a0
 chandelier<object s4 m4 %crystal +glowing +valuable ~brittle #f0e0a0 #ffffff
 mirror,looking_glass<object @slab %glass ~brittle ~slippery s3 m2 #c0d8e0 #8a6a40

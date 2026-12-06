@@ -108,8 +108,11 @@ export function payloadNoun(template: string, typed: readonly string[]): string[
 function title(w: string): string {
   if (w === 'of') return w;
   if (ACRONYMS.has(w)) return w.toUpperCase();
-  const [first = '', ...rest] = Array.from(w);
-  return first.toUpperCase() + rest.join('');
+  // Words the reader joins up ("hot dog" → "hotdog") are shown as typed.
+  if (w === 'hotdog' || w === 'hotdogs') return w === 'hotdog' ? 'Hot Dog' : 'Hot Dogs';
+  if (w === 'yoyo' || w === 'yoyos') return w === 'yoyo' ? 'Yo-Yo' : 'Yo-Yos';
+  // "yo-yo" → "Yo-Yo".
+  return w.split('-').map((part) => { const [first = '', ...rest] = Array.from(part); return first.toUpperCase() + rest.join(''); }).join('-');
 }
 
 /** "spikes" → "spike", "flies" → "fly"; leaves "glass" and short words alone. */

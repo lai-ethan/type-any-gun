@@ -294,14 +294,26 @@ export const CONDITIONS: readonly Condition[] = [
     re: /\b(?:while\s+(?:i\s+am\s+|im\s+|i\s+)?(?:slide|slides|sliding)|during\s+(?:a\s+)?slides?)\b/ },
   { trigger: 'onSlide', example: 'freezes enemies when I slide',
     re: /\b(?:(?:when|whenever|as|after|if|every\s+time|each\s+time)\s+(?:i|you)\s+(?:slide|slides|crouch\s+slide)|on\s+(?:a\s+|each\s+)?slide|(?:each|every)\s+slide)\b/ },
+  // Crouching without a slide (the slide phrases above take "crouch slide").
+  { trigger: 'whileCrouching', example: 'heals me while crouching',
+    re: /\b(?:(?:while|as\s+long\s+as)\s+(?:i\s+am\s+|im\s+|i\s+|you\s+are\s+|you\s+)?(?:crouch|crouches|crouching|crouched|ducking|duck|sneaking|sneak)|(?:when|if|whenever)\s+(?:i\s+am\s+|im\s+|you\s+are\s+)?(?:crouching|crouched|ducking|sneaking)|(?:when|while)\s+crouched)\b/ },
+  { trigger: 'onCrouch', example: 'explodes when I crouch',
+    re: /\b(?:(?:when|whenever|as|after|if|every\s+time|each\s+time)\s+(?:i|you)\s+(?:crouch|crouches|duck|ducks|crouch\s+down|duck\s+down)|on\s+(?:a\s+|each\s+)?crouch|(?:each|every)\s+crouch)\b/ },
   { trigger: 'whileMoving', example: 'burns enemies while I am moving',
     re: /\b(?:(?:while|when|whenever|as\s+long\s+as)\s+(?:i\s+am\s+|im\s+|i\s+|you\s+are\s+|you\s+)?(?:moving|running|walking|sprinting|strafing|on\s+the\s+move|move|run|walk|sprint|strafe)(?!\s+(?:out|away|from|into))|on\s+the\s+move)\b/ },
   { trigger: 'whileStill', example: 'time freezes when I stand still',
-    re: /\b(?:(?:when|while|whenever|if|as\s+long\s+as)\s+(?:i\s+am\s+|im\s+|i\s+|you\s+)?(?:stand|standing|stay|staying|stood|keep|am|are|hold)?\s*still|(?:when|while|if)\s+(?:i\s+am\s+|im\s+|i\s+)?(?:not\s+moving|stationary|camping|crouching|crouched|planted|idle|dont\s+move)|standing\s+still|stand\s+still)\b/ },
+    re: /\b(?:(?:when|while|whenever|if|as\s+long\s+as)\s+(?:i\s+am\s+|im\s+|i\s+|you\s+)?(?:stand|standing|stay|staying|stood|keep|am|are|hold)?\s*still|(?:when|while|if)\s+(?:i\s+am\s+|im\s+|i\s+)?(?:not\s+moving|stationary|camping|planted|idle|dont\s+move)|standing\s+still|stand\s+still)\b/ },
   { trigger: 'onShieldBreak', example: 'explodes when my shield breaks',
     re: /\b(?:(?:when|whenever|if|after|once)\s+(?:my\s+|the\s+|your\s+)?(?:shield|shields|armor|armour)\s+(?:breaks?|pops?|shatters?|goes\s+down|is\s+broken|runs\s+out|gets\s+hit)|on\s+shield\s+break)\b/ },
   { trigger: 'onEnemyDeathNear', example: 'heals me when enemies die near me',
     re: /\b(?:(?:when|whenever|if|as)\s+(?:an\s+|any\s+)?(?:enem\w+|something|someone|anything|they)\s+(?:dies?|die|are\s+killed|is\s+killed|gets\s+killed)\s+(?:near|close\s+to|next\s+to|around)\s+(?:me|you)|(?:nearby|close)\s+(?:deaths?|kills?)|enem\w+\s+dying\s+(?:near|around)\s+me)\b/ },
+  { trigger: 'onKillStreak', example: 'freezes enemies on a kill streak',
+    re: /\b(?:(?:on|after|during|with|for)\s+(?:a\s+|each\s+|every\s+|my\s+)?(?:(\d+|two|three|four|five|six|seven|eight|nine|ten)\s+)?(?:kill\s*streaks?|killstreaks?|killing\s+spree|kill\s+spree|rampage)|(?:kill\s*streaks?|killstreaks?|killing\s+spree|kill\s+spree)|(?:\d+|two|three|four|five|six|seven|eight|nine|ten)\s+kills?\s+in\s+a\s+row|(?:streak|spree)\s+of\s+kills)\b/,
+    n: (m) => { const k = parseNumber(m[1]) ?? parseNumber(/(\d+|two|three|four|five|six|seven|eight|nine|ten)\s+kills?\s+in\s+a\s+row/.exec(m[0])?.[1]); return k ?? 3; } },
+  // "every 3 kills", "every third kill", "after 5 kills": the kill rule on every n-th kill.
+  { trigger: 'onKill', example: 'shields me every 3 kills',
+    re: /\b(?:(?:every|each|after|per)\s+(\d+|two|three|four|five|six|seven|eight|nine|ten|other|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|twentieth)\s*(?:st|nd|rd|th)?\s+kills?)\b/,
+    n: (m) => ORDINALS[m[1]!] ?? Math.max(2, parseNumber(m[1]) ?? 3) },
   { trigger: 'onMultiKill', example: 'shield on a multi kill',
     re: /\b(?:multi\s*kills?|multikills?|double\s+kills?|triple\s+kills?|(?:kill|kills|killing)\s+(?:two|2|three|3|several|multiple)\s+(?:enem\w+\s+)?at\s+once)\b/ },
   { trigger: 'onHeadshot', example: 'explodes on a headshot',
@@ -393,13 +405,19 @@ const PHRASE_BY_TEXT: ReadonlyMap<string, Phrase> = new Map(phrasesOf(LEXICON, f
 const LADDER_INDEX = buildIndex(LEXICON.flatMap((e) => e.phrases));
 /** Words the condition, desperation and wall phrases are made of, so a typo of one is corrected too ("relaod"). */
 const CONDITION_WORDS = words(`reload reloads reloading reloaded health lower stronger faster harder deadlier through walls wall enemies enemy
-  jump jumps jumping dash dashes dashing dodge land lands landing slide slides sliding moving running walking still standing headshot
+  jump jumps jumping dash dashes dashing dodge land lands landing slide slides sliding crouch crouches crouching crouched streak streaks
+  killstreak killstreaks spree moving running walking still standing headshot
   headshots shield shields breaks pickup powerup powerups misses missed kill kills killed hit hits room wave start beginning every
   shot shots bullets bullet empty magazine ammo trigger hold held holding airborne damage hurt dying seconds bounce bounces lightning
   strikes airstrike between`);
+/**
+ * Words the matcher only knows inside a weapon phrase ("pump shotgun", "bolt action"): alone they are
+ * things ("a bike pump", "a lightning bolt") for the concept engine to read.
+ */
+const PART_ONLY: ReadonlySet<string> = new Set(['pump', 'bolt', 'barreled', 'barrelled', 'sawed', 'sawn', 'coach', 'assault', 'hunting', 'colt']);
 /** Every word the matcher knows: a typo is corrected to one of these before anything reads it. */
 const KNOWN_WORDS: ReadonlySet<string> = new Set([
-  ...[...ARCHETYPES, ...LEXICON].flatMap((e) => e.phrases.flatMap((p) => p.split(' '))).filter((w) => !w.endsWith('*')),
+  ...[...ARCHETYPES, ...LEXICON].flatMap((e) => e.phrases.flatMap((p) => p.split(' ').filter((w) => !PART_ONLY.has(w) || p === w))).filter((w) => !w.endsWith('*')),
   ...STOPWORDS, ...SYNONYMS.keys(), ...GUN_WORDS, ...Object.keys(NUMBER_WORDS), ...Object.keys(GLYPHS), ...Object.keys(THEME_GLYPHS),
   ...SHOOT_VERBS, ...QUANTIFIERS, ...SMALL_ADJ, ...OBJECT_STOP, ...NOT_AN_OBJECT, ...SEPARATORS, ...ALSO, ...LIKENESS, ...PART_NOUNS,
   ...NEGATIONS, ...INTENSIFIERS, ...DIMINISHERS, ...COUNT_NOUNS, ...CONDITION_WORDS,
@@ -567,14 +585,15 @@ const PASSIVES: ReadonlySet<string> = new Set(['aimAssist', 'zoom', 'hands', 'cr
 const SHOTLESS: ReadonlySet<Trigger> = new Set<Trigger>(['onDash', 'onJump', 'onDoubleJump', 'onLand', 'onSlide', 'whileMoving', 'whileStill',
   'whileSliding', 'onMultiKill', 'onRoomStart', 'onPickup', 'onEnemyDeathNear', 'whenFullHealth', 'onShieldBreak', 'onDamaged',
   'onReload', 'onEmpty', 'onTimer', 'whenLowHealth', 'whenAirborne', 'onKill', 'onHeadshot', 'everyNthShot', 'onLastShot',
-  'onFirstShot', 'onMiss']);
+  'onFirstShot', 'onMiss', 'onCrouch', 'whileCrouching', 'onKillStreak']);
 /** Names for a gun read from its shot count alone ("shoots 3 at once" → "Triple Gun"). */
 const COUNT_NAMES: Record<number, string> = { 2: 'Twin', 3: 'Triple', 4: 'Quad', 5: 'Penta', 6: 'Hexa' };
 /** Names for a gun whose only part is "shoots while I …". */
 const TRIGGER_NAMES: Partial<Record<Trigger, string>> = {
   onDash: 'Dashing', onJump: 'Jumping', onLand: 'Landing', onSlide: 'Sliding', whileSliding: 'Sliding', onKill: 'Vengeful',
   onReload: 'Reloading', onDamaged: 'Retaliating', whileMoving: 'Running', whileStill: 'Sentry', whenAirborne: 'Aerial',
-  onRoomStart: 'Opening', onTimer: 'Ticking', whenLowHealth: 'Desperate',
+  onRoomStart: 'Opening', onTimer: 'Ticking', whenLowHealth: 'Desperate', onCrouch: 'Crouching', whileCrouching: 'Crouching',
+  onKillStreak: 'Streak',
 };
 /** Shots a "shoots while I dash" clause (a shoot verb and a condition, nothing else) releases. */
 const VERB_SHOTS = 3;
@@ -680,6 +699,8 @@ export async function matchRecipe(text: string, opts: MatchOptions = {}): Promis
 /** True when token `t` is (part of) a weapon noun (an ARCHETYPES phrase) or a plain gun word, plurals included. */
 export function isWeaponWord(t: string): boolean {
   const w = t.toLowerCase();
+  // "pump", "bolt": part of a weapon phrase only, a thing of its own alone (PART_ONLY).
+  if (PART_ONLY.has(w) || PART_ONLY.has(singular(w))) return false;
   return WEAPON_PHRASES.some((ph) => ph.words.some((p, k) => wordMatches(p, w, k === ph.words.length - 1) || p === w));
 }
 
@@ -734,12 +755,37 @@ export async function matchDetailed(text: string, opts: MatchOptions = {}): Prom
   const clean = typeof text === 'string' ? tidy.stripSlang(text) : text;
   const d = noPhantomCharge(await readStatsLayer(clean, opts));
   // A fresh gun gets the tidy pass (tidy.ts); an edit, and the edit layer's own fresh reading, do not.
-  if (opts.previous || opts.plainEdit || typeof clean !== 'string' || clean.trim() === '') return d;
+  if (opts.previous || opts.plainEdit || typeof clean !== 'string' || clean.trim() === '') return cleanName(d, clean, opts);
   try {
-    return await tidy.tidyNew(clean, d, (t) => matchDetailed(t, {}));
+    return cleanName(await tidy.tidyNew(clean, d, (t) => matchDetailed(t, {})), clean, opts);
   } catch {
     return d;
   }
+}
+
+/** Verbs a reading can leave in a name ("Pillow Puts", "Mirror Reflects"): never name words. */
+const NAME_VERBS = new Set(['puts', 'makes', 'reflects', 'pulls', 'gets', 'does', 'goes', 'lets', 'takes',
+  'gives', 'turns', 'sends', 'keeps', 'eats', 'breathes', 'throws', 'shoots', 'spits']);
+
+/**
+ * A made-up name never says a word twice ("Mighty Mighty Pistol") or keeps a stray verb. A name the
+ * player typed ("call it …"), or one an edit left as it was, is theirs and stays.
+ */
+function cleanName(d: MatchDetail, text: unknown, opts: MatchOptions): MatchDetail {
+  if (typeof text !== 'string' || withoutRename(text) !== text) return d;
+  const name = d.recipe.look.name;
+  if (opts.previous && normalize(opts.previous).look.name === name) return d;
+  const seen = new Set<string>();
+  const ws = name.split(' ').filter((w) => {
+    const k = w.toLowerCase();
+    if (seen.has(k) || NAME_VERBS.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+  // Words the reader joins up are shown as typed ("Yoyo" → "Yo-Yo", "Hotdog" → "Hot Dog").
+  const next = (ws.length > 0 ? ws.join(' ') : name).replace(/\bYoyo(s?)\b/g, 'Yo-Yo$1').replace(/\bHotdog(s?)\b/g, 'Hot Dog$1');
+  if (next === name) return d;
+  return { ...d, recipe: { ...d.recipe, look: { ...d.recipe.look, name: next } }, ...(d.defaultName === name ? { defaultName: next } : {}) };
 }
 let tidyLayer: Promise<typeof import('./tidy')> | undefined;
 

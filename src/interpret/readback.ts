@@ -15,7 +15,7 @@
 import { priceItems, statDiff, type Budget, type BudgetKind, type PricedSpan } from '../balance/ledger';
 import { normalize, type Recipe } from '../recipe/schema';
 import { ARCHETYPES, LEXICON } from './lexicon';
-import { CONDITIONS, type MatchDetail, type MatchOptions } from './matcher';
+import { CONDITIONS, withoutRename, type MatchDetail, type MatchOptions } from './matcher';
 import { flatten, readStats } from './stats';
 
 export type ReadStatus = 'applied' | 'guess' | 'merged' | 'filler' | 'unknown';
@@ -166,7 +166,8 @@ const blank = (text: string, start: number, end: number): string => text.slice(0
 
 const playKey = (r: Recipe): string => {
   const n = normalize(r);
-  return JSON.stringify([n.emitter, n.projectile, n.rules, n.look.glow ?? 0, n.look.silent ?? 0, n.look.scale ?? 1, n.look.body, n.look.hold ?? '']);
+  return JSON.stringify([n.emitter, n.projectile, n.rules, n.look.glow ?? 0, n.look.silent ?? 0, n.look.scale ?? 1, n.look.body, n.look.hold ?? '',
+    n.look.companion ?? '']);
 };
 const colourKey = (r: Recipe): string => `${r.look.primary}${r.look.secondary}`;
 
@@ -191,11 +192,15 @@ export function changeSummary(without: Recipe, full: Recipe): string {
   for (const x of b.rules) {
     if (kinds.has(`${x.trigger}:${x.effect.kind}`)) continue;
     const name = String(x.effect.kind).replace(/[A-Z]/g, (c) => ` ${c.toLowerCase()}`);
-    parts.push(`${name}${TRIGGER_WORDS[x.trigger] ? ` ${TRIGGER_WORDS[x.trigger]}` : ''}`);
+    const when = x.trigger === 'onKill' && (x.n ?? 1) > 1 ? `every ${x.n} kills`
+      : x.trigger === 'onKillStreak' ? `on a ${x.n ?? 3}-kill streak` : x.trigger === 'everyNthShot' ? `every ${x.n ?? 3} shots` : TRIGGER_WORDS[x.trigger];
+    parts.push(`${name}${when ? ` ${when}` : ''}`);
   }
   for (const f of b.projectile.flight) if (f !== 'straight' && !a.projectile.flight.includes(f)) parts.push(`${f} shots`);
-  if (b.projectile.model !== a.projectile.model || b.projectile.glyph !== a.projectile.glyph) {
-    if (b.projectile.glyph) parts.push(`shoots ${b.projectile.glyph}`);
+  if ((b.look.companion ?? '') !== (a.look.companion ?? '') && b.look.companion) parts.push(`a ${b.look.companion} at your side`);
+  if (b.projectile.model !== a.projectile.model || b.projectile.glyph !== a.projectile.glyph || b.projectile.thing !== a.projectile.thing) {
+    if (b.projectile.thing) parts.push(`shoots ${/^[aeiou]/.test(b.projectile.thing) ? 'an' : 'a'} ${b.projectile.thing}`);
+    else if (b.projectile.glyph) parts.push(`shoots ${b.projectile.glyph}`);
     else if (b.projectile.model) parts.push('what it shoots');
   }
   for (const d of statDiff(a, b)) {
@@ -252,8 +257,25 @@ export async function readBack(text: string, previous: Recipe | undefined, full:
   let ablations = 0;
   const notes = full.readNotes ?? [];
   const statText = new Map((full.statChanges ?? []).map((c) => [`${c.op.start}:${c.op.end}`, c.text]));
+  // "call it Big Bertha": the name given is one item, the gun's name, not words to read.
+  const cut = withoutRename(text);
+  let named: { start: number; end: number } | undefined;
+  if (cut !== text) {
+    let i = 0;
+    while (i < text.length && text[i] === cut[i]) i++;
+    named = { start: i, end: i + text.length - cut.length + 1 };
+  }
+  let namedSaid = false;
   for (const s of spans) {
     const typed = text.slice(s.start, s.end);
+    if (named && s.start >= named.start && s.end <= named.end) {
+      if (!namedSaid) {
+        namedSaid = true;
+        out.push({ text: text.slice(named.start, named.end).trim(), start: named.start, end: named.end, status: 'applied',
+          became: `its name ("${full.recipe.look.name}")`, kind: 'look' });
+      }
+      continue;
+    }
     const words = flatten(typed).replace(/'/g, '').trim();
     const ws = words.split(/\s+/);
     if (!s.stat && ws.every((w) => FILLER.has(w)) && !ws.some((w) => SOFT_FILLER.has(w) && ARCH_WORDS.has(w))) {
@@ -297,6 +319,17 @@ export async function readBack(text: string, previous: Recipe | undefined, full:
     }
     if (FILLER.has(words) || SOFT_FILLER.has(words)) {
       out.push({ text: typed, start: s.start, end: s.end, status: 'filler', became: '' });
+      continue;
+    }
+    // Only the name carries it ("a toaster that shoots bagels": the bagels are shot, the toaster names the gun).
+    const inName = (r: Recipe) => r.look.name.toLowerCase().split(/[\s-]+/);
+    if (without && !isArch && !ws.every((w) => known(w)) && ws.some((w) => inName(full.recipe).includes(w) || inName(full.recipe).includes(w.replace(/s$/, '')))
+      && !ws.some((w) => inName(without!).includes(w) || inName(without!).includes(w.replace(/s$/, '')))) {
+      // With no weapon noun, the thing that fires the shots is the gun itself ("toaster (base)").
+      const fires = new RegExp(`\\b${words}\\s+(?:that|which|who)\\s+(?:shoots|fires|throws|launches|spits|lobs|sprays)\\b`, 'i').test(flatten(text));
+      if (fires && !base && !previous) base = { words: typed, became: 'the base gun: the thing that fires the shots' };
+      out.push({ text: typed, start: s.start, end: s.end, status: 'applied',
+        became: fires ? `the gun itself, and its name ("${full.recipe.look.name}")` : `only its name ("${full.recipe.look.name}")`, kind: 'look' });
       continue;
     }
     const knows = ws.every((w) => known(w));

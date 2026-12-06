@@ -188,12 +188,33 @@ function modelOf(u: Understanding): string | undefined {
   return encodeModel({ shape: m.shape, material, surface: p.surface[0], alive, colours: m.colors });
 }
 
+/** Things whose headword is not how a player writes them. */
+const THING_SPELLING: Readonly<Record<string, string>> = { 'yo yo': 'yo-yo', yoyo: 'yo-yo', hotdog: 'hot dog', cacti: 'cactus' };
+/** What the shot is, as a plain noun (Projectile.thing): the main payload's known word. */
+export function thingNoun(word: string | undefined): string | undefined {
+  if (!word) return undefined;
+  const w = word.toLowerCase().replace(/_/g, ' ').replace(/[^a-z -]/g, '').replace(/\s+/g, ' ').trim();
+  const out = THING_SPELLING[w] ?? w;
+  return /^[a-z][a-z -]{0,22}[a-z]$/.test(out) ? out : undefined;
+}
+function thingOf(u: Understanding): string | undefined {
+  const p = u.payloads[0];
+  return p && p.source !== 'implied' ? thingNoun(p.noun) : undefined;
+}
+
 /** The look hints the renderer reads (hold, trail, impact) and the model, onto `r`. */
 function withLook(r: Recipe, u: Understanding, hold: boolean): Recipe {
   const model = modelOf(u);
+  const thing = model ? thingOf(u) : undefined;
+  // "piano dropped from the sky": what falls in each strike is the thing too.
+  const rules = model ? r.rules.map((x) => (x.effect.kind === 'spawn' && x.effect.child?.projectile.flight.includes('airdrop')
+    ? { ...x, effect: { ...x.effect, child: { ...x.effect.child, projectile: { ...x.effect.child.projectile, model, thing, glyph: '',
+      shape: x.effect.child.projectile.shape === 'glyph' ? 'sphere' : x.effect.child.projectile.shape } } } }
+    : x)) : r.rules;
   return normalize({
     ...r,
-    projectile: { ...r.projectile, ...(model ? { model } : {}) },
+    rules,
+    projectile: { ...r.projectile, ...(model ? { model, thing } : {}) },
     look: { ...r.look, ...(hold ? { hold: u.hold } : {}), trail: u.feel.trail, impact: u.feel.impact },
   });
 }
@@ -457,13 +478,18 @@ async function signed(text: string, opts: MatchOptions, plain: MatchDetail, matc
   const typed = r0.rules.filter((x) => !own.some((y) => y.trigger === x.trigger && y.effect.kind === x.effect.kind));
   const title = phrase.map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
   const head = keep ? (base!.defaultName ?? r0.look.name).split(' ').slice(-1)[0]! : '';
-  const named = keep && head && !title.toLowerCase().includes(head.toLowerCase()) ? `${title} ${head}` : s.name;
+  const named = keep && head && !title.toLowerCase().includes(head.toLowerCase()) ? `${title} ${head}` : s.asTyped ? title : s.name;
+  // "umbrella that shoots rain": the thing that fires it is the gun, and names it ("Rain Umbrella").
+  const holder = /^(?:an?\s+|the\s+|my\s+)?([a-z]+)\s+(?:that|which)\s+(?:shoots|fires|throws|launches|sprays|spits|lobs)\b/.exec(cut.toLowerCase().trim())?.[1];
+  const held = !keep && holder && !phrase.includes(holder) && !isWeaponWord(holder) && !/^(?:gun|weapon|thing|it)$/.test(holder)
+    ? `${title} ${holder.charAt(0).toUpperCase()}${holder.slice(1)}` : undefined;
   // "banana peel trap": the typed word "trap" stays in the name.
-  const name = emitter.trap && /\btraps?\b/.test(cut.toLowerCase()) && !/Trap/.test(named) ? `${named} Trap` : named;
+  const name = held ?? (emitter.trap && /\btraps?\b/.test(cut.toLowerCase()) && !/Trap/.test(named) ? `${named} Trap` : named);
   let recipe = normalize({
     ...r0,
     emitter,
-    projectile: { ...r0.projectile, ...(keep ? {} : s.projectile), shape: s.projectile.shape ?? 'sphere', glyph: '', model: signatureModel(s), flight: [...flight] },
+    projectile: { ...r0.projectile, ...(keep ? {} : s.projectile), shape: s.projectile.shape ?? 'sphere', glyph: '', model: signatureModel(s), flight: [...flight],
+      thing: s.thing ?? thingNoun([...phrase.slice(0, -1), singular(phrase.at(-1)!)].join(' ')) },
     rules: [...own, ...typed].slice(0, LIMITS.maxRules),
     look: { ...r0.look, primary: s.model.colours[0], secondary: s.model.colours[1], name,
       ...(s.hold ? { hold: s.hold } : {}), ...(s.trail ? { trail: s.trail } : {}), ...(s.impact ? { impact: s.impact } : {}) },
@@ -533,11 +559,14 @@ function drawn(d: MatchDetail): MatchDetail {
   return { ...d, recipe };
 }
 
+const SKY = /\b(?:(?:dropped|drops?|dropping|falling|falls?|rain(?:s|ing)?)\s+)?(?:from|out\s+of)\s+(?:the\s+sky|above)\b/gi;
+
 async function mergeInner(text: string, opts: MatchOptions, plain: MatchDetail, match: MatchFn): Promise<MatchDetail> {
   // "new: …" / "change: …" only says what kind of request it is (the matcher drops it the same way).
   text = text.replace(/^\s*(?:new|new\s+gun|change|edit|update)\s*:\s*/i, '');
   const cut = withoutRename(text);
-  const u = understand(cut);
+  // "piano dropped from the sky": how it arrives is the matcher's airstrike, not part of the thing.
+  const u = understand(cut.replace(SKY, ' '));
   if (u.plain || u.confidence < MIN_CONFIDENCE) return plain;
   const owned = ownedWords(u, plain, cut);
   // A body attack leads only when its verb alone means nothing to the matcher ("kick", not "dance").

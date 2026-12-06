@@ -89,7 +89,7 @@ describe('matchRecipe: brief examples', () => {
 describe('matchRecipe: archetypes', () => {
   it.each([
     ['shotgun', 'spread'], ['sniper rifle', 'single'], ['minigun', 'single'], ['grenade launcher', 'thrown'], ['hand grenade', 'thrown'],
-    ['laser', 'beam'], ['bow', 'charge'], ['cannon', 'single'], ['charged cannon', 'charge'], ['assault rifle', 'burst'], ['pistol', 'single'], ['a gun', 'single'],
+    ['laser', 'beam'], ['bow', 'charge'], ['cannon', 'single'], ['charged cannon', 'charge'], ['assault rifle', 'single'], ['burst rifle', 'burst'], ['pistol', 'single'], ['a gun', 'single'],
   ])('%s → %s', async (text, kind) => {
     expect((await matchRecipe(text)).emitter.kind).toBe(kind);
   });
