@@ -17,7 +17,7 @@
 
 import type { Recipe } from '../recipe/schema';
 import { DT, EYE_HEIGHT, shotLife, type Sim } from './sim';
-import type { Shot, ShotFate, SimEvent, Target, Vec3 } from './types';
+import { isEnemyTarget, type Shot, type ShotFate, type SimEvent, type Target, type Vec3 } from './types';
 
 // Flight flags, fixed per shot at spawn (`Shot.flightFlags`).
 export const FLIGHT_HOMING = 1;
@@ -190,7 +190,7 @@ export function canHitTarget(sim: Sim, s: Shot, tg: Target): boolean {
 
 /**
  * A stuck sticky shot holds still (undoing this step's gravity) and expires when a
- * living target comes within MINE_TRIGGER_RADIUS of it (hostile shots: the player).
+ * living enemy target (not a barrel) comes within MINE_TRIGGER_RADIUS of it (hostile shots: the player).
  */
 function stepStuck(sim: Sim, s: Shot, events: SimEvent[]): ShotFate {
   s.vel[0] = 0; s.vel[1] = 0; s.vel[2] = 0;
@@ -207,7 +207,7 @@ function stepStuck(sim: Sim, s: Shot, events: SimEvent[]): ShotFate {
     let near = false;
     for (let i = 0; i < targets.length && !near; i++) {
       const tg = targets[i]!;
-      if (!tg.alive) continue;
+      if (!tg.alive || !isEnemyTarget(tg)) continue;
       const dx = tg.pos[0] - p[0];
       const dy = tg.pos[1] - p[1];
       const dz = tg.pos[2] - p[2];
@@ -261,7 +261,7 @@ function steerHoming(sim: Sim, s: Shot): void {
 
 /**
  * Unit direction from the shot to its homing target, into `out`: the nearest
- * living target within HOMING_RANGE, or the player's eye for hostile shots.
+ * living enemy target (no barrels) within HOMING_RANGE, or the player's eye for hostile shots.
  * False when there is none (or it is at the shot's centre).
  */
 function homingTarget(sim: Sim, s: Shot, out: Vec3): boolean {
@@ -278,7 +278,7 @@ function homingTarget(sim: Sim, s: Shot, out: Vec3): boolean {
     for (let i = 0; i < targets.length; i++) {
       const tg = targets[i]!;
       // Skip targets this shot can no longer hit (a piercing shot passing through).
-      if (!tg.alive || (s.hitIds.length > 0 && !canHitTarget(sim, s, tg))) continue;
+      if (!tg.alive || !isEnemyTarget(tg) || (s.hitIds.length > 0 && !canHitTarget(sim, s, tg))) continue;
       const dx = tg.pos[0] - sp[0];
       const dy = tg.pos[1] - sp[1];
       const dz = tg.pos[2] - sp[2];

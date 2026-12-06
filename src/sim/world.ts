@@ -6,7 +6,8 @@
 // The renderer reads `worldOf(sim)`:
 //   hazards      floor tiles (lava always hurts; spikes hurt while `spikesUp`)
 //   drops        pickups on the floor (pip = +1 pip, overcharge = damage and rate boost)
-//   telegraphs   warnings rebuilt every step (see Telegraph)
+//   telegraphs   warnings rebuilt every step (see Telegraph); the array and its
+//                objects are reused, so read them within the frame, never keep one
 //   feed         one-step notices (pickups, blasts, splits, boss phase changes, heals)
 
 import { makeRng, type Rng } from './rng';
@@ -56,6 +57,11 @@ export interface SimMods {
   explosive: boolean;
   /** Upward acceleration added to the airborne player, m/s² (low gravity). */
   lift: number;
+  /**
+   * No enemy hit lands on the player (hazards, orbs, shells, blasts, contact): the run
+   * sets it whenever it is not fighting, since the sim keeps stepping while a gun builds.
+   */
+  harmless: boolean;
 }
 
 export interface World {
@@ -72,6 +78,11 @@ export interface World {
   spent: Set<number>;
   /** Dead enemies already handled (split, burst, drop), until they leave the target list. */
   handled: Set<number>;
+  /** stepBlasts' list of blasts going off this step, reused. */
+  due: Blast[];
+  /** buildTelegraphs' objects and their `to` points, reused step to step (`telegraphs` holds the first ones in use). */
+  tellPool: Telegraph[];
+  tellTo: Vec3[];
   rng: Rng;
   nav: NavGrid | null;
   nextDropId: number;
@@ -84,8 +95,8 @@ export function worldOf(sim: Sim): World {
   if (!w) {
     w = {
       hazards: [], drops: [], blasts: [], spawns: [], telegraphs: [], feed: [],
-      mods: { enemySpeed: 1, explosive: false, lift: 0 },
-      spikesUp: false, spent: new Set(), handled: new Set(),
+      mods: { enemySpeed: 1, explosive: false, lift: 0, harmless: false },
+      spikesUp: false, spent: new Set(), handled: new Set(), due: [], tellPool: [], tellTo: [],
       // Its own stream, so enemy choices never shift the gun's spread draws.
       rng: makeRng((sim.cfg.seed ^ 0x5eed1e55) >>> 0), nav: null, nextDropId: 1,
     };

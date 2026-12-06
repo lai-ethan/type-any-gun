@@ -48,6 +48,18 @@ export const GRAVITY = 9.8;
 const MAX_CONTACTS_PER_STEP = 4;
 /** Rules of a shot ending on a wall run this far off its surface, so released shots start clear of it. */
 const WALL_NUDGE = 1e-6;
+
+/** The widest shot recipe `r`'s onExpire rules release (spawn children; a split's pieces are the same size), or 0. */
+function expireChildRadius(r: Recipe): number {
+  let most = 0;
+  for (const rule of r.rules) {
+    if (rule.trigger !== 'onExpire') continue;
+    const e = rule.effect;
+    // A spawn with no child fires a half-size copy: never wider.
+    if (e.kind === 'spawn' && e.child) most = Math.max(most, e.child.projectile.size / 2);
+  }
+  return most;
+}
 /** Slack for comparisons of accumulated times. */
 const EPS = 1e-9;
 
@@ -754,7 +766,10 @@ export class Sim {
     }
     const vn = v[0] * wall[0] + v[1] * wall[1] + v[2] * wall[2];
     const k = vn < 0 ? 2 * vn : 0;
-    const at: Vec3 = [pos[0] + wall[0] * WALL_NUDGE, pos[1] + wall[1] * WALL_NUDGE, pos[2] + wall[2] * WALL_NUDGE];
+    // A released shot wider than this one would start inside the wall (and die there at
+    // t = 0): move the point out by the difference too.
+    const nudge = WALL_NUDGE + Math.max(0, expireChildRadius(s.recipe) - s.radius);
+    const at: Vec3 = [pos[0] + wall[0] * nudge, pos[1] + wall[1] * nudge, pos[2] + wall[2] * nudge];
     this.trigger(s.recipe, 'onExpire', at, [v[0] - k * wall[0], v[1] - k * wall[1], v[2] - k * wall[2]], s.depth, events, undefined, s);
   }
 }

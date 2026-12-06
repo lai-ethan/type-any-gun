@@ -216,25 +216,40 @@ export function pathClear(solids: readonly AABB[], ax: number, az: number, bx: n
 
 /** True if the 3D segment a→b passes through no solid (line of sight for fire). */
 export function sightClear(solids: readonly AABB[], ax: number, ay: number, az: number, bx: number, by: number, bz: number): boolean {
-  const a = [ax, ay, az];
-  const d = [bx - ax, by - ay, bz - az];
-  outer: for (let s = 0; s < solids.length; s++) {
+  // Scalars only: this runs for every enemy every step.
+  const dx = bx - ax;
+  const dy = by - ay;
+  const dz = bz - az;
+  for (let s = 0; s < solids.length; s++) {
     const b = solids[s]!;
     let t0 = 0;
     let t1 = 1;
-    for (let i = 0; i < 3; i++) {
-      const di = d[i]!;
-      const ai = a[i]!;
-      if (Math.abs(di) < 1e-12) {
-        if (ai <= b.min[i]! || ai >= b.max[i]!) continue outer;
-        continue;
-      }
-      let u0 = (b.min[i]! - ai) / di;
-      let u1 = (b.max[i]! - ai) / di;
+    if (Math.abs(dx) < 1e-12) { if (ax <= b.min[0] || ax >= b.max[0]) continue; }
+    else {
+      let u0 = (b.min[0] - ax) / dx;
+      let u1 = (b.max[0] - ax) / dx;
       if (u0 > u1) { const t = u0; u0 = u1; u1 = t; }
       if (u0 > t0) t0 = u0;
       if (u1 < t1) t1 = u1;
-      if (t0 >= t1) continue outer;
+      if (t0 >= t1) continue;
+    }
+    if (Math.abs(dy) < 1e-12) { if (ay <= b.min[1] || ay >= b.max[1]) continue; }
+    else {
+      let u0 = (b.min[1] - ay) / dy;
+      let u1 = (b.max[1] - ay) / dy;
+      if (u0 > u1) { const t = u0; u0 = u1; u1 = t; }
+      if (u0 > t0) t0 = u0;
+      if (u1 < t1) t1 = u1;
+      if (t0 >= t1) continue;
+    }
+    if (Math.abs(dz) < 1e-12) { if (az <= b.min[2] || az >= b.max[2]) continue; }
+    else {
+      let u0 = (b.min[2] - az) / dz;
+      let u1 = (b.max[2] - az) / dz;
+      if (u0 > u1) { const t = u0; u0 = u1; u1 = t; }
+      if (u0 > t0) t0 = u0;
+      if (u1 < t1) t1 = u1;
+      if (t0 >= t1) continue;
     }
     return false;
   }

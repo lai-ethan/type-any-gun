@@ -33,7 +33,7 @@ import { flightHitWall } from './flight';
 import { DT, type Sim } from './sim';
 import { sweepSphereSphere } from './collide';
 import { NAV_BAND_TOP, NAV_MIN_S, NAV_REFRESH_S, buildGrid, cellOf, floorAt, flowDir, pathClear, refreshField, sightClear } from './nav';
-import { worldOf, type Blast, type DropKind, type Hazard, type SimMods, type Telegraph, type World } from './world';
+import { worldOf, type Drop, type DropKind, type Hazard, type SimMods, type Telegraph, type World } from './world';
 import type { EnemyAI, EnemyRank, EnemyVariant, Shot, ShotFate, SimEvent, Target, Vec3 } from './types';
 
 export type BaseKind = Exclude<Target['kind'], 'dummy'>;
@@ -135,15 +135,20 @@ export const BOMB_FLIGHT_S = 1.15;
 export const BOMB_GRAVITY = 14;
 export const BOMB_BLAST = 2.6;
 export const BOMB_RADIUS = 0.35;
-/** Healers mend allies within HEALER_RANGE by HEALER_FRACTION of their max hp every HEALER_EVERY_S, and back off from a player nearer than HEALER_FLEE. */
+/**
+ * Healers mend allies within HEALER_RANGE by HEALER_FRACTION of their max hp, at most
+ * HEALER_MAX_HP, every HEALER_EVERY_S, and back off from a player nearer than HEALER_FLEE.
+ * They never mend a boss or a mini-boss (see healable).
+ */
 export const HEALER_RANGE = 7;
 export const HEALER_EVERY_S = 1.2;
 export const HEALER_FRACTION = 0.1;
+export const HEALER_MAX_HP = 15;
 export const HEALER_FLEE = 9;
 /** A dying splitter leaves this many splitlings. */
 export const SPLIT_COUNT = 2;
 
-// Boss: three phases by hp (above 2/3, above 1/3, below), each its own orb pattern.
+// Boss: three phases by hp (above 2/3, above 1/3, below), each its own orb pattern; a phase never goes back.
 /** Phase 1: a ring of BOSS_RING orbs, then an aimed fan of BOSS_FAN, alternating every BOSS_RING_S. */
 export const BOSS_RING = 14;
 export const BOSS_RING_S = 2.4;
@@ -342,6 +347,9 @@ export function stepEnemies(sim: Sim, events: SimEvent[]): void {
   let wr = 0;
   let enemies = 0;
   const n0 = targets.length;
+  // Living enemies, counted before the list is compacted (mid-compaction it holds stale copies); splits add to it.
+  let living = 0;
+  for (let i = 0; i < n0; i++) { const t = targets[i]!; if (t.alive && t.kind !== 'dummy') living++; }
   for (let i = 0; i < n0; i++) {
     const t = targets[i]!;
     if (t.kind === 'dummy') {
@@ -351,7 +359,7 @@ export function stepEnemies(sim: Sim, events: SimEvent[]): void {
         w.blasts.push({ pos: [t.pos[0], t.pos[1], t.pos[2]], radius: BARREL_BLAST, leftS: 0, damage: BARREL_DAMAGE });
       }
     } else if (t.alive) { targets[wr++] = t; enemies++; }
-    else onDeath(sim, w, t, events);
+    else living += onDeath(sim, w, t, living, events);
   }
   // Splits made above were pushed past the end: keep them.
   for (let i = n0; i < targets.length; i++) { targets[wr++] = targets[i]!; enemies++; }
@@ -710,14 +718,19 @@ function nearestOther(sim: Sim, t: Target): Target | null {
   return best;
 }
 
-/** The ally (not a healer) with the lowest hp fraction below full within 25 m, else the nearest non-healer ally. */
+/** Can a healer mend `o`? Living enemies other than the boss and mini-bosses (two healers would out-heal any gun on them). */
+function healable(o: Target): boolean {
+  return o.alive && o.kind !== 'dummy' && o.kind !== 'boss' && o.rank !== 'miniboss';
+}
+
+/** The healable ally (not a healer) with the lowest hp fraction below full within 25 m, else the nearest such ally. */
 function neediest(sim: Sim, t: Target): Target | null {
   let best: Target | null = null;
   let bestF = Infinity;
   let near: Target | null = null;
   let nearD = Infinity;
   for (const o of sim.targets) {
-    if (o === t || !o.alive || o.kind === 'dummy' || o.variant === 'healer') continue;
+    if (o === t || !healable(o) || o.variant === 'healer') continue;
     const d = Math.hypot(o.pos[0] - t.pos[0], o.pos[2] - t.pos[2]);
     if (d < nearD) { nearD = d; near = o; }
     const f = o.hp / o.maxHp;
@@ -726,12 +739,12 @@ function neediest(sim: Sim, t: Target): Target | null {
   return best ?? near;
 }
 
-/** Heals every other living enemy within HEALER_RANGE by HEALER_FRACTION of its max hp (never above max). */
+/** Heals every other healable enemy within HEALER_RANGE by HEALER_FRACTION of its max hp, at most HEALER_MAX_HP (never above max). */
 function heal(sim: Sim, w: World, t: Target): void {
   for (const o of sim.targets) {
-    if (o === t || !o.alive || o.kind === 'dummy' || o.hp >= o.maxHp) continue;
+    if (o === t || !healable(o) || o.hp >= o.maxHp) continue;
     if (Math.hypot(o.pos[0] - t.pos[0], o.pos[2] - t.pos[2]) > HEALER_RANGE) continue;
-    const add = Math.min(o.maxHp - o.hp, o.maxHp * HEALER_FRACTION);
+    const add = Math.min(o.maxHp - o.hp, o.maxHp * HEALER_FRACTION, HEALER_MAX_HP);
     o.hp += add;
     w.feed.push({ t: 'heal', pos: [o.pos[0], o.pos[1], o.pos[2]], value: add });
   }
@@ -762,15 +775,27 @@ function minDist(t: Target): number {
   return PLAYER_RADIUS + t.radius + MIN_GAP;
 }
 
-/** Horizontal contact: within minDist + CONTACT_SLACK, its body overlapping the player's height. */
+/**
+ * Horizontal contact: within minDist + CONTACT_SLACK, its body overlapping the
+ * player's height, and no solid between them (a tall enemy passing under a bridge
+ * the player stands on does not reach up through it): the line from the enemy's
+ * centre to the nearest point of the player's body at that height must be clear.
+ */
 function touchesPlayer(sim: Sim, t: Target): boolean {
   const p = sim.player.pos;
   if (t.pos[1] - t.radius >= p[1] + PLAYER_HEIGHT || t.pos[1] + t.radius <= p[1]) return false;
   const r = minDist(t) + CONTACT_SLACK;
   const dx = t.pos[0] - p[0];
   const dz = t.pos[2] - p[2];
-  return dx * dx + dz * dz <= r * r;
+  if (dx * dx + dz * dz > r * r) return false;
+  const lo = p[1] + CONTACT_FEET;
+  const hi = p[1] + PLAYER_HEIGHT;
+  const y = t.pos[1] < lo ? lo : t.pos[1] > hi ? hi : t.pos[1];
+  return sightClear(sim.cfg.solids, t.pos[0], t.pos[1], t.pos[2], p[0], y, p[2]);
 }
+
+/** touchesPlayer aims its clear-line check no lower than this above the player's feet (just above what they stand on). */
+const CONTACT_FEET = 0.05;
 
 /** After a contact hit: an impulse away from the player and a pause in chasing. */
 function knockBack(sim: Sim, t: Target, ai: EnemyAI): void {
@@ -788,14 +813,14 @@ function knockBack(sim: Sim, t: Target, ai: EnemyAI): void {
 
 /**
  * An enemy hit on the player (contact, orb, blast, hazard). Does nothing while
- * invulnerable; a running shield absorbs it (shieldS → 0, playerHurt with
+ * invulnerable or while the room is harmless (SimMods.harmless); a running shield absorbs it (shieldS → 0, playerHurt with
  * absorbed: true, no pip lost); otherwise removes one pip through
  * Sim.hurtPlayer. Either way the player is invulnerable for PLAYER_INVULN_S.
  * Returns true if the hit landed or was absorbed.
  */
 export function hitPlayer(sim: Sim, events: SimEvent[]): boolean {
   const p = sim.player;
-  if (p.invulnS > 0) return false;
+  if (p.invulnS > 0 || worldOf(sim).mods.harmless) return false;
   if (p.shieldS > 0) {
     p.shieldS = 0;
     p.invulnS = PLAYER_INVULN_S;
@@ -938,7 +963,8 @@ function ring(sim: Sim, t: Target, count: number, speed: number, a0: number, eve
 /** The boss's phase (by hp) and its orb patterns. */
 function stepBoss(sim: Sim, w: World, t: Target, ai: EnemyAI, d: number, ux: number, uz: number, dt: number, events: SimEvent[]): void {
   const frac = t.hp / t.maxHp;
-  const ph = frac > 2 / 3 ? 1 : frac > 1 / 3 ? 2 : 3;
+  // The phase only ever rises: hp regained (a heal) does not bring an earlier pattern back.
+  const ph = Math.max(frac > 2 / 3 ? 1 : frac > 1 / 3 ? 2 : 3, ai.phase ?? 1);
   const toPlayer = Math.atan2(ux, uz);
   if (ph > (ai.phase ?? 1)) {
     ai.phase = ph;
@@ -1021,14 +1047,18 @@ function spawnSwarm(sim: Sim, t: Target, ai: EnemyAI): number {
 
 // ---------------------------------------------------------------- deaths
 
-/** A dead enemy leaves the list: splitters split, the explosive modifier arms a blast, a pickup may drop. */
-function onDeath(sim: Sim, w: World, t: Target, events: SimEvent[]): void {
+/**
+ * A dead enemy leaves the list: splitters split (no further than MAX_ENEMIES given
+ * `living`, the enemies alive now), the explosive modifier arms a blast, a pickup may
+ * drop. Returns the enemies it added (splitlings).
+ */
+function onDeath(sim: Sim, w: World, t: Target, living: number, events: SimEvent[]): number {
   const kind = kindOf(t);
   const pos = t.pos;
+  let added = 0;
   if (kind === 'splitter') {
-    let alive = 0;
-    for (const o of sim.targets) if (o.alive && o.kind !== 'dummy') alive++;
-    const n = Math.min(SPLIT_COUNT, MAX_ENEMIES - alive);
+    const n = Math.max(0, Math.min(SPLIT_COUNT, MAX_ENEMIES - living));
+    added = n;
     const floor = pos[1] - (t.ai?.hover ?? ENEMY_STATS.splitter.height);
     for (let i = 0; i < n; i++) {
       const s = i === 0 ? 1 : -1;
@@ -1049,8 +1079,50 @@ function onDeath(sim: Sim, w: World, t: Target, events: SimEvent[]): void {
     const r = w.rng.next();
     drop = r < DROP_PIP_CHANCE ? 'pip' : r < DROP_PIP_CHANCE + DROP_OVERCHARGE_CHANCE ? 'overcharge' : null;
   }
-  if (drop) w.drops.push({ id: w.nextDropId++, kind: drop, pos: [pos[0], 0.5, pos[2]], ageS: 0 });
-  if (second) w.drops.push({ id: w.nextDropId++, kind: second, pos: [pos[0] + 1, 0.5, pos[2]], ageS: 0 });
+  if (drop) w.drops.push({ id: w.nextDropId++, kind: drop, pos: dropAt(sim, pos[0], pos[2]), ageS: 0 });
+  if (second) w.drops.push({ id: w.nextDropId++, kind: second, pos: dropAt(sim, pos[0] + 1, pos[2]), ageS: 0 });
+  return added;
+}
+
+/** Drops keep this far inside the bounds and outside solids (xz), so the player can reach them. */
+const DROP_MARGIN = 0.5;
+/** A drop's height above the floor. */
+const DROP_Y = 0.5;
+
+/**
+ * Where a drop at (x, z) lies: inside the bounds by DROP_MARGIN and pushed out of any
+ * solid at its height (through the nearest side, DROP_MARGIN clear of it).
+ */
+function dropAt(sim: Sim, x: number, z: number): Vec3 {
+  const bd = sim.cfg.bounds;
+  const solids = sim.cfg.solids;
+  const clampX = (v: number) => Math.min(bd.max[0] - DROP_MARGIN, Math.max(bd.min[0] + DROP_MARGIN, v));
+  const clampZ = (v: number) => Math.min(bd.max[2] - DROP_MARGIN, Math.max(bd.min[2] + DROP_MARGIN, v));
+  x = clampX(x);
+  z = clampZ(z);
+  for (let pass = 0; pass < 3; pass++) {
+    let moved = false;
+    for (let i = 0; i < solids.length; i++) {
+      const b = solids[i]!;
+      if (b.min[1] > DROP_Y || b.max[1] < DROP_Y) continue;
+      const x0 = b.min[0] - DROP_MARGIN;
+      const x1 = b.max[0] + DROP_MARGIN;
+      const z0 = b.min[2] - DROP_MARGIN;
+      const z1 = b.max[2] + DROP_MARGIN;
+      if (x <= x0 || x >= x1 || z <= z0 || z >= z1) continue;
+      const l = x - x0;
+      const h = x1 - x;
+      const n = z - z0;
+      const f = z1 - z;
+      const m = Math.min(l, h, n, f);
+      if (m === l) x = x0; else if (m === h) x = x1; else if (m === n) z = z0; else z = z1;
+      x = clampX(x);
+      z = clampZ(z);
+      moved = true;
+    }
+    if (!moved) break;
+  }
+  return [x, DROP_Y, z];
 }
 
 // ---------------------------------------------------------------- placement
@@ -1276,7 +1348,8 @@ function stepOrbs(sim: Sim, w: World, edt: number, events: SimEvent[]): void {
 /** Blasts whose fuse ran out: a hit on a player within reach, damage to enemies and barrels within reach. */
 function stepBlasts(sim: Sim, w: World, edt: number, events: SimEvent[]): void {
   let k = 0;
-  const due: Blast[] = [];
+  const due = w.due;
+  due.length = 0;
   for (const b of w.blasts) {
     b.leftS -= edt;
     if (b.leftS <= EPS) due.push(b);
@@ -1323,17 +1396,7 @@ function stepRoom(sim: Sim, w: World, events: SimEvent[]): void {
       d.ageS += DT;
       if (d.ageS >= DROP_LIFE_S) continue;
       if (Math.hypot(d.pos[0] - p[0], d.pos[2] - p[2]) <= PICKUP_REACH && Math.abs(d.pos[1] - (p[1] + 0.5)) < 2) {
-        let value = 0;
-        if (d.kind === 'pip') {
-          if (pl.pips > 0 && pl.pips < MAX_PIPS) { pl.pips++; value = 1; }
-        } else {
-          sim.damageBoostS = Math.max(sim.damageBoostS, OVERCHARGE_S);
-          sim.damageBoostMult = Math.max(sim.damageBoostMult, OVERCHARGE_DAMAGE);
-          sim.rateBoostS = Math.max(sim.rateBoostS, OVERCHARGE_S);
-          sim.rateBoostMult = Math.max(sim.rateBoostMult, OVERCHARGE_RATE);
-          value = 1;
-        }
-        w.feed.push({ t: 'pickup', pos: [d.pos[0], d.pos[1], d.pos[2]], kind: d.kind, value });
+        pickUp(sim, w, d);
         continue;
       }
       w.drops[k++] = d;
@@ -1346,28 +1409,79 @@ function stepRoom(sim: Sim, w: World, events: SimEvent[]): void {
   }
 }
 
-/** Rebuilds the renderer's warnings from the state this step ends with. */
+/** The player takes drop `d`: a pip (if alive and below MAX_PIPS) or overcharge; a `pickup` notice. */
+function pickUp(sim: Sim, w: World, d: Drop): void {
+  const pl = sim.player;
+  let value = 0;
+  if (d.kind === 'pip') {
+    if (pl.pips > 0 && pl.pips < MAX_PIPS) { pl.pips++; value = 1; }
+  } else {
+    sim.damageBoostS = Math.max(sim.damageBoostS, OVERCHARGE_S);
+    sim.damageBoostMult = Math.max(sim.damageBoostMult, OVERCHARGE_DAMAGE);
+    sim.rateBoostS = Math.max(sim.rateBoostS, OVERCHARGE_S);
+    sim.rateBoostMult = Math.max(sim.rateBoostMult, OVERCHARGE_RATE);
+    value = 1;
+  }
+  w.feed.push({ t: 'pickup', pos: [d.pos[0], d.pos[1], d.pos[2]], kind: d.kind, value });
+}
+
+/**
+ * True while a kill is still being dealt with: a dead enemy (or an unspent dead
+ * barrel) still in sim.targets, whose drops, splits and blasts come on the next
+ * step, or a blast still on its fuse. The run does not clear a room until false.
+ */
+export function deathsPending(sim: Sim): boolean {
+  const w = worldOf(sim);
+  if (w.blasts.length > 0) return true;
+  for (const t of sim.targets) {
+    if (t.alive) continue;
+    if (t.kind !== 'dummy' || (t.variant === 'barrel' && !w.spent.has(t.id))) return true;
+  }
+  return false;
+}
+
+/**
+ * The room is won: hostile orbs (and shells) and blasts still on a fuse go, and every
+ * drop still on the floor is picked up, since the next room is a new sim. Returns the
+ * number of drops taken.
+ */
+export function endFight(sim: Sim): number {
+  const w = worldOf(sim);
+  sim.orbs.length = 0;
+  w.blasts.length = 0;
+  const n = w.drops.length;
+  for (const d of w.drops) pickUp(sim, w, d);
+  w.drops.length = 0;
+  return n;
+}
+
+/**
+ * Rebuilds the renderer's warnings from the state this step ends with. The array
+ * and its objects are reused step to step (w.tellPool): read them within the step,
+ * never keep one.
+ */
 function buildTelegraphs(sim: Sim, w: World): void {
-  const out: Telegraph[] = [];
-  for (const s of w.spawns) out.push({ kind: 'spawn', pos: [s.pos[0], 0, s.pos[2]], radius: s.units > 1 ? SWARM_RING + 0.5 : 1, leftS: s.leftS });
+  const out = w.telegraphs;
+  out.length = 0;
+  for (const s of w.spawns) tell(w, 'spawn', s.pos[0], 0, s.pos[2], s.units > 1 ? SWARM_RING + 0.5 : 1, s.leftS);
   for (const t of sim.targets) {
     if (!t.alive || t.kind === 'dummy' || !t.ai) continue;
     const ai = t.ai;
     const k = kindOf(t);
-    const at: Vec3 = [t.pos[0], t.pos[1], t.pos[2]];
+    const p = t.pos;
     if (ai.act === ACT_TELL) {
-      if (k === 'chaser') out.push({ kind: 'lunge', pos: at, radius: t.radius, leftS: ai.actS!, source: t.id });
+      if (k === 'chaser') tell(w, 'lunge', p[0], p[1], p[2], t.radius, ai.actS!, t.id);
       else if (k === 'charger') {
         const len = CHARGE_SPEED * CHARGE_MAX_S;
-        out.push({ kind: 'charge', pos: at, to: [at[0] + ai.actX! * len, at[1], at[2] + ai.actZ! * len], radius: t.radius, leftS: ai.actS!, source: t.id });
+        tell(w, 'charge', p[0], p[1], p[2], t.radius, ai.actS!, t.id, p[0] + ai.actX! * len, p[1], p[2] + ai.actZ! * len);
       } else if (k === 'sniper') {
-        out.push({ kind: 'sniper', pos: at, to: [ai.actX!, ai.actY!, ai.actZ!], radius: SNIPER_RADIUS, leftS: ai.actS!, source: t.id, locked: ai.actS! <= SNIPER_LOCK_S });
+        tell(w, 'sniper', p[0], p[1], p[2], SNIPER_RADIUS, ai.actS!, t.id, ai.actX!, ai.actY!, ai.actZ!).locked = ai.actS! <= SNIPER_LOCK_S;
       }
     } else if (k === 'healer') {
       for (const o of sim.targets) {
-        if (o === t || !o.alive || o.kind === 'dummy' || o.hp >= o.maxHp) continue;
-        if (Math.hypot(o.pos[0] - t.pos[0], o.pos[2] - t.pos[2]) > HEALER_RANGE) continue;
-        out.push({ kind: 'heal', pos: at, to: [o.pos[0], o.pos[1], o.pos[2]], radius: 0.1, leftS: 0, source: t.id });
+        if (o === t || !healable(o) || o.hp >= o.maxHp) continue;
+        if (Math.hypot(o.pos[0] - p[0], o.pos[2] - p[2]) > HEALER_RANGE) continue;
+        tell(w, 'heal', p[0], p[1], p[2], 0.1, 0, t.id, o.pos[0], o.pos[1], o.pos[2]);
       }
     }
   }
@@ -1378,8 +1492,33 @@ function buildTelegraphs(sim: Sim, w: World): void {
     const vy = o.vel[1];
     // Time to reach the floor: y + vy·t − g·t²/2 = 0.
     const tl = g > 0 ? (vy + Math.sqrt(Math.max(0, vy * vy + 2 * g * y))) / g : 0;
-    out.push({ kind: 'bomb', pos: [o.pos[0] + o.vel[0] * tl, 0, o.pos[2] + o.vel[2] * tl], radius: o.blast, leftS: tl });
+    tell(w, 'bomb', o.pos[0] + o.vel[0] * tl, 0, o.pos[2] + o.vel[2] * tl, o.blast, tl);
   }
-  for (const b of w.blasts) out.push({ kind: 'fuse', pos: [b.pos[0], b.pos[1], b.pos[2]], radius: b.radius, leftS: b.leftS });
-  w.telegraphs = out;
+  for (const b of w.blasts) tell(w, 'fuse', b.pos[0], b.pos[1], b.pos[2], b.radius, b.leftS);
+}
+
+/** Appends the next pooled telegraph to w.telegraphs, filled in (`to` only when tx is given), and returns it. */
+function tell(
+  w: World, kind: Telegraph['kind'], x: number, y: number, z: number, radius: number, leftS: number,
+  source?: number, tx?: number, ty?: number, tz?: number,
+): Telegraph {
+  const out = w.telegraphs;
+  const i = out.length;
+  let g = w.tellPool[i];
+  if (!g) {
+    // Every field present from the start, so the objects keep one shape.
+    g = { kind, pos: [0, 0, 0], to: undefined, radius: 0, leftS: 0, source: undefined, locked: undefined };
+    w.tellPool.push(g);
+    w.tellTo.push([0, 0, 0]);
+  }
+  g.kind = kind;
+  g.pos[0] = x; g.pos[1] = y; g.pos[2] = z;
+  g.radius = radius;
+  g.leftS = leftS;
+  g.source = source;
+  if (tx === undefined) g.to = undefined;
+  else { const to = w.tellTo[i]!; to[0] = tx; to[1] = ty!; to[2] = tz!; g.to = to; }
+  g.locked = undefined;
+  out.push(g);
+  return g;
 }

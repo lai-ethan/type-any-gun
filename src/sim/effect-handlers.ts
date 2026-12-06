@@ -19,7 +19,7 @@
 
 import { LIMITS, type Effect, type EffectKind, type Recipe } from '../recipe/schema';
 import { EYE_HEIGHT, type Sim } from './sim';
-import type { Shot, ShotFx, SimEvent, Target, TriggerCtx, Vec3 } from './types';
+import { isEnemyTarget, type Shot, type ShotFx, type SimEvent, type Target, type TriggerCtx, type Vec3 } from './types';
 
 export const EXPLODE_DAMAGE = 40;
 export const FREEZE_BASE_S = 0.5;
@@ -257,7 +257,7 @@ function grow(s: Shot | undefined, p: number): void {
 }
 
 /**
- * The event's shot turns toward the nearest living target it has not hit,
+ * The event's shot turns toward the nearest living enemy target (isEnemyTarget: no barrels) it has not hit,
  * keeping its speed, once per shot. Raised by a target hit, it also survives
  * that hit (Sim.onShotHitTarget reads `keepOnce`).
  */
@@ -269,7 +269,7 @@ function ricochet(sim: Sim, ctx: TriggerCtx): void {
   let best: Target | null = null;
   let bestD2 = Infinity;
   for (const tg of sim.targets) {
-    if (!tg.alive || tg === ctx.target || s.hitIds.indexOf(tg.id) >= 0) continue;
+    if (!tg.alive || !isEnemyTarget(tg) || tg === ctx.target || s.hitIds.indexOf(tg.id) >= 0) continue;
     const dx = tg.pos[0] - s.pos[0];
     const dy = tg.pos[1] - s.pos[1];
     const dz = tg.pos[2] - s.pos[2];
@@ -300,7 +300,7 @@ function explode(sim: Sim, recipe: Recipe, p: number, radius: number, ctx: Trigg
 }
 
 /**
- * Lightning hops from the event point to the nearest living target within 6 m
+ * Lightning hops from the event point to the nearest living enemy target (no barrels) within 6 m
  * (centre to centre), then from there to the next, 3 hops, never the hit
  * target or one already struck. Each takes half the hit's damage (ctx.damage,
  * else the shot's or the projectile's damage).
@@ -317,7 +317,7 @@ function shock(sim: Sim, recipe: Recipe, ctx: TriggerCtx, events: SimEvent[]): v
     let best: Target | null = null;
     let bestD2 = SHOCK_RANGE * SHOCK_RANGE;
     for (const tg of sim.targets) {
-      if (!tg.alive || tg.id === skip0 || tg.id === skip1 || tg.id === skip2) continue;
+      if (!tg.alive || !isEnemyTarget(tg) || tg.id === skip0 || tg.id === skip1 || tg.id === skip2) continue;
       const dx = tg.pos[0] - x;
       const dy = tg.pos[1] - y;
       const dz = tg.pos[2] - z;
@@ -426,14 +426,14 @@ function playerMove(sim: Sim, events: SimEvent[]): void {
 
 /**
  * The player and the event's living target (else the nearest living target
- * within radius) trade x and z; each keeps its own height.
+ * within radius; never a barrel) trade x and z; each keeps its own height.
  */
 function swap(sim: Sim, e: Effect, ctx: TriggerCtx, events: SimEvent[]): void {
   let tg = livingTarget(ctx);
   if (!tg) {
     let bestD2 = Infinity;
     for (const t of sim.targets) {
-      if (!t.alive || !inRange(ctx.pos, t, e.radius)) continue;
+      if (!t.alive || !isEnemyTarget(t) || !inRange(ctx.pos, t, e.radius)) continue;
       const dx = t.pos[0] - ctx.pos[0];
       const dy = t.pos[1] - ctx.pos[1];
       const dz = t.pos[2] - ctx.pos[2];

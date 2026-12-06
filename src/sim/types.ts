@@ -27,6 +27,16 @@ export interface Target {
   rank?: EnemyRank;
 }
 
+/**
+ * True for what a gun's seeking effects may pick as a target: real enemies and
+ * plain range dummies (no variant). False for props such as barrels,
+ * which only go off when hit directly or caught in a blast. Used by homing,
+ * ricochet, shock chains, swap's nearest target and sticky-mine proximity.
+ */
+export function isEnemyTarget(t: Target): boolean {
+  return t.kind !== 'dummy' || t.variant === undefined;
+}
+
 export type EnemyVariant = 'bomber' | 'sniper' | 'splitter' | 'splitling' | 'charger' | 'healer' | 'barrel';
 export type EnemyRank = 'elite' | 'miniboss';
 
