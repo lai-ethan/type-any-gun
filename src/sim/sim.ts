@@ -639,6 +639,12 @@ export class Sim {
       shot.damage *= hurt;
       lead ??= shot;
       this.trigger(r, 'onFire', shot.pos, this.dir, 1, events, undefined, shot);
+      if ((e.rear ?? 0) > 0) {
+        // Its twin flies straight back the other way (no onFire: the rules stay on the front shot).
+        this.makeRoom(1, events);
+        this.rearDir[0] = -this.dir[0]; this.rearDir[1] = this.dir[1]; this.rearDir[2] = -this.dir[2];
+        this.spawnShot(r, muzzle, this.rearDir, 1, false, events, i, n).damage *= hurt;
+      }
     }
     // The pull's own triggers, on its first shot: every Nth pull, the magazine's first and last round.
     if (first && lead && r.rules.length > 0) {
@@ -657,6 +663,7 @@ export class Sim {
 
   /** True between a pull and its first launch (a burst's later shots are not the pull's). */
   private pullStarts = false;
+  private readonly rearDir: Vec3 = [0, 0, 1];
   private readonly assisted: Vec3 = [0, 0, -1];
 
   /**

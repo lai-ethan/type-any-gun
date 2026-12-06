@@ -208,10 +208,13 @@ export function cost(r: Recipe): number {
 export const AIM_ASSIST_PRICE = 0.3;
 export const CRIT_BONUS_PRICE = 0.15;
 export const ZOOM_PRICE = 0.02;
+/** A backwards twin per shot: rarely where the enemies are, so a quarter more, not double. */
+export const REAR_PRICE = 0.25;
 function passiveFactor(e: Emitter): number {
   return (1 + AIM_ASSIST_PRICE * Math.min(1, atLeast(e.aimAssist ?? 0, 0)))
     * (1 + CRIT_BONUS_PRICE * Math.min(2, atLeast(e.critBonus ?? 0, 0)))
-    * (1 + ZOOM_PRICE * Math.max(0, (e.zoom ?? 1) - 1));
+    * (1 + ZOOM_PRICE * Math.max(0, (e.zoom ?? 1) - 1))
+    * (1 + REAR_PRICE * Math.min(1, atLeast(e.rear ?? 0, 0)));
 }
 
 /**

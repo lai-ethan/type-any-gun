@@ -44,6 +44,8 @@ export interface Emitter {
   hands?: number;
   /** 0-2: weak-point hits deal (1 + critBonus) × the usual crit multiplier. Absent = 0. */
   critBonus?: number;
+  /** 0 or 1: each shot also has a twin fired straight backwards (no onFire rules on it). Absent = 0. */
+  rear?: number;
 }
 export interface Projectile {
   shape: 'sphere' | 'cube' | 'shard' | 'disc' | 'glyph'; glyph: string;
@@ -88,7 +90,7 @@ export const LIMITS = {
   rate: [0.2, 20], count: [1, 24], spreadDeg: [0, 60], magazine: [1, 200],
   reloadS: [0.2, 8], chargeS: [CHARGE_MIN_S, 6], kick: [0, 1], selfDamage: [0, 2], desperation: [0, 1], speed: [2, 120], size: [0.05, 3],
   gravity: [0, 2], lifeS: [0.1, 10], damage: [0, 100], power: [0, 1], radius: [0, 12], durationS: [0, 10],
-  effectCount: [1, 12], everyS: [0.2, 10], ruleN: [2, 20], aimAssist: [0, 1], zoom: [1, 4], hands: [1, 2], critBonus: [0, 2], maxRules: 8, maxDepth: 3, maxLive: 400,
+  effectCount: [1, 12], everyS: [0.2, 10], ruleN: [2, 20], aimAssist: [0, 1], zoom: [1, 4], hands: [1, 2], critBonus: [0, 2], rear: [0, 1], maxRules: 8, maxDepth: 3, maxLive: 400,
 } as const;
 
 export const STARTER: Recipe = {
@@ -184,6 +186,7 @@ function normalizeEmitter(input: unknown): Emitter {
     ...passive('zoom', e.zoom, 1, LIMITS.zoom),
     ...passive('hands', e.hands, 1, LIMITS.hands, true),
     ...passive('critBonus', e.critBonus, 0, LIMITS.critBonus),
+    ...passive('rear', e.rear, 0, LIMITS.rear, true),
   };
 }
 

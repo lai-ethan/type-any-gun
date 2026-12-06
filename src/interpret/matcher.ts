@@ -113,6 +113,27 @@ const WALLS_RE = new RegExp(String.raw`\b(?:(?:pierc\w*|penetrat\w*|ignor\w*|pha
 const RENAME_RE = new RegExp(String.raw`\b(?:(?:call|name|rename)\s+(?:it|this|the\s+gun|my\s+gun)(?:\s+to)?|rename\s+to|named|called)\s+["“']?`
   + String.raw`(?!(?:down|in|out|up|upon|from|for|an?)\b)([\p{L}\p{N}][\p{L}\p{N}'’\- ]*?)["”']?\s*`
   + String.raw`(?=$|[,.;!?\n]|\s(?:that|which|and|with|who|but)\b)`, 'iu');
+/**
+ * Whole-text rewrites run before tokenizing: sentences whose words would otherwise be read
+ * piece by piece into the wrong thing ("enemies explode when they die" is not an explosion
+ * when the shot ends). Each turns its match into words the lexicon reads.
+ */
+const REWRITES: readonly [RegExp, string][] = [
+  [/\b(?:(?:the\s+)?(?:enemies|they|targets|bodies|foes|monsters)\s+)?(?:explode|blow\s+up|burst|pop)\s+(?:when|after|once|as|if)\s+(?:they|enemies|it|targets)\s+(?:die|dies|are\s+killed|get\s+killed|is\s+killed)\b/gi,
+    'corpse explosion'],
+  [/\b(?:enemies|they|targets)\s+(?:explode|blow\s+up)\s+on\s+death\b/gi, 'corpse explosion'],
+  [/\bheadshots?\s+(give|gives|grant|grants|heal|heals|refill|refills|reset|resets|make|makes|charge|charges)\b/gi, 'on headshot $1'],
+  [/\btime\s+(?:only\s+)?moves\s+(?:only\s+)?when\s+(?:i|you)\s+move\b/gi, 'freeze time when i stand still'],
+  [/\b(?:slow|slows)\s+(?:everyone|everybody|everything|all\s+enemies|the\s+enemies|enemies|them)(?:\s+down)?\b/gi, 'slow enemies'],
+  [/\b(?:enemies|they|targets|everyone)\s+(?:move|moves|walk|walks|run|runs|are)\s+(?:slower|slowly|slow)\b/gi, 'slow enemies'],
+  [/\b(?:gives?|grants?)\s+me\s+(?:a\s+)?(?:speed\s+boost|burst\s+of\s+speed|speed)\b/gi, 'speed boost'],
+  [/\b(?:makes?|lets?)\s+me\s+(?:run|move|go|walk)\s+(?:faster|quicker|fast)\b/gi, 'makes me faster'],
+  [/\bturns?\s+(?:enemies|them|targets|people)\s+into\s+(?:a\s+|an\s+)?(?:frogs?|sheep|chickens?|toads?|critters?|ducks?|bunn(?:y|ies)|rabbits?|pigs?|cats?)\b/gi, 'polymorph'],
+  [/\b(?:makes?|make)\s+(?:enemies|them|targets|everyone)\s+(?:dance|boogie|groove)\b/gi, 'makes enemies dance'],
+  [/\b(?:makes?|make)\s+(?:enemies|them|targets)\s+(?:run\s+away|flee|scared|afraid)\b/gi, 'fear'],
+  [/\b(?:shoots?|fires?)\s+(?:backwards?|behind\s+(?:me|you)|both\s+ways|forwards?\s+and\s+backwards?)(?:\s+too|\s+as\s+well)?\b/gi, 'shoots backwards'],
+];
+
 /** A name a rename sets is at most this long. */
 const RENAME_MAX = 28;
 /** Clause punctuation becomes this token. */
@@ -170,11 +191,19 @@ const STOPWORDS = words(`
   one ones thing things stuff something anything everything someone everyone enemy enemies bullet bullets shot shots projectile
   projectiles round rounds ammo shoots shoot shooting firing fires launches spits throws uses use using kind sort type lot lots bit
   way ways time times basically literally actually kinda sorta super extremely insanely ultra hyper again even still always never
-  hit hits hitting whatever whoever whenever them add adds added call calls calling`);
+  hit hits hitting whatever whoever whenever them add adds added call calls calling summon summoning behind put puts putting`);
 
 // ── Conditions ───────────────────────────────────────────────────────────────
 
-interface Condition { trigger: Trigger; re: RegExp; example: string; everyS?: (m: RegExpExecArray) => number }
+interface Condition {
+  trigger: Trigger; re: RegExp; example: string; everyS?: (m: RegExpExecArray) => number;
+  /** everyNthShot: which shot ("every 3rd shot" → 3). */
+  n?: (m: RegExpExecArray) => number;
+}
+
+const ORDINALS: Record<string, number> = {
+  other: 2, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6, seventh: 7, eighth: 8, ninth: 9, tenth: 10, twentieth: 20,
+};
 
 function parseNumber(s: string | undefined): number | undefined {
   if (s === undefined) return undefined;
@@ -188,12 +217,50 @@ function parseNumber(s: string | undefined): number | undefined {
  * order matters where phrases overlap. Each `example` must produce its trigger.
  */
 export const CONDITIONS: readonly Condition[] = [
+  // Player events and states first: "when I dash", "when I land", "while I stand still".
+  { trigger: 'onDash', example: 'drops mines behind me when I dash',
+    re: /\b(?:(?:when|whenever|while|as|after|if|every\s+time|each\s+time)\s+(?:i|you)\s+(?:dash|dashes|dashing|dodge|dodges|dodging|roll|rolls|rolling)|on\s+(?:a\s+|each\s+|every\s+)?(?:dash|dodge)|(?:each|every|per|after\s+a|after\s+each)\s+(?:dash|dodge))\b/ },
+  { trigger: 'onLand', example: 'shockwave when I land',
+    re: /\b(?:(?:when|whenever|as|after|if|every\s+time|each\s+time|once)\s+(?:i|you)\s+(?:land|lands|landing|hit\s+the\s+ground|touch\s+down|touches\s+down)|on\s+(?:my\s+)?(?:touchdown|touch\s+down)|(?:each|every|on)\s+landing\s+(?:from|after)\s+a\s+jump|ground\s+slam)\b/ },
+  { trigger: 'onJump', example: 'heals me every time I jump',
+    re: /\b(?:(?:every|each)\s+time\s+(?:i|you)\s+(?:jump|jumps|hop|hops)|(?:on|each|every|per|with\s+each|with\s+every)\s+(?:jump|hop)|(?:when|whenever|as)\s+(?:i|you)\s+(?:start\s+a\s+jump|hop|hops|leave\s+the\s+ground))\b/ },
+  { trigger: 'whileSliding', example: 'burns enemies while I slide',
+    re: /\b(?:while\s+(?:i\s+am\s+|im\s+|i\s+)?(?:slide|slides|sliding)|during\s+(?:a\s+)?slides?)\b/ },
+  { trigger: 'onSlide', example: 'freezes enemies when I slide',
+    re: /\b(?:(?:when|whenever|as|after|if|every\s+time|each\s+time)\s+(?:i|you)\s+(?:slide|slides|crouch\s+slide)|on\s+(?:a\s+|each\s+)?slide|(?:each|every)\s+slide)\b/ },
+  { trigger: 'whileMoving', example: 'burns enemies while I am moving',
+    re: /\b(?:(?:while|when|whenever|as\s+long\s+as)\s+(?:i\s+am\s+|im\s+|i\s+|you\s+are\s+|you\s+)?(?:moving|running|walking|sprinting|strafing|on\s+the\s+move|move|run|walk|sprint|strafe)(?!\s+(?:out|away|from|into))|on\s+the\s+move)\b/ },
+  { trigger: 'whileStill', example: 'time freezes when I stand still',
+    re: /\b(?:(?:when|while|whenever|if|as\s+long\s+as)\s+(?:i\s+am\s+|im\s+|i\s+|you\s+)?(?:stand|standing|stay|staying|stood|keep|am|are|hold)?\s*still|(?:when|while|if)\s+(?:i\s+am\s+|im\s+|i\s+)?(?:not\s+moving|stationary|camping|crouching|crouched|planted|idle|dont\s+move)|standing\s+still|stand\s+still)\b/ },
+  { trigger: 'onShieldBreak', example: 'explodes when my shield breaks',
+    re: /\b(?:(?:when|whenever|if|after|once)\s+(?:my\s+|the\s+|your\s+)?(?:shield|shields|armor|armour)\s+(?:breaks?|pops?|shatters?|goes\s+down|is\s+broken|runs\s+out|gets\s+hit)|on\s+shield\s+break)\b/ },
+  { trigger: 'onEnemyDeathNear', example: 'heals me when enemies die near me',
+    re: /\b(?:(?:when|whenever|if|as)\s+(?:an\s+|any\s+)?(?:enem\w+|something|someone|anything|they)\s+(?:dies?|die|are\s+killed|is\s+killed|gets\s+killed)\s+(?:near|close\s+to|next\s+to|around)\s+(?:me|you)|(?:nearby|close)\s+(?:deaths?|kills?)|enem\w+\s+dying\s+(?:near|around)\s+me)\b/ },
+  { trigger: 'onMultiKill', example: 'shield on a multi kill',
+    re: /\b(?:multi\s*kills?|multikills?|double\s+kills?|triple\s+kills?|(?:kill|kills|killing)\s+(?:two|2|three|3|several|multiple)\s+(?:enem\w+\s+)?at\s+once)\b/ },
+  { trigger: 'onHeadshot', example: 'explodes on a headshot',
+    re: /\b(?:on\s+(?:a\s+)?(?:headshots?|crits?|critical\s+hits?)|(?:each|every|per|with\s+each|with\s+every|after\s+a|after\s+each)\s+(?:headshot|crit|critical\s+hit)|(?:when|whenever|if)\s+(?:i|you|it)\s+(?:get\s+|land\s+|score\s+|hit\s+)?(?:a\s+)?(?:headshot|crit|critical\s+hit))\b/ },
+  { trigger: 'onRoomStart', example: 'a shield at the start of each room',
+    re: /\b(?:(?:at|on)\s+the\s+start\s+of\s+(?:each|every|a|the)\s+(?:new\s+)?(?:room|fight|wave|level|stage|round|battle)|(?:start|beginning)\s+of\s+(?:each|every|the|a)\s+(?:room|fight|wave|level|stage|battle)|(?:each|every|per)\s+(?:new\s+)?(?:room|wave|level|stage|fight|battle)|(?:when|whenever)\s+(?:a|the|each)\s+(?:room|fight|wave|level|battle)\s+(?:starts|begins)|on\s+(?:room|wave|fight)\s+start)\b/ },
+  { trigger: 'onPickup', example: 'heals me when I pick up a powerup',
+    re: /\b(?:(?:when|whenever|if|after|every\s+time|each\s+time)\s+(?:i|you)\s+(?:pick\s+up|picks\s+up|grab|grabs|collect|collects|get|loot|take)\s+(?:a\s+|an\s+|any\s+|some\s+)?(?:pickups?|powerups?|power\s+ups?|items?|things?|loot|hearts?|coins?|drops?|something)|on\s+(?:a\s+)?pickup|picking\s+(?:things\s+|stuff\s+)?up)\b/ },
+  { trigger: 'whenFullHealth', example: 'shoots faster at full health',
+    re: /\b(?:(?:at|on|with|while\s+at|when\s+at|if\s+at)\s+(?:full|max|maximum)\s+(?:health|hp|life|hearts)|(?:when|while|if)\s+(?:i\s+am|im|i\s+have)\s+(?:at\s+)?(?:full|max)\s+(?:health|hp|life|hearts)|(?:when|while|if)\s+(?:i\s+am\s+|im\s+)?(?:unhurt|undamaged|unscathed|healthy|untouched))\b/ },
+  { trigger: 'everyNthShot', example: 'explodes every 3rd shot',
+    re: /\b(?:on\s+)?(?:every|each)\s+(\d+|other|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|twentieth)\s*(?:st|nd|rd|th)?\s+(?:shot|shots|bullet|bullets|round|rounds|pull|trigger\s+pull|time\s+i\s+shoot)\b/,
+    n: (m) => ORDINALS[m[1]!] ?? Math.max(2, Number(m[1]) || 3) },
+  { trigger: 'onFirstShot', example: 'the first shot after a reload is huge',
+    re: /\b(?:(?:the\s+)?(?:first|opening|initial)\s+(?:shot|bullet|round)(?:\s+(?:of|in|after|from)\s+(?:the|a|each|every)\s+(?:mag|magazine|clip|reload))?)\b/ },
+  { trigger: 'onLastShot', example: 'the last shot explodes',
+    re: /\b(?:(?:the\s+)?(?:last|final)\s+shot(?:\s+(?:of|in)\s+(?:the|a|each)\s+(?:mag|magazine|clip))?)\b/ },
+  { trigger: 'onMiss', example: 'explodes when it misses',
+    re: /\b(?:(?:when|whenever|if|every\s+time|each\s+time)\s+(?:it|they|a\s+shot|shots|bullets?|i|you|the\s+\w+)\s+(?:miss|misses|missed)|on\s+(?:a\s+)?miss|missed\s+shots?|(?:each|every)\s+miss)\b/ },
   { trigger: 'whenLowHealth', example: 'gets stronger when I am low on health',
     re: /\b(?:(?:when|while|if|whenever|once|as)\s+(?:i\s+am|im|i\s+get|my\s+health\s+is|health\s+is|my\s+hp\s+is|hp\s+is)\s+(?:\w+\s+)?(?:low|hurt|dying|injured|wounded|weak|bleeding|almost\s+dead|nearly\s+dead|close\s+to\s+death|about\s+to\s+die)(?:\s+on\s+(?:health|hp|life))?|low\s+(?:on\s+)?(?:health|hp|life)|at\s+low\s+health|near\s+death|(?:almost|nearly)\s+dead|last\s+stand|desperat\w*)\b/ },
   { trigger: 'whenAirborne', example: 'shoots fire when I jump',
     re: /\b(?:(?:when|while|if|whenever|as|every\s+time|each\s+time)\s+(?:i\s+am\s+|im\s+|i\s+)?(?:jump|jumps|jumping|fly|flying|fall|falling|airborne|in\s+(?:the\s+)?(?:air|midair)|mid\s*air)|in\s+(?:the\s+)?(?:air|midair)|mid\s+air|midair|airborne|aerial)\b/ },
   { trigger: 'onKill', example: 'explodes on kill',
-    re: /\b(?:(?:on|after|per|upon|for|with)\s+(?:a\s+|each\s+|every\s+)?kills?|(?:each|every)\s+kill|(?:when|whenever|if|after|once)\s+(?:it|i|you|they|the\s+\w+|a\s+\w+)\s+(?:kills?|killed|gets\s+a\s+kill)|when\s+(?:an\s+)?enem(?:y|ies)\s+dies?|when\s+(?:something|someone)\s+dies|on\s+death|killing\s+blow)\b/ },
+    re: /\b(?:(?:on|after|per|upon|for|with)\s+(?:a\s+|each\s+|every\s+)?kills?|(?:each|every)\s+kill|(?:when|whenever|if|after|once)\s+(?:it|i|you|they|the\s+\w+|a\s+\w+)\s+(?:kills?|killed|gets\s+a\s+kill)|when\s+(?:an\s+)?enem(?:y|ies)\s+dies?|when\s+(?:something|someone)\s+dies|on\s+death|killing\s+blow|kills?(?=\s+(?:give|gives|grant|grants|refill|refills|restore|restores|make|makes|reset|resets|heal|heals|charge|charges|spawn|spawns|drop|drops|summon|summons)\b))\b/ },
   { trigger: 'onTimer', example: 'heals me every 3 seconds',
     re: /\b(?:(?:every|each|once\s+(?:a|per|every))\s+(\d+(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|few|couple(?:\s+of)?|a)?\s*(?:seconds?|secs?|s)|periodically|regularly)\b/,
     everyS: (m) => {
@@ -210,7 +277,7 @@ export const CONDITIONS: readonly Condition[] = [
   { trigger: 'onDamaged', example: 'pushes enemies away when I get hit',
     re: /\b(?:(?:when|whenever|if|after|as)\s+(?:i\s+(?:get|gets|am|am\s+being)|im(?:\s+being)?)\s+(?:hit|shot|damaged|attacked|struck)|(?:when|whenever|if)\s+i\s+take\s+(?:damage|a\s+hit)|(?:when|whenever|if)\s+(?:something|someone|an\s+enemy|enemies|they)\s+(?:hits|hurts|attacks|shoots|damages)\s+me|taking\s+damage|when\s+damaged)\b/ },
   { trigger: 'onExpire', example: 'a grenade that explodes when it lands',
-    re: /\b(?:(?:when|whenever|once|after|if)\s+(?:it|they|the\s+\w+|a\s+\w+|bullets?|shots?)\s+(?:lands?(?!\s+on\b)|stops?|fades?|expires?|dies|disappears?|vanish\w*|runs\s+out|ends?|hits?\s+(?:the\s+)?(?:ground|floor)|hits?\s+(?:a\s+|the\s+)?(?:wall|walls|surface|surfaces)|misses|pops?|bursts?|breaks?)|on\s+(?:landing|expire|expiry)|at\s+the\s+end|after\s+(?:a\s+)?(?:while|delay|moment))\b/ },
+    re: /\b(?:(?:when|whenever|once|after|if)\s+(?:it|they|the\s+\w+|a\s+\w+|bullets?|shots?)\s+(?:lands?(?!\s+on\b)|stops?|fades?|expires?|dies|disappears?|vanish\w*|runs\s+out|ends?|hits?\s+(?:the\s+)?(?:ground|floor)|hits?\s+(?:a\s+|the\s+)?(?:wall|walls|surface|surfaces)|pops?|bursts?|breaks?)|on\s+(?:landing|expire|expiry)|at\s+the\s+end|after\s+(?:a\s+)?(?:while|delay|moment))\b/ },
   { trigger: 'onHit', example: 'a pistol, on hit it pulls enemies in',
     re: /\b(?:on\s+(?:hit|impact|contact|touch)|upon\s+(?:hit|impact)|(?:when|whenever|if|once)\s+(?:it|they|the\s+\w+|a\s+\w+|bullets?|shots?)\s+(?:hits?|connects?|touch\w*|strikes?|lands\s+on)|(?:when|whenever|if|once|every\s+time|each\s+time)\s+(?:i|you)\s+hit\s+(?:someone|something|anyone|anything|an?\s+\w+|enem\w+|them|it))\b/ },
   { trigger: 'onFire', example: 'launches me back every shot',
@@ -368,6 +435,19 @@ function mergeStat(current: number, value: number, starter: number, [lo, hi]: re
   return Math.min(top, Math.max(lo, out));
 }
 
+/** Handling passives (Emitter.aimAssist, zoom, hands, critBonus, rear): a word sets them at least to its value. */
+const PASSIVES: ReadonlySet<string> = new Set(['aimAssist', 'zoom', 'hands', 'critBonus', 'rear']);
+/**
+ * Triggers that are not a shot's own (a player event or state, the gun's magazine, the room):
+ * a thing that is shot ("mines") under one of these is released then, not fired as the gun's shot.
+ */
+const SHOTLESS: ReadonlySet<Trigger> = new Set<Trigger>(['onDash', 'onJump', 'onLand', 'onSlide', 'whileMoving', 'whileStill',
+  'whileSliding', 'onMultiKill', 'onRoomStart', 'onPickup', 'onEnemyDeathNear', 'whenFullHealth', 'onShieldBreak', 'onDamaged',
+  'onReload', 'onEmpty', 'onTimer', 'whenLowHealth', 'whenAirborne', 'onKill', 'onHeadshot', 'everyNthShot', 'onLastShot',
+  'onFirstShot', 'onMiss']);
+/** Shots a "shoots while I dash" clause (a shoot verb and a condition, nothing else) releases. */
+const VERB_SHOTS = 3;
+
 /** True when a lexicon number asks for more than STARTER has. */
 function isIncrease(value: number, starter: number): boolean {
   return value > starter;
@@ -380,7 +460,7 @@ interface Hit {
   negated: boolean; intensity: number; countAfter?: number;
 }
 interface SpawnClause { childText: string; count: number }
-interface Segment { toks: Tok[]; trigger?: Trigger; everyS?: number; used: boolean[] }
+interface Segment { toks: Tok[]; trigger?: Trigger; everyS?: number; n?: number; used: boolean[]; verb?: boolean }
 
 const clamp01 = (x: number): number => Math.min(1, Math.max(0, x));
 
@@ -577,7 +657,8 @@ async function matchAt(fullText: string, depth: number, previous: Recipe | undef
   // A name the text gives ("call it the Icebox") is taken out before anything reads the words.
   const named = depth === 1 ? RENAME_RE.exec(fullText.slice(0, MAX_CHARS)) : null;
   const rename = named ? renameOf(named[1]!) : '';
-  const text = named && rename ? `${fullText.slice(0, named.index)} ${fullText.slice(named.index + named[0].length)}` : fullText;
+  const cutText = named && rename ? `${fullText.slice(0, named.index)} ${fullText.slice(named.index + named[0].length)}` : fullText;
+  const text = REWRITES.reduce((t, [re, to]) => t.replace(re, to), cutText);
   const raw = tokenize(text);
 
   // "fire" right after a subject or "to" is the verb, not the element.
@@ -696,6 +777,7 @@ async function matchAt(fullText: string, depth: number, previous: Recipe | undef
       if (!m) continue;
       seg.trigger = cond.trigger;
       if (cond.everyS) seg.everyS = cond.everyS(m);
+      if (cond.n) seg.n = Math.min(LIMITS.ruleN[1], Math.max(LIMITS.ruleN[0], cond.n(m)));
       // Every phrase of the winning condition is its words ("when the mag is empty the last bullet ...").
       for (let found: RegExpExecArray | null = m, n = 0; found && n < 4; n++) {
         const at = seg.toks.map((t) => t.t).join(' ');
@@ -809,10 +891,17 @@ async function matchAt(fullText: string, depth: number, previous: Recipe | undef
   const removeRuleIndexes = new Set<number>();
 
   const boost = (kind: 'damageBoost' | 'rateBoost', seg: Segment, power: number): void => {
-    const r = fx(kind, seg.trigger!, { power: clamp01(power) });
+    // "Stronger each room" lasts: the run-long ramp, not a few seconds' boost.
+    const r = kind === 'damageBoost' && seg.trigger === 'onRoomStart' ? fx('rampDamage', 'onRoomStart')
+      : fx(kind, seg.trigger!, { power: clamp01(power) });
     r.everyS = seg.everyS ?? r.everyS;
+    if (seg.n !== undefined) r.n = seg.n;
     rules.push(r);
   };
+  /** Rules made per clause, so a clause with a shoot verb and a condition but nothing else still does something. */
+  const madeIn = new Map<number, number>();
+  /** Payloads released under a shotless trigger ("mines when I dash"): the payload as a child shot. */
+  const releases: { rule: Rule; entry: LexiconEntry }[] = [];
   // "The last bullet is huge": a bigger shot under a condition. Where the shot keeps flying
   // it grows; elsewhere the condition fires one big shot (its child is filled in below).
   const bigShots: { rule: Rule; size: number; intensity: number }[] = [];
@@ -845,8 +934,24 @@ async function matchAt(fullText: string, depth: number, previous: Recipe | undef
       continue;
     }
     const seg = segments[hit.seg]!;
+    const before = rules.length;
+    if (hit.entry.noun !== undefined && seg.trigger && SHOTLESS.has(seg.trigger)) {
+      // "Mines behind me when I dash": the dash drops one; the gun's own shots stay what they were.
+      const r = fx('spawn', seg.trigger, { count: hit.countAfter ?? 1 });
+      if (seg.everyS !== undefined) r.everyS = seg.everyS;
+      if (seg.n !== undefined) r.n = seg.n;
+      rules.push(r);
+      releases.push({ rule: r, entry: hit.entry });
+      madeIn.set(hit.seg, (madeIn.get(hit.seg) ?? 0) + 1);
+      continue;
+    }
     for (const [key, value] of Object.entries(a.emitter ?? {}) as [keyof Emitter, Emitter[keyof Emitter]][]) {
       if (key === 'kind') { if (hit === kindHit) emitter.kind = value as Emitter['kind']; continue; }
+      if (PASSIVES.has(key)) {
+        const cur = (emitter as unknown as Record<string, number | undefined>)[key];
+        (emitter as unknown as Record<string, number>)[key] = Math.max(cur ?? 0, value as number);
+        continue;
+      }
       const k = key as EmitterNum;
       const v = value as number;
       if (k === 'rate' && seg.trigger && isIncrease(v, STARTER.emitter.rate)) { boost('rateBoost', seg, 0.5 * hit.intensity); continue; }
@@ -886,11 +991,24 @@ async function matchAt(fullText: string, depth: number, previous: Recipe | undef
         bigShot(r.trigger, seg.everyS, BIG_SHOT_SIZE, hit.intensity);
         continue;
       }
+      if (r.trigger === seg.trigger && seg.n !== undefined) r.n = seg.n;
+      if (r.effect.kind === 'damageBoost' && r.trigger === 'onRoomStart') { rules.push(fx('rampDamage', 'onRoomStart')); continue; }
       if (hit.entry === ORBIT && r.effect.kind === 'spawn') satellites.push(r);
       if (hit.entry === AIRSTRIKE && r.effect.kind === 'spawn') strikes.push(r);
       rules.push(r);
     }
+    madeIn.set(hit.seg, (madeIn.get(hit.seg) ?? 0) + rules.length - before);
   }
+  // "Shoots while I dash": a clause with a condition and a shoot verb but no part of its own releases a few of the gun's shots then.
+  segments.forEach((seg, s) => {
+    if (!seg.trigger || (madeIn.get(s) ?? 0) > 0 || !seg.toks.some((t) => SHOOT_VERBS.has(t.t) || t.t === 'fires')) return;
+    if (seg.toks.some((t) => t.t.startsWith(SPAWN))) return;
+    const r = fx('spawn', seg.trigger, { count: VERB_SHOTS });
+    if (seg.everyS !== undefined) r.everyS = seg.everyS;
+    if (seg.n !== undefined) r.n = seg.n;
+    rules.push(r);
+    bigShots.push({ rule: r, size: STARTER.projectile.size, intensity: 1 });
+  });
   if (shotCount !== undefined) emitter.count = shotCount;
   if (desperation > 0) emitter.desperation = Math.max(emitter.desperation ?? 0, desperation);
   if (rules.some((r) => r.trigger === 'onBounce')) flights.add('bouncing');
@@ -955,6 +1073,16 @@ async function matchAt(fullText: string, depth: number, previous: Recipe | undef
   });
   for (const b of bigShots) {
     b.rule.effect.child = own({ size: mergeStat(proj.size, b.size, STARTER.projectile.size, LIMITS.size, false, b.intensity) });
+  }
+  for (const { rule, entry } of releases) {
+    const a = entry.apply;
+    rule.effect.child = normalize({
+      ...STARTER,
+      emitter: { ...STARTER.emitter, kind: a.emitter?.kind === 'thrown' ? 'thrown' : 'single', count: 1, spreadDeg: 0 },
+      projectile: { ...STARTER.projectile, ...a.projectile, damage: proj.damage * CHILD_SCALE },
+      rules: (a.addRules ?? []).map((x) => structuredClone(x)),
+      look: { ...base.look, ...look, ...a.look, name: singular(entry.phrases[0]!.split(' ').at(-1)!).replace(/^./, (c) => c.toUpperCase()) },
+    });
   }
   for (const r of satellites) {
     r.effect.child = own({ size: proj.size * CHILD_SCALE, damage: proj.damage * CHILD_SCALE, lifeS: SATELLITE_LIFE_S, flight: ['orbiting'] });

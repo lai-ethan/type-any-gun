@@ -51,6 +51,15 @@ function spawning(e: Effect, parent: Recipe): string {
   const c = e.child!;
   const k = e.count;
   if (c.projectile.flight.includes('airdrop')) return k === 1 ? 'calls down a strike from the sky' : `calls down ${k} strikes from the sky`;
+  // The gun's own shot again ("shoots while I dash"): a plain copy, same size, no rules of its own.
+  if (c.emitter.count === 1 && Math.abs(c.projectile.size - parent.projectile.size) < 1e-6 && c.rules.length === 0) {
+    return `fires ${k === 1 ? 'a' : k} ${shotWord(k)}`;
+  }
+  // A thing the gun drops ("mines when I dash"): named by its one word.
+  if (c.emitter.count === 1 && c.rules.length > 0 && /^[A-Z][a-z]+$/.test(c.look.name) && c.look.name !== parent.look.name) {
+    const w = c.look.name.toLowerCase();
+    return k === 1 ? `drops a ${w}` : `drops ${k} ${w}s`;
+  }
   if (c.emitter.count === 1 && c.projectile.size > parent.projectile.size) return k === 1 ? 'fires one big shot' : `fires ${k} big shots`;
   if (c.projectile.flight.includes('orbiting')) return k === 1 ? 'adds a shot that circles you' : `adds ${k} shots that circle you`;
   if (c.emitter.count === 1 && c.projectile.shape === 'glyph' && c.projectile.glyph) {
@@ -200,6 +209,7 @@ function handling(r: Recipe): string[] {
   if ((e.aimAssist ?? 0) > 0) out.push('auto-aims at heads');
   if ((e.zoom ?? 1) > 1) out.push(`${n(e.zoom!)}x scope`);
   if ((e.critBonus ?? 0) > 0) out.push('bigger headshots');
+  if ((e.rear ?? 0) > 0) out.push('fires backwards too');
   return out;
 }
 

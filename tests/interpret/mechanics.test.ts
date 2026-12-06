@@ -173,15 +173,15 @@ describe('blades, swords and other objects do what they are', () => {
     expect((await matchRecipe(p)).projectile.flight).toContain('homing');
   });
 
-  it.each(['deploys turrets', 'shoots turrets', 'turret launcher'])('%s: turrets circle the player', async (p) => {
-    const child = spawnChild(await matchRecipe(p));
-    expect(child?.projectile.flight).toContain('orbiting');
+  it.each(['deploys turrets', 'shoots turrets', 'turret launcher'])('%s: places a turret that shoots enemies', async (p) => {
+    expect(kinds(await matchRecipe(p))).toContain('summonTurret');
   });
 
   it.each(['tornado gun', 'shoots tornadoes', 'hurricane launcher'])('%s pulls enemies in and lifts them', async (p) => {
     const r = await matchRecipe(p);
     expect(kinds(r)).toContain('pull');
-    expect(kinds(r)).toContain('gravityFlip');
+    // The funnel lifts what it catches off its feet (launchEnemy), as it moves through the room.
+    expect(kinds(r)).toContain('launchEnemy');
   });
 
   it.each([
