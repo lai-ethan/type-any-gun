@@ -58,6 +58,12 @@ export interface LexiconEntry {
    * phrase in the singular ("c4" → "C4 Launcher"). See name.ts, shortName.
    */
   noun?: string;
+  /**
+   * A thing the concept engine (concepts/) also reads, from what it is made of (concept.ts):
+   * 'replace': its words are left to the concept engine, and this entry is the reading without it;
+   * 'merge': this entry still applies, and the concept engine adds what the thing is on top.
+   */
+  concept?: 'replace' | 'merge';
 }
 
 type EffectFields = Partial<Pick<Effect, 'power' | 'radius' | 'durationS' | 'count'>>;
@@ -120,6 +126,11 @@ function look(phrases: string[], l: Partial<Look>, more: RecipeEdit = {}): Lexic
 }
 
 /** The entry with the word the namer uses for it (see LexiconEntry.name). */
+/** Thing nouns the concept engine reads as well (LexiconEntry.concept 'merge'). */
+function things(entries: LexiconEntry[]): LexiconEntry[] {
+  return entries.map((e) => ({ ...e, concept: e.concept ?? 'merge' }));
+}
+
 function named(name: string, entry: LexiconEntry): LexiconEntry {
   return { ...entry, name };
 }
@@ -363,7 +374,7 @@ export const LEXICON: LexiconEntry[] = [
     { power: 0.5, durationS: 3 }, { look: POISON }),
   on(['acid', 'acidic', 'corrosive', 'corrode', 'corrodes', 'caustic', 'melt', 'melts', 'melting', 'dissolve', 'dissolves'], 'mark',
     'onHit', { power: 0.6 }, { look: ACID, addRules: [fx('burn', 'onHit', { power: 0.4 })] }),
-  on(['gas', 'poison gas', 'toxic cloud', 'cloud', 'smoke', 'fumes', 'miasma', 'smog', 'spores', 'fart'], 'zone', 'onHit',
+  on(['gas', 'poison gas', 'toxic cloud', 'cloud', 'smoke', 'fumes', 'miasma', 'smog', 'spores'], 'zone', 'onHit',
     { power: 0.3, radius: 3, durationS: 4 }, { look: POISON }),
   on(['radiation', 'radioactive', 'nuclear waste', 'uranium', 'irradiated', 'chernobyl'], 'zone', 'onHit',
     { power: 0.4, radius: 3, durationS: 5 }, { look: colours('#8cff00', '#203000'), addRules: [fx('burn', 'onHit', { power: 0.3 })] }),
@@ -435,8 +446,7 @@ export const LEXICON: LexiconEntry[] = [
   'grow', 'onFire'),
   on(['stun', 'stuns', 'stunning', 'stunned', 'paralyze', 'paralyzes', 'paralysis', 'paralyse', 'daze', 'dazes', 'dazzle', 'flashbang',
     'flash bang', 'immobilize', 'immobilizes', 'root', 'roots', 'snare', 'snares', 'net', 'nets', 'web', 'webs', 'spiderweb',
-    'sticky', 'glue', 'goo', 'slime', 'trap', 'traps', 'petrify', 'petrifies', 'medusa', 'tranquilizer', 'sleep', 'sleepy', 'blind',
-    'blinds', 'blinding', 'blinded'], 'freeze',
+    'trap', 'traps', 'petrify', 'petrifies', 'medusa', 'tranquilizer', 'sleep', 'sleepy'], 'freeze',
   'onHit', { power: 0.3, durationS: 1 }),
   on(['sleep dart', 'tranq', 'tranq dart', 'knockout', 'knock out', 'sedative', 'lullaby', 'chloroform'], 'freeze', 'onHit',
     { power: 0.8, durationS: 4 }, { look: colours('#b9a6ff', '#ffffff') }),
@@ -916,7 +926,8 @@ export const LEXICON: LexiconEntry[] = [
   // ── Matter and creature parts (sim/matter.ts): words that ask for them by name ──
   on(['knock down', 'knocks down', 'knocks enemies down', 'knocks them down', 'knock over', 'knocks over', 'knocks them over',
     'knocks enemies over', 'topple', 'topples', 'toppling', 'trips enemies', 'trips them', 'bowls them over', 'bowls over'], 'knockDown'),
-  on(['superglue', 'super glue', 'glue gun', 'gluey', 'glues them', 'glues enemies', 'sticks them down', 'glues them down'], 'glue'),
+  on(['sticky', 'glue', 'goo', 'slime', 'superglue', 'super glue', 'glue gun', 'gluey', 'glues them', 'glues enemies', 'sticks them down',
+    'glues them down'], 'glue', 'onHit', { power: 0.5 }),
   on(['repel aura', 'repelling aura', 'repel field', 'keeps enemies away', 'keeps them away', 'keep enemies away', 'keep away',
     'stink aura'], 'repelAura', 'onHit', { radius: 3, durationS: 3 }),
   on(['splinter', 'splinters', 'splintering', 'shatters into shards', 'breaks into shards', 'glass shards', 'shatters on impact'],
@@ -926,7 +937,7 @@ export const LEXICON: LexiconEntry[] = [
   on(['gas cloud', 'gas clouds', 'stink cloud', 'cloud of gas', 'smoke bomb', 'smoke cloud', 'fart cloud'], 'gasCloud', 'onExpire',
     { radius: 3, durationS: 5, count: 2 }),
   on(['envenom', 'envenoms', 'stacking poison', 'poison stacks', 'poison over time'], 'poison', 'onHit', { power: 1, durationS: 4 }, { look: POISON }),
-  on(['blinds enemies', 'blinds them', 'pocket sand', 'sand in the eyes', 'flash blind', 'blinding flash'], 'blind', 'onHit', { durationS: 3 }),
+  on(['blind', 'blinds', 'blinding', 'blinded', 'blinds enemies', 'blinds them', 'pocket sand', 'sand in the eyes', 'flash blind', 'blinding flash'], 'blind', 'onHit', { durationS: 3 }),
   on(['becomes a creature', 'becomes creatures', 'creature launcher', 'living ammo', 'living bullets', 'biting critter', 'biting critters'],
     'critter', 'onHit', { durationS: 4 }),
   on(['eat', 'eats', 'eating', 'devour', 'devours', 'devouring', 'munch', 'munches', 'gobble', 'gobbles'], 'eat'),
@@ -936,7 +947,9 @@ export const LEXICON: LexiconEntry[] = [
     { kind: 'stream', rate: 14 }),
 
   // ── Things a gun is or shoots ──────────────────────────────────────────────
-  // A noun the player names gets a behaviour of its own (its emoji is the shot: GLYPHS).
+  // A noun the player names gets a behaviour of its own (its emoji is the shot: GLYPHS). The concept
+  // engine adds what these things are on top of these readings (concept: 'merge').
+  ...things([
   on(['chicken', 'chickens', 'hen', 'hens', 'rooster', 'roosters', 'angry chickens', 'angry birds', 'duck', 'ducks', 'goose', 'geese',
     'turkey', 'peck', 'pecks', 'pecking'], 'push', 'onHit', { power: 0.3, radius: 1 },
   { projectile: { flight: ['homing'] }, addRules: [fx('burn', 'onHit', { power: 0.2, durationS: 1 })] }),
@@ -968,7 +981,11 @@ export const LEXICON: LexiconEntry[] = [
     { look: colours('#2fbf4a', '#e8ffe8') }),
   on(['flower', 'flowers', 'petal', 'petals', 'rose', 'roses', 'bouquet', 'daisy', 'tulip', 'flower power'], 'charm', 'onHit', { power: 0.3 },
     { look: colours('#ff8fd1', '#7dff9a') }),
-  on(['poop', 'poo', 'dung', 'manure', 'stink', 'stinky', 'smelly', 'stench'], 'zone', 'onHit', { power: 0.2, radius: 2.5, durationS: 3 },
+  // Poop and farts: the concept engine reads them from what they are made of (concept: 'replace'); this is the fallback.
+  { ...on(['poop', 'poo', 'dung', 'manure'], 'zone', 'onHit', { power: 0.2, radius: 2.5, durationS: 3 },
+    { addRules: [fx('slowEnemies', 'onHit', { power: 0.4 })], look: colours('#7a4a1e', '#b07a3c') }), concept: 'replace' },
+  { ...on(['fart', 'farts', 'farting', 'toot'], 'zone', 'onHit', { power: 0.25, radius: 2.5, durationS: 3 }), concept: 'replace' },
+  on(['stink', 'stinky', 'smelly', 'stench'], 'zone', 'onHit', { power: 0.2, radius: 2.5, durationS: 3 },
     { addRules: [fx('slowEnemies', 'onHit', { power: 0.4 })], look: colours('#7a4a1e', '#b07a3c') }),
   on(['book', 'books', 'dictionary', 'encyclopedia', 'textbook', 'novel', 'tome'], 'push', 'onHit', { power: 0.4, radius: 1.5 }),
   on(['shoe', 'shoes', 'boot', 'boots', 'sock', 'socks', 'sneaker', 'sneakers', 'slipper', 'slippers', 'sandal'], 'push',
@@ -994,6 +1011,7 @@ export const LEXICON: LexiconEntry[] = [
     { projectile: { damage: 18 } }),
   on(['monkey', 'monkeys', 'ape', 'apes', 'chimp', 'baboon'], 'ricochet', 'onHit', {}, { projectile: { flight: ['bouncing'] } }),
   on(['penguin', 'penguins', 'seal', 'seals', 'walrus'], 'freeze', 'onHit', { power: 0.3 }, { projectile: { flight: ['bouncing'] }, look: ICE }),
+  ]),
   on(['angry', 'mad', 'grumpy', 'furious angry', 'rabid', 'feral', 'wild'], 'damageBoost', 'onKill', { power: 0.4 }),
 
   // ── Look only ──────────────────────────────────────────────────────────────

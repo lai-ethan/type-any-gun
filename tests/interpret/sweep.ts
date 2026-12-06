@@ -291,7 +291,7 @@ export const MECHANICS: readonly Mechanic[] = [
   { name: 'through walls', re: /\b(through walls|ghost bullets|wallhack|phasing|phase|noclip)\b/, ok: (f) => anyFlight(f, 'phasing') },
   { name: 'boomerang', re: /\b(boomerang\w*|returns?|comes back|yo yo|chakram)\b/, ok: (f) => anyFlight(f, 'boomerang') },
   { name: 'orbit', re: /\b(orbit|orbits|orbiting|circles? me|satellites?|turrets?)\b/, ok: (f) => anyFlight(f, 'orbiting') || anyKind(f, 'summonTurret', 'summonOrbs') },
-  { name: 'sticky', re: /\b(sticky|sticks|mines?|landmines?|c4|mine layer|bouncing betty|glue|web)\b/, ok: (f) => anyFlight(f, 'sticky') || anyKind(f, 'freeze') },
+  { name: 'sticky', re: /\b(sticky|sticks|mines?|landmines?|c4|mine layer|bouncing betty|glue|web)\b/, ok: (f) => anyFlight(f, 'sticky') || anyKind(f, 'freeze', 'glue') },
   { name: 'split', re: /\b(split\w*|fragment\w*|shatter\w*|cluster|mitosis|clone\w*|multipl\w*)\b/, unless: /\bscore multiplier\b/, ok: (f) => anyKind(f, 'split', 'spawn') },
   { name: 'wall split', re: /\bsplit\w* when (?:it|they) hits? a wall\b/, ok: (f) => f.top.rules.some((r) => r.effect.kind === 'split' && (r.trigger === 'onExpire' || r.trigger === 'onBounce')) },
   { name: 'nested gun', re: /\b(?:fires|shoots) (?:smaller|tiny|mini|baby) \w+|\bshoots guns\b/, ok: (f) => f.child },
@@ -412,7 +412,7 @@ export function collisions(rows: { prompt: string; recipe: Recipe }[]): string[]
     if (group.length < 2) continue;
     // Different prompts: two that name mechanics, neither naming all the other's (a prompt that names a
     // subset of another's mechanics may well build the same gun: "web shooter" and "sticky glue gun").
-    // A sticky shot is a freeze in this game (glue and webs hold enemies): the same mechanic.
+    // A sticky shot glues or freezes in this game (glue and webs hold enemies): the same mechanic.
     const alias = (m: string): string => (m === 'sticky' ? 'freeze' : m);
     const sets = group.map((p) => new Set(named(p).map((m) => alias(m.name)))).filter((x) => x.size > 0);
     const within = (a: Set<string>, b: Set<string>) => [...a].every((x) => b.has(x));

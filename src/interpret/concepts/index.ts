@@ -74,6 +74,13 @@ export interface PayloadOut {
   props: Props;
   chain: string[];
   count?: number;
+  /**
+   * Where the payload came from: typed as a noun, read from a describing word alone ("gloopy
+   * launcher"), the stuff a gun is "made of", or implied by a verb or head ("flamethrower").
+   */
+  source: 'typed' | 'mod' | 'donor' | 'implied';
+  /** The typed words of this payload: its noun, the nouns beside it, its describing words. */
+  words: { noun: string; donors: string[]; mods: string[] };
 }
 
 export interface Understanding {
@@ -99,6 +106,8 @@ export interface Understanding {
   confidence: number;
   /** Nothing was understood (empty text): callers should ignore the result. */
   plain: boolean;
+  /** Typed words by role, for the matcher merge: the delivery word, the body word, and flavour-only words. */
+  words: { delivery?: string; body?: string; flavour: string[] };
 }
 
 export interface UnderstandOptions {
@@ -211,10 +220,12 @@ function run(text: string, opts: UnderstandOptions): Understanding {
 
   // ── payloads ──
   let nps = p.payloads;
+  let source: PayloadOut['source'] = 'typed';
   let impliedFrom: string | undefined;
   if (nps.length === 0 && p.looseDonors.length === 0 && p.looseMods.length > 0 && p.heads.length > 0) {
     // "gloopy launcher": only a describing word — it fires a blob of that.
     const m = p.looseMods.pop()!;
+    source = 'mod';
     const base: Props = { ...emptyProps(), shape: m.props.shape ?? (m.props.material === 'goo' ? 'blob' : 'ball'), colors: [...m.props.colors] };
     nps = [{ noun: { ...m, pos: 'n', props: applyMod(base, m) }, donors: [], mods: [], nameWords: [], mine: false }];
   }
@@ -222,17 +233,20 @@ function run(text: string, opts: UnderstandOptions): Understanding {
     // "gun made of jelly": the stuff is the thing fired.
     nps = [{ noun: p.looseDonors[0]!, donors: [], mods: [], nameWords: [], mine: false }];
     p.looseDonors.splice(0, 1);
+    source = 'donor';
   }
   if (nps.length === 0) {
     const implied = verb?.entry?.implies ?? head?.entry.implies;
     const imp = implied ? lookup(implied, 'n') : undefined;
     if (imp) {
       impliedFrom = verb?.entry?.implies ? verb.word : head?.word;
+      source = 'implied';
       nps = [{ noun: { word: implied!, how: 'known', via: [imp.stem], pos: 'n', entry: imp.entry, props: imp.entry.props }, donors: [], mods: [], nameWords: [], mine: false }];
     }
   }
   const payloads: PayloadOut[] = [];
   const propsList: Props[] = [];
+  const flavour: string[] = [];
   for (const np of nps) {
     let props = payloadProps(np);
     if (payloads.length === 0) {
@@ -241,8 +255,10 @@ function run(text: string, opts: UnderstandOptions): Understanding {
     }
     propsList.push(props);
     payloads.push({ word: np.noun.word, noun: np.noun.entry?.word ?? np.noun.via[0] ?? np.noun.word, how: np.noun.how, via: np.noun.via, props,
-      chain: np.noun.entry ? [np.noun.entry.word, ...np.noun.entry.chain] : [], count: np.count });
-    for (const w of np.nameWords) notes.push(`'${w}' kept for flavour only`);
+      chain: np.noun.entry ? [np.noun.entry.word, ...np.noun.entry.chain] : [], count: np.count,
+      source: payloads.length === 0 ? source : 'typed',
+      words: { noun: np.noun.word, donors: np.donors.map((d) => d.word), mods: np.mods.map((m) => m.word) } });
+    for (const w of np.nameWords) { notes.push(`'${w}' kept for flavour only`); flavour.push(w); }
   }
   const main = nps[0];
   let props = propsList[0] ?? emptyProps();
@@ -346,6 +362,7 @@ function run(text: string, opts: UnderstandOptions): Understanding {
     feel: { sound: look.sound, impact: look.impact, tone: look.tone, trail: look.trail },
     parts: fragment, behaviours, wishes, look, name, notes, leftovers: p.leftovers, confidence,
     plain: !main && deliveryFrom === 'default' && p.verbs.length === 0,
+    words: { delivery: deliveryWord, body: p.body?.word, flavour },
   };
 }
 

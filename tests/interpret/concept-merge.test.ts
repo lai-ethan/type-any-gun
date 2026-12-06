@@ -1,0 +1,164 @@
+// The concept merge (src/interpret/concept.ts): the matcher's explicit words and the concept
+// engine's reading of what the other words mean, together, through matchDetailed.
+import { describe, expect, it } from 'vitest';
+import { matchDetailed, matchLexicon, matchRecipe } from '../../src/interpret/matcher';
+import { interpret } from '../../src/interpret';
+import { parseModel, encodeModel } from '../../src/recipe/model';
+import { LIMITS, MODEL_MAX, STARTER, normalize, type Recipe } from '../../src/recipe/schema';
+
+const kinds = (r: Recipe) => r.rules.map((x) => x.effect.kind);
+const has = (r: Recipe, kind: string, trigger?: string) => r.rules.some((x) => x.effect.kind === kind && (!trigger || x.trigger === trigger));
+
+describe("the owner's four examples, through the matcher", () => {
+  it('mario bros shell launcher: a sliding shell from a launcher, named with its flavour, no guessed mechanic', async () => {
+    const d = await matchDetailed('mario bros shell launcher');
+    const r = d.recipe;
+    expect(r.projectile.flight).toContain('sliding');
+    expect(r.projectile.flight).not.toContain('accelerating'); // the matcher's guess from "mario bros" is gone
+    expect(r.look.name).toMatch(/Mario/);
+    expect(r.look.name).toMatch(/Shell Launcher/);
+    expect(r.look.hold).toBe('launcher');
+    expect(parseModel(r.projectile.model)?.shape).toBe('disc');
+    expect(d.readNotes.join(' ')).toMatch(/'mario' kept for flavour only/);
+    expect(d.readNotes.join(' ')).toMatch(/'shell' read as/);
+  });
+
+  it('poop launcher: glue on hit, a puddle where it lands, a stink that repels; a goo blob model', async () => {
+    const r = await matchRecipe('poop launcher');
+    expect(has(r, 'glue', 'onHit')).toBe(true);
+    expect(has(r, 'puddle', 'onExpire')).toBe(true);
+    expect(has(r, 'repelAura')).toBe(true);
+    expect(r.emitter.kind).toBe('thrown');
+    const m = parseModel(r.projectile.model)!;
+    expect(m.shape).toBe('blob');
+    expect(m.material).toBe('goo');
+    expect(r.look).toMatchObject({ hold: 'launcher', trail: 'stink', impact: 'splat', name: 'Poop Launcher' });
+  });
+
+  it('fart spray: a short cone that leaves a flammable cloud enemies flee', async () => {
+    const r = await matchRecipe('fart spray');
+    expect(r.emitter.kind).toBe('spread');
+    const cloud = r.rules.find((x) => x.effect.kind === 'gasCloud');
+    expect(cloud?.trigger).toBe('onExpire');
+    expect(cloud?.effect.count).toBe(2);
+    expect(cloud?.effect.fuel).toBe(1);
+    expect(r.look).toMatchObject({ hold: 'sprayer', trail: 'stink', name: 'Fart Spray' });
+  });
+
+  it('bite with my mouth: a lunging melee bite that eats, held in the teeth, nothing flies', async () => {
+    const r = await matchRecipe('bite with my mouth');
+    expect(r.emitter.kind).toBe('melee');
+    expect(r.emitter.lunge).toBeGreaterThan(0);
+    expect(has(r, 'eat', 'onHit')).toBe(true);
+    expect(r.look.hold).toBe('teeth');
+    expect(r.projectile.model).toBeUndefined();
+    expect(r.projectile.shape).not.toBe('glyph');
+  });
+});
+
+describe('precedence: explicit words beat inferred ones', () => {
+  it('a weapon noun keeps how it fires; the payload adds what it does', async () => {
+    const plain = await matchLexicon('shotgun that shoots cats');
+    const r = await matchRecipe('shotgun that shoots cats');
+    expect(r.emitter.kind).toBe(plain.recipe.emitter.kind);
+    expect(r.emitter.count).toBe(plain.recipe.emitter.count);
+    expect(r.look.name).toBe(plain.recipe.look.name);
+    expect(r.rules.length).toBeGreaterThan(plain.recipe.rules.length);
+    expect(parseModel(r.projectile.model)?.alive).toBe(true);
+  });
+
+  it('a mechanic word the matcher reads stays the matcher\'s, alongside the concept', async () => {
+    const r = await matchRecipe('homing poop launcher');
+    expect(r.projectile.flight).toContain('homing');
+    expect(kinds(r)).toEqual(expect.arrayContaining(['glue', 'puddle']));
+    const e = await matchRecipe('poop launcher that explodes when I reload');
+    expect(e.rules.some((x) => x.effect.kind === 'explode' && x.trigger === 'onReload')).toBe(true);
+  });
+
+  it('at the rule cap the concept\'s rules go first, never the typed ones', async () => {
+    const text = 'poop launcher that freezes, burns, shocks, explodes, charms, heals me and pulls enemies in';
+    const r = await matchRecipe(text);
+    expect(r.rules.length).toBeLessThanOrEqual(LIMITS.maxRules);
+    for (const k of ['freeze', 'burn', 'shock', 'explode', 'charm', 'pull']) expect(kinds(r), k).toContain(k);
+  });
+
+  it('words the matcher reads as parts or likenesses are never payloads', async () => {
+    for (const t of ['no bouncing pistol', 'sniper that goes through walls', 'a sniper that fires smaller freezing snipers',
+      'bullets that look like shotgun shells', 'freezing pistol', 'flamethrower', 'rocket launcher', 'mines behind me when i dash']) {
+      const a = await matchLexicon(t);
+      const b = await matchDetailed(t);
+      expect(b.recipe, t).toEqual(a.recipe);
+    }
+  });
+
+  it('a typed name wins over the concept\'s', async () => {
+    const r = await matchRecipe('poop launcher called the stinker');
+    expect(r.look.name).toBe('The Stinker');
+    expect(kinds(r)).toContain('glue');
+  });
+
+  it('names, notes, look and parts are deterministic', async () => {
+    const a = await matchDetailed('a cat');
+    const b = await matchDetailed('a cat');
+    expect(a).toEqual(b);
+  });
+});
+
+describe('edits go through the concept engine too', () => {
+  it('"now it\'s a cat" gives the gun a cat: its model and what a cat does, keeping how it fires', async () => {
+    const pistol = await matchRecipe('pistol');
+    const r = await matchRecipe("now it's a cat", { previous: pistol });
+    expect(r.emitter.kind).toBe(pistol.emitter.kind);
+    expect(parseModel(r.projectile.model)?.shape).toBe('creature');
+    expect(r.rules.length).toBeGreaterThan(0);
+    expect(r.look.name).toBe(pistol.look.name);
+  });
+
+  it('"make it sticky" glues', async () => {
+    const pistol = await matchRecipe('pistol');
+    const r = await matchRecipe('make it sticky', { previous: pistol });
+    expect(kinds(r)).toContain('glue');
+  });
+
+  it('"make it poop" on a shotgun keeps the spread and adds the poop', async () => {
+    const shotgun = await matchRecipe('shotgun');
+    const r = await matchRecipe('make it shoot poop', { previous: shotgun });
+    expect(r.emitter.kind).toBe('spread');
+    expect(kinds(r)).toEqual(expect.arrayContaining(['glue']));
+  });
+});
+
+describe('interpret: the game\'s entry', () => {
+  it('reads the four examples at full coverage (no model needed) with the concept\'s notes', async () => {
+    for (const t of ['mario bros shell launcher', 'poop launcher', 'fart spray', 'bite with my mouth']) {
+      const res = await interpret(t, undefined, {});
+      expect(res.coverage, t).toBeGreaterThanOrEqual(0.8);
+      expect(res.readNotes.some((n) => /read as|→/.test(n)), t).toBe(true);
+    }
+  });
+});
+
+describe('model descriptors (recipe/model.ts)', () => {
+  it('round-trips, stays short and legal, and old recipes load unchanged', () => {
+    const s = encodeModel({ shape: 'creature', material: 'crystal', surface: 'slippery', alive: true, colours: ['#AABBCC', '#001122'] });
+    expect(s.length).toBeLessThanOrEqual(MODEL_MAX);
+    expect(parseModel(s)).toEqual({ shape: 'creature', material: 'crystal', surface: 'slippery', alive: true, colours: ['#aabbcc', '#001122'] });
+    expect(normalize({ ...STARTER, projectile: { ...STARTER.projectile, model: s } }).projectile.model).toBe(s);
+    expect(normalize(STARTER).projectile.model).toBeUndefined();
+    expect(normalize({ ...STARTER, projectile: { ...STARTER.projectile, model: 'DROP TABLE; <script>' } }).projectile.model).toBeUndefined();
+    expect(parseModel('concept:shell')).toBeNull();
+    expect(encodeModel({ shape: 'teapot', material: 'cheese' })).toBe('ball.stone.-.-.8a8378.5e584f');
+  });
+});
+
+describe('src/interpret/matcher.ts', () => {
+  it('loads the concept engine lazily (its word data is its own chunk)', async () => {
+    const fsModule = 'node:fs';
+    const { readFileSync } = (await import(/* @vite-ignore */ fsModule)) as { readFileSync: (p: URL, enc: 'utf8') => string };
+    const src = readFileSync(new URL('../../src/interpret/matcher.ts', import.meta.url), 'utf8');
+    expect(src).not.toMatch(/^import[^;]*from '\.\/concepts?(\/[^']*)?';/m);
+    expect(src).toMatch(/import\('\.\/concept'\)/);
+    const idx = readFileSync(new URL('../../src/interpret/index.ts', import.meta.url), 'utf8');
+    expect(idx).not.toMatch(/from '\.\/concepts?'/);
+  });
+});

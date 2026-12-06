@@ -30,7 +30,7 @@ describe('the sweep, in full', () => {
   it('(c) every gun fitted to room 1 damages a dummy at 10 m, and at 25 m unless short-range by design', () => {
     const bad = rows.filter((x) => damageFails(damageCheck(x.recipe))).map((x) => x.prompt);
     expect(bad).toEqual([]);
-  });
+  }, 30_000); // 1,539 guns, each fired at a dummy: seconds under a loaded parallel run
 
   it('(e) every rule of every gun shows itself when its trigger fires', () => {
     const bad = rows.map((x) => [x.prompt, unseen(x.recipe)] as const).filter(([, u]) => u.length > 0);

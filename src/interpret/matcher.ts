@@ -56,6 +56,11 @@ export interface MatchDetail {
   unreadWords: string[];
   /** How words outside the lexicon were read ("frigid → ice", "zesty → homing (guess)") and parts the rule cap dropped. */
   readNotes: string[];
+  /**
+   * The typed words the top level read as a part (a phrase, a synonym, a stem or a typo; never a guess), and
+   * which of them are a weapon noun. For the concept merge (concept.ts): explicit words beat inferred ones.
+   */
+  heard?: { words: string[]; archetype: string[] };
 }
 
 /** Words and phrases that say shots release other shots or things. */
@@ -598,8 +603,61 @@ export async function matchRecipe(text: string, opts: MatchOptions = {}): Promis
   return (await matchDetailed(text, opts)).recipe;
 }
 
-/** matchRecipe plus what was understood: whether a weapon noun was found and the word coverage. Never throws. */
+/** True when token `t` is (part of) a weapon noun (an ARCHETYPES phrase) or a plain gun word, plurals included. */
+export function isWeaponWord(t: string): boolean {
+  const w = t.toLowerCase();
+  return WEAPON_PHRASES.some((ph) => ph.words.some((p, k) => wordMatches(p, w, k === ph.words.length - 1) || p === w));
+}
+
+/** True when `t` (or its singular) is a thing with an emoji the matcher draws as the shot (GLYPHS). */
+export function isGlyphNoun(t: string): boolean {
+  return glyphNoun(t.toLowerCase()) !== undefined;
+}
+
+/** True when `t` is a word the matcher reads for the sentence's shape: a stop word, a condition, structure or gun word, a shoot verb. */
+export function isStructureWord(t: string): boolean {
+  const w = t.toLowerCase();
+  return STOPWORDS.has(w) || STRUCTURE_WORDS.has(w) || CONDITION_WORDS.has(w) || SHOOT_VERBS.has(w) || GUN_WORDS.includes(w) || isNumber(w);
+}
+
+/** True when `t` is a gun-part noun ("shells", "rounds", "scope") the matcher reads as structure. */
+export function isPartNoun(t: string): boolean {
+  const w = t.toLowerCase();
+  return PART_NOUNS.has(w) || PART_NOUNS.has(w.replace(/s$/, ''));
+}
+
+/** True when the matcher reads `t` as a word it knows (a phrase word, a stop word, a structure word, a stem or plural of one). */
+export function knowsWord(t: string): boolean {
+  return knownWord(t.toLowerCase());
+}
+
+/** The text without a name it gives ("call it the Icebox"), so nothing else reads the name's words. */
+export function withoutRename(text: string): string {
+  const named = RENAME_RE.exec(text.slice(0, MAX_CHARS));
+  return named ? `${text.slice(0, named.index)} ${text.slice(named.index + named[0].length)}` : text;
+}
+
+/** The concept merge (concept.ts) is loaded on first use, so its word data is its own chunk. */
+let conceptMerge: Promise<typeof import('./concept')> | undefined;
+
+/**
+ * matchRecipe plus what was understood: whether a weapon noun was found and the word coverage. Never throws.
+ * The concept engine (concepts/) reads what the words MEAN as well; explicit mechanic words still win (concept.ts).
+ */
 export async function matchDetailed(text: string, opts: MatchOptions = {}): Promise<MatchDetail> {
+  const plain = await matchLexicon(text, opts);
+  if (typeof text !== 'string' || text.trim() === '') return plain;
+  try {
+    conceptMerge ??= import('./concept');
+    const { mergeConcept } = await conceptMerge;
+    return await mergeConcept(text, opts, plain, matchLexicon);
+  } catch {
+    return plain;
+  }
+}
+
+/** The lexicon matcher alone (no concept reading). */
+export async function matchLexicon(text: string, opts: MatchOptions = {}): Promise<MatchDetail> {
   try {
     const m = await matchAt(typeof text === 'string' ? text : '', 1, opts.previous, opts.embed, undefined, opts.guess !== false);
     const t = typeof text === 'string' ? text : '';
@@ -608,7 +666,7 @@ export async function matchDetailed(text: string, opts: MatchOptions = {}): Prom
       coverage: m.content === 0 ? 1 : m.understood / m.content,
       colourWord: m.colourWord, archetypeStats: m.archetypeStats, ...(m.themed ? { themed: true } : {}),
       ...(m.kindWord ? { kindWord: true } : {}), ...(m.readParts ? { readParts: true } : {}),
-      nestingCue: hasNestingCue(t), unreadWords: [], readNotes: [...new Set(m.notes)].slice(0, MAX_NOTES),
+      nestingCue: hasNestingCue(t), unreadWords: [], readNotes: [...new Set(m.notes)].slice(0, MAX_NOTES), heard: m.heard,
       // The name matchAt gave the fresh gun (after normalize): mergeTags replaces only this one.
       ...(opts.previous ? {} : { defaultName: m.recipe.look.name }),
     };
@@ -668,6 +726,8 @@ interface Reading {
   notes: string[];
   /** The weapon noun's canonical words and entry, for a parent's name ("Shotgun of Shotguns"). */
   noun?: { words: string[]; entry: LexiconEntry };
+  /** Typed tokens read as parts (no guesses), and those of the weapon noun (see MatchDetail.heard). */
+  heard: { words: string[]; archetype: string[] };
 }
 
 /**
@@ -1312,6 +1372,11 @@ async function matchAt(fullText: string, depth: number, previous: Recipe | undef
   const readParts = live.some((h) => !h.guess) || spawns.length > 0 || shotCount !== undefined || desperate !== undefined || walled !== undefined
     || rename !== '' || hits.some((h) => h.negated);
   return {
+    heard: {
+      // Negated words were read too ("no bouncing"); words of a 'replace' concept entry (poop, farts) are left to the concept engine.
+      words: [...new Set(hits.filter((h) => !h.guess && h.entry.concept !== 'replace').flatMap((h) => raw.slice(h.at, h.at + h.len)))],
+      archetype: [...archetypeWords].map((i) => raw[i]!),
+    },
     recipe: normalize(out), archetypeFound: archetype !== undefined, content: contentWords, understood,
     colourWord: lookPatch.primary !== undefined, archetypeStats, themed, readParts, notes,
     kindWord: archetype !== undefined || kindHit !== undefined,
