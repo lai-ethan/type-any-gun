@@ -32,3 +32,16 @@ describe('hazard notices', () => {
     expect(n).toBeGreaterThanOrEqual(1);
   });
 });
+
+describe('lava that is still coming in (inert) is shown but does not burn', () => {
+  it('an inert strip never hurts; the same strip armed does', () => {
+    for (const inert of [true, false]) {
+      const s = new Sim({ seed: 1, bounds: BOUNDS, solids: [] });
+      s.player.pos = [0, 0, 0];
+      worldOf(s).hazards = [{ kind: 'lava', min: [-2, -2], max: [2, 2], ...(inert ? { inert: true } : {}) }];
+      let hurts = 0;
+      for (let i = 0; i < 60; i++) for (const e of s.step(IDLE)) if (e.t === 'playerHurt') hurts++;
+      expect(hurts > 0).toBe(!inert);
+    }
+  });
+});

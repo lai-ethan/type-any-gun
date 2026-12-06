@@ -120,6 +120,16 @@ export function withSwarmSurge<T extends SurgeRow>(rows: readonly T[], make: (at
   return out.sort((a, b) => a.atS - b.atS);
 }
 
+/** LAVA TIDE: a step of new lava glows (inert) this long before it burns, s. */
+export const LAVA_GRACE_S = 2;
+/** LAVA TIDE: the line the next step will reach is marked on the floor this long ahead, s. */
+export const LAVA_WARN_S = 3;
+
+/** LAVA TIDE after `s` s: the width that burns (armed), the width drawn (shown) and the coming edge (warn). */
+export function lavaTideState(s: number): { armed: number; shown: number; warn: number } {
+  return { armed: lavaTideWidth(s - LAVA_GRACE_S), shown: lavaTideWidth(s), warn: lavaTideWidth(s + LAVA_WARN_S) };
+}
+
 /** LAVA TIDE: the strip width after `s` seconds of fighting (0 → lavaMaxM, in lavaStepM steps). */
 export function lavaTideWidth(s: number): number {
   const t = ARENA_TUNE;

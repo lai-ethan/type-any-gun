@@ -309,3 +309,19 @@ describe('events and curses', () => {
     }
   });
 });
+
+describe('lava tide: telegraphed, with a grace period', async () => {
+  const { lavaTideState, LAVA_GRACE_S, LAVA_WARN_S } = await import('../../../src/game/progress/arena');
+  it('the lava that burns is the width of LAVA_GRACE_S ago; what is shown is now; the warning line is LAVA_WARN_S ahead', () => {
+    for (let s = 0; s <= 60; s += 0.5) {
+      const st = lavaTideState(s);
+      expect(st.armed).toBe(lavaTideWidth(s - LAVA_GRACE_S));
+      expect(st.shown).toBe(lavaTideWidth(s));
+      expect(st.warn).toBe(lavaTideWidth(s + LAVA_WARN_S));
+      expect(st.armed).toBeLessThanOrEqual(st.shown);
+      expect(st.shown).toBeLessThanOrEqual(st.warn);
+    }
+    expect(LAVA_GRACE_S).toBeGreaterThanOrEqual(1.5);
+    expect(LAVA_WARN_S).toBeGreaterThanOrEqual(2);
+  });
+});

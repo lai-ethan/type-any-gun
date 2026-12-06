@@ -45,13 +45,13 @@ import {
   startRun, stepObjective, tally, buy as buyP, bossNext, composeRoom, subRng, generateActMap, nodeById, applyDelta, clampMods, grantPerk,
   type ActNumber, type GunTags, type ObjectiveEvent, type ObjectiveKind, type ObjectiveState, type RestChoice, type RoomSetup, type RunMods, type RunProgress,
   type RunStart, type RunSummary, type TallyEvent, type WorkshopBuy, type NodeType, type ModDelta,
-  ARENA_TUNE, AFFIXES, CURSES, objectiveScrap, chooseEvent as chooseEventP, curseLine, hashSeed, lavaTideWidth, withSwarmSurge,
+  ARENA_TUNE, AFFIXES, CURSES, objectiveScrap, chooseEvent as chooseEventP, curseLine, hashSeed, lavaTideState, LAVA_WARN_S, withSwarmSurge,
 } from './progress/index';
 import {
   ARENA_BOUNDS, LIVE_CAP, actModifiers, doubled, entryUnits, hash01, layoutNamed, pickSpawn, spawnCalls, unitsPerSpawn, LAYOUTS,
   type Layout, type RoomModifier, type WaveEntry,
 } from './rooms';
-import type { Hazard } from '../sim/world';
+import type { Hazard, Telegraph } from '../sim/world';
 import { HookRunner } from './hooks';
 
 export type Phase = 'typing' | 'building' | 'fighting' | 'cleared' | 'between' | 'dead' | 'won';
@@ -251,6 +251,26 @@ export function lavaStrips(w: number): Hazard[] {
     { kind: 'lava', min: [lo[0] + w, lo[2]], max: [hi[0] - w, lo[2] + w] },
     { kind: 'lava', min: [lo[0] + w, hi[2] - w], max: [hi[0] - w, hi[2]] },
   ];
+}
+
+/** LAVA TIDE: the inert band between widths `a` and `b` (drawn as lava, harmless until armed). */
+export function lavaBand(a: number, b: number): Hazard[] {
+  if (b <= a) return [];
+  const lo = ARENA_BOUNDS.min, hi = ARENA_BOUNDS.max;
+  return [
+    { kind: 'lava', min: [lo[0] + a, lo[2] + a], max: [lo[0] + b, hi[2] - a], inert: true },
+    { kind: 'lava', min: [hi[0] - b, lo[2] + a], max: [hi[0] - a, hi[2] - a], inert: true },
+    { kind: 'lava', min: [lo[0] + b, lo[2] + a], max: [hi[0] - b, lo[2] + b], inert: true },
+    { kind: 'lava', min: [lo[0] + b, hi[2] - b], max: [hi[0] - b, hi[2] - a], inert: true },
+  ];
+}
+
+/** LAVA TIDE: floor lines ('aim' telegraphs) along the edge the tide will reach, `w` in from each wall. */
+export function lavaEdge(w: number): Telegraph[] {
+  const lo = ARENA_BOUNDS.min, hi = ARENA_BOUNDS.max;
+  const x0 = lo[0] + w, x1 = hi[0] - w, z0 = lo[2] + w, z1 = hi[2] - w, y = 0.02;
+  const line = (a: Vec3, b: Vec3): Telegraph => ({ kind: 'aim', pos: a, to: b, radius: 0.25, leftS: LAVA_WARN_S });
+  return [line([x0, y, z0], [x0, y, z1]), line([x1, y, z0], [x1, y, z1]), line([x0, y, z0], [x1, y, z0]), line([x0, y, z1], [x1, y, z1])];
 }
 
 export class Run {
@@ -1068,11 +1088,15 @@ export class Run {
     }
     this.lastArenaAt = this.sim.time;
     if (mods.includes('lavaTide')) {
-      const w = lavaTideWidth(this.fightSeconds());
-      if (w !== this.lavaW) {
-        this.lavaW = w;
-        worldOf(this.sim).hazards = [...this.baseHazards, ...lavaStrips(w)];
+      // The tide is telegraphed: the coming edge is marked LAVA_WARN_S ahead, a new step glows
+      // (inert) for LAVA_GRACE_S, then burns.
+      const st = lavaTideState(this.fightSeconds());
+      const key = st.armed * 1000 + st.shown;
+      if (key !== this.lavaW) {
+        this.lavaW = key;
+        worldOf(this.sim).hazards = [...this.baseHazards, ...lavaStrips(st.armed), ...lavaBand(st.armed, st.shown)];
       }
+      if (st.warn > st.shown) worldOf(this.sim).telegraphs.push(...lavaEdge(st.warn));
     }
     if (mods.includes('warded')) {
       for (const t of this.sim.targets) {

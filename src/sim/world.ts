@@ -18,7 +18,8 @@ import type { Affix, EnemyRank, Vec3 } from './types';
 
 export type HazardKind = 'lava' | 'spikes';
 /** A floor rectangle in xz (y = 0). */
-export interface Hazard { kind: HazardKind; min: [number, number]; max: [number, number] }
+/** inert: drawn but harmless yet (lava still creeping in, its grace period: run.ts LAVA TIDE). */
+export interface Hazard { kind: HazardKind; min: [number, number]; max: [number, number]; inert?: boolean }
 
 /**
  * Pickups: pip (a heart: +1 pip), shield (blocks the next hit, 15 s), speed (run faster, 8 s), damage (×2 damage,

@@ -1866,7 +1866,7 @@ function stepRoom(sim: Sim, w: World, events: SimEvent[]): void {
     w.spikesUp = sim.time % SPIKES_PERIOD_S >= SPIKES_PERIOD_S - SPIKES_UP_S - EPS;
     if (p[1] < 0.1) {
       for (const h of w.hazards) {
-        if (h.kind === 'spikes' && !w.spikesUp) continue;
+        if (h.inert || (h.kind === 'spikes' && !w.spikesUp)) continue;
         if (p[0] >= h.min[0] && p[0] <= h.max[0] && p[2] >= h.min[1] && p[2] <= h.max[1]) {
           // One notice per stay: a repeat of the same hazard within HAZARD_NOTICE_S hurts but says nothing new.
           if (hitPlayer(sim, events) && !(sim.time - (w.hazardNoticeAt[h.kind] ?? -Infinity) < HAZARD_NOTICE_S)) {
