@@ -304,14 +304,17 @@ group('B: gun names', () => {
     'off', 'for', 'but', 'when', 'if', 'its', 'they', 'them', 'i', 'me']);
 
   it.each(GATE_PROMPTS.map((p) => p.text))('short name for gate prompt: %s', async (text) => {
-    const name = (await matchRecipe(text)).look.name;
+    const d = await matchDetailed(text);
+    const name = d.recipe.look.name;
     const ws = name.split(' ');
+    // A typo the matcher corrected ("pistola → pistol") names the gun as corrected.
+    const corrected = d.readNotes.map((n) => / → ([a-z]+)$/.exec(n)?.[1]).filter((w): w is string => w !== undefined);
     expect(ws.length).toBeLessThanOrEqual(4);
     expect(Array.from(name).length).toBeLessThanOrEqual(28);
     expect(STOP.has(ws.at(-1)!.toLowerCase())).toBe(false);
     expect(ws[0]!.toLowerCase()).not.toMatch(/^(a|an|the)$/);
     // Never cut mid-word: every word is a whole word of the prompt (or its singular or plural) or a word the namer adds.
-    const promptWords = tokenize(text);
+    const promptWords = [...tokenize(text), ...corrected];
     for (const w of ws) {
       const lw = w.toLowerCase();
       const whole = promptWords.some((p) => p === lw || p === `${lw}s` || p === `${lw}es` || lw === `${p}s` || p.replace(/ies$/, 'y') === lw);

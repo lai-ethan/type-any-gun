@@ -140,3 +140,33 @@ describe('the model reads what the matcher would only guess', () => {
     expect(kinds(res.recipe)).toContain('freeze');
   });
 });
+
+describe('typos are corrected before anything reads the words', () => {
+  it.each([
+    ['shogtun that heals me when I relaod', (r: Recipe) => r.emitter.kind === 'spread' && r.rules.some((x) => x.trigger === 'onReload' && x.effect.kind === 'heal')],
+    ['uzi that gets strogner the lower my health', (r: Recipe) => (r.emitter.desperation ?? 0) > 0 && r.emitter.rate >= 8],
+    ['gatilng gun that splits when it hits a wall', (r: Recipe) => r.emitter.rate >= 8 && r.rules.some((x) => x.effect.kind === 'split')],
+    ['wand that shoots thruogh walls', (r: Recipe) => r.projectile.flight.includes('phasing')],
+    ['thonrs pistol', (r: Recipe) => kinds(r).includes('thorns')],
+  ])('%s', async (text, ok) => {
+    expect(ok(await matchRecipe(text))).toBe(true);
+  });
+
+  it('a payload under a condition is released then, even on a hard-hitting weapon noun', async () => {
+    const r = await matchRecipe('sniper rifle that drops mines when I dash');
+    expect(r.rules.find((x) => x.effect.kind === 'spawn')?.trigger).toBe('onDash');
+    expect(r.projectile.flight).not.toContain('sticky');
+  });
+
+  it('a guess in an edit picks an idea the gun does not have yet', async () => {
+    const previous = await matchRecipe('freezing bouncy minigun');
+    const r = await matchRecipe('more blorpy', { previous });
+    expect(JSON.stringify({ ...r, description: '' })).not.toBe(JSON.stringify({ ...previous, description: '' }));
+  });
+
+  it('"throws enemies into the air" launches enemies; the gun does not throw its shots', async () => {
+    const r = await matchRecipe('tornado launcher that throws enemies into the air');
+    expect(kinds(r)).toContain('launchEnemy');
+    expect(r.projectile.speed).toBeGreaterThan(10);
+  });
+});

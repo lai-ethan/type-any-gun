@@ -1,34 +1,48 @@
 // The mechanics sweep (tests/interpret/sweep.ts) run in full, and every prompt it
 // caught failing before as a literal case, so a regression names the prompt.
 import { describe, expect, it } from 'vitest';
-import { matchRecipe } from '../../src/interpret/matcher';
+import { matchDetailed, matchRecipe } from '../../src/interpret/matcher';
 import { budgetForRoom, fitToBudget } from '../../src/balance/budget';
 import { calibrate } from '../../src/balance/range';
 import { CHARGE_MIN_S, normalize, type Recipe } from '../../src/recipe/schema';
-import { allPrompts, collisions, damageCheck, damageFails, missing, signature, unsaid } from './sweep';
+import { EDIT_BASES, allRows, collisions, editFault, editPairs, unseen, damageCheck, damageFails, missing, signature, unsaid } from './sweep';
 
 const spawnChild = (r: Recipe): Recipe | undefined => r.rules.find((x) => x.effect.kind === 'spawn' && x.effect.child)?.effect.child;
 
 describe('the sweep, in full', () => {
-  const prompts = allPrompts();
-  const rows: { prompt: string; recipe: Recipe }[] = [];
+  const all = allRows();
+  const rows: { prompt: string; meant: string; recipe: Recipe }[] = [];
 
-  it('has at least 600 prompts: 40 weapon nouns in combination plus 150 free-form', async () => {
-    expect(prompts.length).toBeGreaterThanOrEqual(600);
-    for (const p of prompts) rows.push({ prompt: p, recipe: await matchRecipe(p) });
+  it('has at least 1500 prompts: weapon nouns in combination, free-form, new vocabulary, conditions, several ideas, typos and slang', async () => {
+    expect(all.length).toBeGreaterThanOrEqual(1500);
+    for (const p of all) rows.push({ ...p, recipe: await matchRecipe(p.prompt) });
   });
 
-  it('(a) every mechanic word builds its mechanic', () => {
-    const bad = rows.map((x) => [x.prompt, missing(x.prompt, x.recipe)] as const).filter(([, m]) => m.length > 0);
+  it('(a) every mechanic word builds its mechanic (a typo or slang word: what it means)', () => {
+    const bad = rows.map((x) => [x.prompt, missing(x.meant, x.recipe)] as const).filter(([, m]) => m.length > 0);
     expect(bad).toEqual([]);
   });
 
   it('(b) no two prompts naming different mechanics build the same gun', () => {
-    expect(collisions(rows)).toEqual([]);
+    expect(collisions(rows.map((x) => ({ prompt: x.meant, recipe: x.recipe })))).toEqual([]);
   });
 
   it('(c) every gun fitted to room 1 damages a dummy at 10 m, and at 25 m unless short-range by design', () => {
     const bad = rows.filter((x) => damageFails(damageCheck(x.recipe))).map((x) => x.prompt);
+    expect(bad).toEqual([]);
+  });
+
+  it('(e) every rule of every gun shows itself when its trigger fires', () => {
+    const bad = rows.map((x) => [x.prompt, unseen(x.recipe)] as const).filter(([, u]) => u.length > 0);
+    expect(bad).toEqual([]);
+  });
+
+  it('(f) every word is read: nothing unread, a read note for each word outside the lexicon', async () => {
+    const bad: string[] = [];
+    for (const x of rows) {
+      const d = await matchDetailed(x.prompt);
+      if (d.unreadWords.length > 0) bad.push(x.prompt);
+    }
     expect(bad).toEqual([]);
   });
 
@@ -213,4 +227,22 @@ describe('signature', () => {
     const r = await matchRecipe('banana gun');
     expect(signature({ ...r, look: { ...r.look, name: 'x', primary: '#000000' } })).toBe(signature(r));
   });
+});
+
+describe(`the edit sweep: ${EDIT_BASES.length} guns, every change`, () => {
+  it('has at least 600 edits; each changes the gun or names only what it already has at most; each builds what it names', async () => {
+    const pairs = editPairs();
+    expect(pairs.length).toBeGreaterThanOrEqual(600);
+    const bases = new Map<string, Recipe>();
+    const faults: string[] = [];
+    for (const { base, edit } of pairs) {
+      if (!bases.has(base)) bases.set(base, await matchRecipe(base));
+      const previous = bases.get(base)!;
+      const after = await matchRecipe(edit, { previous });
+      const fault = await editFault(previous, edit, after);
+      if (fault) faults.push(`${base} + "${edit}": ${fault}`);
+      if (!/\b(?:no|remove|without)\b/.test(edit)) for (const m of missing(edit, after)) faults.push(`${base} + "${edit}": ${m} missing`);
+    }
+    expect(faults).toEqual([]);
+  }, 120_000);
 });

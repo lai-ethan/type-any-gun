@@ -12,9 +12,13 @@
 // (d) description: the line the player reads names every mechanic of the gun.
 
 import { fitToBudget, pullRate } from '../../src/balance/budget';
+import { matchDetailed } from '../../src/interpret/matcher';
+import { LIMITS } from '../../src/recipe/schema';
 import type { EffectKind, Flight, Recipe } from '../../src/recipe/schema';
 import { DT, EYE_HEIGHT, GRAVITY, Sim, THROWN_MIN_GRAVITY, THROW_UP_SPEED, shotLife } from '../../src/sim/sim';
-import type { FireInput, Vec3 } from '../../src/sim/types';
+import type { FireInput, SimEvent, Vec3 } from '../../src/sim/types';
+import { fireTrigger } from '../../src/sim/effects';
+import { spawnEnemy } from '../../src/sim/enemies';
 
 // ---------------------------------------------------------------- prompts
 
@@ -94,8 +98,140 @@ export const FREE_FORM: readonly string[] = [
   'gravity well launcher', 'singularity cannon', 'wormhole gun', 'vacuum cleaner gun', 'magnet gun',
 ];
 
+/** Prompts for the vocabulary past the first 25 effects: player and enemy effects, new triggers, passives, melee, things. */
+export const NEW_FORM: readonly string[] = [
+  'a gun that gives me a speed boost', 'pistol that makes me run faster', 'double jump boots gun', 'jetpack rifle', 'glider gun',
+  'parachute pistol', 'invisibility cloak smg', 'armor plating shotgun', 'thorns pistol', 'phoenix revolver that revives me',
+  'lucky clover pistol', 'a gun that makes enemies run away', 'disco gun that makes enemies dance', 'a gun that turns enemies into frogs',
+  'polymorph wand', 'molasses gun that slows enemies', 'uppercut cannon', 'tornado launcher that throws enemies into the air',
+  'a gun with a pet dog', 'companion drone gun', 'turret deployer that drops turrets when I reload', 'decoy pistol',
+  'aimbot smg', 'zoom scope rifle', 'akimbo pistols', 'shoots backwards too', 'critical hit revolver', 'headshot sniper',
+  'katana', 'a sword', 'lightsaber that deflects shots', 'chainsaw', 'boxing glove that punches enemies away', 'hammer that smashes the ground',
+  'nunchucks', 'mace', 'crowbar', 'warhammer', 'machete', 'scythe', 'angry chickens', 'a cat launcher', 'spaghetti gun', 'magic mirror',
+  'banana that yells', 'rainbow gun', 'pizza gun', 'email gun', 'fish slapper', 'money printer gun', 'flower gun', 'poop launcher',
+  'robot gun', 'alien abductor', 'eyeball gun', 'snowflake gun', 'dinosaur cannon', 'monkey gun', 'penguin launcher',
+  'mines behind me when I dash', 'shockwave when I land', 'heals me every time I jump', 'freezes enemies when I slide',
+  'burns enemies while I am moving', 'time freezes when I stand still', 'explodes on a headshot', 'shield on a multi kill',
+  'a shield at the start of each room', 'heals me when I pick up a powerup', 'heals me when enemies die near me',
+  'shoots faster at full health', 'explodes when my shield breaks', 'explodes every 3rd shot', 'every fifth shot is huge',
+  'the first shot after a reload is huge', 'the last shot explodes', 'explodes when it misses', 'chain lightning that hits 5 enemies',
+  'minigun that spins up', 'add a second barrel', 'shoots 3 at once', 'goes brrr', 'one shots everything', 'mine layer at my feet',
+  'gun that shoots smaller bazookas', 'new: exploding leaves', 'ricoshet lazer', 'infinite ammo', 'never reload',
+  'stopwatch pistol that freezes time on kill', 'wallhack radar rifle', 'blink dagger', 'grappling hook that pulls me to walls',
+  'yank enemies to me', 'bounty hunter revolver', 'money on kill', 'magnet pistol', 'score multiplier gun', 'giant mode gun',
+  'shrink myself gun', 'low gravity pistol', 'speed boost on kill', 'reload faster pistol', 'extra life', 'max health up',
+  'fairy companions', 'orbiting wisps', 'swarm of decoys when I dash', 'heals me at full health', 'explosive dash',
+  'gets stronger each room', 'stronger at the start of every wave', 'explodes when enemies die near me',
+];
+
+/** Conditions in the new trigger vocabulary, each as a phrase a prompt ends with, and the trigger it names. */
+export const NEW_CONDITIONS: readonly (readonly [string, string])[] = [
+  ['when I dash', 'onDash'], ['when I land', 'onLand'], ['every time I jump', 'onJump'], ['when I slide', 'onSlide'],
+  ['while I am moving', 'whileMoving'], ['when I stand still', 'whileStill'], ['on a headshot', 'onHeadshot'],
+  ['on a multi kill', 'onMultiKill'], ['at the start of each room', 'onRoomStart'], ['when I pick up a powerup', 'onPickup'],
+  ['when enemies die near me', 'onEnemyDeathNear'], ['at full health', 'whenFullHealth'], ['when my shield breaks', 'onShieldBreak'],
+  ['every 3rd shot', 'everyNthShot'], ['when it misses', 'onMiss'], ['while sliding', 'whileSliding'],
+];
+/** Effects said with a condition. */
+export const NEW_EFFECTS: readonly string[] = [
+  'explodes', 'heals me', 'freezes enemies', 'gives me a speed boost', 'shields me', 'pushes enemies away', 'drops mines',
+  'shoots lightning', 'makes me invisible', 'scares enemies',
+];
+
+/** Every condition with every effect, on weapon nouns in turn: "shotgun that explodes when I dash". */
+export function conditionPrompts(): string[] {
+  const out: string[] = [];
+  NEW_CONDITIONS.forEach(([cond], i) => NEW_EFFECTS.forEach((fx, j) => out.push(`${pick(WEAPON_NOUNS, i * 3 + j)} that ${fx} ${cond}`)));
+  return out;
+}
+
+/** Two ideas or more in one prompt. */
+export function multiPrompts(): string[] {
+  const out: string[] = [];
+  WEAPON_NOUNS.forEach((noun, i) => {
+    out.push(
+      `${pick(ELEMENTS, i + 2)} ${pick(BEHAVIOURS, i + 4)} ${noun} that ${pick(SUFFIXES, i + 5).replace(/^that /, '')} and ${pick(SUFFIXES, i + 11).replace(/^that |^whose /, '')}`,
+      `${noun} that ${pick(NEW_EFFECTS, i)} ${pick(NEW_CONDITIONS, i)[0]} and ${pick(NEW_EFFECTS, i + 3)} ${pick(NEW_CONDITIONS, i + 5)[0]}`,
+      `${pick(MODES, i + 2)} ${pick(ELEMENTS, i + 7)} ${noun}, ${pick(BEHAVIOURS, i + 1)} bullets, ${pick(SUFFIXES, i + 2).replace(/^that /, '')}`,
+      `${pick(BEHAVIOURS, i + 3)} ${pick(ELEMENTS, i + 4)} ${noun} ${pick(SUFFIXES, i + 9)}`,
+      `${pick(ELEMENTS, i + 6)} ${noun} that ${pick(NEW_EFFECTS, i + 7)} ${pick(NEW_CONDITIONS, i + 9)[0]}`,
+    );
+  });
+  return out;
+}
+
+/** "explosive" → "exlposive": two neighbouring letters of the prompt's longest word (6+ letters) swapped. */
+export function typo(prompt: string): string {
+  const words = prompt.split(' ');
+  let at = -1;
+  words.forEach((w, i) => { if (/^[a-z]{6,}$/.test(w) && (at < 0 || w.length > words[at]!.length)) at = i; });
+  if (at < 0) return prompt;
+  const w = words[at]!;
+  const k = Math.floor(w.length / 2);
+  words[at] = w.slice(0, k) + w[k + 1] + w[k] + w.slice(k + 2);
+  return words.join(' ');
+}
+
+/** A typo'd prompt and what it meant. */
+export function typoPrompts(): { prompt: string; meant: string }[] {
+  const out: { prompt: string; meant: string }[] = [];
+  const bases = [...combinatorialPrompts().filter((_, i) => i % 3 === 0), ...NEW_FORM.slice(0, 40)];
+  for (const meant of bases) {
+    const prompt = typo(meant);
+    if (prompt !== meant) out.push({ prompt, meant });
+  }
+  return out;
+}
+
+/** Slang and near-synonyms (the coverage ladder's table) for mechanic words, and the plain prompt each means. */
+export const SLANG: readonly (readonly [string, string])[] = [
+  ['spicy', 'burning'], ['firey', 'fire'], ['flamey', 'flaming'], ['frigid', 'freezing'], ['frosty', 'freezing'], ['wintry', 'freezing'],
+  ['zappy', 'electric'], ['electro', 'electric'], ['noxious', 'poison'], ['toxicity', 'poison'], ['vamp', 'vampire'], ['dracula', 'vampire'],
+  ['homes', 'homing'], ['lockon', 'homing'], ['heatseeker', 'homing'], ['bouncey', 'bouncing'], ['boingy', 'bouncing'], ['elastic', 'bouncing'],
+  ['armorpiercing', 'piercing'], ['penetrator', 'piercing'], ['explosive', 'explosive'], ['boomy', 'explosive'], ['splody', 'explosive'],
+  ['kablooey', 'explosive'], ['asplode', 'explosive'], ['magnetize', 'magnetic'], ['tractor', 'magnetic'], ['comeback', 'boomerang'],
+  ['forking', 'splitting'], ['branching', 'splitting'], ['copycat', 'splitting'], ['ricochets', 'ricochet'], ['banking', 'ricochet'],
+  ['bonk', 'knockback'], ['punt', 'knockback'], ['boop', 'knockback'], ['zerog', 'gravity'], ['floatier', 'gravity'],
+  ['lovestruck', 'charming'], ['cupid', 'charming'], ['highlight', 'marking'], ['branded', 'marking'], ['shrinkray', 'shrinking'],
+  ['minimize', 'shrinking'], ['dizzy', 'stunning'], ['stagger', 'stunning'], ['zonked', 'stunning'], ['healy', 'healing'], ['mending', 'healing'],
+  ['aegis', 'shield'], ['bulwark', 'shield'], ['fortified', 'shield'], ['rapidfire', 'rapid fire'], ['fullauto', 'full auto'],
+  ['spammy', 'rapid fire'], ['ratatat', 'rapid fire'], ['chonky', 'huge'], ['ginormous', 'huge'], ['whopping', 'huge'], ['gargantuan', 'huge'],
+  ['itty', 'tiny'], ['smol', 'tiny'], ['microscopic', 'tiny'], ['speedier', 'fast'], ['zooming', 'fast'], ['snappy', 'fast'],
+  ['goated', 'strong'], ['swole', 'strong'], ['busted', 'godly'], ['almighty', 'godly'], ['flimsy', 'weak'], ['lame', 'weak'],
+  ['lazor', 'laser beam'], ['lasor', 'laser beam'], ['laserbeam', 'laser beam'], ['chuck', 'throwing'], ['hurled', 'throwing'],
+  ['scattered', 'spray'], ['shotgunny', 'spray'], ['duo', 'double'], ['trio', 'triple'], ['tripleshot', 'triple'],
+  ['run', 'speed boost'], ['speedster', 'speed boost'], ['bunnyhop', 'jump'], ['soaring', 'glide'], ['rocketpack', 'jetpack'],
+  ['invis', 'invisible'], ['camouflaged', 'invisible'], ['tankiness', 'armor'], ['prickly', 'thorns'], ['rez', 'revive'],
+  ['fortunate', 'lucky'], ['frightening', 'scary'], ['spooked', 'fear'], ['dancer', 'dance'], ['froggify', 'polymorph'],
+  ['autoturret', 'turret'], ['sentrygun', 'turret'], ['droid', 'drone'], ['birb', 'bird'], ['megalodon', 'shark'],
+  ['syringe', 'needle'], ['bolts', 'arrows'], ['blocky', 'cube'], ['discus', 'disc'], ['swordsman', 'sword'], ['boxer', 'fist'],
+  ['whack', 'smash'], ['sawing', 'chainsaw'], ['clucking', 'chicken'], ['feline', 'cat'], ['canine', 'dog'], ['macaroni', 'spaghetti'],
+  ['pepperoni', 'pizza'], ['blossom', 'flower'], ['robo', 'robot'], ['jurassic', 'dinosaur'], ['monke', 'monkey'], ['angy', 'angry'],
+];
+
+const KIND_SLANG = new Set(['laser beam', 'throwing', 'sword', 'chainsaw', 'fist', 'smash', 'spray', 'triple', 'double', 'needle', 'arrows', 'cube', 'disc']);
+
+/** Each slang word on two weapon nouns, with the plain prompt it means. */
+export function slangPrompts(): { prompt: string; meant: string }[] {
+  const out: { prompt: string; meant: string }[] = [];
+  SLANG.forEach(([slang, plain], i) => {
+    for (const k of [0, 17]) {
+      // A word for how a gun fires or swings names the gun itself: on a plain gun, not on another weapon noun.
+      const noun = KIND_SLANG.has(plain) ? (k === 0 ? 'gun' : 'weapon') : pick(WEAPON_NOUNS, i + k);
+      out.push({ prompt: `${slang} ${noun}`, meant: `${plain} ${noun}` });
+    }
+  });
+  return out;
+}
+
+/** Every sweep prompt with what it means (the prompt itself, or the plain words a typo or slang stands for). */
+export function allRows(): { prompt: string; meant: string }[] {
+  const plain = [...combinatorialPrompts(), ...FREE_FORM, ...NEW_FORM, ...conditionPrompts(), ...multiPrompts()].map((p) => ({ prompt: p, meant: p }));
+  return [...plain, ...typoPrompts(), ...slangPrompts()];
+}
+
 export function allPrompts(): string[] {
-  return [...combinatorialPrompts(), ...FREE_FORM];
+  return allRows().map((r) => r.prompt);
 }
 
 // ---------------------------------------------------------------- recipe features
@@ -144,7 +280,7 @@ export const MECHANICS: readonly Mechanic[] = [
   { name: 'explode', re: /\b(explo\w*|bombs?|grenades?|rockets?|missiles?|nukes?|dynamite|tnt|kaboom|detonat\w*|c4|mines?|landmines?|airstrike|air strike|flak|cluster|mortar|bazooka|firework\w*|meteors?|fireball\w*|artillery|orbital strike|roman candle|bouncing betty)\b/,
     unless: /\b(rocket jump|magic missile)\b/, ok: (f) => anyKind(f, 'explode') },
   { name: 'freeze', re: /\b(freez\w*|frozen|ice|icy|icicles?|frost\w*|cryo|snowballs?|stun\w*|taser|tranquilizer|sleep|web)\b/,
-    unless: /\bfreeze time\b/, ok: (f) => anyKind(f, 'freeze') },
+    unless: /\b(freezes? time|time freezes)\b/, ok: (f) => anyKind(f, 'freeze') },
   { name: 'burn', re: /\b(fire|fiery|flam\w*|burn\w*|incendiar\w*|napalm|lava|magma|molten|inferno|blaze|blazing|dragon|poison\w*|toxic|venom\w*|acid\w*|bleed\w*|fireball)\b/,
     unless: /\b(rapid fire|burst fire|fires? faster)\b(?!.*\b(fire|flam|burn|poison|toxic|acid|lava|napalm|dragon)\w*\b.*)/, ok: (f) => anyKind(f, 'burn', 'zone') },
   { name: 'shock', re: /\b(lightning|electric\w*|shocks?|shocking|tesla|zap\w*|thunder\w*|volts?|emp|taser|stun gun)\b/, ok: (f) => anyKind(f, 'shock') },
@@ -156,7 +292,7 @@ export const MECHANICS: readonly Mechanic[] = [
   { name: 'boomerang', re: /\b(boomerang\w*|returns?|comes back|yo yo|chakram)\b/, ok: (f) => anyFlight(f, 'boomerang') },
   { name: 'orbit', re: /\b(orbit|orbits|orbiting|circles? me|satellites?|turrets?)\b/, ok: (f) => anyFlight(f, 'orbiting') || anyKind(f, 'summonTurret', 'summonOrbs') },
   { name: 'sticky', re: /\b(sticky|sticks|mines?|landmines?|c4|mine layer|bouncing betty|glue|web)\b/, ok: (f) => anyFlight(f, 'sticky') || anyKind(f, 'freeze') },
-  { name: 'split', re: /\b(split\w*|fragment\w*|shatter\w*|cluster|mitosis|clone\w*|multipl\w*)\b/, ok: (f) => anyKind(f, 'split', 'spawn') },
+  { name: 'split', re: /\b(split\w*|fragment\w*|shatter\w*|cluster|mitosis|clone\w*|multipl\w*)\b/, unless: /\bscore multiplier\b/, ok: (f) => anyKind(f, 'split', 'spawn') },
   { name: 'wall split', re: /\bsplit\w* when (?:it|they) hits? a wall\b/, ok: (f) => f.top.rules.some((r) => r.effect.kind === 'split' && (r.trigger === 'onExpire' || r.trigger === 'onBounce')) },
   { name: 'nested gun', re: /\b(?:fires|shoots) (?:smaller|tiny|mini|baby) \w+|\bshoots guns\b/, ok: (f) => f.child },
   // A named firing mode ("burst fire railgun") wins over the noun's charge.
@@ -169,15 +305,15 @@ export const MECHANICS: readonly Mechanic[] = [
   { name: 'lobbed', re: /\b(throw|throws|toss\w*|lob\w*|grenades?|slingshot|mortar)\b/, unless: /\b(speeds? up|accelerat\w*)\b/, ok: (f) => f.gravity },
   { name: 'leech', re: /\b(vampir\w*|lifesteal|life steal|leech\w*|drain\w*|siphon\w*)\b/, ok: (f) => anyKind(f, 'leech') },
   { name: 'heal', re: /\b(heals?|healing|regen\w*|holy water)\b/, ok: (f) => anyKind(f, 'heal', 'leech') },
-  { name: 'shield', re: /\b(shield\w*|barrier)\b/, ok: (f) => anyKind(f, 'shield') },
-  { name: 'teleport', re: /\b(teleport\w*|portal\w*|blink|wormhole)\b/, ok: (f) => anyKind(f, 'teleport', 'pull') },
+  { name: 'shield', re: /\b(shield\w*|barrier)\b/, unless: /\bshield breaks\b(?!.*\bshield(?!s? breaks))/, ok: (f) => anyKind(f, 'shield') },
+  { name: 'teleport', re: /\b(teleport\w*|portal\w*|blink|wormhole)\b/, ok: (f) => anyKind(f, 'teleport', 'pull', 'blink') },
   { name: 'swap', re: /\b(swap\w*|switch places|trade places)\b/, ok: (f) => anyKind(f, 'swap') },
   { name: 'pull', re: /\b(pulls?|pulling|vacuum|black hole|magnet\w*|gravity well|gravity gun|singularity|vortex|grappl\w*|harpoon|tornado\w*)\b/,
     ok: (f) => anyKind(f, 'pull', 'grapple', 'yank') },
   { name: 'push', re: /\b(push\w*|knockback|knocks? \w+ back|yeet|repel\w*|leaf blower|wind(?! up))\b/, ok: (f) => anyKind(f, 'push') },
   { name: 'float', re: /\b(float\w*|levitat\w*|anti ?gravity)\b|\bgravity\b(?! (?:gun|well))/,
-    ok: (f) => anyKind(f, 'gravityFlip') },
-  { name: 'slow time', re: /\b(time stop|stop time|slows? time|bullet time|slow motion|freeze time)\b/, ok: (f) => anyKind(f, 'slowTime', 'freezeTime') },
+    ok: (f) => anyKind(f, 'gravityFlip', 'lowGravitySelf', 'gravityWorld') },
+  { name: 'slow time', re: /\b(time stop|stop time|slows? time|bullet time|slow motion|freezes? time|time freezes)\b/, ok: (f) => anyKind(f, 'slowTime', 'freezeTime') },
   { name: 'shrink', re: /\bshrink\w*\b/, ok: (f) => anyKind(f, 'shrink') },
   { name: 'grow', re: /\b(grow\w*|gets bigger|bigger the longer)\b/, ok: (f) => anyKind(f, 'grow', 'spawn') },
   { name: 'charm', re: /\b(charm\w*|mind control|love gun|hypno\w*)\b/, ok: (f) => anyKind(f, 'charm') },
@@ -193,6 +329,52 @@ export const MECHANICS: readonly Mechanic[] = [
   { name: 'recoil jump', re: /\brocket jump\b/, ok: (f) => anyKind(f, 'recoilJump') },
   { name: 'chain', re: /\bchain(?:s|ing)?\b(?! gun| reaction)/, ok: (f) => anyKind(f, 'shock', 'ricochet') },
   { name: 'confetti', re: /\b(confetti|party)\b/, ok: (f) => anyKind(f, 'confetti') },
+  // The player's own effects: they land on the player, not on a target.
+  { name: 'speed boost', re: /\b(speed boost|run faster|makes me faster|speedster|sprint)\b/, ok: (f) => anyKind(f, 'speedBoost') },
+  { name: 'jump boost', re: /\b(double jump|jump higher|bunnyhop|bhop)\b|^jump\b/, ok: (f) => anyKind(f, 'jumpBoost') },
+  { name: 'glide', re: /\b(glid\w*|parachute|soaring)\b/, ok: (f) => anyKind(f, 'glide') },
+  { name: 'jetpack', re: /\b(jetpack|rocketpack)\b/, ok: (f) => anyKind(f, 'jetpack') },
+  { name: 'invisible', re: /\b(invisib\w*|invis|cloak\w*|camouflaged)\b/, ok: (f) => anyKind(f, 'invisibility') },
+  { name: 'armor', re: /\b(armou?r|tankiness)\b/, ok: (f) => anyKind(f, 'armor') },
+  { name: 'thorns', re: /\b(thorns|prickly)\b/, ok: (f) => anyKind(f, 'thorns') },
+  { name: 'revive', re: /\b(revives?|phoenix|extra life|rez)\b/, ok: (f) => anyKind(f, 'extraLife') },
+  { name: 'luck', re: /\b(lucky|luck|fortunate)\b/, unless: /\bdice\b/, ok: (f) => anyKind(f, 'luck') },
+  // Done to enemies.
+  { name: 'fear', re: /\b(run away|scares?|scary|fear|frightening|spooked)\b/, ok: (f) => anyKind(f, 'fear') },
+  { name: 'dance', re: /\b(dance|dancer|disco gun)\b/, ok: (f) => anyKind(f, 'stunDance') },
+  { name: 'polymorph', re: /\b(frogs?|polymorph|froggify)\b/, ok: (f) => anyKind(f, 'polymorph') },
+  { name: 'slow enemies', re: /\b(slows enemies|molasses|spaghetti|macaroni)\b/, ok: (f) => anyKind(f, 'slowEnemies') },
+  { name: 'launch', re: /\b(uppercut|into the air)\b/, ok: (f) => anyKind(f, 'launchEnemy') },
+  // Companions.
+  { name: 'pet', re: /\b(pet|companion)\b/, ok: (f) => anyKind(f, 'summonPet', 'summonDrone') },
+  { name: 'turret', re: /\b(turrets?|autoturret|sentrygun)\b/, ok: (f) => anyKind(f, 'summonTurret') },
+  { name: 'decoy', re: /\b(decoys?)\b/, ok: (f) => anyKind(f, 'summonDecoy') },
+  // Handling passives.
+  { name: 'aim assist', re: /\b(aimbot|aim assist)\b/, ok: (f) => (f.top.emitter.aimAssist ?? 0) > 0 || anyFlight(f, 'homing') },
+  { name: 'zoom', re: /\b(zoom|scope)\b/, ok: (f) => (f.top.emitter.zoom ?? 1) > 1 },
+  { name: 'akimbo', re: /\bakimbo\b/, ok: (f) => (f.top.emitter.hands ?? 1) >= 2 || f.maxCount >= 2 },
+  { name: 'rear', re: /\b(backwards?|behind me too)\b/, unless: /\bwhen i dash\b/, ok: (f) => (f.top.emitter.rear ?? 0) > 0 },
+  { name: 'crit', re: /\b(critical|crits?)\b/, ok: (f) => (f.top.emitter.critBonus ?? 0) > 0 || f.triggers.has('onHeadshot') },
+  // Up close.
+  { name: 'melee', re: /\b(sword|katana|lightsaber|chainsaw|boxing glove|hammer|nunchucks|mace|crowbar|warhammer|machete|scythe|swordsman|boxer)\b/,
+    unless: /\b(?:shoots?|fires?|throws?|launcher|that shoots \w+|earthquake)\b/, ok: (f) => f.top.emitter.kind === 'melee' },
+  // The new conditions: each names its trigger.
+  { name: 'on dash', re: /\bwhen i dash\b/, ok: (f) => f.triggers.has('onDash') },
+  { name: 'on land', re: /\bwhen i land\b/, ok: (f) => f.triggers.has('onLand') },
+  { name: 'on jump', re: /\bevery time i jump\b/, ok: (f) => f.triggers.has('onJump') },
+  { name: 'on slide', re: /\b(when i slide|while sliding)\b/, ok: (f) => f.triggers.has('onSlide') || f.triggers.has('whileSliding') },
+  { name: 'while moving', re: /\bwhile i am moving\b/, ok: (f) => f.triggers.has('whileMoving') },
+  { name: 'while still', re: /\b(when i stand still)\b/, ok: (f) => f.triggers.has('whileStill') },
+  { name: 'on headshot', re: /\bon a headshot\b/, ok: (f) => f.triggers.has('onHeadshot') },
+  { name: 'on multi kill', re: /\bmulti kill\b/, ok: (f) => f.triggers.has('onMultiKill') },
+  { name: 'on room start', re: /\b(start of (?:each|every) (?:room|wave)|each room)\b/, ok: (f) => f.triggers.has('onRoomStart') },
+  { name: 'on pickup', re: /\bpick up a powerup\b/, ok: (f) => f.triggers.has('onPickup') },
+  { name: 'near death', re: /\benemies die near me\b/, ok: (f) => f.triggers.has('onEnemyDeathNear') },
+  { name: 'full health', re: /\bat full health\b/, ok: (f) => f.triggers.has('whenFullHealth') },
+  { name: 'shield break', re: /\bmy shield breaks\b/, ok: (f) => f.triggers.has('onShieldBreak') },
+  { name: 'every nth', re: /\bevery (?:\d+(?:st|nd|rd|th)|third|fifth|other) shot\b/, ok: (f) => f.triggers.has('everyNthShot') },
+  { name: 'on miss', re: /\bwhen it misses\b/, ok: (f) => f.triggers.has('onMiss') },
+  { name: 'first shot', re: /\bfirst shot\b/, ok: (f) => f.triggers.has('onFirstShot') },
 ];
 
 /** The mechanics a prompt names. */
@@ -230,7 +412,9 @@ export function collisions(rows: { prompt: string; recipe: Recipe }[]): string[]
     if (group.length < 2) continue;
     // Different prompts: two that name mechanics, neither naming all the other's (a prompt that names a
     // subset of another's mechanics may well build the same gun: "web shooter" and "sticky glue gun").
-    const sets = group.map((p) => new Set(named(p).map((m) => m.name))).filter((x) => x.size > 0);
+    // A sticky shot is a freeze in this game (glue and webs hold enemies): the same mechanic.
+    const alias = (m: string): string => (m === 'sticky' ? 'freeze' : m);
+    const sets = group.map((p) => new Set(named(p).map((m) => alias(m.name)))).filter((x) => x.size > 0);
     const within = (a: Set<string>, b: Set<string>) => [...a].every((x) => b.has(x));
     if (sets.some((a) => sets.some((b) => !within(a, b) && !within(b, a)))) out.push(group);
   }
@@ -311,11 +495,16 @@ export interface DamageCheck { at10: number; at25: number; shortRange: boolean }
 
 /** Where a melee gun is held to land its swing (it reaches MELEE_REACH_M, by design). */
 export const MELEE_TEST_M = 2;
+/** Shots slower than this are dropped where the player stands, not fired at anything. */
+const DROPPED_SPEED = 8;
 
 export function damageCheck(r: Recipe, budget = 100): DamageCheck {
   const fitted = fitToBudget(r, budget);
   if (fitted.emitter.kind === 'melee') return { at10: damageAt(fitted, MELEE_TEST_M), at25: 0, shortRange: true };
-  return { at10: damageAt(fitted, 10), at25: damageAt(fitted, 25), shortRange: reach(fitted) < 25 || hitsAt25(fitted) < 2 };
+  // A shot dropped at the feet ("mine layer at my feet") or one that stops short ("boomerang flamethrower") is
+  // held to land within its own reach.
+  const near = fitted.projectile.speed < DROPPED_SPEED ? MELEE_TEST_M + 1 : Math.min(10, Math.max(MELEE_TEST_M, reach(fitted) * 0.8));
+  return { at10: damageAt(fitted, near), at25: damageAt(fitted, 25), shortRange: reach(fitted) < 25 || hitsAt25(fitted) < 2 };
 }
 
 /** A damage failure: nothing at 10 m, or nothing at 25 m for a gun that reaches that far. */
@@ -348,3 +537,74 @@ export function unsaid(r: Recipe): string[] {
   ]);
   return [...parts].filter((p) => SAYS[p] && !SAYS[p]!.test(d));
 }
+
+// ---------------------------------------------------------------- (e) observable
+
+/**
+ * The effects of a gun's own rules that show nothing when their trigger fires: each rule's
+ * trigger is fired (up to its `n` times, for "every 3rd shot") with an enemy beside the
+ * shot, and the rule must leave an event the renderer, HUD or audio can show.
+ */
+export function unseen(r: Recipe): string[] {
+  const out: string[] = [];
+  r.rules.forEach((rule) => {
+    const sim = new Sim({ seed: 3, bounds: { min: [-30, 0, -30], max: [30, 20, 30] }, solids: [] });
+    const one = { ...r, rules: [rule] };
+    sim.setRecipe(one);
+    sim.player.pips = 3;
+    const id = spawnEnemy(sim, 'chaser', [0, 0, -4], 1);
+    const target = sim.targets.find((t) => t.id === id)!;
+    const events: SimEvent[] = [];
+    for (let k = 0; k < (rule.n ?? 1) && events.length === 0; k++) {
+      fireTrigger(sim, sim.recipe, rule.trigger, { pos: [0, 1, -4], dir: [0, 0, -1], target, depth: 1, damage: 5 }, events);
+    }
+    if (events.length === 0) out.push(`${rule.trigger}:${rule.effect.kind}`);
+  });
+  return out;
+}
+
+// ---------------------------------------------------------------- edits
+
+/** Guns the edit sweep changes. */
+export const EDIT_BASES: readonly string[] = [
+  'pistol', 'shotgun', 'sniper rifle', 'minigun', 'grenade launcher', 'rocket launcher', 'laser', 'bow', 'railgun', 'flamethrower',
+  'freezing bouncy minigun', 'vampire smg', 'homing rocket launcher', 'katana', 'explosive shotgun that heals me when I reload',
+  'chain lightning whip', 'boomerang axe', 'akimbo pistols', 'turret deployer', 'shotgun that fires smaller shotguns',
+];
+
+/** Changes typed between rooms: new vocabulary, slang, typos, odd words and negations. */
+export const EDIT_TEXTS: readonly string[] = [
+  'add fire', 'make it freeze enemies', 'more damage', 'faster', 'bigger bullets', 'homing', 'make it bounce', 'explodes on kill',
+  'heals me when I dash', 'shield at the start of each room', 'explodes every 3rd shot', 'gives me a speed boost when I land',
+  'makes enemies dance', 'turns enemies into frogs', 'akimbo', 'add a scope', 'shoots backwards too', 'aimbot',
+  'spicy', 'frigid', 'chonky bullets', 'goes brrr', 'homign', 'explosve', 'ricoshet', 'make it zesty', 'more blorpy',
+  'no more fire', 'remove the homing', 'call it the Doom Stick', 'make it purple', 'summon a pet',
+];
+
+export function editPairs(): { base: string; edit: string }[] {
+  return EDIT_BASES.flatMap((base) => EDIT_TEXTS.map((edit) => ({ base, edit })));
+}
+
+const NEGATED = /\b(?:no|remove|without|stop|not)\b/;
+const sameGun = (a: Recipe, b: Recipe): boolean => JSON.stringify({ ...a, description: '' }) === JSON.stringify({ ...b, description: '' });
+
+/**
+ * Why an edit that changed nothing breaks the invariant, or null when it holds: every edit changes
+ * the gun (its recipe or look), unless each part it names is already there at its most (or, for
+ * "no more X", already gone).
+ */
+export async function editFault(previous: Recipe, edit: string, after: Recipe): Promise<string | null> {
+  if (!sameGun(previous, after)) return null;
+  const alone = (await matchDetailed(edit.replace(NEGATED, ' '), { guess: false })).recipe;
+  const kinds = new Set(previous.rules.map((x) => x.effect.kind));
+  const has = alone.rules.every((x) => kinds.has(x.effect.kind)) && alone.projectile.flight.every((f) => f === 'straight' || previous.projectile.flight.includes(f));
+  if (NEGATED.test(edit)) return alone.rules.some((x) => kinds.has(x.effect.kind)) ? 'negated part still there' : null;
+  if (!has) return 'named part missing';
+  // Numbers the edit raises: already at least that much, or at the limit.
+  const raised = (k: 'damage' | 'speed' | 'size'): boolean => alone.projectile[k] > STARTER_SHOT[k] && previous.projectile[k] < Math.min(alone.projectile[k], LIMITS[k][1]);
+  if ((['damage', 'speed', 'size'] as const).some(raised)) return 'stat not raised';
+  if (alone.emitter.rate > STARTER_RATE && previous.emitter.rate < Math.min(alone.emitter.rate, LIMITS.rate[1])) return 'rate not raised';
+  return null;
+}
+const STARTER_SHOT = { damage: 12, speed: 60, size: 0.15 } as const;
+const STARTER_RATE = 4;

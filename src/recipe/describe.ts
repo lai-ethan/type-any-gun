@@ -2,7 +2,7 @@
 // never longer than MAX characters, and always states the gun's prices as plain
 // consequences ("Takes 1.5 s to charge, only 3 shots before reloading.").
 
-import type { Effect, EmitterKind, Flight, Recipe, Rule, Trigger } from './schema';
+import type { Effect, EffectKind, EmitterKind, Flight, Recipe, Rule, Trigger } from './schema';
 
 const MAX = 140;
 const ELLIPSIS = '…';
@@ -223,8 +223,30 @@ function list(items: readonly string[]): string {
   return items.length <= 1 ? (items[0] ?? '') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
 }
 
+/** The fewest words for an effect, for a gun with too much to say (doing() for the rest). */
+const TERSE: Partial<Record<EffectKind, string>> = {
+  shock: 'shocks', pull: 'pulls', push: 'pushes', swap: 'swaps', teleport: 'teleports you', heal: 'heals', shield: 'shields',
+  zone: 'zone', gravityFlip: 'floats foes', confetti: 'confetti', leech: 'steals health', damageBoost: 'damage up', rateBoost: 'faster fire',
+  recoilJump: 'launches you', speedBoost: 'speed', jumpBoost: 'jumps', lowGravitySelf: 'low gravity', jetpack: 'jetpack', glide: 'glide',
+  invisibility: 'invisible', thorns: 'thorns', armor: 'armor', slowEnemies: 'slows', stunDance: 'dance', polymorph: 'critters',
+  fear: 'scares', launchEnemy: 'launches foes', reveal: 'reveals', grapple: 'grapples', yank: 'yanks', luck: 'luck',
+  corpseExplode: 'corpses explode', chainOnDeath: 'spreads statuses', freezeTime: 'stops time', enlarge: 'enlarges',
+  extraLife: 'extra life', maxPipUp: 'max health', invulnerable: 'invulnerable', magnet: 'magnet', scoreMult: 'score x2',
+};
+
+/** An effect in its fewest words, if it has a short form. */
+function terseDoing(e: Effect): string | undefined {
+  if (e.kind === 'spawn' && e.child) {
+    const f = e.child.projectile.flight;
+    if (f.includes('airdrop')) return 'calls down strikes';
+    if (f.includes('orbiting')) return 'adds orbiters';
+    return undefined;
+  }
+  return TERSE[e.kind];
+}
+
 /** The rules grouped by when they happen, in the order they first appear: [when, what it does][]. */
-function groups(r: Recipe): [string, string[]][] {
+function groups(r: Recipe, terse = false): [string, string[]][] {
   const out: [string, string[]][] = [];
   const add = (when: string, what: string): void => {
     const g = out.find(([w]) => w === when);
@@ -232,9 +254,10 @@ function groups(r: Recipe): [string, string[]][] {
     else if (!g[1].includes(what)) g[1].push(what);
   };
   for (const rule of r.rules) {
-    const what = doing(rule.effect, r);
+    const what = (terse ? terseDoing(rule.effect) : undefined) ?? doing(rule.effect, r);
     // The same effect on hit and on expiry is one: it happens on whatever the shot touches.
-    const twin = (t: Trigger) => r.rules.some((x) => x.trigger === t && doing(x.effect, r) === what);
+    const twin = (t: Trigger) => r.rules.some((x) => x.trigger === t && x.effect.kind === rule.effect.kind
+      && ((terse ? terseDoing(x.effect) : undefined) ?? doing(x.effect, r)) === what);
     if (rule.trigger === 'onHit' && twin('onExpire')) add('on any impact', what);
     else if (rule.trigger === 'onExpire' && twin('onHit')) continue;
     else add(whenOf(rule), what);
@@ -258,7 +281,7 @@ function shortFireClause(r: Recipe): string {
 }
 
 /** One description from fire clause `fire` ('' for none): the line, whether it was cut, and how many effects it says. */
-function compose(r: Recipe, fire: string, tail: string): { line: string; cut: boolean; said: number } {
+function compose(r: Recipe, fire: string, tail: string, terse = false): { line: string; cut: boolean; said: number } {
   const room = (text: string): boolean => text.length + 1 + tail.length <= MAX;
   const join = (body: string, clause: string): string => (body === '' ? clause : `${body}; ${clause}`);
   let body = fire;
@@ -273,7 +296,7 @@ function compose(r: Recipe, fire: string, tail: string): { line: string; cut: bo
     const next = join(body, clause);
     if (room(next)) { body = next; said++; } else cut = true;
   }
-  for (const [when, whats] of groups(r)) {
+  for (const [when, whats] of groups(r, terse)) {
     if (cut) break;
     let k = 0;
     while (k < whats.length && room(join(body, `${when}, ${list(whats.slice(0, k + 1))}`))) k++;
@@ -302,6 +325,11 @@ export function describe(r: Recipe): string {
   if (best.cut) {
     const short = compose(r, shortFireClause(r), tail);
     if (short.said > best.said) best = short;
+  }
+  // Still too much: each effect in its fewest words.
+  if (best.cut) {
+    const terse = compose(r, shortFireClause(r), tail, true);
+    if (terse.said > best.said) best = terse;
   }
   const line = best.line;
   return line.length <= MAX ? line : line.slice(0, MAX - 1) + ELLIPSIS;

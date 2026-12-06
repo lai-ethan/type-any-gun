@@ -17,7 +17,7 @@ import {
   AIRSTRIKE, AIRSTRIKE_SHELLS, ARCHETYPES, DESPERATE, GLYPHS, GUN_WORDS, LEXICON, ORBIT, THEME_EFFECTS, THEME_GLYPHS, THEME_LOOKS, WALLS, fx,
   type LexiconEntry,
 } from './lexicon';
-import { buildIndex, guessFor, readWord } from './ladder';
+import { SYNONYMS, buildIndex, correctTypo, guessFor, readWord, stems } from './ladder';
 import { NAMER_WORDS, shortName, singular, type NameParts } from './name';
 
 export { LEXICON, NAMER_WORDS };
@@ -140,6 +140,7 @@ const REWRITES: readonly [RegExp, string][] = [
   [/\b(?:makes?|make)\s+(?:enemies|them|targets|everyone)\s+(?:dance|boogie|groove)\b/gi, 'makes enemies dance'],
   [/\b(?:makes?|make)\s+(?:enemies|them|targets)\s+(?:run\s+away|flee|scared|afraid)\b/gi, 'fear'],
   [/\bgo(?:es)?\s+b+r{2,}\b|\bb+r{3,}\b/gi, 'rapid fire'],
+  [/\b(?:throws?|launch(?:es)?|knocks?|tosses|sends?|flings?|yeets?)\s+(?:enemies|them|targets|people|everyone)\s+(?:up\s+)?(?:into|in)\s+the\s+air\b/gi, 'uppercut'],
   [/^\s*(?:new|new\s+gun|change|edit|update)\s*:\s*/i, ''],
   [/\b(?:shoots?|fires?)\s+(?:backwards?|behind\s+(?:me|you)|both\s+ways|forwards?\s+and\s+backwards?)(?:\s+too|\s+as\s+well)?\b/gi, 'shoots backwards'],
 ];
@@ -335,8 +336,34 @@ const PAYLOAD_PHRASES: Phrase[] = PHRASES.filter((p) => p.entry.noun !== undefin
 /** Lexicon phrases (not weapon nouns) by their text, for the coverage ladder. */
 const PHRASE_BY_TEXT: ReadonlyMap<string, Phrase> = new Map(phrasesOf(LEXICON, false).map((p) => [p.words.join(' '), p] as const).reverse());
 const LADDER_INDEX = buildIndex(LEXICON.flatMap((e) => e.phrases));
+/** Words the condition, desperation and wall phrases are made of, so a typo of one is corrected too ("relaod"). */
+const CONDITION_WORDS = words(`reload reloads reloading reloaded health lower stronger faster harder deadlier through walls wall enemies enemy
+  jump jumps jumping dash dashes dashing dodge land lands landing slide slides sliding moving running walking still standing headshot
+  headshots shield shields breaks pickup powerup powerups misses missed kill kills killed hit hits room wave start beginning every
+  shot shots bullets bullet empty magazine ammo trigger hold held holding airborne damage hurt dying seconds bounce bounces lightning
+  strikes airstrike between`);
+/** Every word the matcher knows: a typo is corrected to one of these before anything reads it. */
+const KNOWN_WORDS: ReadonlySet<string> = new Set([
+  ...[...ARCHETYPES, ...LEXICON].flatMap((e) => e.phrases.flatMap((p) => p.split(' '))).filter((w) => !w.endsWith('*')),
+  ...STOPWORDS, ...SYNONYMS.keys(), ...GUN_WORDS, ...Object.keys(NUMBER_WORDS), ...Object.keys(GLYPHS), ...Object.keys(THEME_GLYPHS),
+  ...SHOOT_VERBS, ...QUANTIFIERS, ...SMALL_ADJ, ...OBJECT_STOP, ...NOT_AN_OBJECT, ...SEPARATORS, ...ALSO, ...LIKENESS, ...PART_NOUNS,
+  ...NEGATIONS, ...INTENSIFIERS, ...DIMINISHERS, ...COUNT_NOUNS, ...CONDITION_WORDS,
+]);
+const KNOWN_PREFIXES: readonly string[] = [...ARCHETYPES, ...LEXICON].flatMap((e) => e.phrases).filter((p) => p.endsWith('*')).map((p) => p.slice(0, -1));
+/** Typo candidates: known words of four letters or more. */
+const TYPO_TARGETS: readonly string[] = [...KNOWN_WORDS].filter((w) => w.length >= 4 && !/\d/.test(w));
+
+/** True when the matcher reads `t` as it is: a known word, its plural, a prefix phrase's word, or a stem of one. */
+function knownWord(t: string): boolean {
+  if (KNOWN_WORDS.has(t) || isNumber(t) || glyphNoun(t) !== undefined) return true;
+  if (KNOWN_PREFIXES.some((p) => t.startsWith(p))) return true;
+  if (/(?:s|es)$/.test(t) && (KNOWN_WORDS.has(t.replace(/e?s$/, '')) || KNOWN_WORDS.has(t.replace(/ies$/, 'y')))) return true;
+  return stems(t).some((x) => KNOWN_WORDS.has(x));
+}
+
 /** Words read for how they shape other words (negations, intensifiers, likeness, parts): never guessed at. */
-const STRUCTURE_WORDS: ReadonlySet<string> = new Set([...NEGATIONS, ...INTENSIFIERS, ...DIMINISHERS, ...LIKENESS, ...SMALL_ADJ, ...QUANTIFIERS, ...PART_NOUNS]);
+const STRUCTURE_WORDS: ReadonlySet<string> = new Set([...NEGATIONS, ...INTENSIFIERS, ...DIMINISHERS, ...LIKENESS, ...SMALL_ADJ, ...QUANTIFIERS,
+  ...PART_NOUNS, ...CONDITION_WORDS]);
 /** At most this many read notes. */
 const MAX_NOTES = 6;
 const WEAPON_PHRASES: Phrase[] = [
@@ -483,8 +510,8 @@ function isIncrease(value: number, starter: number): boolean {
 interface Hit {
   entry: LexiconEntry; archetype: boolean; seg: number; at: number; len: number; typed: string[];
   negated: boolean; intensity: number; countAfter?: number;
-  /** The coverage ladder's guess (rung 5): not a part the text named. */
-  guess?: boolean;
+  /** The coverage ladder's guess (rung 5), from one word or a run of them: not a part the text named. */
+  guess?: 'word' | 'run';
 }
 interface SpawnClause { childText: string; count: number }
 interface Segment { toks: Tok[]; trigger?: Trigger; everyS?: number; n?: number; used: boolean[]; verb?: boolean }
@@ -502,6 +529,15 @@ function lookBack(toks: Tok[], pos: number, limit: number, used?: boolean[]): st
     if (!FILLERS.has(toks[k]!.t)) out.push(toks[k]!.t);
   }
   return out;
+}
+
+/** True when gun `r` already has every rule kind and flight lexicon entry `e` adds. */
+function hasParts(r: Recipe, e: LexiconEntry | undefined): boolean {
+  if (!e) return false;
+  const kinds = new Set(r.rules.map((x) => x.effect.kind));
+  return (e.apply.addRules ?? []).every((x) => kinds.has(x.effect.kind))
+    && (e.apply.projectile?.flight ?? []).every((f) => r.projectile.flight.includes(f))
+    && ((e.apply.addRules?.length ?? 0) > 0 || (e.apply.projectile?.flight?.length ?? 0) > 0);
 }
 
 /** A hit for one word the coverage ladder read as phrase `ph` (negation and intensity read as for a phrase). */
@@ -699,6 +735,15 @@ async function matchAt(fullText: string, depth: number, previous: Recipe | undef
   const cutText = named && rename ? `${fullText.slice(0, named.index)} ${fullText.slice(named.index + named[0].length)}` : fullText;
   const text = REWRITES.reduce((t, [re, to]) => t.replace(re, to), cutText);
   const raw = tokenize(text);
+  // Rung 3 first: a typo of a known word is corrected before anything reads the words, so phrases, conditions
+  // and weapon nouns all see it spelt right ("shogtun that heals me when I relaod").
+  const typoNotes: string[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const t = raw[i]!;
+    if (t === BREAK || t.length < 5 || knownWord(t)) continue;
+    const fixed = correctTypo(t, TYPO_TARGETS, KNOWN_PREFIXES);
+    if (fixed !== undefined && fixed !== t) { raw[i] = fixed; typoNotes.push(`${t} → ${fixed}`); }
+  }
 
   // "fire" right after a subject or "to" is the verb, not the element.
   for (let i = 1; i < raw.length; i++) {
@@ -869,7 +914,7 @@ async function matchAt(fullText: string, depth: number, previous: Recipe | undef
   }
 
   // The coverage ladder (ladder.ts), rungs 1-3: a synonym, a stem or a typo of a phrase reads a word no phrase took.
-  const notes: string[] = [];
+  const notes: string[] = [...typoNotes];
   segments.forEach((seg, s) => seg.toks.forEach((tok, pos) => {
     if (seg.used[pos] || !isContent(tok.t) || SHOOT_VERBS.has(tok.t) || glyphFor(tok.t) !== undefined) return;
     const read = readWord(tok.t, LADDER_INDEX);
@@ -900,13 +945,22 @@ async function matchAt(fullText: string, depth: number, previous: Recipe | undef
   const objectRead = objectToks.some((t) => hits.some((h) => h.at <= t.i && t.i < h.at + h.len));
   const thingAt = glyphAt >= 0 ? glyphAt : objectRead ? -1 : objectToks.length;
   const thingWords = new Set(thingAt > 0 ? objectToks.slice(0, thingAt).map((t) => t.i) : []);
+  // Anywhere else, the words just before a thing with an emoji describe it too ("unread emails").
+  raw.forEach((t, k) => {
+    if (t === BREAK || glyphNoun(t) === undefined) return;
+    for (let j = k - 1; j >= 0 && k - j <= 2 && raw[j] !== BREAK && !STOPWORDS.has(raw[j]!) && glyphNoun(raw[j]!) === undefined; j--) thingWords.add(j);
+  });
+  const thingOf = (i: number): string => {
+    for (let k = i + 1; k < raw.length && raw[k] !== BREAK; k++) if (glyphNoun(raw[k]!) !== undefined) return raw[k]!;
+    return '';
+  };
   const inThing = (i: number): boolean => thingWords.has(i);
   const leftover = content.filter((c) => !SHOOT_VERBS.has(c.tok.t) && glyphFor(c.tok.t) === undefined && !embeddedAt.has(c.tok.i)
     && !STRUCTURE_WORDS.has(c.tok.t) && !inThing(c.tok.i));
   // Coverage counts only what was really read: guesses, a thing's own name and structure words stay not understood,
   // so the model (when loaded) is still asked about them.
   const notUnderstood = content.filter((c) => !SHOOT_VERBS.has(c.tok.t) && glyphFor(c.tok.t) === undefined && !embeddedAt.has(c.tok.i)).length;
-  for (const c of content) if (inThing(c.tok.i) && glyphFor(c.tok.t) === undefined && !embeddedAt.has(c.tok.i)) notes.push(glyphAt >= 0 ? `${c.tok.t} → the ${objectToks[glyphAt]!.t}` : `${c.tok.t} → what it fires`);
+  for (const c of content) if (inThing(c.tok.i) && glyphFor(c.tok.t) === undefined && !embeddedAt.has(c.tok.i)) notes.push(thingOf(c.tok.i) ? `${c.tok.t} → the ${thingOf(c.tok.i)}` : `${c.tok.t} → what it fires`);
   // Rung 5: a word still unread is taken as an idea that fits its clause's subject (a hash of the word picks it),
   // unless the whole text is a theme ("regret"), which the theme reads.
   const themeOnly = depth === 1 && !previous && spawns.length === 0 && shotCount === undefined && verbAt < 0
@@ -922,11 +976,12 @@ async function matchAt(fullText: string, depth: number, previous: Recipe | undef
       const first = words[0]!;
       const pos = seg.toks.findIndex((t) => t.i === first.tok.i);
       const typed = words.map((c) => c.tok.t);
-      const guess = guessFor(typed.join(' '), seg.toks.map((t) => t.t));
+      const guess = guessFor(typed.join(' '), seg.toks.map((t) => t.t), (phrase) => previous !== undefined && hasParts(previous, PHRASE_BY_TEXT.get(phrase)?.entry));
       const ph = PHRASE_BY_TEXT.get(guess.phrase);
       if (!ph || pos < 0) continue;
       for (const c of words) seg.used[seg.toks.findIndex((t) => t.i === c.tok.i)] = true;
-      hits.push({ ...ladderHit(ph, seg, s, pos, [first.tok.t]), guess: true });
+      // One unknown word names the gun ("Zesty Pistol"); a run of them (a sentence in another language) does not.
+      hits.push({ ...ladderHit(ph, seg, s, pos, [first.tok.t]), guess: words.length === 1 ? 'word' : 'run' });
       notes.push(`${typed.join(' ')} → ${guess.phrase.replace(/\*$/, '')} (guess)`);
     }
   }
@@ -935,7 +990,8 @@ async function matchAt(fullText: string, depth: number, previous: Recipe | undef
   // A condition in a clause with nothing to apply it to moves to a neighbouring clause.
   const ruleBearing = (s: number): boolean =>
     segments[s]!.toks.some((t) => t.t.startsWith(SPAWN))
-    || hits.some((h) => h.seg === s && !h.negated && ((h.entry.apply.addRules?.length && !h.entry.keepTriggers)
+    // A weapon noun is not something a condition applies to; a payload ("mines") is.
+    || hits.some((h) => h.seg === s && !h.negated && !h.archetype && (h.entry.noun !== undefined || (h.entry.apply.addRules?.length && !h.entry.keepTriggers)
       || (h.entry.apply.projectile?.damage ?? 0) > STARTER.projectile.damage || (h.entry.apply.emitter?.rate ?? 0) > STARTER.emitter.rate));
   segments.forEach((seg, s) => {
     if (!seg.trigger || ruleBearing(s)) return;
@@ -1239,7 +1295,7 @@ async function matchAt(fullText: string, depth: number, previous: Recipe | undef
     const extra = [desperate, walled, countHit, verbHit].filter((h): h is Hit => h !== undefined && !h.negated);
     // A melee weapon with no weapon noun is the noun itself: "Katana", "Boxing Glove".
     const nounHit = archetype ?? (emitter.kind === 'melee' && kindHit && !kindHit.archetype ? kindHit : undefined);
-    const pool = live.filter((h) => h !== nounHit && (!nounHit || nounHit.archetype || h.entry !== nounHit.entry));
+    const pool = live.filter((h) => h !== nounHit && h.guess !== 'run' && (!nounHit || nounHit.archetype || h.entry !== nounHit.entry));
     const parts = extra.length > 0 ? [...pool, ...extra].sort((a, b) => a.at - b.at) : pool;
     const name = shortName(nameParts(raw, nounHit, childNoun, shotObject, parts, emitter.kind, themed)) || emojiName(text);
     if (name) out = applyEdit(out, { look: { name } });
