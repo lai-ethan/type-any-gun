@@ -67,8 +67,8 @@
     .hud-cross-r { left: 0; transform: translateX(var(--gap)); }
     .hud-cross-dot { width: 4px; height: 4px; left: -2px; top: -2px; background: var(--ink); box-shadow: var(--edge); border-radius: 1px; }
     .hud-cross-ring { left: calc(-1 * var(--ring)); top: calc(-1 * var(--ring)); width: calc(2 * var(--ring)); height: calc(2 * var(--ring));
-      box-sizing: border-box; border: 2.5px solid var(--ink); border-radius: 50%;
-      box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.8), inset 0 0 0 1.5px rgba(0, 0, 0, 0.8); transition: all 0.06s linear; }
+      box-sizing: border-box; border: 1.5px solid var(--ink); border-radius: 50%; opacity: 0.75;
+      box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55), inset 0 0 0 1px rgba(0, 0, 0, 0.55); transition: all 0.06s linear; }
     .hud-cross-brk { top: -11px; width: 7px; height: 22px; box-sizing: border-box; border: 3px solid var(--ink);
       filter: drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000); }
     .hud-cross-brk-l { left: -7px; border-right: none; transform: translateX(calc(-1 * (var(--gap) + 6px + (1 - var(--charge)) * 12px))); }
@@ -175,15 +175,15 @@
     .hud-reload.charge .hud-reload-fill { background: #7af0ff; }
     .hud-paused { position: absolute; left: 50%; top: 38%; transform: translateX(-50%); padding: 10px 16px;
       background: rgba(0, 0, 0, 0.55); border-radius: 6px; }
-    /* The text box sits low, clear of the crosshair: the room stays readable while a change is typed. */
-    .hud-box { position: absolute; left: 50%; bottom: 96px; transform: translateX(-50%); width: min(640px, 90vw);
+    /* The text box sits above the crosshair, clear of the weapon and the lower-left prompts, gun name and health. */
+    .hud-box { position: absolute; left: 50%; top: max(118px, 24%); transform: translateX(-50%); width: min(600px, 88vw); box-sizing: border-box;
       pointer-events: auto; background: rgba(10, 12, 18, 0.9); border: 1px solid #4a5262; border-radius: 8px; padding: 14px 16px; }
     .hud-box label span { display: block; margin-bottom: 8px; font-weight: bold; }
     .hud-box input { width: 100%; box-sizing: border-box; font: inherit; font-size: 18px; color: #fff;
       background: #161a24; border: 1px solid #6b7488; border-radius: 4px; padding: 8px 10px; outline: none; }
     .hud-box-hint { margin-top: 6px; font-size: 12px; opacity: 0.6; }
-    /* Short windows: lift the box clear of the prompt list in the bottom left. */
-    @media (max-height: 720px) { .hud-box { bottom: 80px; } .hud-mod-label { font-size: 22px; } .hud-mod { padding: 5px 14px; } }
+    /* Short windows: a tighter box and smaller modifier cards. */
+    @media (max-height: 720px) { .hud-box { padding: 10px 12px; } .hud-mod-label { font-size: 22px; } .hud-mod { padding: 5px 14px; } }
     .hud-card { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); pointer-events: auto;
       background: rgba(10, 12, 18, 0.95); border-radius: 10px; padding: 20px; }
     .death-card-image { display: block; width: min(960px, 86vw); height: auto; aspect-ratio: 1200 / 675; border-radius: 6px; }

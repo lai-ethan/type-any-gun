@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CROSS_MIN_PX, coneRadiusPx, crosshairShape, lobLandingNdcY } from '../../src/game/hudmodel';
+import { CROSS_MIN_PX, RING_MAX_FRAC, RING_MAX_PX, coneRadiusPx, crosshairShape, lobLandingNdcY } from '../../src/game/hudmodel';
 
 describe('crosshair shapes', () => {
   it('picks a shape per emitter kind', () => {
@@ -17,6 +17,9 @@ describe('crosshair shapes', () => {
     expect(coneRadiusPx(20, 90, 1000, CROSS_MIN_PX + 10)).toBeCloseTo(Math.tan(Math.PI / 18) * 500 + 10, 3);
     expect(coneRadiusPx(0, 80, 800)).toBe(8);
     expect(coneRadiusPx(60, 80, 800)).toBeLessThanOrEqual(800 * 0.45);
+    // A wide cone's ring is capped: a sixth of the screen height at most, 120 px on a tall screen.
+    expect(coneRadiusPx(60, 80, 600)).toBeCloseTo(600 * RING_MAX_FRAC, 5);
+    expect(coneRadiusPx(60, 80, 2000)).toBe(RING_MAX_PX);
   });
 
   it('puts a lob landing below the crosshair, nearer the crosshair when aimed higher', () => {

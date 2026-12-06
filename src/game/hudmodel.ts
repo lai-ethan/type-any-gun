@@ -235,11 +235,16 @@ export function crosshairShape(kind: string): CrossShape {
  * the vertical field of view `fovDeg` on a view `heightPx` tall, plus the
  * movement/fire `gap` (px) beyond the resting gap, kept on screen.
  */
+/** The spread ring's largest radius: this share of the screen height, and never more than RING_MAX_PX. */
+export const RING_MAX_FRAC = 0.16;
+export const RING_MAX_PX = 120;
+
 export function coneRadiusPx(spreadDeg: number, fovDeg: number, heightPx: number, gap = CROSS_MIN_PX): number {
   const half = (Math.max(0, spreadDeg) * Math.PI) / 360;
   const t = Math.tan((fovDeg * Math.PI) / 360);
   const r = t > 0 ? (Math.tan(half) / t) * (heightPx / 2) : 0;
-  return Math.max(8, Math.min(heightPx * 0.45, r + Math.max(0, gap - CROSS_MIN_PX)));
+  // Capped: a wide cone's ring would fence half the screen; past the cap it only says "wide".
+  return Math.max(8, Math.min(RING_MAX_FRAC * heightPx, RING_MAX_PX, r + Math.max(0, gap - CROSS_MIN_PX)));
 }
 
 /**
