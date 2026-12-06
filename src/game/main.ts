@@ -756,10 +756,16 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     let living = 0;
     for (const t of sim.targets) if (t.alive && t.kind !== 'dummy') living++;
     let n = 0;
+    const aspect = window.innerWidth / Math.max(1, window.innerHeight);
+    // The boss always has an arrow (however many adds are up): it is never lost off-screen.
+    const boss = dead() ? undefined : sim.targets.find((t) => t.alive && t.kind === 'boss');
+    if (boss) {
+      enemyPos[0] = boss.pos[0]; enemyPos[1] = boss.pos[1]; enemyPos[2] = boss.pos[2];
+      screenPoint(arrowPts[n++]!, eyeAt, yaw, pitch, enemyPos, view.camera.fov, aspect);
+    }
     if (living > 0 && living <= ARROW_ENEMIES && !dead()) {
-      const aspect = window.innerWidth / Math.max(1, window.innerHeight);
       for (const t of sim.targets) {
-        if (!t.alive || t.kind === 'dummy' || n >= ARROW_ENEMIES) continue;
+        if (!t.alive || t.kind === 'dummy' || t === boss || n >= ARROW_ENEMIES) continue;
         enemyPos[0] = t.pos[0]; enemyPos[1] = t.pos[1]; enemyPos[2] = t.pos[2];
         screenPoint(arrowPts[n++]!, eyeAt, yaw, pitch, enemyPos, view.camera.fov, aspect);
       }

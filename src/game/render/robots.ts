@@ -177,6 +177,8 @@ interface Rig {
   kind: EnemyKind;
   /** The real kind (variant or base). */
   real: SpawnKind;
+  /** The target's rank (elite, miniboss) or '' (far-marker colour). */
+  rank: string;
   root: THREE.Group;
   yaw: THREE.Group;
   pose: THREE.Group;
@@ -671,6 +673,14 @@ const EYE_AT: Record<EnemyKind, [number, number, number]> = {
 /** Pooled light beams for spawn-ins. */
 const BEAMS = 16;
 
+/** Past this distance (m) a robot gets a far marker: a small diamond over its head, never a speck. */
+export const FAR_MARK_M = 24;
+/** The boss is marked from this near (m). */
+export const FAR_MARK_BOSS_M = 16;
+/** A far marker's size as an angle (rad, size / distance): about 0.9° wide; the boss's 2.6 times that. */
+export const FAR_MARK_ANGLE = 0.016;
+const FAR_MARK_COLOR = new THREE.Color();
+
 export class RobotLayer {
   /** Which act boss a 'boss' target is drawn as (BOSS_LOOKS); the scene sets it per room. */
   bossLook = 'warden';
@@ -680,6 +690,8 @@ export class RobotLayer {
   private time = 0;
   floorY = 0;
   private readonly shadows: THREE.InstancedMesh;
+  /** Far markers (FAR_MARK_M): a small diamond over each distant enemy, one instanced draw. */
+  readonly farMarks: THREE.InstancedMesh;
   private readonly beams: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; t: number }[] = [];
   private nextBeam = 0;
   private readonly m = new THREE.Matrix4();
@@ -734,6 +746,13 @@ export class RobotLayer {
     this.shadows.frustumCulled = false;
     this.shadows.renderOrder = 1;
     scene.add(this.shadows);
+    this.farMarks = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.5, 0).scale(1, 1.4, 1), new THREE.MeshBasicMaterial({ color: 0xffffff }), MAX_ENEMIES + 1);
+    this.farMarks.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.farMarks.setColorAt(0, new THREE.Color(1, 1, 1));
+    this.farMarks.count = 0;
+    this.farMarks.frustumCulled = false;
+    this.farMarks.userData.noGlare = true;
+    scene.add(this.farMarks);
     const beamGeo = new THREE.CylinderGeometry(1, 1, 1, 8, 1, true).translate(0, 0.5, 0);
     for (let i = 0; i < BEAMS; i++) {
       const mat = new THREE.MeshBasicMaterial({ color: BEAM_MAT_COLOR, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
@@ -881,7 +900,7 @@ export class RobotLayer {
     mark.visible = false;
     root.add(mark);
     const r: Rig = {
-      id: tg.id, kind, real, root, yaw, pose, body, dark, eye, glow, plate,
+      id: tg.id, kind, real, rank: tg.rank ?? '', root, yaw, pose, body, dark, eye, glow, plate,
       baseBody: new THREE.Color(col.body), baseEye: new THREE.Color(col.eye), baseGlow: new THREE.Color(col.glow),
       p: {}, legs: [], knees: [], flames: [], ice, mark,
       mats: [], baseOpacity: [], baseTransparent: [], fade: 1,
@@ -1128,6 +1147,29 @@ export class RobotLayer {
     return !!r && r.dying < 0 && r.boss?.look === 'lamplighter' && (r.ba?.phase ?? 1) >= 3 && (r.ba?.phaseT ?? -1) < 0;
   }
 
+  /** A marker over every living robot past FAR_MARK_M (the boss past FAR_MARK_BOSS_M), a fixed angular size, bobbing. */
+  private syncFarMarks(): void {
+    let n = 0;
+    const cap = this.farMarks.instanceMatrix.count;
+    for (const rig of this.rigs.values()) {
+      if (rig.dying >= 0 || !rig.root.parent || n >= cap) continue;
+      const boss = rig.real === 'boss';
+      const p = rig.root.position;
+      const d = Math.hypot(p.x - this.eye.x, p.y - this.eye.y, p.z - this.eye.z);
+      if (d < (boss ? FAR_MARK_BOSS_M : FAR_MARK_M)) continue;
+      const size = d * (boss ? FAR_MARK_ANGLE * 2.6 : FAR_MARK_ANGLE);
+      const top = ENEMY_STATS[rig.real].height * rig.root.scale.y;
+      this.v.set(p.x, p.y - rig.hover + top + size * 1.2 + 0.08 * Math.sin(this.time * 3 + n), p.z);
+      this.s.setScalar(size);
+      this.m.compose(this.v, this.q.identity(), this.s);
+      this.farMarks.setMatrixAt(n, this.m);
+      this.farMarks.setColorAt(n, FAR_MARK_COLOR.set(boss ? 0xff4ad0 : rig.rank === 'elite' || rig.rank === 'miniboss' ? 0xffc040 : 0xff5a4a));
+      n++;
+    }
+    this.farMarks.count = n;
+    if (n > 0) { this.farMarks.instanceMatrix.needsUpdate = true; this.farMarks.instanceColor!.needsUpdate = true; }
+  }
+
   sync(targets: Target[], dt: number, cam: THREE.Vector3): void {
     this.frame++;
     this.time += dt;
@@ -1157,6 +1199,7 @@ export class RobotLayer {
     }
     this.shadows.count = shadows;
     if (shadows > 0) this.shadows.instanceMatrix.needsUpdate = true;
+    this.syncFarMarks();
     this.syncZones(targets);
     // The boss's attacks, anchored on its rig.
     let br: Rig | null = null;

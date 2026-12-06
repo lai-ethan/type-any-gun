@@ -485,8 +485,15 @@ export function bossTelegraphs(
       default:
         push('boss', b.ox, 0.06, b.oz, t.radius + 1, b.leftS);
     }
+    // Incoming: a thin line from the boss to the player's feet, so a tell off-screen is still seen
+    // (at the player's feet, whichever way they look) and points back at the boss.
+    const pl = sim.player.pos;
+    push('aim', t.pos[0], 0.06, t.pos[2], INCOMING_HALF_M, b.leftS, pl[0], pl[2]);
   }
 }
+
+/** Half-width of the incoming line every boss tell draws to the player (bossTelegraphs), m. */
+export const INCOMING_HALF_M = 0.06;
 
 // ---------------------------------------------------------------- hit shapes
 
