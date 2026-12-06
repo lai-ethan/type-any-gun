@@ -45,6 +45,13 @@ describe('model descriptors', () => {
     expect(recipeModel(r)).toBe(m);
   });
 
+  it('a pour (liquid, goo, gas, fire) is drawn as itself even when the matcher picked a creature glyph', () => {
+    const soup: Recipe = { ...STARTER, projectile: { ...STARTER.projectile, shape: 'glyph', glyph: '🐔', model: 'blob.liquid.so.-.e0c060.927d3e' } };
+    expect(recipeModel(soup)!.parts).toBe(descriptorModel('blob.liquid.so.-.e0c060.927d3e')!.parts);
+    const fart: Recipe = { ...STARTER, projectile: { ...STARTER.projectile, shape: 'glyph', glyph: '🐔', model: 'cloud.gas.-.a.a0b040.706020' } };
+    expect(recipeModel(fart)!.parts).toBe(descriptorModel('cloud.gas.-.a.a0b040.706020')!.parts);
+  });
+
   it('trail and impact flavours ride on the matter, cached per flavour', () => {
     const r = withModel('blob.goo.st.a.6b4423.462c17', { trail: 'stink', impact: 'bonk' });
     const m = recipeModel(r)!;

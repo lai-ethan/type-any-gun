@@ -58,16 +58,22 @@ export function drawsModel(r: Pick<Recipe, 'projectile'>): boolean {
 
 const derived = new Map<string, ShotModel>();
 
+/** Materials with no shape of their own: drawn from the descriptor, whatever glyph the matcher picked. */
+const POURS = new Set(['liquid', 'goo', 'gas', 'fire']);
+
 /**
- * The model a recipe's shots are drawn as: a hand-made glyph model, else its descriptor's, else the
- * glyph fallback; null when the recipe draws no model. The look's trail and impact flavours ride on
- * the model's matter (`flavour`, `landing`).
+ * The model a recipe's shots are drawn as: a hand-made glyph model (unless the descriptor is a pour),
+ * else its descriptor's, else the glyph fallback; null when the recipe draws no model. The look's trail
+ * and impact flavours ride on the model's matter (`flavour`, `landing`).
  */
+
 export function recipeModel(r: Pick<Recipe, 'projectile'> & { look?: Partial<Pick<Recipe['look'], 'trail' | 'impact' | 'primary' | 'secondary'>> }): ShotModel | null {
   const p = r.projectile;
   const desc = descriptorModel(p.model);
   const glyph = p.shape === 'glyph' && p.glyph ? p.glyph : '';
-  const own = glyph ? findShotModel(glyph) : undefined;
+  // A pour is drawn as what pours (chicken soup as soup, not as a chicken); a solid thing keeps its glyph's own model.
+  const pour = !!desc?.matter && POURS.has(desc.matter.material);
+  const own = glyph && !pour ? findShotModel(glyph) : undefined;
   const base = own ?? desc ?? (glyph ? shotModelFor(glyph) : null);
   if (!base) return null;
   const trail = r.look?.trail && FLAVOUR_TRAILS.includes(r.look.trail) ? r.look.trail : undefined;
