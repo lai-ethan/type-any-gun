@@ -316,7 +316,7 @@ export function zoomedFov(base: number, kick: number, zoom: number): number {
 // ------------------------------------------------------------------ the gun's note
 
 /** What the gun card's note line needs of a recipe (read defensively: any field may be missing or of another shape). */
-type NoteRecipe = { emitter?: { kind?: unknown; chargeS?: unknown }; projectile?: unknown; rules?: unknown; look?: { name?: unknown }; noChange?: unknown; changed?: unknown };
+type NoteRecipe = { emitter?: { kind?: unknown; [k: string]: unknown }; projectile?: unknown; rules?: unknown; look?: { name?: unknown; [k: string]: unknown }; noChange?: unknown; changed?: unknown };
 
 function sameGun(a: NoteRecipe, b: NoteRecipe): boolean {
   try {
