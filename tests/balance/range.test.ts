@@ -294,7 +294,8 @@ describe('calibrate', () => {
     const budget = budgetForRoom(1);
     // Overpowered: fitting alone leaves it far above target.
     expect(measure(fitToBudget(killsEverything, budget)).dps).toBeGreaterThan(1.25 * targetDps(budget));
-    within(measure(calibrate(killsEverything, budget)).dps, targetDps(budget), 0.25);
+    // It homes: the range sees half its hits (range.HOMING_SEEN), so it aims at its own target.
+    within(measure(calibrate(killsEverything, budget)).dps, rangeTargetDps(killsEverything, budget), 0.25);
     // Underpowered: a slow charged gun with expensive utility; fitting alone leaves it far below.
     const weak = withRules([rule('onFire', { kind: 'shield', power: 1 }), rule('onFire', { kind: 'heal', power: 1 })],
       withEmitter({ kind: 'charge', chargeS: 1.5, rate: 1 }));

@@ -24,6 +24,12 @@ for (const a of args.filter((x) => !x.startsWith('--'))) {
     console.log(show(res.recipe));
     if (res.readNotes.length) console.log(`  notes: ${res.readNotes.join('; ')}`);
     if ((res as { noChange?: string }).noChange) console.log(`  NOCHANGE: ${(res as { noChange?: string }).noChange}`);
+    if (args.includes('--read')) {
+      console.log(`  read: ${(res.readback ?? []).map((x) => `[${x.text}|${x.status}${x.became ? `: ${x.became}` : ''}]`).join(' ')}`);
+      const b = res.budget;
+      if (b) console.log(`  budget ${b.spent}/${b.total}: ${b.items.map((i) => `${i.words} ${i.cost > 0 ? '+' : ''}${i.cost} (${i.kind})`).join(' · ')}`);
+      console.log(`  ms ${res.ms.toFixed(0)}`);
+    }
     if (ARM) { const g = arm(res.recipe); const m = measure(g); console.log(`  armed: dps ${m.dps.toFixed(1)}${show(g).split('\n')[0]}`); }
     prev = res.recipe;
   }

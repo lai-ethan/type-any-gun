@@ -75,6 +75,31 @@ export function pullRate(e: Emitter): number {
 }
 
 /**
+ * Trigger pulls a gun makes in its first `seconds` from a full magazine, as pullRate's cycle runs:
+ * a charge, a pull, a gap; the last round starts the reload. The test range fires for a few seconds
+ * from a full magazine, so a big magazine hides its reload there: pullRate(e) × seconds / pullsIn(e, seconds)
+ * is how much of the steady-state rate the range over-sees (range.ts steady).
+ */
+export function pullsIn(e: Emitter, seconds: number): number {
+  const burst = e.kind === 'burst' ? (atLeast(e.count, 1) - 1) * BURST_GAP_S : 0;
+  const akimbo = (e.hands ?? 1) > 1 ? AKIMBO_RATE : 1;
+  const gap = Math.max(1 / (atLeast(e.rate, RATE_MIN) * akimbo), burst);
+  const charge = e.kind === 'charge' ? atLeast(e.chargeS, 0) : 0;
+  if (e.kind === 'melee') return Math.max(1, Math.ceil(seconds / gap));
+  const mag = Math.max(1, Math.round(atLeast(e.magazine, 1)));
+  const reload = Math.max(atLeast(e.reloadS, 0), gap);
+  let t = charge;
+  let n = 0;
+  let left = mag;
+  while (t < seconds && n < 100000) {
+    n++;
+    left--;
+    if (left === 0) { t += reload + charge; left = mag; } else t += gap + charge;
+  }
+  return Math.max(1, n);
+}
+
+/**
  * Fraction of a spread's shots that land: min(1, (SPREAD_REF_DEG / half-angle)²),
  * the share of the cone (uniform by solid angle) a target SPREAD_REF_DEG wide
  * covers. A narrow spread lands everything; a wide cone mostly misses at range.
@@ -197,6 +222,14 @@ function ruleCost(r: Recipe, rule: Rule, depth: number, perS: number): number {
  * At LIMITS.maxDepth the sim ignores spawn and split, so there they cost nothing.
  */
 export function cost(r: Recipe): number {
+  return Math.max(0, signedCost(r));
+}
+
+/**
+ * cost() before it is floored at 0: a gun whose self damage credit outweighs its shots goes below
+ * zero here, so what each of its parts adds can still be told apart (balance/ledger.ts).
+ */
+export function signedCost(r: Recipe): number {
   const e = r.emitter;
   const pulls = pullRate(e);
   // A swing lands every blade it sweeps on what is in reach, however wide its arc: priced as all landing,
@@ -214,7 +247,7 @@ export function cost(r: Recipe): number {
   const hurt = 1 + DESPERATION_SHARE * Math.min(1, atLeast(e.desperation ?? 0, 0));
   total *= hurt * hurt * passiveFactor(e);
   total -= SELF_DAMAGE_CREDIT * Math.min(atLeast(e.selfDamage, 0) * pulls, SELF_DAMAGE_MAX_PIPS_PER_S);
-  return Math.max(0, total);
+  return total;
 }
 
 /** A melee gun's price share: it has to be up close (MELEE_REACH_M) to hit at all. */

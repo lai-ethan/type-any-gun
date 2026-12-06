@@ -7,7 +7,8 @@
 //   calibrate fitToBudget, then up to 3 rounds scaling damage and damaging
 //             rule power (then prices, then rate, then a charge's wind-up) until
 //             measured dps is within ±25% of rangeTargetDps; the range runs at most MAX_MEASURES times and
-//             the best measured candidate is returned.
+//             the best measured candidate is returned, its damage snapped onto the target when no limit
+//             clips (so every gun spends its whole budget: a drawback buys damage back).
 //
 // Deterministic: the only randomness is the Sim's seeded RNG. `Measure.ms` is
 // the one wall-clock number; the clock is injected (default: the host's
@@ -15,10 +16,10 @@
 
 import { describe } from '../recipe/describe';
 import { FLIGHTS } from '../recipe/parts';
-import { CHARGE_MIN_S, LIMITS, damageLimits, normalize, type Effect, type Emitter, type Recipe } from '../recipe/schema';
+import { CHARGE_MIN_S, LIMITS, STARTER, damageLimits, normalize, type Effect, type Emitter, type Recipe } from '../recipe/schema';
 import { DT, EYE_HEIGHT, GRAVITY, MELEE_REACH_M, Sim, THROWN_MIN_GRAVITY, THROW_UP_SPEED } from '../sim/sim';
 import type { FireInput, Vec3 } from '../sim/types';
-import { DESPERATION_SHARE, fitToBudget, pullRate, utilityShare } from './budget';
+import { DESPERATION_SHARE, fitToBudget, pullRate, pullsIn, utilityShare } from './budget';
 import { boundsFor, withinBounds } from './classes';
 
 export interface Measure { dps: number; coverage: number; selfPips: number; maxLive: number; ms: number }
@@ -97,8 +98,38 @@ export function rangeTargetDps(r: Recipe, budget: number): number {
   const d = Math.min(1, Math.max(0, r.emitter.desperation ?? 0));
   const hurt = 1 + DESPERATION_SHARE * d;
   const walls = r.projectile.flight.includes('phasing') ? FLIGHTS.phasing.mult : 1;
-  return (targetDps(budget) * utilityDiscount(r)) / (hurt * hurt * walls);
+  const homing = r.projectile.flight.includes('homing') ? HOMING_SEEN : 1;
+  const selfHurt = 1 + SELF_DAMAGE_REFUND * Math.min(1, Math.max(0, r.emitter.selfDamage) * pullRate(r.emitter));
+  return (targetDps(budget) * utilityDiscount(r) * homing * selfHurt * shortReach(r)) / (hurt * hurt * walls);
 }
+
+/**
+ * A shot that dies within SHORT_REACH_M ("short range") cannot reach what the range's ring (6-14 m) can,
+ * but a fight has enemies further off: the dps aimed at rises by up to SHORT_REACH_REFUND as the reach
+ * shrinks, so the drawback buys damage. Beams, streams and melee have their own reach and are left alone.
+ */
+export const SHORT_REACH_M = 36;
+export const SHORT_REACH_REFUND = 0.35;
+function shortReach(r: Recipe): number {
+  const k = r.emitter.kind;
+  if (k === 'beam' || k === 'stream' || k === 'melee' || r.emitter.trap) return 1;
+  const reach = r.projectile.speed * r.projectile.lifeS;
+  return 1 + SHORT_REACH_REFUND * Math.min(1, Math.max(0, 1 - reach / SHORT_REACH_M));
+}
+
+/**
+ * A gun that hurts its holder ("hurts me too") pays for it in damage: the dps aimed at rises by this share
+ * at a pip lost a second or more (cost() credits the same), so the drawback the player typed buys power.
+ */
+export const SELF_DAMAGE_REFUND = 0.25;
+
+/**
+ * Homing shots land about half as often on the range's ring (the bot swaps dummies every shot and the
+ * shots chase whichever is nearest) as in a fight, where they find their enemy. Without this, calibration
+ * doubled a homing gun's damage to make up the range's misses, so asking for homing made every shot hit
+ * harder AND land: the dps aimed at for a homing gun is this share of the plain target.
+ */
+export const HOMING_SEEN = 0.5;
 
 /**
  * Utility (movement, defence, crowd control: budget.utilityShare) is power the range cannot
@@ -374,7 +405,7 @@ export function calibrate(r: Recipe, budget: number, now: () => number = noClock
   const charge0 = normalize(r).emitter.chargeS;
   const chargeKeep = Math.max(CHARGE_MIN_S, Math.min(charge0, CHARGE_KEEP_S));
   let out = finish(withShotFloor(fitToBudget(r, budget), target));
-  let dps = measure(out, DEFAULT_SEED, now).dps;
+  let dps = steady(out, measure(out, DEFAULT_SEED, now).dps);
   let runs = 1;
   let best = out;
   let bestDps = dps;
@@ -413,8 +444,46 @@ export function calibrate(r: Recipe, budget: number, now: () => number = noClock
     if (!exact && runs >= MAX_MEASURES) break; // never keep a round nobody measured
     out = finish(next);
     if (exact) dps *= f;
-    else { dps = measure(out, DEFAULT_SEED, now).dps; runs++; }
+    else { dps = steady(out, measure(out, DEFAULT_SEED, now).dps); runs++; }
     if (off(dps) < off(bestDps)) { best = out; bestDps = dps; }
   }
-  return best;
+  return snap(best, bestDps, target, finish);
+}
+
+/**
+ * Measured dps as it would be over a long fight: the range fires RANGE_S seconds from a full magazine,
+ * which hides most of a big magazine's reload (a 150-round minigun never reloads there). Scaled by the
+ * steady-state pull rate over the pulls the range's seconds allow, so a magazine and a reload are paid for
+ * as they are in a fight ("slow reload" buys damage back, "big magazine" costs some).
+ */
+export function steady(r: Recipe, dps: number): number {
+  const k = windowShare(normalize(r).emitter) / STARTER_WINDOW;
+  return dps * Math.min(1 + STEADY_MAX, Math.max(1 - STEADY_MAX, k));
+}
+
+/** The steady-state correction moves a gun's dps by at most this share (the range's own band stays meaningful). */
+export const STEADY_MAX = 0.15;
+
+/** Steady-state pulls over the pulls the range's RANGE_S seconds see (1 for a gun that never reloads there). */
+function windowShare(e: Emitter): number {
+  return (pullRate(e) * RANGE_S) / pullsIn(e, RANGE_S);
+}
+/** The starter pistol's: the range's targets were set with it, so it is the unit (its own dps is unchanged). */
+const STARTER_WINDOW = windowShare(STARTER.emitter);
+
+/** Within this fraction of the target a gun is left as it is (no visible change from a snap). */
+const SNAP_EPS = 0.02;
+
+/**
+ * The gun's damage scaled so its dps lands on the target exactly, when that needs no new run of the
+ * range (no limit clips, the own-shot floor holds): the fit spends the whole budget, so a drawback the
+ * player typed ("slow reload", "tiny magazine") is paid back in damage and a costly word is paid for
+ * by it, never left to land anywhere inside the tolerance.
+ */
+function snap(r: Recipe, dps: number, target: number, finish: (x: Recipe) => Recipe): Recipe {
+  if (!(dps > 0) || Math.abs(dps - target) <= SNAP_EPS * target) return r;
+  const f = Math.min(MAX_FACTOR, Math.max(1 / MAX_FACTOR, target / dps));
+  const scaled = scaleDamage(r, f);
+  if (!scaled.exact || withShotFloor(scaled.recipe, target) !== scaled.recipe) return r;
+  return finish(scaled.recipe);
 }

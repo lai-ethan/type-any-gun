@@ -85,9 +85,16 @@ const EFFECT_NOUN: [RegExp, EffectKind[]][] = [
   [/^(?:effect|effects|status|statuses|debuff|debuffs)$/, []],
 ];
 
+const WHOLE = new Map<string, RegExp>();
+const whole = (alts: string): RegExp => {
+  let r = WHOLE.get(alts);
+  if (!r) { r = new RegExp(`^(?:${alts})$`); WHOLE.set(alts, r); }
+  return r;
+};
+
 function senseOf(word: string): Sense | undefined {
   const w = word.replace(/\s+/g, ' ');
-  const is = (alts: string) => new RegExp(`^(?:${alts})$`).test(w);
+  const is = (alts: string) => whole(alts).test(w);
   if (is(FAST)) return 'fast';
   if (is(SLOW)) return 'slow';
   if (is(BETTER) || is(VERB_BETTER)) return 'better';
@@ -135,8 +142,8 @@ function multOf(word: string): number | undefined {
 function intensity(word: string | undefined): number {
   if (!word) return 1;
   const w = word.replace(/\s+/g, ' ').trim();
-  if (new RegExp(`^(?:${INT_UP})$`).test(w)) return 2;
-  if (new RegExp(`^(?:${INT_DOWN})$`).test(w)) return 0.5;
+  if (whole(INT_UP).test(w)) return 2;
+  if (whole(INT_DOWN).test(w)) return 0.5;
   return 1;
 }
 
@@ -170,7 +177,7 @@ const STAT_KEYS = Object.keys(NOUN) as (keyof typeof NOUN)[];
 
 function statOfNoun(noun: string): keyof typeof NOUN | undefined {
   const n = noun.replace(/\s+/g, ' ').trim();
-  for (const k of STAT_KEYS) if (new RegExp(`^${NOUN[k]}$`).test(n)) return k;
+  for (const k of STAT_KEYS) if (whole(NOUN[k]).test(n)) return k;
   return undefined;
 }
 
@@ -205,7 +212,7 @@ const PATTERNS: Pat[] = [
       if (!(k > 0)) return undefined;
       const adj = m[3]!;
       let stat: StatKey = 'rate';
-      if (verb) stat = VERB_STAT.find(([v]) => new RegExp(`^${v}$`).test(verb))?.[1] ?? 'rate';
+      if (verb) stat = VERB_STAT.find(([v]) => whole(v).test(verb))?.[1] ?? 'rate';
       else if (/far/.test(adj)) stat = 'range';
       else if (/hard|damage|strong/.test(adj)) stat = 'damage';
       if (/slow/.test(adj)) k = 1 / k;
@@ -287,7 +294,7 @@ const PATTERNS: Pat[] = [
   { re: re(`(${VERB_STAT.map(([v]) => v).join('|')})\\s+(?:(${INT_UP}|${INT_DOWN})\\s+)?(${FAST}|${SLOW}|harder|softer|weaker|more\\s+often|less\\s+often|more\\s+rapidly|more\\s+slowly)`),
     make: (m) => {
       const verb = m[1]!;
-      const stat = VERB_STAT.find(([v]) => new RegExp(`^${v}$`).test(verb))?.[1];
+      const stat = VERB_STAT.find(([v]) => whole(v).test(verb))?.[1];
       if (!stat) return undefined;
       const w = m[3]!;
       const sense: Sense = /harder/.test(w) ? 'up' : /softer|weaker/.test(w) ? 'down' : /more\s+often|more\s+rapidly/.test(w) ? 'fast'
@@ -323,8 +330,12 @@ const CONDITION_AFTER = /^\s+(?:when|whenever|while|if|after|at\s+(?:full|low|ma
  * The stat edits in `text`, in the order typed, and the text with them blanked out (same length, so the
  * rest keeps its offsets; a comma marks each cut so clauses stay apart).
  */
+/** A cheap test: text with none of these words has no stat edit. */
+const ANY = /(?:reload|charg|magaz|\bmag|clip|drum|ammo|capac|damage|dmg|power|rate|rof|rpm|range|reach|distan|recoil|kick|spread|accura|cone|bullet|shot|projectile|missile|rocket|arrow|round|velocity|heav|light|last|linger|stay|fire|fir|shoot|hit|double|twice|triple|half|halve|thrice|quad|\dx|times|stronger|weaker|bigger|larger|smaller|wider|longer|shorter|deadlier|cylinder|shell|speed)/;
+
 export function readStats(text: string, edit = false): { ops: StatOp[]; rest: string } {
   const flat = flatten(text);
+  if (!ANY.test(flat)) return { ops: [], rest: text };
   const patterns = edit ? [...PATTERNS, POSITIVE_PAT] : PATTERNS;
   const taken: boolean[] = new Array<boolean>(flat.length).fill(false);
   const ops: StatOp[] = [];

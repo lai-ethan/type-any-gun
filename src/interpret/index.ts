@@ -4,7 +4,9 @@
 // merged over the matcher's reading. Any model failure leaves the matcher's gun.
 
 import { STARTER, normalize, type Recipe } from '../recipe/schema';
-import { matchDetailed, type Embedder, type MatchDetail } from './matcher';
+import type { Budget } from '../balance/ledger';
+import { knowsWord, matchDetailed, type Embedder, type MatchDetail } from './matcher';
+import { readBack, type ReadSpan } from './readback';
 import type { GunModel } from './model';
 import { mergeTags, parseTags, withDescriptions, type TagRead } from './tags';
 
@@ -20,6 +22,13 @@ export interface InterpretResult {
   readNotes: string[];
   /** A change that changed nothing: what to tell the player ("no change: already homing"). Absent when it changed the gun. */
   noChange?: string;
+  /**
+   * Every span of the text and what it became (readback.ts): applied, guessed, merged into another span,
+   * filler, or not understood. Nothing typed is left out. Absent only for an empty text.
+   */
+  readback?: ReadSpan[];
+  /** Where the gun's power went, by the player's own words (balance/ledger.ts): items sum to spent ≤ total. */
+  budget?: Budget;
 }
 /**
  * `confidentAt`: at or above this coverage the matcher answers alone, weapon noun or not
@@ -65,11 +74,23 @@ async function askModel(model: GunModel, text: string, previous: Recipe | undefi
   }
 }
 
-type Outcome = Omit<InterpretResult, 'ms'>;
+type Outcome = Omit<InterpretResult, 'ms'> & { detail?: MatchDetail };
 
 const fromMatcher = (d: MatchDetail, modelMs: number | null = null): Outcome =>
   ({ recipe: finish(d.recipe), via: 'matcher', coverage: d.coverage, modelMs, unreadWords: d.unreadWords, readNotes: d.readNotes,
-    ...(d.noChange ? { noChange: d.noChange } : {}) });
+    ...(d.noChange ? { noChange: d.noChange } : {}), detail: d });
+
+/** The readback and the budget of `text` (see readback.ts); never throws. */
+async function withReadback(o: Outcome, text: string, previous: Recipe | undefined, deps: InterpretDeps): Promise<Outcome> {
+  try {
+    const d = o.detail ?? await matchDetailed(text, { previous, embed: deps.embed });
+    const full = { ...d, recipe: o.recipe };
+    const { readback, budget } = await readBack(text, previous, full, (t, opts) => matchDetailed(t, { ...opts, embed: deps.embed }), knowsWord);
+    return { ...o, readback, budget };
+  } catch {
+    return o;
+  }
+}
 
 async function run(input: unknown, previousInput: unknown, deps: InterpretDeps): Promise<Outcome> {
   const text = cut(typeof input === 'string' ? input.trim() : '', MAX_TEXT);
@@ -103,7 +124,11 @@ export async function interpret(text: string, previous: Recipe | undefined, deps
   const start = performance.now();
   let result: Outcome;
   try {
-    result = await run(text, previous, isObj(deps) ? deps : {});
+    const d = isObj(deps) ? deps : {};
+    result = await run(text, previous, d);
+    const t = cut(typeof text === 'string' ? text.trim() : '', MAX_TEXT);
+    if (t !== '') result = await withReadback(result, t, isObj(previous) ? finish(previous) : undefined, d);
+    delete result.detail;
   } catch {
     result = { recipe: finish(isObj(previous) ? previous : STARTER), via: 'matcher', coverage: 0, modelMs: null, unreadWords: [], readNotes: [] };
   }

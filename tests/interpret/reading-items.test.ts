@@ -3,7 +3,7 @@
 // conditions (B10), made-up words (B11) and the prices (C12). Each test is the item's proof.
 import { describe, expect, it } from 'vitest';
 import { budgetForRoom, cost, fitToBudget, utilityShare } from '../../src/balance/budget';
-import { calibrate, measure } from '../../src/balance/range';
+import { calibrate, measure, rangeTargetDps } from '../../src/balance/range';
 import { armFor } from '../../src/game/arm';
 import { overrideInput } from '../../src/game/tag';
 import { interpret } from '../../src/interpret/index';
@@ -321,16 +321,18 @@ describe('D edits never weaken the gun unless the player asked for a trade', () 
     for (const b of BASES) {
       const before = await gun(b);
       const armedBefore = armFor(before, budget, calibrate);
-      const dpsBefore = measure(armedBefore).dps;
+      // Against the dps each gun is aimed at on the range (a homing gun's is lower: range.HOMING_SEEN).
+      const dpsBefore = measure(armedBefore).dps / rangeTargetDps(before, budget);
       for (const e of EDITS) {
         pairs.push(`${b} + ${e}`);
         if (TRADE_RE.test(e)) continue;
-        const after = armFor(await gun(e, before), budget, calibrate);
-        const dps = measure(after).dps;
+        const typed = await gun(e, before);
+        const after = armFor(typed, budget, calibrate);
+        const dps = measure(after).dps / rangeTargetDps(typed, budget);
         // Arming calibrates every gun to the room's dps target within ±25% (scripts/bulk-range.ts): an edit
         // weakens the gun when its armed dps falls out of that band below the old one and it gained no utility.
         const kept = dps >= 0.75 * dpsBefore || utilityShare(after) > utilityShare(armedBefore);
-        if (!kept) weaker.push(`${b} + ${e}: ${dpsBefore.toFixed(1)} → ${dps.toFixed(1)} dps`);
+        if (!kept) weaker.push(`${b} + ${e}: ${dpsBefore.toFixed(2)} → ${dps.toFixed(2)} of target`);
       }
     }
     expect(pairs).toHaveLength(300);
