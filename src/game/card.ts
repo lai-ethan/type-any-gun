@@ -1,7 +1,7 @@
 // The death card (Task 15): what a player screenshots when a run ends. The gun's
 // name, the prompts that made it (the first in quotes, each change after a "+",
 // as the HUD corner shows them), its one-line description, the room reached,
-// kills and fight time. cardLines is the text alone (pure, for tests); renderCard
+// kills and fight time, and the score with the best kill combo. cardLines is the text alone (pure, for tests); renderCard
 // draws it on a 1200 × 675 canvas in the game's flat style, in the gun's
 // colours; cardElement wraps that canvas with the restart hint and a button
 // that saves it as a PNG on this machine (no network).
@@ -25,7 +25,18 @@ export function formatTime(ms: number): string {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
-export interface CardParts { name: string; prompts: string[]; description: string; stats: string; footer: string }
+export interface CardParts { name: string; prompts: string[]; description: string; stats: string; score: string; footer: string }
+
+/** 12345 → "12,345" (no locale: the card reads the same everywhere). */
+export function formatScore(n: number): string {
+  const s = String(Math.max(0, Math.round(n)));
+  return s.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+}
+
+/** The score line: "Score 12,345 · best combo ×7" (the combo part only once a kill chained). */
+export function scoreLine(score: number, bestCombo: number): string {
+  return bestCombo >= 2 ? `Score ${formatScore(score)} · best combo ×${bestCombo}` : `Score ${formatScore(score)}`;
+}
 
 /** The card's text, by part. The time is fight time (sim seconds in rooms), not wall-clock. */
 export function cardParts(s: RunState): CardParts {
@@ -37,14 +48,15 @@ export function cardParts(s: RunState): CardParts {
     prompts,
     description: describe(s.recipe),
     stats: `${room} · ${kills} · ${formatTime(s.fightS * 1000)}`,
+    score: scoreLine(s.score ?? 0, s.bestCombo ?? 0),
     footer: CARD_FOOTER,
   };
 }
 
-/** The card's text, top to bottom: name, prompts, description, room · kills · time, footer. */
+/** The card's text, top to bottom: name, prompts, description, room · kills · time, score, footer. */
 export function cardLines(s: RunState): string[] {
   const p = cardParts(s);
-  return [p.name, ...p.prompts, p.description, p.stats, p.footer];
+  return [p.name, ...p.prompts, p.description, p.stats, p.score, p.footer];
 }
 
 // ---------------------------------------------------------------- drawing
@@ -70,16 +82,17 @@ function readable(hex: string): string {
 /** Width in px of `text` drawn at `px` (bold or not) in the card's font. */
 export type Measure = (text: string, px: number, bold: boolean) => number;
 
-export type CardRole = 'name' | 'first' | 'change' | 'more' | 'description' | 'stats' | 'footer';
+export type CardRole = 'name' | 'first' | 'change' | 'more' | 'description' | 'stats' | 'score' | 'footer';
 /** One line of text on the card: `top` is the top of its slot, `lineH` its height; the baseline is top + 0.8 × size. */
 export interface CardBox { role: CardRole; text: string; x: number; top: number; size: number; lineH: number; bold: boolean }
 
 const LEFT = 90;
 const WIDTH = CARD_W - LEFT - 70;
 const TOP = 50;
-/** The stats panel: the text above it must end GAP px before its top. */
-export const CARD_PANEL_TOP = CARD_H - 150;
-const PANEL_H = 80;
+/** The stats panel (room · kills · time over the score): the text above it must end GAP px before its top. */
+export const CARD_PANEL_TOP = CARD_H - 170;
+export const CARD_PANEL_H = 104;
+const PANEL_H = CARD_PANEL_H;
 const GAP = 16;
 const LINE = 1.3;
 
@@ -162,8 +175,13 @@ export function layoutCard(p: CardParts, measure: Measure): CardBox[] {
   }
   boxes.push(...body);
 
-  const statsSize = 38;
-  boxes.push({ role: 'stats', text: wrap(p.stats, WIDTH, 1, (t) => measure(t, statsSize, true))[0] ?? '', x: LEFT, top: CARD_PANEL_TOP + (PANEL_H - statsSize * LINE) / 2, size: statsSize, lineH: Math.round(statsSize * LINE), bold: true });
+  const statsSize = 34;
+  const scoreSize = 24;
+  const statsH = Math.round(statsSize * LINE);
+  const scoreH = Math.round(scoreSize * LINE);
+  const pad = (PANEL_H - statsH - scoreH) / 2;
+  boxes.push({ role: 'stats', text: wrap(p.stats, WIDTH, 1, (t) => measure(t, statsSize, true))[0] ?? '', x: LEFT, top: CARD_PANEL_TOP + pad, size: statsSize, lineH: statsH, bold: true });
+  boxes.push({ role: 'score', text: wrap(p.score, WIDTH, 1, (t) => measure(t, scoreSize, true))[0] ?? '', x: LEFT, top: CARD_PANEL_TOP + pad + statsH, size: scoreSize, lineH: scoreH, bold: true });
   boxes.push({ role: 'footer', text: p.footer, x: LEFT, top: CARD_H - 52, size: 20, lineH: 26, bold: false });
   return boxes;
 }
@@ -201,7 +219,7 @@ export function renderCard(s: RunState): HTMLCanvasElement {
   const measure: Measure = (t, px, bold) => { ctx.font = font(px, bold); return ctx.measureText(t).width; };
   const colours: Record<CardRole, string> = {
     name: readable(s.recipe.look.primary), first: TEXT, change: CHANGE, more: CHANGE,
-    description: MUTED, stats: readable(s.recipe.look.secondary), footer: MUTED,
+    description: MUTED, stats: readable(s.recipe.look.secondary), score: TEXT, footer: MUTED,
   };
 
   ctx.fillStyle = BG;

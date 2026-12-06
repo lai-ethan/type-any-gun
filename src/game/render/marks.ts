@@ -1,10 +1,18 @@
 // The room's extras that the sim keeps beside itself (sim/world.ts, worldOf):
 //   hazards     glowing lava tiles; spike beds whose spikes rise while `spikesUp`
 //   drops       pickups that bob and spin (pip: a red cross, overcharge: a yellow diamond)
-//   telegraphs  warnings: spawn rings with a rising beam, sniper laser lines (white once
-//               locked), charge lanes, lunge rings, bomb landing rings that close in,
-//               fuse spheres that pulse faster, heal beams
-// Everything is pooled; hazards are rebuilt only when the hazard list changes.
+//   telegraphs  warnings, each its own shape so none can be mistaken for another:
+//               spawn     a floor ring round a filled disc and a beam of light rising
+//               sniper    a red laser with a wide glow that thickens as it charges,
+//                         white and blinking once it has locked
+//               charge    a lane on the floor: fill, two bright edge rails and chevrons
+//                         racing down it the way the charger will dash
+//               lunge     a yellow ring under the chaser
+//               bomb      a filled blast disc with a fixed rim and a ring closing in
+//               fuse      a sphere pulsing faster over a red ring
+//               heal      a thick green beam with beads flowing to the healed enemy
+// Everything is pooled; hazards are rebuilt only when the hazard list changes (the
+// old meshes and their geometry are disposed; materials are shared fields).
 
 import * as THREE from 'three';
 import type { Hazard, Telegraph, World } from '../../sim/world';
@@ -13,6 +21,9 @@ const DROPS = 24;
 const RINGS = 48;
 const LINES = 32;
 const FUSES = 16;
+const DISCS = 32;
+const CHEVRONS = 96;
+const BEADS = 48;
 
 const TELL_COLOR: Record<Telegraph['kind'], number> = {
   spawn: 0x9ff0ff, sniper: 0xff2a2a, charge: 0xff7a1a, lunge: 0xffd02a, bomb: 0xff3a1a, fuse: 0xffa020, heal: 0x5aff9a,
@@ -33,6 +44,13 @@ export class MarksLayer {
   private readonly rings: { m: THREE.Mesh; mat: THREE.MeshBasicMaterial }[] = [];
   private readonly lines: { m: THREE.Mesh; mat: THREE.MeshBasicMaterial }[] = [];
   private readonly fuses: { m: THREE.Mesh; mat: THREE.MeshBasicMaterial }[] = [];
+  private readonly discs: { m: THREE.Mesh; mat: THREE.MeshBasicMaterial }[] = [];
+  private readonly chevrons: { m: THREE.Mesh; mat: THREE.MeshBasicMaterial }[] = [];
+  private readonly beads: { m: THREE.Mesh; mat: THREE.MeshBasicMaterial }[] = [];
+  private readonly hazardBaseMat = new THREE.MeshLambertMaterial({ color: 0x3a3a44 });
+  private readonly spikeMat = new THREE.MeshLambertMaterial({ color: 0xd8dce4, flatShading: true });
+  private readonly spikeGeo = new THREE.ConeGeometry(0.15, 0.6, 4).translate(0, 0.3, 0);
+  private readonly q = new THREE.Quaternion();
   private time = 0;
   private readonly a = new THREE.Vector3();
   private readonly b = new THREE.Vector3();
@@ -87,6 +105,25 @@ export class MarksLayer {
       scene.add(m);
       this.lines.push({ m, mat });
     }
+    const pool = (n: number, geo: THREE.BufferGeometry, into: { m: THREE.Mesh; mat: THREE.MeshBasicMaterial }[], order: number) => {
+      for (let i = 0; i < n; i++) {
+        const mat = new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+        const m = new THREE.Mesh(geo, mat);
+        m.visible = false;
+        m.renderOrder = order;
+        scene.add(m);
+        into.push({ m, mat });
+      }
+    };
+    pool(DISCS, new THREE.CircleGeometry(1, 32).rotateX(-Math.PI / 2), this.discs, 1);
+    // A flat chevron pointing +z.
+    const chev = new THREE.BufferGeometry();
+    chev.setAttribute('position', new THREE.Float32BufferAttribute([
+      -0.5, 0, -0.25, 0, 0, 0.25, 0, 0, 0.05, -0.5, 0, -0.25, 0, 0, 0.05, -0.5, 0, -0.45,
+      0.5, 0, -0.25, 0, 0, 0.05, 0, 0, 0.25, 0.5, 0, -0.25, 0.5, 0, -0.45, 0, 0, 0.05,
+    ], 3));
+    pool(CHEVRONS, chev, this.chevrons, 3);
+    pool(BEADS, new THREE.IcosahedronGeometry(1, 0), this.beads, 6);
     for (let i = 0; i < FUSES; i++) {
       const mat = new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
       const m = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 1), mat);
@@ -106,11 +143,13 @@ export class MarksLayer {
     for (const c of [...this.hazardGroup.children]) {
       this.hazardGroup.remove(c);
       const mesh = c as THREE.Mesh;
-      if (mesh.geometry && mesh.geometry !== BOX) mesh.geometry.dispose();
+      // Lava planes own their geometry; boxes and spikes share theirs; materials are fields.
+      if (mesh.geometry && mesh.geometry !== BOX && mesh.geometry !== this.spikeGeo) mesh.geometry.dispose();
     }
+    this.spikes?.dispose();
     this.spikes = null;
     const spikeSpots: [number, number][] = [];
-    const baseMat = new THREE.MeshLambertMaterial({ color: 0x3a3a44 });
+    const baseMat = this.hazardBaseMat;
     for (const h of list) {
       const w = h.max[0] - h.min[0], d = h.max[1] - h.min[1];
       const cx = (h.min[0] + h.max[0]) / 2, cz = (h.min[1] + h.max[1]) / 2;
@@ -135,8 +174,7 @@ export class MarksLayer {
       }
     }
     if (spikeSpots.length > 0) {
-      const spikes = new THREE.InstancedMesh(new THREE.ConeGeometry(0.15, 0.6, 4).translate(0, 0.3, 0),
-        new THREE.MeshLambertMaterial({ color: 0xd8dce4, flatShading: true }), spikeSpots.length);
+      const spikes = new THREE.InstancedMesh(this.spikeGeo, this.spikeMat, spikeSpots.length);
       const m = new THREE.Matrix4();
       spikeSpots.forEach(([x, z], i) => spikes.setMatrixAt(i, m.makeTranslation(x, 0, z)));
       this.spikes = spikes;
@@ -173,55 +211,95 @@ export class MarksLayer {
     }
 
     // Warnings.
-    let r = 0, l = 0, f = 0;
+    this.ri = 0; this.li = 0; this.di = 0;
+    let f = 0, cI = 0, bI = 0;
     const tells = world?.telegraphs ?? [];
     const pulse = 0.6 + 0.4 * Math.sin(this.time * 18);
     for (const t of tells) {
       const col = TELL_COLOR[t.kind] ?? 0xffffff;
       switch (t.kind) {
-        case 'spawn':
-        case 'lunge':
-        case 'bomb': {
-          if (r >= RINGS) break;
-          const ring = this.rings[r++]!;
-          ring.m.visible = true;
-          const rad = Math.max(0.4, t.radius || 1);
-          // A bomb's ring closes in on the landing point as it falls.
-          const k = t.kind === 'bomb' ? 1 + Math.min(1, t.leftS) * 0.6 : t.kind === 'spawn' ? 1 + 0.15 * Math.sin(this.time * 10) : 1;
-          ring.m.scale.set(rad * k, 1, rad * k);
-          const floorY = t.kind === 'lunge' ? 0.05 : t.pos[1] + 0.05;
-          ring.m.position.set(t.pos[0], t.kind === 'lunge' ? floorY : Math.max(0.05, floorY), t.pos[2]);
-          ring.mat.color.setHex(col);
-          ring.mat.opacity = 0.9 * pulse;
-          if (t.kind === 'spawn' && l < LINES) {
-            // A beam of light where the enemy will appear.
-            const ln = this.lines[l++]!;
-            ln.m.visible = true;
-            ln.m.position.set(t.pos[0], t.pos[1], t.pos[2]);
-            ln.m.quaternion.setFromUnitVectors(this.z, this.a.set(0, 1, 0));
-            const w = rad * 0.5 * (1 - Math.min(1, t.leftS));
-            ln.m.scale.set(Math.max(0.05, w), Math.max(0.05, w), 12);
-            ln.mat.color.setHex(col);
-            ln.mat.opacity = 0.35;
+        case 'spawn': {
+          const rad = Math.max(0.6, t.radius || 1);
+          const u = 1 - Math.min(1, t.leftS); // 0 → 1 as it arrives
+          const y = Math.max(0.05, t.pos[1] + 0.05);
+          this.ring(t.pos[0], y, t.pos[2], rad * (1 + 0.15 * Math.sin(this.time * 10)), col, 0.9 * pulse);
+          this.disc(t.pos[0], y - 0.01, t.pos[2], rad * u, col, 0.35);
+          if (this.li < LINES) {
+            // A beam of light where the enemy will appear, widening as it comes.
+            this.a.set(t.pos[0], t.pos[1], t.pos[2]);
+            this.b.set(0, 1, 0);
+            const w = Math.max(0.08, rad * 0.6 * u);
+            this.line(14, w, w, col, 0.25 + 0.35 * u);
           }
           break;
         }
+        case 'lunge':
+          this.ring(t.pos[0], 0.05, t.pos[2], Math.max(0.6, t.radius || 1), col, 0.9 * pulse);
+          break;
+        case 'bomb': {
+          const rad = Math.max(0.6, t.radius || 1);
+          const k = 1 + Math.min(1, t.leftS) * 1.2; // the ring closes on the blast's edge as the shell falls
+          const y = Math.max(0.05, t.pos[1] + 0.05);
+          this.disc(t.pos[0], y, t.pos[2], rad, col, 0.22 + 0.18 * pulse);
+          this.ring(t.pos[0], y + 0.01, t.pos[2], rad, 0xffffff, 0.9);
+          this.ring(t.pos[0], y + 0.02, t.pos[2], rad * k, col, 0.95);
+          this.ring(t.pos[0], y + 0.02, t.pos[2], 0.35, 0xffffff, pulse);
+          break;
+        }
         case 'sniper':
-        case 'charge':
         case 'heal': {
-          if (l >= LINES || !t.to) break;
-          const ln = this.lines[l++]!;
+          if (!t.to) break;
           this.a.set(t.pos[0], t.pos[1], t.pos[2]);
           this.b.set(t.to[0], t.to[1], t.to[2]).sub(this.a);
           const len = this.b.length();
-          if (len < 1e-3) { ln.m.visible = false; break; }
-          ln.m.visible = true;
-          ln.m.position.copy(this.a);
-          ln.m.quaternion.setFromUnitVectors(this.z, this.b.divideScalar(len));
-          const w = t.kind === 'charge' ? Math.max(0.4, t.radius * 2) : t.kind === 'heal' ? 0.06 : t.locked ? 0.06 : 0.03;
-          ln.m.scale.set(w, t.kind === 'charge' ? 0.04 : w, len);
-          ln.mat.color.setHex(t.kind === 'sniper' && t.locked ? 0xffffff : col);
-          ln.mat.opacity = t.kind === 'charge' ? 0.35 * pulse : t.kind === 'sniper' ? (t.locked ? 1 : 0.5 + 0.3 * pulse) : 0.6;
+          if (len < 1e-3) break;
+          this.b.divideScalar(len);
+          if (t.kind === 'sniper') {
+            // Thickens as the shot nears; locked: white and blinking.
+            const u = 1 - Math.min(1, t.leftS / 1.5);
+            const blink = t.locked && Math.sin(this.time * 40) > 0;
+            this.line(len, 0.03 + 0.04 * u, 0.03 + 0.04 * u, t.locked ? 0xffffff : col, t.locked ? (blink ? 1 : 0.6) : 0.6 + 0.3 * pulse);
+            this.line(len, 0.18 + 0.2 * u, 0.18 + 0.2 * u, col, 0.12 + 0.12 * u);
+          } else {
+            this.line(len, 0.1, 0.1, col, 0.55 + 0.25 * pulse);
+            // Beads flowing toward the healed enemy.
+            for (let i = 0; i < 3 && bI < BEADS; i++) {
+              const g = this.beads[bI++]!;
+              const s = ((this.time * 1.5 + i / 3) % 1) * len;
+              g.m.visible = true;
+              g.m.position.set(this.a.x + this.b.x * s, this.a.y + this.b.y * s, this.a.z + this.b.z * s);
+              g.m.scale.setScalar(0.14);
+              g.mat.color.setHex(0xb0ffd0);
+              g.mat.opacity = 0.9;
+            }
+          }
+          break;
+        }
+        case 'charge': {
+          if (!t.to) break;
+          // The lane lies on the floor.
+          this.a.set(t.pos[0], 0.06, t.pos[2]);
+          this.b.set(t.to[0], 0.06, t.to[2]).sub(this.a);
+          const len = this.b.length();
+          if (len < 1e-3) break;
+          this.b.divideScalar(len);
+          const half = Math.max(0.5, t.radius);
+          const nx = -this.b.z * half, nz = this.b.x * half; // sideways
+          this.line(len, half * 2, 0.02, col, 0.22 + 0.15 * pulse);
+          this.line(len, 0.12, 0.05, 0xffd02a, 0.95, nx, nz);
+          this.line(len, 0.12, 0.05, 0xffd02a, 0.95, -nx, -nz);
+          this.q.setFromUnitVectors(this.z, this.b);
+          const gap = 1.6;
+          const off = (this.time * 6) % gap;
+          for (let s = off; s < len && cI < CHEVRONS; s += gap) {
+            const g = this.chevrons[cI++]!;
+            g.m.visible = true;
+            g.m.position.set(this.a.x + this.b.x * s, 0.08, this.a.z + this.b.z * s);
+            g.m.quaternion.copy(this.q);
+            g.m.scale.set(half * 1.5, 1, half * 1.5);
+            g.mat.color.setHex(col);
+            g.mat.opacity = 0.9;
+          }
           break;
         }
         case 'fuse': {
@@ -230,24 +308,57 @@ export class MarksLayer {
           fu.m.visible = true;
           fu.m.position.set(t.pos[0], t.pos[1], t.pos[2]);
           const rate = 8 + 30 * (1 - Math.min(1, t.leftS));
-          const s = Math.max(0.3, t.radius) * (0.35 + 0.1 * Math.sin(this.time * rate));
-          fu.m.scale.setScalar(s);
+          const sc = Math.max(0.3, t.radius) * (0.35 + 0.1 * Math.sin(this.time * rate));
+          fu.m.scale.setScalar(sc);
           fu.mat.color.setHex(col);
           fu.mat.opacity = 0.35 + 0.25 * Math.sin(this.time * rate);
-          if (r < RINGS) {
-            const ring = this.rings[r++]!;
-            ring.m.visible = true;
-            ring.m.position.set(t.pos[0], 0.05, t.pos[2]);
-            ring.m.scale.set(Math.max(0.3, t.radius), 1, Math.max(0.3, t.radius));
-            ring.mat.color.setHex(0xff3a1a);
-            ring.mat.opacity = 0.8 * pulse;
-          }
+          this.ring(t.pos[0], 0.05, t.pos[2], Math.max(0.3, t.radius), 0xff3a1a, 0.8 * pulse);
           break;
         }
       }
     }
-    for (; r < RINGS; r++) this.rings[r]!.m.visible = false;
-    for (; l < LINES; l++) this.lines[l]!.m.visible = false;
+    for (let i = this.di; i < DISCS; i++) this.discs[i]!.m.visible = false;
+    for (; cI < CHEVRONS; cI++) this.chevrons[cI]!.m.visible = false;
+    for (; bI < BEADS; bI++) this.beads[bI]!.m.visible = false;
+    for (let i = this.ri; i < RINGS; i++) this.rings[i]!.m.visible = false;
+    for (let i = this.li; i < LINES; i++) this.lines[i]!.m.visible = false;
     for (; f < FUSES; f++) this.fuses[f]!.m.visible = false;
+  }
+
+  /** Pool cursors for one sync. */
+  private ri = 0;
+  private li = 0;
+  private di = 0;
+
+  private ring(x: number, y: number, z: number, rad: number, col: number, op: number): void {
+    if (this.ri >= RINGS) return;
+    const g = this.rings[this.ri++]!;
+    g.m.visible = true;
+    g.m.position.set(x, y, z);
+    g.m.scale.set(rad, 1, rad);
+    g.mat.color.setHex(col);
+    g.mat.opacity = op;
+  }
+
+  private disc(x: number, y: number, z: number, rad: number, col: number, op: number): void {
+    if (this.di >= DISCS) return;
+    const g = this.discs[this.di++]!;
+    g.m.visible = true;
+    g.m.position.set(x, y, z);
+    g.m.scale.set(rad, 1, rad);
+    g.mat.color.setHex(col);
+    g.mat.opacity = op;
+  }
+
+  /** A box from this.a along the unit direction this.b, `len` long, w wide, h high, shifted (ox, oz). */
+  private line(len: number, w: number, h: number, col: number, op: number, ox = 0, oz = 0): void {
+    if (this.li >= LINES) return;
+    const ln = this.lines[this.li++]!;
+    ln.m.visible = true;
+    ln.m.position.set(this.a.x + ox, this.a.y, this.a.z + oz);
+    ln.m.quaternion.setFromUnitVectors(this.z, this.b);
+    ln.m.scale.set(w, h, len);
+    ln.mat.color.setHex(col);
+    ln.mat.opacity = op;
   }
 }

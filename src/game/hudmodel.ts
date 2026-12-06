@@ -1,0 +1,212 @@
+// The arena HUD's pure half: what the kill feed says, how far the crosshair
+// opens, where off-screen enemy arrows and damage-direction markers point, which
+// combo counts are milestones and what a pickup toast reads. No DOM, no
+// three.js, no clock: hud.ts draws what this works out, main.ts feeds it.
+//
+// Screen conventions: the camera looks down -z at yaw 0 (yaw turns left, pitch
+// up), as render/scene.ts places it. Screen x is right, screen y is up, both in
+// normalised device coordinates (-1..1).
+
+import type { SpawnKind } from '../sim/enemies';
+import type { EnemyRank, Vec3 } from '../sim/types';
+import type { FeedItem } from '../sim/world';
+
+// ---------------------------------------------------------------- kill feed
+
+/** The name each kind goes by on the HUD (the robots' names in render/robots.ts). */
+export const ENEMY_NAMES: Record<SpawnKind, string> = {
+  chaser: 'Hound', shooter: 'Spotter', shield: 'Bulwark', swarm: 'Mite', boss: 'Warden',
+  bomber: 'Mortar', sniper: 'Longshot', splitter: 'Splitter', splitling: 'Shard', charger: 'Ram', healer: 'Mender',
+};
+
+export type FeedTone = 'plain' | 'elite' | 'miniboss' | 'boss';
+
+/** One kill feed line: "ELITE SPOTTER", "MINIBOSS RAM", "WARDEN". */
+export function killLine(kind: SpawnKind, rank?: EnemyRank): { text: string; tone: FeedTone } {
+  const name = ENEMY_NAMES[kind].toUpperCase();
+  if (kind === 'boss') return { text: name, tone: 'boss' };
+  if (rank === 'miniboss') return { text: `MINIBOSS ${name}`, tone: 'miniboss' };
+  if (rank === 'elite') return { text: `ELITE ${name}`, tone: 'elite' };
+  return { text: name, tone: 'plain' };
+}
+
+/** Lines the kill feed shows at most, and how long each stays. */
+export const FEED_MAX = 5;
+export const FEED_LIFE_S = 4;
+
+export interface FeedLine { text: string; tone: FeedTone; ageS: number; count: number }
+
+/**
+ * The last few kills, newest first. A kill of the same line as the newest within
+ * a second stacks onto it ("MITE ×4") instead of flooding the feed with a swarm.
+ * `version` changes whenever what is shown changes, so the DOM is redrawn only then.
+ */
+export class KillFeed {
+  readonly lines: FeedLine[] = [];
+  version = 0;
+
+  push(text: string, tone: FeedTone): void {
+    const top = this.lines[0];
+    if (top && top.text === text && top.ageS < 1) {
+      top.count++;
+      top.ageS = 0;
+    } else {
+      this.lines.unshift({ text, tone, ageS: 0, count: 1 });
+      if (this.lines.length > FEED_MAX) this.lines.length = FEED_MAX;
+    }
+    this.version++;
+  }
+
+  /** Ages every line by `dt`; lines past FEED_LIFE_S leave. */
+  step(dt: number): void {
+    let n = this.lines.length;
+    for (const l of this.lines) l.ageS += dt;
+    while (n > 0 && this.lines[n - 1]!.ageS >= FEED_LIFE_S) n--;
+    if (n !== this.lines.length) { this.lines.length = n; this.version++; }
+  }
+
+  clear(): void {
+    if (this.lines.length === 0) return;
+    this.lines.length = 0;
+    this.version++;
+  }
+}
+
+/** The text a line shows: its name, and "×n" once kills stacked. */
+export function feedText(l: FeedLine): string {
+  return l.count > 1 ? `${l.text} ×${l.count}` : l.text;
+}
+
+// ---------------------------------------------------------------- crosshair
+
+/** Crosshair gap in px: at rest, the most it opens, and what each part adds. */
+export const CROSS_MIN_PX = 4;
+export const CROSS_MAX_PX = 44;
+/** Fire heat falls by this much per second. */
+export const HEAT_DECAY = 3.2;
+
+/** Heat after one shot: more for hard kickers and wide spreads, less per shot for fast guns. */
+export function fireHeat(heat: number, kick: number, rate: number): number {
+  const per = 0.12 + 0.5 * kick / Math.max(1, Math.sqrt(rate));
+  return Math.min(1, heat + per);
+}
+
+export function coolHeat(heat: number, dt: number): number {
+  return Math.max(0, heat - HEAT_DECAY * dt);
+}
+
+/**
+ * The crosshair's gap from the centre to each tick, px: the gun's own spread,
+ * recent fire (heat 0..1), running speed (0..1, more past walking speed) and
+ * being in the air. Never below CROSS_MIN_PX or above CROSS_MAX_PX.
+ */
+export function crosshairGap(spreadDeg: number, heat: number, speed01: number, airborne: boolean): number {
+  const g = CROSS_MIN_PX + spreadDeg * 0.45 + heat * 16 + Math.max(0, speed01) * 7 + (airborne ? 6 : 0);
+  return Math.max(CROSS_MIN_PX, Math.min(CROSS_MAX_PX, g));
+}
+
+// ---------------------------------------------------------------- screen positions
+
+export interface ScreenPoint {
+  /** In front of the camera and inside the view. */
+  onScreen: boolean;
+  /** NDC, -1..1 (clamped to the edge inset when off screen). */
+  x: number;
+  y: number;
+  /** Direction from the centre, radians: 0 = right, π/2 = up. */
+  angle: number;
+  /** Distance from the eye, metres. */
+  dist: number;
+}
+
+/** The point `p` relative to the eye in the camera's own axes: right, up, forward. */
+export function viewSpace(out: Vec3, eye: Vec3, yaw: number, pitch: number, p: Vec3): Vec3 {
+  const dx = p[0] - eye[0], dy = p[1] - eye[1], dz = p[2] - eye[2];
+  const cy = Math.cos(yaw), sy = Math.sin(yaw);
+  const right = dx * cy - dz * sy;
+  const fwdH = -dx * sy - dz * cy;
+  const cp = Math.cos(pitch), sp = Math.sin(pitch);
+  out[0] = right;
+  out[1] = dy * cp - fwdH * sp;
+  out[2] = fwdH * cp + dy * sp;
+  return out;
+}
+
+const tmp: Vec3 = [0, 0, 0];
+
+/**
+ * Where `p` lands on screen for a camera at `eye` (vertical field of view `fovDeg`,
+ * width / height `aspect`). Off screen (or behind), the point is pushed out to an
+ * ellipse `inset` NDC inside the edge, along the direction it lies in, for an arrow.
+ */
+export function screenPoint(out: ScreenPoint, eye: Vec3, yaw: number, pitch: number, p: Vec3, fovDeg: number, aspect: number, inset = 0.12): ScreenPoint {
+  const v = viewSpace(tmp, eye, yaw, pitch, p);
+  const t = Math.tan((fovDeg * Math.PI) / 360);
+  out.dist = Math.hypot(v[0], v[1], v[2]);
+  if (v[2] > 1e-3) {
+    const x = v[0] / (v[2] * t * aspect);
+    const y = v[1] / (v[2] * t);
+    if (Math.abs(x) <= 1 && Math.abs(y) <= 1) {
+      out.onScreen = true;
+      out.x = x; out.y = y;
+      out.angle = Math.atan2(y, x);
+      return out;
+    }
+  }
+  out.onScreen = false;
+  // Straight behind with no sideways part: point down.
+  const ax = v[0] / aspect, ay = v[1];
+  const angle = Math.abs(ax) < 1e-6 && Math.abs(ay) < 1e-6 ? -Math.PI / 2 : Math.atan2(ay, ax);
+  out.angle = angle;
+  out.x = Math.cos(angle) * (1 - inset);
+  out.y = Math.sin(angle) * (1 - inset);
+  return out;
+}
+
+/** Off-screen arrows show when this few enemies (or fewer) are left alive. */
+export const ARROW_ENEMIES = 4;
+
+/**
+ * Where an incoming hit came from, relative to where the player faces, in the
+ * horizontal plane: 0 ahead, π/2 to the right, ±π behind.
+ */
+export function hurtAngle(px: number, pz: number, yaw: number, sx: number, sz: number): number {
+  const dx = sx - px, dz = sz - pz;
+  const right = dx * Math.cos(yaw) - dz * Math.sin(yaw);
+  const fwd = -dx * Math.sin(yaw) - dz * Math.cos(yaw);
+  return Math.atan2(right, fwd);
+}
+
+// ---------------------------------------------------------------- combo, toasts
+
+/** Combo counts that get a fanfare. */
+export const COMBO_MILESTONES: readonly number[] = [5, 10, 15, 20, 30, 50];
+
+/** The milestone crossed going from combo `prev` to `now` (0 if none). */
+export function comboMilestone(prev: number, now: number): number {
+  let hit = 0;
+  for (const m of COMBO_MILESTONES) if (prev < m && now >= m) hit = m;
+  return hit;
+}
+
+export type ToastTone = 'pip' | 'overcharge' | 'hazard' | 'phase' | 'info';
+
+/** The toast a room notice shows, or null for notices that are only heard (blasts, splits, heals). */
+export function toastFor(f: FeedItem): { text: string; tone: ToastTone } | null {
+  switch (f.t) {
+    case 'pickup':
+      return f.kind === 'pip' ? { text: '+1 HEALTH', tone: 'pip' } : { text: 'OVERCHARGE', tone: 'overcharge' };
+    case 'hazard':
+      return { text: f.kind === 'lava' ? 'LAVA!' : 'SPIKES!', tone: 'hazard' };
+    case 'phase':
+      return { text: `WARDEN · PHASE ${f.value ?? 2}`, tone: 'phase' };
+    default:
+      return null;
+  }
+}
+
+/** 0..1 of the way through a reload (`left` seconds of `total` to go); -1 when not reloading. */
+export function reloadProgress(left: number, total: number): number {
+  if (left <= 0) return -1;
+  return total > 0 ? Math.max(0, Math.min(1, 1 - left / total)) : 0;
+}

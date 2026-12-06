@@ -8,7 +8,19 @@
 //                     while winding up a sting;
 //   boss    "Warden"  huge crowned block with a ring of 12 emitters (one per orb of
 //                     its burst) that glow up before a burst; side armour opens, the
-//                     top hatch glows before it spawns swarm.
+//                     top hatch glows before it spawns swarm. Phase 2: armour blown
+//                     open, orange glow, smoking, bigger thrusters. Phase 3: white-hot
+//                     eye, red-hot pulsing hull, crown blazing, sparks pouring off.
+// Variants have their own bodies (built at their own radius) on their base kind's
+// animation (they provide the same named parts):
+//   bomber  "Mortar"   squat wide hover-hull with a big mortar tube and racked shells;
+//   sniper  "Longshot" tall thin column with one red lens and a 1.5 m barrel;
+//   healer  "Mender"   floating diamond core inside a spinning ring, a green cross on top;
+//   splitter           two-lobed hound with a glowing seam down the middle, twin visors;
+//   charger "Ram"      low heavy wedge behind a glowing ram plate and forward horns;
+//   splitling "Shard"  a tumbling pink crystal with stubby wings.
+// Elites wear a gold band and a gold chevron overhead; mini-bosses a crown too.
+// Darkness: every robot's eye gets a glowing halo.
 // All: spawn-in beam and pop, hit flash and squash, stagger lean on knockback,
 // a blob shadow, status looks (ice shell, flames, charm pink, float lilac, a red
 // mark reticle), the close-to-camera fade, and a death that swells, flashes and
@@ -19,7 +31,7 @@
 import * as THREE from 'three';
 import type { SimEvent, Target } from '../../sim/types';
 import {
-  CHARGE_TELL_S, CONTACT_WINDUP_S, ENEMY_STATS, KNOCKBACK_S, LUNGE_TELL_S, MAX_ENEMIES, SNIPER_TELL_S, kindOf,
+  CHARGE_TELL_S, CONTACT_WINDUP_S, ENEMY_BODY, ENEMY_STATS, KNOCKBACK_S, LUNGE_TELL_S, MAX_ENEMIES, SNIPER_TELL_S, kindOf,
   type EnemyKind, type SpawnKind,
 } from '../../sim/enemies';
 import { closeFade } from './feel';
@@ -44,6 +56,30 @@ export const VARIANT_COLORS: Partial<Record<SpawnKind, { body: number; dark: num
   healer: { body: 0x4ae08a, dark: 0x163022, eye: 0xffffff, glow: 0x7affb0 },
 };
 const ELITE_TRIM = 0xffd23f;
+
+/** A soft round glow, shared by every eye halo (darkness). */
+let haloTex: THREE.Texture | null = null;
+function haloTexture(): THREE.Texture {
+  if (haloTex) return haloTex;
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d')!;
+  const grad = g.createRadialGradient(32, 32, 2, 32, 32, 32);
+  grad.addColorStop(0, 'rgba(255,255,255,1)');
+  grad.addColorStop(0.3, 'rgba(255,255,255,0.5)');
+  grad.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 64, 64);
+  haloTex = new THREE.CanvasTexture(c);
+  return haloTex;
+}
+
+/** The look of each boss phase: glow and eye colours, armour opening, thruster size, spin. */
+export const BOSS_PHASES: Record<1 | 2 | 3, { glow: number; eye: number; open: number; flame: number; spin: number }> = {
+  1: { glow: 0xff4a9a, eye: 0xffe04a, open: 0, flame: 1, spin: 0.4 },
+  2: { glow: 0xff8a1a, eye: 0xffb030, open: 0.35, flame: 1.6, spin: 1.2 },
+  3: { glow: 0xff2a2a, eye: 0xffffff, open: 0.6, flame: 2.3, spin: 2.6 },
+};
 
 /** Seconds of the death swell before a robot bursts. */
 export const DEATH_S: Record<EnemyKind, number> = { chaser: 0.14, shooter: 0.14, shield: 0.18, swarm: 0.08, boss: 0.7 };
@@ -140,6 +176,11 @@ interface Rig {
   lastZ: number;
   /** Height of the hit centre above the floor under it. */
   hover: number;
+  /** Where the eye sits in pose space (the darkness halo goes there). */
+  eyeAt: [number, number, number];
+  halo: THREE.Sprite;
+  /** Boss phase the rig is dressed for. */
+  bossPhase: number;
 }
 
 function add(parent: THREE.Object3D, mat: THREE.Material, w: number, h: number, d: number, x: number, y: number, z: number,
@@ -290,8 +331,153 @@ function buildBoss(r: Rig): void {
   }
 }
 
-const BUILD: Record<EnemyKind, (r: Rig) => void> = {
+/** Bomber "Mortar": a squat hover-hull, a fat mortar tube angled up, racked shells, four thrusters. */
+function buildBomber(r: Rig): void {
+  const P = r.pose;
+  add(P, r.body, 1.15, 0.42, 0.9, 0, -0.05, 0); // hull
+  add(P, r.dark, 1.2, 0.08, 0.95, 0, 0.2, 0); // deck
+  for (const x of [-0.45, -0.15, 0.15, 0.45]) add(P, r.glow, 0.14, 0.12, 0.03, x, -0.05, 0.46); // hazard stripes
+  r.p.eye = add(P, r.eye, 0.5, 0.08, 0.04, 0, 0.08, 0.47); // visor slit
+  r.eyeAt = [0, 0.08, 0.5];
+  const tube = pivot(P, 0, 0.25, -0.05);
+  tube.rotation.x = -0.45;
+  add(tube, r.dark, 0.38, 0.75, 0.38, 0, 0.36, 0);
+  add(tube, r.body, 0.44, 0.1, 0.44, 0, 0.7, 0);
+  r.p.charge = add(tube, r.glow, 1, 1, 1, 0, 0.76, 0);
+  r.p.charge.visible = false;
+  r.p.tip = add(tube, r.glow, 0.1, 0.1, 0.1, 0.24, 0.5, 0);
+  for (const s of [-1, 1]) for (let i = 0; i < 3; i++) add(P, r.glow, 0.1, 0.22, 0.1, s * 0.62, 0.0, -0.25 + i * 0.22); // racked shells
+  for (const [x, z] of [[-0.42, -0.3], [0.42, -0.3], [-0.42, 0.3], [0.42, 0.3]] as const) {
+    add(P, r.dark, 0.22, 0.14, 0.22, x, -0.3, z);
+    r.flames.push(add(P, FLAME_MAT, 0.1, 0.3, 0.1, x, -0.37, z, CONE));
+  }
+}
+
+/** Sniper "Longshot": a tall narrow column, one red lens, a very long barrel with a scope. */
+function buildSniper(r: Rig): void {
+  const P = r.pose;
+  add(P, r.body, 0.32, 1.0, 0.32, 0, -0.1, 0); // column
+  add(P, r.dark, 0.42, 0.3, 0.42, 0, 0.42, 0); // head
+  add(P, r.dark, 0.26, 0.26, 0.08, 0, 0.42, 0.22);
+  r.p.eye = add(P, r.eye, 0.18, 0.18, 0.06, 0, 0.42, 0.26);
+  r.eyeAt = [0, 0.42, 0.3];
+  const barrel = add(P, r.dark, 0.07, 0.07, 1.5, 0.12, 0.3, 0.85);
+  r.p.barrel = barrel;
+  add(P, r.dark, 0.11, 0.11, 0.42, 0.12, 0.42, 0.35); // scope
+  add(P, r.glow, 0.07, 0.07, 0.03, 0.12, 0.42, 0.57);
+  r.p.charge = add(P, r.glow, 1, 1, 1, 0.12, 0.3, 1.62);
+  r.p.charge.visible = false;
+  for (const s of [-1, 1]) add(P, r.dark, 0.05, 0.6, 0.3, s * 0.22, -0.3, -0.05).rotation.z = s * 0.35; // fins
+  add(P, r.dark, 0.03, 0.4, 0.03, -0.12, 0.75, -0.1);
+  r.p.tip = add(P, r.glow, 0.06, 0.06, 0.06, -0.12, 0.96, -0.1);
+  r.flames.push(add(P, FLAME_MAT, 0.08, 0.3, 0.08, 0, -0.62, 0, CONE));
+}
+
+/** Healer "Mender": a diamond core inside a spinning ring of blocks, a green cross on top. */
+function buildHealer(r: Rig): void {
+  const P = r.pose;
+  const core = add(P, r.body, 0.5, 0.5, 0.5, 0, 0, 0);
+  core.rotation.set(Math.PI / 4, 0, Math.PI / 4);
+  r.p.eye = add(P, r.eye, 0.16, 0.16, 0.05, 0, 0.02, 0.38);
+  r.eyeAt = [0, 0.02, 0.42];
+  const ring = pivot(P, 0, 0, 0);
+  r.p.halo = ring;
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    const b = add(ring, i % 2 ? r.glow : r.dark, 0.16, 0.08, 0.16, Math.sin(a) * 0.62, 0, Math.cos(a) * 0.62);
+    b.rotation.y = a;
+  }
+  add(P, r.glow, 0.4, 0.12, 0.12, 0, 0.62, 0); // cross
+  add(P, r.glow, 0.12, 0.4, 0.12, 0, 0.62, 0);
+  add(P, r.dark, 0.05, 0.22, 0.05, 0, 0.38, 0);
+  r.p.charge = add(P, r.glow, 1, 1, 1, 0, 0, 0.5);
+  r.p.charge.visible = false;
+  r.p.tip = add(P, r.glow, 0.07, 0.07, 0.07, 0, 0.86, 0);
+  for (const x of [-0.18, 0.18]) r.flames.push(add(P, FLAME_MAT, 0.07, 0.25, 0.07, x, -0.36, 0, CONE));
+}
+
+/** Splitter: a two-lobed hound, each half its own block, a glowing seam between, twin visors. */
+function buildSplitter(r: Rig): void {
+  const P = r.pose;
+  for (const s of [-1, 1]) {
+    add(P, r.body, 0.44, 0.6, 1.05, s * 0.27, 0.05, 0);
+    add(P, r.dark, 0.36, 0.2, 0.6, s * 0.27, 0.42, -0.05); // hump
+  }
+  add(P, r.glow, 0.08, 0.66, 1.1, 0, 0.05, 0); // the seam
+  const head = pivot(P, 0, 0.12, 0.55);
+  r.p.head = head;
+  for (const s of [-1, 1]) {
+    add(head, r.body, 0.3, 0.34, 0.36, s * 0.18, 0.05, 0.16);
+    add(head, r.eye, 0.22, 0.08, 0.05, s * 0.18, 0.1, 0.35);
+  }
+  r.eyeAt = [0, 0.22, 0.9];
+  const jaw = pivot(head, 0, -0.13, 0);
+  r.p.jaw = jaw;
+  add(jaw, r.dark, 0.6, 0.09, 0.36, 0, -0.03, 0.18);
+  const tail = pivot(P, 0, 0.1, -0.55);
+  r.p.tail = tail;
+  add(tail, r.glow, 0.12, 0.12, 0.3, 0, 0.1, -0.15);
+  for (const [x, z] of [[-0.36, 0.34], [0.36, 0.34], [-0.36, -0.36], [0.36, -0.36]] as const) {
+    const [hip, knee] = leg(P, r.dark, r.body, x, -0.2, z, 0.14, 0.46, 0.48);
+    r.legs.push(hip); r.knees.push(knee);
+  }
+}
+
+/** Charger "Ram": a low heavy wedge behind a glowing ram plate with forward horns, thick legs. */
+function buildCharger(r: Rig): void {
+  const P = r.pose;
+  add(P, r.body, 1.15, 0.6, 1.25, 0, 0.05, -0.05); // body
+  add(P, r.dark, 0.9, 0.3, 0.9, 0, 0.45, -0.15).rotation.x = 0.25; // sloped back
+  const head = pivot(P, 0, 0.0, 0.6);
+  r.p.head = head;
+  add(head, r.dark, 1.35, 0.75, 0.16, 0, 0.05, 0.08); // ram plate
+  add(head, r.glow, 1.4, 0.07, 0.18, 0, 0.42, 0.08);
+  add(head, r.glow, 1.4, 0.07, 0.18, 0, -0.32, 0.08);
+  add(head, r.eye, 0.6, 0.08, 0.04, 0, 0.12, 0.17);
+  for (const s of [-1, 1]) {
+    const horn = add(head, r.body, 0.14, 0.14, 0.7, s * 0.5, 0.3, 0.4);
+    horn.rotation.set(-0.35, s * 0.2, 0);
+    add(head, r.glow, 0.1, 0.1, 0.1, s * 0.56, 0.42, 0.72);
+  }
+  r.eyeAt = [0, 0.12, 0.8];
+  const jaw = pivot(head, 0, -0.35, 0.05);
+  r.p.jaw = jaw;
+  add(jaw, r.dark, 0.9, 0.1, 0.2, 0, 0, 0.05);
+  const tail = pivot(P, 0, 0.2, -0.68);
+  r.p.tail = tail;
+  add(tail, r.dark, 0.2, 0.2, 0.2, 0, 0, -0.08);
+  for (const [x, z] of [[-0.45, 0.38], [0.45, 0.38], [-0.45, -0.42], [0.45, -0.42]] as const) {
+    const [hip, knee] = leg(P, r.dark, r.body, x, -0.2, z, 0.24, 0.4, 0.42);
+    r.legs.push(hip); r.knees.push(knee);
+  }
+}
+
+/** Splitling "Shard": a tumbling pink crystal with stubby wings. */
+function buildSplitling(r: Rig): void {
+  const P = r.pose;
+  const c = add(P, r.body, 0.36, 0.36, 0.36, 0, 0, 0);
+  c.rotation.set(0.6, 0.4, 0.6);
+  r.p.crystal = c;
+  add(P, r.glow, 0.2, 0.2, 0.2, 0, 0, 0).rotation.set(0.2, 0.8, 0.1);
+  add(P, r.eye, 0.06, 0.06, 0.04, -0.06, 0.04, 0.24);
+  add(P, r.eye, 0.06, 0.06, 0.04, 0.06, 0.04, 0.24);
+  r.eyeAt = [0, 0.04, 0.26];
+  r.p.stinger = add(P, r.glow, 0.06, 0.06, 0.16, 0, -0.04, -0.24);
+  for (const s of [-1, 1]) {
+    const w = pivot(P, s * 0.16, 0.1, 0);
+    add(w, WING_MAT, 0.26, 0.015, 0.16, s * 0.13, 0, 0);
+    r.legs.push(w);
+  }
+}
+
+/** Every kind's body (variants included). */
+const BUILD: Record<SpawnKind, (r: Rig) => void> = {
   chaser: buildChaser, shooter: buildShooter, shield: buildShield, swarm: buildSwarm, boss: buildBoss,
+  bomber: buildBomber, sniper: buildSniper, healer: buildHealer, splitter: buildSplitter, charger: buildCharger, splitling: buildSplitling,
+};
+/** Where the base bodies' eyes are (for the darkness halo). */
+const EYE_AT: Record<EnemyKind, [number, number, number]> = {
+  chaser: [0, 0.25, 0.9], shooter: [0, 0.02, 0.42], shield: [0, 0.62, 0.1], swarm: [0, 0.05, 0.4], boss: [0, 0.18, 0.98],
 };
 
 /** Pooled light beams for spawn-ins. */
@@ -347,6 +533,14 @@ export class RobotLayer {
   }
 
   get count(): number { return this.rigs.size; }
+
+  private dark = false;
+  /** Darkness: eye halos on every robot. */
+  setDarkness(on: boolean): void {
+    if (on === this.dark) return;
+    this.dark = on;
+    for (const r of this.rigs.values()) r.halo.visible = on;
+  }
 
   onEvent(e: SimEvent): void {
     switch (e.t) {
@@ -421,9 +615,19 @@ export class RobotLayer {
       squash: new Spring(260, 12), tilt: new Spring(90, 10), recoil: new Spring(200, 16),
       facing: Math.atan2(tg.facing[0], tg.facing[2]), spawnT: 0, dying: -1, burnAcc: 0,
       lastX: tg.pos[0], lastZ: tg.pos[2], hover: tg.ai?.hover ?? ENEMY_STATS[real].height,
+      eyeAt: EYE_AT[kind], halo: new THREE.Sprite(), bossPhase: 1,
     };
-    BUILD[kind](r);
+    BUILD[real](r);
     this.dress(r, tg);
+    // Darkness: a glowing halo on the eye.
+    const haloMat = new THREE.SpriteMaterial({ map: haloTexture(), color: col.eye, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false });
+    r.halo.material = haloMat;
+    const hs = kind === 'boss' ? 2.4 : real === 'splitling' || kind === 'swarm' ? 0.5 : 0.9;
+    r.halo.scale.set(hs, hs, hs);
+    r.halo.position.set(...r.eyeAt);
+    r.halo.visible = this.dark;
+    pose.add(r.halo);
+    r.mats.push(haloMat);
     // Each rig owns these (shared ice, flame, wing and mark materials are left alone by the fade).
     r.mats = [body, dark, eye, glow, ...(plate ? [plate] : []), ...r.mats];
     r.baseOpacity = r.mats.map((m) => m.opacity);
@@ -439,11 +643,13 @@ export class RobotLayer {
    * caller compiles the scene, then calls `clear`.
    */
   prewarm(): void {
-    const kinds: EnemyKind[] = ['chaser', 'shooter', 'shield', 'swarm', 'boss'];
-    kinds.forEach((kind, i) => {
+    const kinds: SpawnKind[] = ['chaser', 'shooter', 'shield', 'swarm', 'boss', 'bomber', 'sniper', 'healer', 'splitter', 'charger', 'splitling'];
+    kinds.forEach((real, i) => {
+      const kind = ENEMY_BODY[real];
       const tg = {
-        id: -1 - i, kind, pos: [0, -500, 0], vel: [0, 0, 0], radius: ENEMY_STATS[kind].radius, hp: 1, maxHp: 1, alive: true,
+        id: -1 - i, kind, pos: [0, -500, 0], vel: [0, 0, 0], radius: ENEMY_STATS[real].radius, hp: 1, maxHp: 1, alive: true,
         status: { freeze: 1, burn: 1, mark: 1 }, statusPower: {}, facing: [0, 0, 1],
+        ...(real !== kind ? { variant: real } : {}), ...(i === 1 ? { rank: 'elite' } : {}),
       } as unknown as Target;
       const rig = this.make(tg);
       rig.ice.visible = true;
@@ -453,43 +659,18 @@ export class RobotLayer {
     });
   }
 
-  /** Variant parts and rank trims on top of the base body. */
+  /** Rank trims on top of the body. */
   private dress(r: Rig, tg: Target): void {
     const P = r.pose;
-    const R = ENEMY_STATS[r.kind].radius;
-    switch (r.real) {
-      case 'bomber': // a mortar tube on top
-        add(P, r.dark, 0.26, 0.42, 0.26, 0, R + 0.25, -0.05).rotation.x = -0.4;
-        add(P, r.glow, 0.2, 0.06, 0.2, 0, R + 0.45, 0.04);
-        break;
-      case 'sniper': { // a long barrel under the lens and a scope
-        const barrel = add(P, r.dark, 0.08, 0.08, 1.0, 0, -0.18, 0.7);
-        r.p.barrel = barrel;
-        add(P, r.dark, 0.1, 0.1, 0.3, 0.2, 0.3, 0.25);
-        add(P, r.glow, 0.06, 0.06, 0.04, 0.2, 0.3, 0.41);
-        break;
-      }
-      case 'charger': // horns and a ram plate
-        add(P, r.dark, 0.12, 0.12, 0.5, -0.3, 0.32, 0.55).rotation.x = 0.5;
-        add(P, r.dark, 0.12, 0.12, 0.5, 0.3, 0.32, 0.55).rotation.x = 0.5;
-        add(P, r.glow, 0.6, 0.2, 0.06, 0, 0.0, 0.84);
-        break;
-      case 'healer': // a glowing cross on top
-        add(P, r.glow, 0.36, 0.1, 0.1, 0, R + 0.3, 0);
-        add(P, r.glow, 0.1, 0.36, 0.1, 0, R + 0.3, 0);
-        add(P, r.dark, 0.05, 0.2, 0.05, 0, R + 0.08, 0);
-        break;
-      case 'splitter': // glowing seams where it will split
-        add(P, r.glow, 0.05, 0.5, 1.0, 0, 0.05, 0);
-        break;
-      default:
-        break;
-    }
+    const R = ENEMY_STATS[r.real].radius;
     if (tg.rank) {
-      // Elite: a gold band and gold eyes; mini-boss also wears a crown.
+      // Elite: a gold band and a gold chevron overhead; mini-boss also wears a crown.
       const gold = new THREE.MeshBasicMaterial({ color: ELITE_TRIM });
       r.mats.push(gold);
       add(P, gold, R * 2.1, 0.07, R * 2.1, 0, -R * 0.2, 0);
+      const top = R + (tg.rank === 'miniboss' ? 0.75 : 0.45);
+      add(P, gold, 0.32, 0.08, 0.08, -0.12, top, 0).rotation.z = -0.6;
+      add(P, gold, 0.32, 0.08, 0.08, 0.12, top, 0).rotation.z = 0.6;
       if (tg.rank === 'miniboss') {
         for (let i = 0; i < 4; i++) {
           const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
@@ -556,7 +737,7 @@ export class RobotLayer {
     for (const rig of this.rigs.values()) {
       if (rig.dying >= 0) this.animateDeath(rig, dt);
       if (shadows < MAX_ENEMIES * 2 && rig.root.parent) {
-        const st = ENEMY_STATS[rig.kind];
+        const st = ENEMY_STATS[rig.real];
         const ground = rig.root.position.y - rig.hover;
         const s = st.radius * 2.2 * rig.root.scale.x;
         this.v.set(rig.root.position.x, Math.max(this.floorY, ground) + 0.015, rig.root.position.z);
@@ -585,8 +766,9 @@ export class RobotLayer {
     r.time += da;
     const t = r.time + r.phase;
     const kind = r.kind;
-    const stats = ENEMY_STATS[kind];
-    const realStats = ENEMY_STATS[r.real];
+    // Every rig is built in metres for its own kind's standard radius.
+    const stats = ENEMY_STATS[r.real];
+    const realStats = stats;
     const ai = tg.ai;
 
     // Speed from movement since last frame (the sim's vel is steering; this is what shows).
@@ -666,7 +848,10 @@ export class RobotLayer {
         P.rotation.x += Math.min(0.3, speed * 0.06);
         const shake = w * w * 0.03;
         P.position.x += Math.sin(t * 70) * shake;
-        r.p.eye!.scale.set(0.32 * (1 + w * 0.45), 0.32 * (1 + w * 0.45), 0.06);
+        // The lens swells from its built size (variants build their own).
+        const eye = r.p.eye!;
+        const es = (eye.userData.base ??= eye.scale.clone()) as THREE.Vector3;
+        eye.scale.set(es.x * (1 + w * 0.45), es.y * (1 + w * 0.45), es.z);
         const ch = r.p.charge!;
         ch.visible = w > 0.05;
         if (ch.visible) { const s = 0.05 + w * 0.2 + Math.sin(t * 40) * 0.015; ch.scale.set(s, s, s); ch.rotation.set(t * 5, t * 7, 0); }
@@ -709,22 +894,45 @@ export class RobotLayer {
         break;
       }
       case 'boss': {
+        const ph = Math.max(1, Math.min(3, ai?.phase ?? 1)) as 1 | 2 | 3;
+        const look = BOSS_PHASES[ph];
+        if (ph !== r.bossPhase) {
+          r.bossPhase = ph;
+          r.baseGlow.setHex(look.glow);
+          r.baseEye.setHex(look.eye);
+          r.squash.kick(-6); // a shudder as it changes
+        }
         P.position.y += Math.sin(t * 1.2) * 0.12;
-        P.rotation.z = Math.sin(t * 0.7) * 0.04;
+        P.rotation.z = Math.sin(t * 0.7) * 0.04 * ph;
+        if (ph === 3) { P.position.x += Math.sin(t * 37) * 0.03; P.position.z += Math.sin(t * 29) * 0.03; }
         const ring = r.p.ring!;
-        ring.rotation.y += da * (0.4 + w * w * 6);
-        const open = w * 0.45;
+        ring.rotation.y += da * (look.spin + w * w * 6);
+        // Phase 2 on: smoke off the opened armour; phase 3: sparks pour off too.
+        if (ph >= 2 && dt > 0 && Math.random() < dt * (ph === 3 ? 14 : 6)) {
+          const x = tg.pos[0] + (Math.random() - 0.5) * 2.4, y = tg.pos[1] + 0.6, z = tg.pos[2] + (Math.random() - 0.5) * 2.4;
+          this.c.setRGB(0.15, 0.13, 0.14);
+          this.fx.smoke.spawn(x, y, z, 0, 1.5, 0, this.c, 1.1, 0.5, -0.4, 0.6, 2);
+          if (ph === 3) {
+            this.c.setRGB(1, 0.5, 0.15);
+            for (let i = 0; i < 4; i++) this.fx.sparks.spawn(x, y, z, (Math.random() - 0.5) * 6, 2 + Math.random() * 4, (Math.random() - 0.5) * 6, this.c, 0.4, 0.1, 10, 1.5);
+          }
+        }
+        const open = look.open + w * 0.45;
         r.p.left!.position.x = -1.12 - open;
         r.p.right!.position.x = 1.12 + open;
         r.p.eye!.scale.y = 0.28 * (1 + w * 0.8);
         const spawnW = ai && ai.spawnS > 0 ? clamp01(1 - ai.spawnS / 1.5) : 0;
         r.p.hatch!.position.y = 0.84 + spawnW * 0.25;
         (r.p.hatch as THREE.Mesh).material = spawnW > 0.05 && Math.sin(t * 20) > -0.3 ? r.glow : r.dark;
-        for (const f of r.flames) f.scale.set(0.18, (0.4 + Math.random() * 0.25) * (frozen ? 0 : 1), 0.18);
+        for (const f of r.flames) f.scale.set(0.18 * look.flame, (0.4 + Math.random() * 0.25) * look.flame * (frozen ? 0 : 1), 0.18 * look.flame);
         this.hot(r, w);
         break;
       }
     }
+    // Variant motion on top of the body's.
+    if (r.real === 'healer') r.p.halo!.rotation.y += da * 2.5;
+    else if (r.real === 'splitling') r.p.crystal!.rotation.y += da * 6;
+    else if (r.real === 'sniper' && ai?.act === 1) r.p.barrel!.scale.x = r.p.barrel!.scale.y = 0.07 * (1 + 0.3 * Math.sin(t * 40));
 
     // Status looks. Body tint strongest first; a hit flashes white.
     let tint: THREE.Color | null = null;
@@ -745,7 +953,9 @@ export class RobotLayer {
       body.emissive.copy(tint).multiplyScalar(0.3 * pulse);
     } else {
       body.color.copy(TINT.hurt).lerp(r.baseBody, 0.45 + 0.55 * Math.max(0, tg.hp / tg.maxHp));
-      body.emissive.setRGB(0, 0, 0);
+      // The boss's hull runs hot in phase 3.
+      if (r.bossPhase === 3) body.emissive.setRGB(0.45 + 0.3 * Math.sin(this.time * 8), 0.06, 0.02);
+      else body.emissive.setRGB(0, 0, 0);
     }
     if ((st.charm ?? 0) > 0) r.eye.color.copy(TINT.charmed);
 
@@ -817,7 +1027,7 @@ export class RobotLayer {
   /** The robot bursts: chunks in its colours, sparks, smoke; then the rig is removed (drop). */
   private burst(r: Rig): void {
     const p = r.root.position;
-    const st = ENEMY_STATS[r.kind];
+    const st = ENEMY_STATS[r.real];
     const size = st.radius * r.root.scale.x;
     const n = r.kind === 'swarm' ? 5 : r.kind === 'boss' ? 46 : r.kind === 'shield' ? 18 : 13;
     const darkC = this.c.copy(r.dark.color);

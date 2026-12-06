@@ -4,11 +4,16 @@
 //
 // Inputs:
 //   onEvent(e, sim)   sim events: shots, hits, kills, effects, reloads, hurts, enemy fire
+//                     (bomber lob, sniper crack), enemy spawns, wind-ups (chaser lunge,
+//                     charger dash, sniper charge), the boss's summons and phase changes
+//   onFeed(f)         the room's notices after each step (worldOf(sim).feed): bomb and
+//                     barrel blasts, splits, heal beams, lava and spikes, pickups
 //   onMove(events)    the player's movement events (steps, jumps, landings, dash, slide)
-//   frame(dt, f)      once per rendered frame: polls what has no event (enemy spawns and
-//                     wind-ups, boss stomps, the beam hum, the charge whine, the heartbeat,
+//   frame(dt, f)      once per rendered frame: polls what has no event (the shooter's and
+//                     boss's pre-fire tells, contact buzz, boss stomps, sticky shots landing
+//                     and their fuse beep, the beam hum, the charge whine, the heartbeat,
 //                     phase changes for the stings and the build jingle) and runs the music
-//   typeTick(), toggleMute()
+//   comboMilestone(n), banner(), typeTick(), toggleMute()
 //
 // The graph: sounds → sfx bus, music → music bus, both → master (0 when muted) →
 // compressor → limiter → speakers. A VoiceLimiter caps how many layers sound at
@@ -18,13 +23,15 @@
 
 import type { Recipe } from '../../recipe/schema';
 import type { Sim } from '../../sim/sim';
+import { kindOf as realKind } from '../../sim/enemies';
 import type { SimEvent, Target } from '../../sim/types';
+import type { FeedItem } from '../../sim/world';
 import type { MoveEvent } from '../player';
 import { PLAYER } from '../player';
 import { musicIntensity, musicStep, musicTempo, stepSeconds, type MusicNote } from '../audio/music';
 import {
-  beamHum, blockedSound, chargeWhine, effectSound, enemySound, fireSound, gunVoice, heartbeatPeriod, hitSound,
-  killSound, loadMuted, playerSound, reloadSound, saveMuted, uiSound, VoiceLimiter,
+  beamHum, blockedSound, chargeWhine, comboSound, effectSound, enemySound, fireSound, gunVoice, heartbeatPeriod, hitSound,
+  killSound, loadMuted, playerSound, reloadSound, roomSound, saveMuted, uiSound, VoiceLimiter,
   type EnemyKindName, type GunVoice, type Layer, type Sound, type UiCue,
 } from '../audio/sounds';
 
@@ -52,7 +59,11 @@ export interface AudioFrame {
   charge01: number;
 }
 
-interface EnemySeen { kind: EnemyKindName; fireS: number; spawnS: number; contactS: number; x: number; z: number; walked: number }
+interface EnemySeen { kind: EnemyKindName; fireS: number; contactS: number; x: number; z: number; walked: number }
+/** A sticky shot this far from the end of its life beeps (its fuse is about to run out). */
+const MINE_BEEP_S = 0.45;
+/** Blasts at least this wide are barrels (BARREL_BLAST 4.5); smaller ones are bomber shells. */
+const BARREL_RADIUS = 4;
 
 const rand = () => Math.random();
 
@@ -78,6 +89,10 @@ export class Audio {
   // Polled state.
   private sim: Sim | null = null;
   private readonly enemies = new Map<number, EnemySeen>();
+  /** Sticky shots heard landing, and heard beeping (by shot id; pruned as the shots go). */
+  private readonly stuck = new Set<number>();
+  private readonly beeped = new Set<number>();
+  private pruneN = 0;
   private phase = '';
   private pips = -1;
   private heartT = 0;
@@ -216,12 +231,57 @@ export class Audio {
           if (s) this.play(s, `enemyFire:${kindOf(sim, e.target)}`);
           break;
         }
+        case 'enemySpawn': {
+          const k = e.kind as EnemyKindName;
+          const s = enemySound(k, 'spawn', rand);
+          if (s) this.play(s, `spawn:${k}`);
+          break;
+        }
+        case 'enemyWindup': {
+          const k = e.kind as EnemyKindName;
+          const s = enemySound(k, 'windup', rand);
+          if (s) this.play(s, `windup:${k}`);
+          break;
+        }
+        case 'bossSummon':
+          this.play(roomSound('bossSummon', rand), 'bossSummon');
+          break;
+        case 'bossPhase':
+          this.play(roomSound('bossPhase', rand), 'bossPhase');
+          break;
         default:
           break;
       }
     } catch {
       // A failed sound is not worth a broken frame.
     }
+  }
+
+  /** One of the room's notices from the last step (worldOf(sim).feed). */
+  onFeed(f: FeedItem): void {
+    if (!this.live()) return;
+    try {
+      switch (f.t) {
+        case 'blast': this.play(roomSound((f.value ?? 0) >= BARREL_RADIUS ? 'barrelBlast' : 'bombBlast', rand), 'blast'); break;
+        case 'split': this.play(roomSound('split', rand), 'split'); break;
+        case 'heal': this.play(roomSound('healBeam', rand), 'healBeam'); break;
+        case 'hazard': this.play(roomSound(f.kind === 'lava' ? 'lava' : 'spikes', rand), 'hazard'); break;
+        case 'pickup': this.play(roomSound(f.kind === 'pip' ? 'pickupPip' : 'pickupOvercharge', rand), 'pickup'); break;
+        default: break; // phase: the bossPhase event plays it
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  /** The kill chain reached `n` (5, 10, …). */
+  comboMilestone(n: number): void {
+    if (this.live()) this.play(comboSound(n), 'combo');
+  }
+
+  /** The room's modifier banner came up. */
+  banner(): void {
+    if (this.live()) this.play(roomSound('banner', rand), 'banner');
   }
 
   /** The player's movement events from one step. */
@@ -253,6 +313,7 @@ export class Audio {
       this.lastCharge = f.charge01;
       this.pollPhase(f, dt);
       this.pollEnemies(f.sim, fighting);
+      this.pollSticky(f.sim);
       this.pollPips(f.sim.player.pips, fighting, dt);
 
       const v = this.voiceOf(f.sim.recipe);
@@ -298,28 +359,24 @@ export class Audio {
       alive.add(tg.id);
       const ai = tg.ai;
       let seen = this.enemies.get(tg.id);
+      // Spawns, lunges, dashes, sniper charges and boss summons come as sim events (onEvent).
       if (!seen) {
-        seen = { kind: tg.kind, fireS: ai?.fireS ?? 0, spawnS: ai?.spawnS ?? 0, contactS: ai?.contactS ?? 0, x: tg.pos[0], z: tg.pos[2], walked: 0 };
+        seen = { kind: realKind(tg), fireS: ai?.fireS ?? 0, contactS: ai?.contactS ?? 0, x: tg.pos[0], z: tg.pos[2], walked: 0 };
         this.enemies.set(tg.id, seen);
-        const s = enemySound(tg.kind, 'spawn', rand);
-        if (s && fighting) this.play(s, `spawn:${tg.kind}`);
         continue;
       }
       if (ai && fighting) {
-        // Shooter about to fire, boss about to burst: a rising tell.
-        const tell = tg.kind === 'shooter' ? 0.4 : tg.kind === 'boss' ? 0.6 : -1;
+        // A plain shooter about to fire, the boss about to burst: a rising tell (no event for these).
+        const tell = seen.kind === 'shooter' ? 0.4 : seen.kind === 'boss' ? 0.6 : -1;
         if (tell > 0 && seen.fireS > tell && ai.fireS <= tell) this.cue(tg, 'windup');
-        // Boss about to spawn swarm: roar.
-        if (tg.kind === 'boss' && seen.spawnS > 1 && ai.spawnS <= 1) this.cue(tg, 'roar');
         // Contact wind-up (shield, swarm): a buzz as it starts.
-        if (seen.contactS <= 0 && ai.contactS > 0) this.cue(tg, 'windup');
+        if ((seen.kind === 'shield' || seen.kind === 'swarm') && seen.contactS <= 0 && ai.contactS > 0) this.cue(tg, 'windup');
         if (tg.kind === 'boss') {
           seen.walked += Math.hypot(tg.pos[0] - seen.x, tg.pos[2] - seen.z);
           if (seen.walked >= STOMP_M) { seen.walked = 0; this.cue(tg, 'stomp'); }
         }
       }
       seen.fireS = ai?.fireS ?? 0;
-      seen.spawnS = ai?.spawnS ?? 0;
       seen.contactS = ai?.contactS ?? 0;
       seen.x = tg.pos[0];
       seen.z = tg.pos[2];
@@ -327,9 +384,26 @@ export class Audio {
     for (const id of this.enemies.keys()) if (!alive.has(id)) this.enemies.delete(id);
   }
 
-  private cue(tg: Target, cue: 'windup' | 'roar' | 'stomp'): void {
+  private cue(tg: Target, cue: 'windup' | 'stomp'): void {
     const s = enemySound(tg.kind, cue, rand);
     if (s) this.play(s, `${cue}:${tg.kind}`);
+  }
+
+  /** Sticky shots: a click as each lands, a double beep just before its fuse runs out. */
+  private pollSticky(sim: Sim): void {
+    for (const sh of sim.shots) {
+      if (!sh.stuck || sh.dead) continue;
+      if (!this.stuck.has(sh.id)) { this.stuck.add(sh.id); this.play(roomSound('stick', rand), 'stick'); }
+      if (sh.recipe.projectile.lifeS - sh.age <= MINE_BEEP_S && !this.beeped.has(sh.id)) {
+        this.beeped.add(sh.id);
+        this.play(roomSound('mineBeep', rand), 'mineBeep');
+      }
+    }
+    // Every second or so, forget shots that are gone.
+    if (++this.pruneN >= 60 && (this.stuck.size > 0 || this.beeped.size > 0)) {
+      this.pruneN = 0;
+      for (const id of this.stuck) if (!sim.shots.some((x) => x.id === id)) { this.stuck.delete(id); this.beeped.delete(id); }
+    }
   }
 
   private pollPips(pips: number, fighting: boolean, dt: number): void {
@@ -541,8 +615,9 @@ export class Audio {
 
 const midiHz = (m: number) => 440 * 2 ** ((m - 69) / 12);
 
+/** The real kind (variant or base) of target `id`; barrels and range posts are dummies. */
 function kindOf(sim: Sim, id: number): EnemyKindName {
-  for (const tg of sim.targets) if (tg.id === id) return tg.kind;
+  for (const tg of sim.targets) if (tg.id === id) return tg.kind === 'dummy' ? 'dummy' : realKind(tg);
   return 'dummy';
 }
 

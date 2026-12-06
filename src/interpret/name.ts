@@ -70,10 +70,26 @@ const STOP = new Set(`a an the that which who it its i im me my mine you your we
 /** Before a word, these make it a verb or a predicate ("that bounce", "it freezes"), not a modifier. */
 const VERB_LEAD = new Set(['that', 'which', 'who', 'it', 'they', 'and', 'to', 'will', 'can', 'is', 'are', 'also']);
 
-/** Every word a name can contain that the prompt need not: adjectives, agents, kind nouns and "of". */
+/** Verbs of throwing and shooting: they never read as a modifier ("throws grenades" is not a "Throws Grenade"). */
+const VERB_WORDS = new Set(['throw', 'throws', 'thrown', 'throwing', 'toss', 'tosses', 'tossing', 'lob', 'lobs', 'lobbed', 'lobbing',
+  'hurl', 'hurls', 'yeeted', ...Object.keys(AGENT)]);
+
+/** Every word a name can contain that the prompt need not: adjectives, agents, kind nouns, payload nouns and "of". */
 export const NAMER_WORDS: ReadonlySet<string> = new Set(
   [...Object.values(EFFECT_ADJ), ...Object.values(FLIGHT_ADJ), ...Object.values(AGENT), ...Object.values(KIND_NOUN), 'of',
-    ...LEXICON.flatMap((e) => (e.name ? [e.name] : []))].map((w) => w.toLowerCase()));
+    ...LEXICON.flatMap((e) => (e.name ? [e.name] : [])),
+    ...LEXICON.flatMap((e) => (e.noun ? e.noun.split(' ').filter((w) => w !== '*') : []))].map((w) => w.toLowerCase()));
+
+/** A payload's noun words for the phrase typed ("c4" with "* Launcher" → ["c4", "launcher"]). */
+export function payloadNoun(template: string, typed: readonly string[]): string[] {
+  const ws: string[] = [];
+  for (const w of template.split(' ')) {
+    if (w === '*') {
+      typed.forEach((t, i) => ws.push(i === typed.length - 1 ? singular(t) : t));
+    } else ws.push(w.toLowerCase());
+  }
+  return ws;
+}
 
 function title(w: string): string {
   if (w === 'of') return w;
@@ -146,7 +162,10 @@ export function shortName(p: NameParts): string {
   let noun: string[];
   let maxMods = 2;
   let onlyEffects = false;
+  /** A payload ("mines", "c4") names the gun when nothing else does: "Minelayer", "C4 Launcher". */
+  const payload = !p.noun && !p.child && !p.thing ? p.hits.find((h) => h.entry.noun) : undefined;
   if (p.noun) noun = [...p.noun.words];
+  else if (payload) { noun = payloadNoun(payload.entry.noun!, payload.typed); maxMods = 1; }
   else if (p.thing) { noun = [p.thing.word, (AGENT[p.thing.verb] ?? 'Shooter').toLowerCase()]; maxMods = 1; onlyEffects = true; }
   else if (p.gunWordAt >= 0) noun = [p.toks[p.gunWordAt]!];
   else noun = [KIND_NOUN[p.kind].toLowerCase()];
@@ -166,6 +185,9 @@ export function shortName(p: NameParts): string {
   if (p.noun && p.thing && !nounWords.has(p.thing.word)) { mods.push({ words: [p.thing.word], prio: 4, at: p.thing.at }); seen.add(p.thing.word); }
   for (const h of p.hits) {
     if (p.thing && h.at <= p.thing.at && p.thing.at < h.at + h.len) continue;
+    if (h === payload) continue;
+    // "throws", "lobs": how it fires is in the noun already.
+    if (h.typed.length === 1 && VERB_WORDS.has(h.typed[0]!)) continue;
     const prio = priority(h.entry);
     if (onlyEffects && prio < 3) continue;
     // A part that repeats the noun ("homing rockets" on a rocket launcher) adds nothing.
@@ -179,7 +201,7 @@ export function shortName(p: NameParts): string {
   }
 
   // Nothing to compose from: the prompt's own words.
-  if (!p.noun && !p.thing && !p.child && mods.length === 0) {
+  if (!p.noun && !payload && !p.thing && !p.child && mods.length === 0) {
     const own = wordsName(p.toks);
     if (own) return own;
   }

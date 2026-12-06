@@ -1,7 +1,22 @@
-// The HUD: room, enemies left and health along the top, a banner under them, the prompts that made the gun in the
-// bottom-left corner (always visible), the gun's one-line description, ammo,
-// model status, a crosshair, the text box for typing a gun, a pause notice and
-// a card slot (the death card, Task 15). Plain DOM; styles live in index.html.
+// The HUD, plain DOM (styles in index.html), laid out like a fast arena shooter:
+//   top left      room, enemies left and the wave, model status
+//   top centre    a banner (room cleared, death), the boss bar with its phase pips
+//   top right     score, combo multiplier with its draining timer, the kill feed
+//   centre        a crosshair that opens with spread, fire and movement; damage-
+//                 direction wedges; arrows to the last few enemies; pickup toasts;
+//                 the room's modifier banner; the pause notice, the text box, the card
+//   bottom left   health pips (with shield and overcharge chips) above the prompts
+//                 that made the gun and its description — always visible
+//   bottom centre speed and the dash cooldown
+//   bottom right  ammo, big, with the reload bar
+// The screen edge reddens at low health. Hit and kill markers are fx.ts's (on the
+// crosshair, in 3D); this file never draws them.
+//
+// `Hud` is what the run and the range write (each only while its mode is active);
+// `ArenaHud` (hud.arena) is what main.ts writes every frame from the active mode.
+// Every write happens only when the shown value changes (rounded to what can be seen).
+
+import { FEED_LIFE_S, KillFeed, feedText, type FeedTone, type ScreenPoint, type ToastTone } from './hudmodel';
 
 export interface Hud {
   /** Opens the text box with `label` and resolves with what was typed, trimmed ('' for an empty Enter; null when cancelled with Escape). */
@@ -28,7 +43,71 @@ export interface Hud {
   hideCard(): void;
 }
 
+/** What main.ts hands the arena HUD each frame (one object, reused). */
+export interface HudFrame {
+  /** The run's own widgets (score, combo, wave, boss) show; false in the range. */
+  run: boolean;
+  score: number;
+  /** Kills chained, the multiplier they give and 0..1 of the chain's timer left. */
+  combo: number;
+  comboMult: number;
+  combo01: number;
+  /** Wave entries arrived so far and in all (0 of 0 hides it). */
+  wave: number;
+  waves: number;
+  /** A boss is alive: its hp 0..1 and phase 1–3. */
+  boss: boolean;
+  bossHp01: number;
+  bossPhase: number;
+  ammo: number;
+  mag: number;
+  /** 0..1 through a reload; -1 when not reloading. */
+  reload01: number;
+  /** Charge gun held, 0..1. */
+  charge01: number;
+  /** Dash ready 0..1 (1 = ready). */
+  dash01: number;
+  /** Horizontal speed, m/s. */
+  speed: number;
+  /** Crosshair gap, px. */
+  gap: number;
+  pips: number;
+  shieldS: number;
+  boostS: number;
+}
+
+export function emptyFrame(): HudFrame {
+  return {
+    run: false, score: 0, combo: 0, comboMult: 1, combo01: 0, wave: 0, waves: 0, boss: false, bossHp01: 0, bossPhase: 1,
+    ammo: 0, mag: 0, reload01: -1, charge01: 0, dash01: 1, speed: 0, gap: 4, pips: 5, shieldS: 0, boostS: 0,
+  };
+}
+
+export interface ArenaHud {
+  /** Draws what changed in `f`; ages the kill feed by `dt`. */
+  frame(f: HudFrame, dt: number): void;
+  /** A kill feed line. */
+  kill(text: string, tone: FeedTone): void;
+  /** A short notice that rises and fades (pickups, hazards, boss phases, combo milestones). */
+  toast(text: string, tone: ToastTone): void;
+  /** A hit came from `angle` (radians, 0 ahead, π/2 right; hudmodel.hurtAngle). */
+  hurt(angle: number): void;
+  /** Arrows for the first `n` of `points` (off-screen ones only); screen size in px. */
+  arrows(points: readonly ScreenPoint[], n: number, w: number, h: number): void;
+  /** The room's modifiers across the middle for a few seconds (nothing for none). */
+  modifiers(items: readonly { label: string; blurb: string }[]): void;
+  /** Clears the feed, toasts, arrows and wedges (a new room, switching modes). */
+  reset(): void;
+}
+
+export interface GameHud extends Hud {
+  readonly arena: ArenaHud;
+}
+
 const MAX_PIPS = 5;
+const ARROWS = 4;
+const WEDGES = 4;
+const MODIFIER_S = 3.2;
 
 function div(parent: HTMLElement, cls: string): HTMLDivElement {
   const el = document.createElement('div');
@@ -37,20 +116,90 @@ function div(parent: HTMLElement, cls: string): HTMLDivElement {
   return el;
 }
 
-export function createHud(root: HTMLElement): Hud {
+/** Sets textContent only when it differs. */
+function text(el: HTMLElement, s: string): void {
+  if (el.textContent !== s) el.textContent = s;
+}
+
+export function createHud(root: HTMLElement): GameHud {
   root.classList.add('hud');
-  const top = div(root, 'hud-top');
-  const room = div(top, 'hud-room');
-  const enemies = div(top, 'hud-enemies');
-  const pips = div(top, 'hud-pips');
-  const model = div(top, 'hud-model');
+  const vignette = div(root, 'hud-vignette');
+
+  // Top left.
+  const topLeft = div(root, 'hud-tl');
+  const room = div(topLeft, 'hud-room');
+  const enemies = div(topLeft, 'hud-enemies');
+  const wave = div(topLeft, 'hud-wave');
+  const model = div(topLeft, 'hud-model');
+
+  // Top centre.
   const banner = div(root, 'hud-banner');
   banner.hidden = true;
-  div(root, 'hud-crosshair');
+  const boss = div(root, 'hud-boss');
+  boss.hidden = true;
+  const bossName = div(boss, 'hud-boss-name');
+  bossName.textContent = 'WARDEN';
+  const bossBar = div(boss, 'hud-boss-bar');
+  const bossFill = div(bossBar, 'hud-boss-fill');
+  const bossPips = div(boss, 'hud-boss-pips');
+  const phasePips = [1, 2, 3].map(() => div(bossPips, 'hud-boss-pip'));
+
+  // Top right.
+  const topRight = div(root, 'hud-tr');
+  const score = div(topRight, 'hud-score');
+  const combo = div(topRight, 'hud-combo');
+  combo.hidden = true;
+  const comboText = div(combo, 'hud-combo-text');
+  const comboBar = div(combo, 'hud-combo-bar');
+  const comboFill = div(comboBar, 'hud-combo-fill');
+  const feedEl = div(topRight, 'hud-feed');
+
+  // Centre.
+  const cross = div(root, 'hud-crosshair');
+  for (const c of ['t', 'b', 'l', 'r']) div(cross, `hud-cross-tick hud-cross-${c}`);
+  div(cross, 'hud-cross-dot');
+  const wedgeRing = div(root, 'hud-wedges');
+  const wedges = Array.from({ length: WEDGES }, () => div(wedgeRing, 'hud-wedge'));
+  let nextWedge = 0;
+  const arrowLayer = div(root, 'hud-arrows');
+  const arrowEls = Array.from({ length: ARROWS }, () => { const a = div(arrowLayer, 'hud-arrow'); a.hidden = true; return a; });
+  const arrowShown = Array.from({ length: ARROWS }, () => ({ on: false, x: NaN, y: NaN, a: NaN }));
+  const toasts = div(root, 'hud-toasts');
+  const mods = div(root, 'hud-mods');
+  mods.hidden = true;
+
+  // Bottom left: health above the prompts.
   const corner = div(root, 'hud-corner');
   const prompts = div(corner, 'hud-prompts');
   const description = div(corner, 'hud-description');
-  const ammo = div(root, 'hud-ammo');
+  const health = div(root, 'hud-health');
+  const pipEls = Array.from({ length: MAX_PIPS }, () => div(health, 'hud-pip'));
+  const shieldChip = div(health, 'hud-chip hud-chip-shield');
+  shieldChip.textContent = 'SHIELD';
+  shieldChip.hidden = true;
+  const boostChip = div(health, 'hud-chip hud-chip-boost');
+  boostChip.textContent = 'OVERCHARGE';
+  boostChip.hidden = true;
+
+  // Bottom centre.
+  const move = div(root, 'hud-move');
+  const speed = div(move, 'hud-speed');
+  const dash = div(move, 'hud-dash');
+  const dashFill = div(dash, 'hud-dash-fill');
+  const dashLabel = div(dash, 'hud-dash-label');
+  dashLabel.textContent = 'DASH';
+
+  // Bottom right.
+  const ammoBox = div(root, 'hud-ammo');
+  const ammoNow = document.createElement('span');
+  ammoNow.className = 'hud-ammo-now';
+  const ammoMag = document.createElement('span');
+  ammoMag.className = 'hud-ammo-mag';
+  ammoBox.append(ammoNow, ammoMag);
+  const reloadBar = div(ammoBox, 'hud-reload');
+  const reloadFill = div(reloadBar, 'hud-reload-fill');
+  reloadBar.hidden = true;
+
   const paused = div(root, 'hud-paused');
   paused.hidden = true;
   const card = div(root, 'hud-card');
@@ -72,13 +221,13 @@ export function createHud(root: HTMLElement): Hud {
 
   let resolveAsk: ((text: string | null) => void) | null = null;
 
-  function closeBox(text: string | null): void {
+  function closeBox(t: string | null): void {
     const r = resolveAsk;
     if (!r) return;
     resolveAsk = null;
     box.hidden = true;
     input.blur();
-    r(text);
+    r(t);
   }
 
   input.addEventListener('keydown', (e) => {
@@ -88,11 +237,199 @@ export function createHud(root: HTMLElement): Hud {
   });
   input.addEventListener('keyup', (e) => e.stopPropagation());
 
-  const hud: Hud = {
+  let shownPips = -1;
+  function pips(n: number): void {
+    const k = Math.max(0, Math.min(MAX_PIPS, Math.round(n)));
+    if (k === shownPips) return;
+    const lost = shownPips > k;
+    shownPips = k;
+    pipEls.forEach((el, i) => el.classList.toggle('on', i < k));
+    health.classList.toggle('low', k <= 2);
+    if (lost) health.animate([{ transform: 'translateX(-4px)' }, { transform: 'translateX(4px)' }, { transform: 'none' }], { duration: 180 });
+    // The screen edge reddens at 2 pips and pulses at 1.
+    vignette.className = k <= 1 ? 'hud-vignette crit' : k === 2 ? 'hud-vignette low' : 'hud-vignette';
+  }
+
+  // ------------------------------------------------------------ the arena HUD
+
+  const feed = new KillFeed();
+  let feedVersion = -1;
+  /** What each widget shows now (NaN / '' forces the first write). */
+  const shown = {
+    run: null as boolean | null, score: '', combo: '', combo01: NaN, wave: '', boss: null as boolean | null, bossHp: NaN, bossPhase: -1,
+    ammo: '', mag: '', reload: NaN, charge: NaN, dash: NaN, dashReady: null as boolean | null, speed: '', gap: NaN,
+    shield: null as boolean | null, boost: null as boolean | null,
+  };
+  let modsLeft = 0;
+
+  const arena: ArenaHud = {
+    frame(f, dt) {
+      pips(f.pips);
+      if (f.run !== shown.run) {
+        shown.run = f.run;
+        score.hidden = !f.run;
+        wave.hidden = !f.run;
+        if (!f.run) { combo.hidden = true; shown.combo = ''; }
+      }
+      if (f.run) {
+        const sc = String(Math.round(f.score)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+        if (sc !== shown.score) {
+          const up = shown.score !== '';
+          shown.score = sc;
+          score.textContent = sc;
+          if (up) score.animate([{ transform: 'scale(1.18)' }, { transform: 'none' }], { duration: 160 });
+        }
+        const cs = f.combo >= 2 ? `×${f.comboMult.toFixed(1)} · ${f.combo} chain` : '';
+        if (cs !== shown.combo) {
+          const grew = cs !== '' && shown.combo !== '';
+          shown.combo = cs;
+          combo.hidden = cs === '';
+          comboText.textContent = cs;
+          combo.classList.toggle('hot', f.combo >= 10);
+          if (grew) comboText.animate([{ transform: 'scale(1.3)' }, { transform: 'none' }], { duration: 140 });
+        }
+        const c01 = Math.round(f.combo01 * 60) / 60;
+        if (cs !== '' && c01 !== shown.combo01) { shown.combo01 = c01; comboFill.style.transform = `scaleX(${c01})`; }
+        const wv = f.waves > 0 ? `WAVE ${Math.min(f.wave, f.waves)}/${f.waves}` : '';
+        if (wv !== shown.wave) { shown.wave = wv; wave.textContent = wv; }
+      }
+      const showBoss = f.run && f.boss;
+      if (showBoss !== shown.boss) { shown.boss = showBoss; boss.hidden = !showBoss; shown.bossPhase = -1; }
+      if (showBoss) {
+        const hp = Math.round(f.bossHp01 * 400) / 400;
+        if (hp !== shown.bossHp) { shown.bossHp = hp; bossFill.style.transform = `scaleX(${hp})`; }
+        if (f.bossPhase !== shown.bossPhase) {
+          shown.bossPhase = f.bossPhase;
+          phasePips.forEach((p, i) => { p.classList.toggle('on', i < f.bossPhase); });
+          boss.className = `hud-boss phase-${Math.max(1, Math.min(3, f.bossPhase))}`;
+        }
+      }
+
+      // Ammo and reload.
+      const reloading = f.reload01 >= 0;
+      const an = reloading ? '—' : String(f.ammo);
+      if (an !== shown.ammo) { shown.ammo = an; ammoNow.textContent = an; ammoBox.classList.toggle('empty', !reloading && f.ammo === 0); }
+      const mg = `/${f.mag}`;
+      if (mg !== shown.mag) { shown.mag = mg; ammoMag.textContent = mg; }
+      const bar = reloading ? Math.round(f.reload01 * 60) / 60 : f.charge01 > 0 ? -1 - Math.round(f.charge01 * 60) / 60 : NaN;
+      if (bar !== shown.reload && !(Number.isNaN(bar) && Number.isNaN(shown.reload))) {
+        shown.reload = bar;
+        reloadBar.hidden = Number.isNaN(bar);
+        if (!Number.isNaN(bar)) {
+          const v = bar >= 0 ? bar : -1 - bar;
+          reloadFill.style.transform = `scaleX(${v})`;
+          reloadBar.classList.toggle('charge', bar < 0);
+        }
+      }
+
+      // Movement.
+      const sp = `${Math.round(f.speed)} m/s`;
+      if (sp !== shown.speed) { shown.speed = sp; speed.textContent = sp; move.classList.toggle('fast', f.speed > 10); }
+      const d01 = Math.round(f.dash01 * 40) / 40;
+      if (d01 !== shown.dash) { shown.dash = d01; dashFill.style.transform = `scaleX(${d01})`; }
+      const ready = f.dash01 >= 1;
+      if (ready !== shown.dashReady) { shown.dashReady = ready; dash.classList.toggle('ready', ready); }
+
+      const gap = Math.round(f.gap);
+      if (gap !== shown.gap) { shown.gap = gap; cross.style.setProperty('--gap', `${gap}px`); }
+
+      const sh = f.shieldS > 0;
+      if (sh !== shown.shield) { shown.shield = sh; shieldChip.hidden = !sh; }
+      const bo = f.boostS > 0;
+      if (bo !== shown.boost) { shown.boost = bo; boostChip.hidden = !bo; }
+
+      // Kill feed.
+      feed.step(dt);
+      if (feed.version !== feedVersion) {
+        feedVersion = feed.version;
+        feedEl.replaceChildren(...feed.lines.map((l) => {
+          const el = document.createElement('div');
+          el.className = `hud-feed-line ${l.tone}`;
+          el.textContent = feedText(l);
+          el.style.opacity = String(Math.min(1, (FEED_LIFE_S - l.ageS) / 0.6));
+          return el;
+        }));
+      } else if (feed.lines.length > 0) {
+        // Fade the oldest line in its last 0.6 s (one write per frame while it fades).
+        const last = feed.lines[feed.lines.length - 1]!;
+        const left = FEED_LIFE_S - last.ageS;
+        if (left < 0.6) (feedEl.lastElementChild as HTMLElement | null)?.style.setProperty('opacity', (left / 0.6).toFixed(2));
+      }
+
+      if (modsLeft > 0) {
+        modsLeft -= dt;
+        if (modsLeft <= 0) mods.hidden = true;
+      }
+    },
+    kill(t, tone) { feed.push(t, tone); },
+    toast(t, tone) {
+      const el = div(toasts, `hud-toast ${tone}`);
+      el.textContent = t;
+      while (toasts.childElementCount > 4) toasts.firstElementChild!.remove();
+      const a = el.animate([
+        { transform: 'translateY(8px) scale(0.9)', opacity: 0 },
+        { transform: 'translateY(0) scale(1.05)', opacity: 1, offset: 0.12 },
+        { transform: 'translateY(0)', opacity: 1, offset: 0.75 },
+        { transform: 'translateY(-16px)', opacity: 0 },
+      ], { duration: 1600, easing: 'ease-out' });
+      a.onfinish = () => el.remove();
+    },
+    hurt(angle) {
+      const w = wedges[nextWedge]!;
+      nextWedge = (nextWedge + 1) % WEDGES;
+      w.style.transform = `rotate(${angle.toFixed(3)}rad)`;
+      w.animate([{ opacity: 1 }, { opacity: 1, offset: 0.3 }, { opacity: 0 }], { duration: 900, easing: 'ease-in' });
+    },
+    arrows(points, n, w, h) {
+      for (let i = 0; i < ARROWS; i++) {
+        const el = arrowEls[i]!;
+        const s = arrowShown[i]!;
+        const p = i < n ? points[i] : undefined;
+        const on = !!p && !p.onScreen;
+        if (on !== s.on) { s.on = on; el.hidden = !on; }
+        if (!on || !p) continue;
+        const x = Math.round((p.x * 0.5 + 0.5) * w);
+        const y = Math.round((0.5 - p.y * 0.5) * h);
+        const a = Math.round(-p.angle * 50) / 50;
+        if (x === s.x && y === s.y && a === s.a) continue;
+        s.x = x; s.y = y; s.a = a;
+        el.style.transform = `translate(${x}px, ${y}px) rotate(${a}rad)`;
+      }
+    },
+    modifiers(items) {
+      if (items.length === 0) { mods.hidden = true; modsLeft = 0; return; }
+      mods.replaceChildren(...items.map((m) => {
+        const el = document.createElement('div');
+        el.className = 'hud-mod';
+        const l = document.createElement('div');
+        l.className = 'hud-mod-label';
+        l.textContent = m.label;
+        const b = document.createElement('div');
+        b.className = 'hud-mod-blurb';
+        b.textContent = m.blurb;
+        el.append(l, b);
+        return el;
+      }));
+      mods.hidden = false;
+      modsLeft = MODIFIER_S;
+      mods.animate([{ transform: 'translate(-50%, 0) scale(1.4)', opacity: 0 }, { transform: 'translate(-50%, 0) scale(1)', opacity: 1 }], { duration: 260, easing: 'ease-out' });
+    },
+    reset() {
+      feed.clear();
+      toasts.replaceChildren();
+      mods.hidden = true;
+      modsLeft = 0;
+      for (let i = 0; i < ARROWS; i++) { arrowEls[i]!.hidden = true; arrowShown[i]!.on = false; }
+      for (const w of wedges) w.getAnimations().forEach((a) => a.cancel());
+    },
+  };
+
+  const hud: GameHud = {
+    arena,
     get asking() { return resolveAsk !== null; },
-    askForGun(text) {
+    askForGun(t) {
       closeBox(null);
-      (label.firstChild as HTMLElement).textContent = text;
+      (label.firstChild as HTMLElement).textContent = t;
       input.value = '';
       box.hidden = false;
       input.focus();
@@ -106,22 +443,19 @@ export function createHud(root: HTMLElement): Hud {
         return el;
       }));
     },
-    setPips(n) {
-      const k = Math.max(0, Math.min(MAX_PIPS, Math.round(n)));
-      pips.textContent = '♥'.repeat(k) + '░'.repeat(MAX_PIPS - k);
+    setPips: pips,
+    setRoom(t) { text(room, t); },
+    setEnemies(n) { text(enemies, n === null ? '' : `${n} ${n === 1 ? 'ENEMY' : 'ENEMIES'} LEFT`); },
+    setBanner(t) {
+      banner.hidden = t === null;
+      text(banner, t ?? '');
     },
-    setRoom(text) { room.textContent = text; },
-    setEnemies(n) { enemies.textContent = n === null ? '' : `${n} left`; },
-    setBanner(text) {
-      banner.hidden = text === null;
-      banner.textContent = text ?? '';
-    },
-    setAmmo(a, mag) { ammo.textContent = `${a} / ${mag}`; },
-    setDescription(s) { description.textContent = s; },
-    setModelStatus(s) { model.textContent = s; },
+    setAmmo(a, mag) { text(ammoNow, String(a)); text(ammoMag, `/${mag}`); },
+    setDescription(s) { text(description, s); },
+    setModelStatus(s) { text(model, s); },
     setPaused(message) {
       paused.hidden = message === null;
-      paused.textContent = message ?? '';
+      text(paused, message ?? '');
     },
     showCard(el) {
       card.replaceChildren(el);

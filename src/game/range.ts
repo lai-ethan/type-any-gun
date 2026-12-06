@@ -1,5 +1,7 @@
-// The practice range (Task 14 moved it out of main.ts): the pillars arena with
-// six dummies that come back 3 s after dying, pips that refill at 0, and guns
+// The practice range (Task 14 moved it out of main.ts): RANGE_LAYOUT's lane of
+// dummies at 5–50 m, a bounce wall with dummies behind it, a cluster for
+// explosions, a dummy on a tower and one strafing side to side (rooms.ts,
+// RANGE_DUMMIES). Dummies come back 3 s after dying, pips refill at 0, and guns
 // typed freely. Entering takes a copy of the run's gun and prompts; nothing
 // typed here reaches the run. A prompt starting "new " or "new:" starts a
 // fresh gun; any other prompt changes the current one. Builds run one at a
@@ -7,21 +9,26 @@
 
 import { interpret as interpretText, type InterpretDeps, type InterpretResult } from '../interpret/index';
 import type { Recipe } from '../recipe/schema';
-import type { Sim } from '../sim/sim';
+import { DT, type Sim } from '../sim/sim';
 import type { SimEvent, Vec3 } from '../sim/types';
 import { RANGE_ROOM, arm } from './arm';
 import type { Hud } from './hud';
 import { PLAYER } from './player';
-import { RANGE_LAYOUT, type Layout } from './rooms';
+import { RANGE_LAYOUT, type Layout, type RangeDummy } from './rooms';
 import { clipPrompts, gunDescription, promptLines, type Calibrator, type GunListener, type Interpreter } from './run';
 
 /** Dummies: hp 100, back 3 s after dying. Centres at chest height so a level shot hits. */
 export const DUMMY_HP = 100;
 export const DUMMY_RADIUS = 0.6;
 export const DUMMY_RESPAWN_S = 3;
-export const DUMMY_SPOTS: readonly Vec3[] = [
-  [-7, 1.3, -6], [-3.5, 1.3, -9], [0, 1.3, -11], [3.5, 1.3, -9], [7, 1.3, -6], [0, 1.3, -3],
-];
+/** Every dummy's home (hit centre), in RANGE_LAYOUT order. */
+export const DUMMY_SPOTS: readonly Vec3[] = (RANGE_LAYOUT.dummies ?? []).map((d) => d.pos);
+
+/** Where a strafing dummy is at sim time `t`: a smooth swing along x about its home. */
+export function strafeX(d: RangeDummy, t: number): number {
+  const s = d.strafe;
+  return s ? d.pos[0] + s.amp * Math.sin((2 * Math.PI * t) / s.periodS) : d.pos[0];
+}
 const RANGE_SEED = 1;
 const EPS = 1e-9;
 
@@ -48,8 +55,8 @@ export class Range {
   /** Prompts typed but still building, in order. */
   private readonly pending: string[] = [];
   private readonly deps: RangeDeps;
-  /** Home spot by dummy id, and the sim time each dead one was first seen dead. */
-  private readonly homes = new Map<number, Vec3>();
+  /** Home spot (and path) by dummy id, and the sim time each dead one was first seen dead. */
+  private readonly homes = new Map<number, RangeDummy>();
   private readonly diedAt = new Map<number, number>();
   private queue: Promise<unknown> = Promise.resolve();
   /** False while the run has the HUD (main.ts switches it): the range then writes nothing to it. */
@@ -60,8 +67,8 @@ export class Range {
     this.sim = deps.makeSim(this.layout, RANGE_SEED);
     this.sim.player.pos = [...this.layout.playerStart];
     this.sim.player.pips = PLAYER.pips;
-    for (const spot of DUMMY_SPOTS) {
-      this.homes.set(this.sim.addTarget({ kind: 'dummy', pos: spot, hp: DUMMY_HP, radius: DUMMY_RADIUS }), spot);
+    for (const d of this.layout.dummies ?? []) {
+      this.homes.set(this.sim.addTarget({ kind: 'dummy', pos: d.pos, hp: DUMMY_HP, radius: DUMMY_RADIUS }), d);
     }
   }
 
@@ -104,18 +111,28 @@ export class Range {
     }
   }
 
-  /** After each sim step: dummies dead for DUMMY_RESPAWN_S come back at their spots. */
+  /** After each sim step: strafing dummies move; dummies dead for DUMMY_RESPAWN_S come back at their spots. */
   update(): void {
     const sim = this.sim;
     for (const tg of sim.targets) {
       const home = this.homes.get(tg.id);
       if (!home) continue;
-      if (tg.alive) { this.diedAt.delete(tg.id); continue; }
+      if (tg.alive) {
+        this.diedAt.delete(tg.id);
+        if (home.strafe) {
+          // Moved here, not by the sim: velocity is what homing and leading read.
+          const x = strafeX(home, sim.time);
+          tg.vel[0] = (x - tg.pos[0]) / DT;
+          tg.pos[0] = x;
+          tg.pos[2] = home.pos[2];
+        }
+        continue;
+      }
       const t = this.diedAt.get(tg.id);
       if (t === undefined) { this.diedAt.set(tg.id, sim.time); continue; }
       if (sim.time - t < DUMMY_RESPAWN_S - EPS) continue;
       this.diedAt.delete(tg.id);
-      sim.reviveTarget(tg.id, home);
+      sim.reviveTarget(tg.id, home.pos);
     }
   }
 

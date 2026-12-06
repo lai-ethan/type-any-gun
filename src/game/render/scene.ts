@@ -9,6 +9,10 @@
 // pixel-art tiles with nearest filtering. The light count never changes (sun,
 // sky fill, two lamps, plus the muzzle and explosion lights in fx.ts), so
 // switching rooms only recolours and moves lights, never recompiles shaders.
+//
+// Darkness (the BLACKOUT room modifier, render-only): the sky, fog, sun and fill
+// drop to a dim blue, one lamp rides with the camera as a short-range light, the
+// robots' eyes get glowing halos and hostile orbs burn brighter and bigger.
 
 import * as THREE from 'three';
 import type { Emitter, Look } from '../../recipe/schema';
@@ -192,6 +196,8 @@ class OrbLayer {
   private readonly fx: SharedFx;
   private time = 0;
   private frame = 0;
+  /** Orbs are drawn this much bigger (darkness: they glow). */
+  glow = 1;
 
   constructor(scene: THREE.Scene) {
     this.fx = sharedFx(scene);
@@ -217,7 +223,7 @@ class OrbLayer {
       const o = orbs[i]!;
       this.m.makeScale(o.radius, o.radius, o.radius).setPosition(o.pos[0], o.pos[1], o.pos[2]);
       this.core.setMatrixAt(i, this.m);
-      const r = o.radius * pulse;
+      const r = o.radius * pulse * this.glow;
       this.q.setFromEuler(this.e.set(this.time * 3 + o.id, this.time * 5, 0));
       this.m.compose(this.v.set(o.pos[0], o.pos[1], o.pos[2]), this.q, this.s.set(r, r, r));
       this.shell.setMatrixAt(i, this.m);
@@ -302,6 +308,7 @@ export class GameScene {
   private readonly marks: MarksLayer;
   private fovKick = 0;
   private warmed = false;
+  private dark = false;
   /** The palette in use. */
   theme: RoomTheme;
 
@@ -370,7 +377,44 @@ export class GameScene {
     this.shared.sparks.floorY = this.shared.smoke.floorY = this.shared.chunks.floorY = layout.bounds.min[1];
     // Fx reads the arena for impact marks.
     this.scene.userData.arena = { bounds: layout.bounds, solids: layout.solids };
+    this.lampHome = this.lamps[1]!.position.clone();
+    this.applyDarkness();
     return w.group;
+  }
+
+  private lampHome = new THREE.Vector3();
+
+  /** The BLACKOUT modifier: dims the room (render-only). Cheap to call every frame; works only on a change. */
+  setDarkness(on: boolean): void {
+    if (on === this.dark) return;
+    this.dark = on;
+    this.applyDarkness();
+  }
+
+  private applyDarkness(): void {
+    const t = this.theme;
+    const on = this.dark;
+    const u = this.skyMat.uniforms;
+    const k = on ? 0.08 : 1;
+    (u.uTop!.value as THREE.Color).setHex(t.skyTop).multiplyScalar(k);
+    (u.uHorizon!.value as THREE.Color).setHex(t.skyHorizon).multiplyScalar(on ? 0.12 : 1);
+    (u.uGround!.value as THREE.Color).setHex(t.fog).multiplyScalar(0.8 * k);
+    (u.uSun!.value as THREE.Color).setHex(t.sun).multiplyScalar(on ? 0 : 1);
+    this.fog.color.setHex(on ? 0x05070d : t.fog);
+    this.fog.near = on ? 6 : 70;
+    this.fog.far = on ? 55 : 320;
+    this.hemi.intensity = on ? 0.22 : 1.6;
+    this.hemi.color.setHex(on ? 0x5a6a9a : t.hemiSky);
+    this.sun.intensity = on ? t.sunIntensity * 0.06 : t.sunIntensity;
+    // Lamp 0 stays a far beacon; lamp 1 becomes the player's own light.
+    this.lamps[0]!.intensity = on ? 40 : 30;
+    this.lamps[1]!.intensity = on ? 22 : 30;
+    this.lamps[1]!.distance = on ? 16 : 34;
+    this.lamps[1]!.color.setHex(on ? 0xc8d8ff : t.lamp);
+    if (!on) this.lamps[1]!.position.copy(this.lampHome);
+    // Built after the first arena (the constructor's buildArena runs before them).
+    if (this.orbs) this.orbs.glow = on ? 1.5 : 1;
+    if (this.targets) this.targets.robots.setDarkness(on);
   }
 
   /** Swaps the arena for `layout` (a new room) and forgets the old sim's targets. */
@@ -438,6 +482,7 @@ export class GameScene {
     if (!this.warmed) this.prewarm();
     this.camera.position.set(eye[0], eye[1], eye[2]);
     this.camera.rotation.set(pitch, yaw, roll);
+    if (this.dark) this.lamps[1]!.position.set(eye[0], eye[1] + 0.6, eye[2]);
     this.marks.sync(world, dt);
     this.sky.position.copy(this.camera.position);
     if (this.clouds) this.clouds.rotation.y += dt * 0.004;

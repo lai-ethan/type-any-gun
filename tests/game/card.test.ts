@@ -1,5 +1,8 @@
 import { describe as group, expect, it } from 'vitest';
-import { CARD_H, CARD_MAX_PROMPTS, CARD_PANEL_TOP, CARD_W, cardLines, cardParts, formatTime, layoutCard, type CardBox, type Measure } from '../../src/game/card';
+import {
+  CARD_H, CARD_MAX_PROMPTS, CARD_PANEL_H, CARD_PANEL_TOP, CARD_W, cardLines, cardParts, formatScore, formatTime, layoutCard, scoreLine,
+  type CardBox, type Measure,
+} from '../../src/game/card';
 import type { RunState } from '../../src/game/run';
 import { describe } from '../../src/recipe/describe';
 import { STARTER, normalize } from '../../src/recipe/schema';
@@ -53,6 +56,24 @@ group('cardLines', () => {
     expect(lines.find((l) => l.includes('Room 1'))).toContain('0 kills');
   });
 
+  it('shows the score and the best combo under the stats', () => {
+    const lines = cardLines(state({ score: 123456, bestCombo: 9 }));
+    const i = lines.findIndex((l) => l.includes('Room 5'));
+    expect(lines[i + 1]).toBe('Score 123,456 · best combo ×9');
+    // No chain yet: only the score.
+    expect(cardLines(state({ score: 900, bestCombo: 1 }))).toContain('Score 900');
+    expect(formatScore(0)).toBe('0');
+    expect(formatScore(1000)).toBe('1,000');
+    expect(formatScore(-5)).toBe('0');
+    expect(scoreLine(42, 0)).toBe('Score 42');
+    const boxes = layoutCard(cardParts(state({ score: 9_999_999, bestCombo: 21 })), mono);
+    const score = boxes.find((b) => b.role === 'score')!;
+    const stats = boxes.find((b) => b.role === 'stats')!;
+    expect(score.text).toBe('Score 9,999,999 · best combo ×21');
+    expect(score.top).toBeGreaterThanOrEqual(stats.top + stats.lineH);
+    checkLayout(boxes);
+  });
+
   it('formats time as m:ss, never negative', () => {
     expect(formatTime(0)).toBe('0:00');
     expect(formatTime(59_999)).toBe('0:59');
@@ -66,7 +87,12 @@ group('cardLines', () => {
 const mono: Measure = (t, px, bold) => Array.from(t).length * px * (bold ? 0.62 : 0.6);
 
 function checkLayout(boxes: CardBox[]): void {
-  const text = boxes.filter((b) => b.role !== 'stats' && b.role !== 'footer');
+  const text = boxes.filter((b) => b.role !== 'stats' && b.role !== 'score' && b.role !== 'footer');
+  // The stats and score lines sit inside the panel.
+  for (const b of boxes.filter((x) => x.role === 'stats' || x.role === 'score')) {
+    expect(b.top, b.text).toBeGreaterThanOrEqual(CARD_PANEL_TOP);
+    expect(b.top + b.lineH, b.text).toBeLessThanOrEqual(CARD_PANEL_TOP + CARD_PANEL_H);
+  }
   for (const b of boxes) {
     expect(b.top, b.text).toBeGreaterThanOrEqual(0);
     expect(b.top + b.lineH, b.text).toBeLessThanOrEqual(CARD_H);

@@ -24,7 +24,16 @@ export interface Layout {
   hazards?: Hazard[];
   /** Exploding barrels (floor points); they become `dummy` targets with variant 'barrel'. */
   barrels?: Vec3[];
+  /** Practice dummies (the range): where each stands, and a strafing path for a moving one. */
+  dummies?: RangeDummy[];
 }
+
+/**
+ * A practice dummy: its hit centre `pos`; `strafe` moves it to and fro along x
+ * (`amp` metres either side of `pos`, one full swing every `periodS` seconds).
+ * `label` says what it is for (tests, docs).
+ */
+export interface RangeDummy { pos: Vec3; label: string; strafe?: { amp: number; periodS: number } }
 
 /** 60 × 60 m. Shots may fly above the walls; the bounds stop them 20 m up. */
 export const ARENA_BOUNDS: AABB = { min: [-30, 0, -30], max: [30, 20, 30] };
@@ -116,12 +125,44 @@ function layout(name: string, solids: AABB[], playerStart: Vec3, extra: { hazard
 
 // ---------------------------------------------------------------- the layouts
 
-/** The range's arena: two pillars and two jumpable crates. */
-const PILLARS: AABB[] = [
-  box(-9.75, -0.75, -8.25, 0.75, 6),
-  box(8.25, -0.75, 9.75, 0.75, 6),
-  box(-5, 3, -3.5, 4.5, 0.7),
-  box(3.5, 3, 5, 4.5, 0.7),
+/**
+ * The practice range at the 60 m scale. The player starts at z = 24 looking down
+ * -z along a lane of dummies at 5, 10, 20, 35 and 50 m (staggered so none hides
+ * another). Left: a long wall to bank ricochets and bouncing shots off, with two
+ * dummies hidden behind it. Right: a tight cluster of five for explosions and
+ * chains, and a dummy on a tower for lobbed and homing shots. Mid-field: a dummy
+ * strafing side to side. Two crates by the start to jump from, two pillars for cover.
+ */
+const RANGE_Y = 1.3;
+const RANGE_START: Vec3 = [0, 0, 24];
+const RANGE_SOLIDS: AABB[] = [
+  // The bounce wall, along z, 4 m high; the hidden dummies stand behind it.
+  box(-15, -6, -14, 16, 4),
+  // The tower, with its dummy on top.
+  block(17, -6, 3, 3, 3),
+  // Cover pillars and jump crates.
+  block(-6, 2, 1.5, 1.5, 6),
+  block(7, 12, 1.5, 1.5, 6),
+  crate(-3.5, 20),
+  crate(3.5, 20),
+];
+const at = (x: number, distance: number, y = RANGE_Y): Vec3 => [x, y, RANGE_START[2] - distance];
+export const RANGE_DUMMIES: readonly RangeDummy[] = [
+  { pos: at(-1.5, 5), label: '5 m' },
+  { pos: at(1.5, 10), label: '10 m' },
+  { pos: at(-2.5, 20), label: '20 m' },
+  { pos: at(2.5, 35), label: '35 m' },
+  { pos: at(0, 50), label: '50 m' },
+  { pos: [-4, RANGE_Y, 8], label: 'strafing', strafe: { amp: 5, periodS: 4 } },
+  { pos: [-20, RANGE_Y, 2], label: 'behind the wall' },
+  { pos: [-20, RANGE_Y, 10], label: 'behind the wall' },
+  // The cluster: five within 1.4 m of the middle one.
+  { pos: [12, RANGE_Y, 6], label: 'cluster' },
+  { pos: [13.3, RANGE_Y, 6], label: 'cluster' },
+  { pos: [10.7, RANGE_Y, 6], label: 'cluster' },
+  { pos: [12, RANGE_Y, 7.3], label: 'cluster' },
+  { pos: [12, RANGE_Y, 4.7], label: 'cluster' },
+  { pos: [17, 3 + RANGE_Y, -6], label: 'tower' },
 ];
 
 export const LAYOUTS: readonly Layout[] = [
@@ -244,8 +285,8 @@ function splitAround(h: Hazard, gap: number): Hazard[] {
   return [{ ...h, max: [h.max[0], mz - half] }, { ...h, min: [h.min[0], mz + half] }];
 }
 
-/** The practice range: the pillars, no spawns, the player a little further in. */
-export const RANGE_LAYOUT: Layout = { name: 'range', solids: PILLARS, spawns: [], playerStart: [0, 0, 10] };
+/** The practice range (RANGE_SOLIDS, RANGE_DUMMIES): no spawns, the player at the near end of the lane. */
+export const RANGE_LAYOUT: Layout = { name: 'range', solids: RANGE_SOLIDS, spawns: [], playerStart: RANGE_START, dummies: [...RANGE_DUMMIES] };
 
 /** Index into LAYOUTS for `room` of a run with `seed`: (seed + room) mod LAYOUTS.length, never negative. */
 export function layoutIndex(seed: number, room: number): number {

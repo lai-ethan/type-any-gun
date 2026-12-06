@@ -34,7 +34,15 @@ import {
  * `keepTriggers`: a condition in the clause does not move this entry's rules to its
  * trigger (see the note above).
  */
-export interface LexiconEntry { phrases: string[]; apply: RecipeEdit; name?: string; keepTriggers?: boolean }
+export interface LexiconEntry {
+  phrases: string[]; apply: RecipeEdit; name?: string; keepTriggers?: boolean;
+  /**
+   * For a thing that is shot (payload): the gun's noun when the text names no weapon,
+   * no child and no shot object ("mines" → "Minelayer"). A `*` stands for the typed
+   * phrase in the singular ("c4" → "C4 Launcher"). See name.ts, shortName.
+   */
+  noun?: string;
+}
 
 type EffectFields = Partial<Pick<Effect, 'power' | 'radius' | 'durationS' | 'count'>>;
 
@@ -74,8 +82,8 @@ function release(c: Recipe, count: number): Rule[] {
 }
 
 /** A thing that is shot (a bomb, a mine): its rules keep their triggers under a condition. */
-function payload(phrases: string[], apply: RecipeEdit): LexiconEntry {
-  return { phrases, apply, keepTriggers: true };
+function payload(phrases: string[], apply: RecipeEdit, noun?: string): LexiconEntry {
+  return { phrases, apply, keepTriggers: true, ...(noun ? { noun } : {}) };
 }
 
 /** An entry that adds one effect rule (plus any other changes). */
@@ -256,7 +264,7 @@ export const LEXICON: LexiconEntry[] = [
   payload(['molotov', 'molotov cocktail', 'firebomb', 'fire bomb', 'incendiary grenade', 'napalm bomb', 'petrol bomb'], {
     emitter: { kind: 'thrown' }, projectile: { shape: 'sphere', size: 0.3, speed: 20, gravity: 1, lifeS: 3 },
     addRules: [...impact('zone', { power: 0.5, radius: 3, durationS: 4 }), ...impact('burn', { power: 0.5, radius: 3 })],
-    look: { ...FIRE, sound: 'thump' } }),
+    look: { ...FIRE, sound: 'thump' } }, '* Lobber'),
   on(['dragon', 'dragons breath', 'dragon breath'], 'burn', 'onHit', { power: 0.8 },
     { look: FIRE, emitter: { count: 5, spreadDeg: 20 } }),
   on(['solar', 'sun', 'sunlight', 'sunbeam', 'holy', 'divine', 'radiant', 'angelic', 'heavenly', 'smite'], 'burn', 'onHit', { power: 0.4 },
@@ -398,36 +406,36 @@ export const LEXICON: LexiconEntry[] = [
   apply: { addRules: boom(1, 10), look: EXPLOSIVE, projectile: { damage: 40 } } },
   payload(['bomb', 'dynamite', 'tnt', 'stick of dynamite', 'explosive barrel', 'powder keg', 'pipe bomb'], {
     emitter: { kind: 'thrown' }, projectile: { shape: 'sphere', size: 0.4, speed: 22, gravity: 1, lifeS: 4 },
-    addRules: boom(0.6, 4), look: { ...EXPLOSIVE, primary: '#2b2b2b', secondary: '#ff5a1a' } }),
+    addRules: boom(0.6, 4), look: { ...EXPLOSIVE, primary: '#2b2b2b', secondary: '#ff5a1a' } }, '* Launcher'),
   payload(['rocket', 'torpedo', 'torpedoes'], {
     emitter: { kind: 'single' }, projectile: { shape: 'sphere', size: 0.35, speed: 45, lifeS: 3 },
-    addRules: boom(0.7, 4), look: EXPLOSIVE }),
+    addRules: boom(0.7, 4), look: EXPLOSIVE }, '* Launcher'),
   payload(['missile', 'cruise missile', 'guided missile', 'smart missile'], {
     emitter: { kind: 'single' }, projectile: { shape: 'sphere', size: 0.35, speed: 45, lifeS: 3, flight: ['homing'] },
-    addRules: boom(0.6, 3.5), look: EXPLOSIVE }),
+    addRules: boom(0.6, 3.5), look: EXPLOSIVE }, '* Launcher'),
   payload(['nuke', 'nuclear bomb', 'atom bomb', 'atomic bomb', 'hydrogen bomb', 'h bomb', 'nuclear missile', 'icbm', 'tsar bomba'], {
     emitter: { kind: 'thrown' }, projectile: { shape: 'sphere', size: 0.8, speed: 18, gravity: 1, lifeS: 5, damage: 40 },
     addRules: [...boom(1, 10), fx('zone', 'onExpire', { power: 0.4, radius: 5, durationS: 4 })],
-    look: { ...EXPLOSIVE, primary: '#8cff00', secondary: '#203000' } }),
+    look: { ...EXPLOSIVE, primary: '#8cff00', secondary: '#203000' } }, 'Nuke Launcher'),
   // Mines land and sit (sticky flight) until an enemy comes near or their life runs out.
   // ("mine" alone is left out: "a pistol of mine".)
   payload(['mines', 'landmine', 'land mine', 'proximity mine', 'proximity', 'claymore', 'naval mine', 'mine layer', 'minelayer',
     'mine gun', 'mine launcher', 'mine thrower', 'minefield', 'mine field', 'bear trap'], {
     emitter: { kind: 'thrown' }, projectile: { shape: 'sphere', size: 0.35, speed: 12, gravity: 1, lifeS: 8, flight: ['sticky'] },
-    addRules: boom(0.7, 3.5), look: { ...EXPLOSIVE, primary: '#4b5320', secondary: '#ff2a2a' } }),
+    addRules: boom(0.7, 3.5), look: { ...EXPLOSIVE, primary: '#4b5320', secondary: '#ff2a2a' } }, 'Minelayer'),
   payload(['sticky bomb', 'sticky grenade', 'c4', 'satchel charge', 'time bomb', 'remote bomb', 'limpet mine', 'plastic explosive',
     'semtex'], {
     emitter: { kind: 'thrown' }, projectile: { shape: 'sphere', size: 0.3, speed: 22, gravity: 1, lifeS: 2.5, flight: ['sticky'] },
-    addRules: boom(0.7, 4), look: { ...EXPLOSIVE, primary: '#c9b27c', secondary: '#ff2a2a' } }),
+    addRules: boom(0.7, 4), look: { ...EXPLOSIVE, primary: '#c9b27c', secondary: '#ff2a2a' } }, '* Launcher'),
   on(['delayed', 'delayed explosion'], 'explode', 'onExpire', { power: 0.6, radius: 3 }, { projectile: { lifeS: 4 } }),
   // Goes off and scatters bomblets that go off in turn.
   payload(['cluster', 'cluster bomb', 'cluster grenade', 'cluster munition', 'bomblet', 'bomblets', 'carpet bomb', 'carpet bombing', 'mirv'], {
     emitter: { kind: 'thrown' }, projectile: { shape: 'sphere', size: 0.4, speed: 22, gravity: 1, lifeS: 4 },
-    addRules: [...boom(0.5, 3.5), ...release(BOMBLET, 5)], look: { ...EXPLOSIVE, primary: '#2b2b2b', secondary: '#ff5a1a' } }),
+    addRules: [...boom(0.5, 3.5), ...release(BOMBLET, 5)], look: { ...EXPLOSIVE, primary: '#2b2b2b', secondary: '#ff5a1a' } }, 'Cluster Bomber'),
   payload(['firework', 'pyrotechnic', 'new years', 'roman candle', 'bottle rocket', 'sparkler'], {
     projectile: { shape: 'sphere', size: 0.25, speed: 35, gravity: 0.2, lifeS: 1.5 },
     addRules: [...boom(0.3, 2.5), ...release(SPARK, 6), fx('confetti', 'onExpire')],
-    look: { ...colours('#ff3df2', '#3dfffb'), sound: 'boom' } }),
+    look: { ...colours('#ff3df2', '#3dfffb'), sound: 'boom' } }, '* Launcher'),
   on(['split', 'splits', 'splitting', 'splitter', 'fragment', 'fragments', 'fragmenting', 'fragmentation',
     'shrapnel', 'divide', 'divides', 'multiply', 'multiplies', 'multiplying', 'shatter', 'shatters', 'shattering', 'mitosis'],
   'split', 'onHit', { count: 3 }),

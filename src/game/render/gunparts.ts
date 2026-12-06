@@ -94,25 +94,46 @@ function long(e: Emitter): GunLayout {
   };
 }
 
+/**
+ * A scattergun seen from behind and above: the barrels ride on top of a narrow
+ * receiver (so the camera sees them, not a slab), fanned a little, each with a
+ * glowing bore ring at the muzzle; a vented heat shield bridges them, a chunky
+ * choke block caps them, shells sit in a side saddle and a pump hangs below.
+ */
 function wide(e: Emitter): GunLayout {
   const n = Math.max(2, Math.min(6, e.count));
-  const span = 0.13;
+  const span = Math.min(0.2, 0.05 * (n - 1));
+  const by = 0.06;
+  const bz = -0.24;
+  const len = 0.34;
+  const muzzleZ = bz - len / 2;
   const barrels: PartSpec[] = [];
   for (let i = 0; i < n; i++) {
-    const x = n === 1 ? 0 : -span / 2 + (span * i) / (n - 1);
-    barrels.push(barrel(0.019, 0.3, [x, 0.015, -0.27]));
+    const u = n === 1 ? 0 : i / (n - 1) - 0.5;
+    const x = u * span;
+    // Outer barrels splay outward a touch: it reads as a spread gun at a glance.
+    barrels.push(part('cyl', [0.021, len, 0.021], [x, by, bz], 'dark', [HALF_PI, 0, u * 0.12]));
+    barrels.push(part('ring', [0.024, 0.024, 0.024], [x + u * 0.02, by, muzzleZ - 0.005], 'glow'));
   }
+  const w = span + 0.07;
   return {
     parts: [
-      part('box', [0.18, 0.1, 0.25], [0, 0, 0], 'primary'),
+      part('box', [0.1, 0.09, 0.26], [0, 0, 0.02], 'primary'), // receiver
+      part('box', [0.104, 0.016, 0.16], [0, 0.0, 0.03], 'glow'), // glow band
+      part('box', [w, 0.03, 0.06], [0, by - 0.01, -0.06], 'primary'), // breech block under the barrels
       ...barrels,
-      part('box', [0.19, 0.03, 0.035], [0, 0.015, -0.36], 'secondary'),
-      part('box', [0.14, 0.05, 0.11], [0, -0.045, -0.2], 'secondary', [0, 0, 0], 0, 'slide'), // pump
-      part('box', [0.055, 0.12, 0.065], [0, -0.09, 0.08], 'dark', [-0.25, 0, 0]),
-      part('box', [0.18, 0.022, 0.21], [0, 0.06, 0.0], 'secondary'),
-      part('box', [0.186, 0.014, 0.12], [0, 0.0, 0.0], 'glow'), // glow band
+      // Vented heat shield over the barrels: three slats with gaps.
+      ...[0, 1, 2].map((i) => part('box', [w * 0.92, 0.012, 0.05], [0, by + 0.03, bz + 0.1 - i * 0.085], 'secondary')),
+      part('box', [w + 0.02, 0.07, 0.05], [0, by, muzzleZ + 0.035], 'secondary'), // choke block
+      part('box', [0.02, 0.02, 0.02], [0, by + 0.05, muzzleZ + 0.04], 'glow'), // front bead
+      part('box', [0.05, 0.03, 0.03], [0, by + 0.04, 0.06], 'dark'), // rear sight
+      part('box', [0.12, 0.05, 0.13], [0, -0.035, -0.2], 'secondary', [0, 0, 0], 0, 'slide'), // pump
+      part('box', [0.055, 0.12, 0.065], [0, -0.09, 0.09], 'dark', [-0.25, 0, 0]), // grip
+      // Side saddle: four shells in the gun's glow colour.
+      part('box', [0.016, 0.05, 0.1], [0.06, 0.0, -0.02], 'dark'),
+      ...[0, 1, 2, 3].map((i) => part('box', [0.014, 0.034, 0.018], [0.07, 0.0, 0.015 - i * 0.024], 'glow')),
     ],
-    muzzle: [0, 0.015, -0.43],
+    muzzle: [0, by, muzzleZ - 0.02],
     scale: 1.05,
   };
 }

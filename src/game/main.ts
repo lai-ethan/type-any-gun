@@ -14,24 +14,29 @@
 // is open, while the pointer is not locked, while the window is not focused,
 // and after death.
 //
-// Presentation (gun view, shots, effects, sound) reads the sim's events and state
-// after the steps. Hit-stop on a kill pauses the frame accumulation for 40 ms;
+// Presentation (gun view, shots, effects, sound, the arena HUD) reads the sim's
+// events, its room notices (worldOf(sim).feed, read after every step since each
+// step clears them) and state after the steps. Hit-stop on a kill pauses the frame accumulation for 40 ms;
 // screen shake moves only the rendered camera. Neither touches the sim.
 
 import type { InterpretDeps, InterpretResult } from '../interpret/index';
 import { DEFAULT_MODEL, loadModel, webgpuAvailable } from '../interpret/model';
 import type { Recipe } from '../recipe/schema';
 import { DT, Sim } from '../sim/sim';
-import { ENEMY_KINDS, spawnEnemy, type SpawnKind } from '../sim/enemies';
-import type { FireInput, PlayerState, SimEvent } from '../sim/types';
+import { ENEMY_KINDS, kindOf, spawnEnemy, type SpawnKind } from '../sim/enemies';
+import type { FireInput, PlayerState, SimEvent, Vec3 } from '../sim/types';
 import { worldOf } from '../sim/world';
 import { cardElement } from './card';
-import { createHud } from './hud';
+import { createHud, emptyFrame } from './hud';
+import {
+  ARROW_ENEMIES, comboMilestone, coolHeat, crosshairGap, fireHeat, hurtAngle, killLine, reloadProgress, screenPoint, toastFor,
+  type ScreenPoint,
+} from './hudmodel';
 import { Input, PITCH_LIMIT } from './input';
 import { PLAYER, motionOf, resetMotion, stepPlayer, syncToSim, type MoveInput } from './player';
 import { Range } from './range';
-import { ARENA_BOUNDS, RANGE_LAYOUT, WALL_HEIGHT, type Layout } from './rooms';
-import { FIRST_GUN_LABEL, Run } from './run';
+import { ARENA_BOUNDS, MODIFIER_INFO, RANGE_LAYOUT, WALL_HEIGHT, isBossRoom, wavesFor, type Layout, type WaveEntry } from './rooms';
+import { COMBO_WINDOW_S, FIRST_GUN_LABEL, Run, comboMultiplier } from './run';
 import { overrideInput, type DebugInput, type Mode } from './tag';
 import { Audio as GunAudio } from './render/audio';
 import { Fx } from './render/fx';
@@ -124,6 +129,9 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   /** The player, camera and arena move into `sim`'s world (a new room, or switching run ↔ range). */
   function enterSim(sim: Sim, layout: Layout, faceForward: boolean): void {
     view.setArena({ ...arenaOf(layout), room: mode === 'run' ? run.state.room : 0 });
+    hud.arena.reset();
+    heat = 0;
+    shownCombo = 0;
     const p = sim.player;
     me.pos = [...p.pos];
     me.vel = [...p.vel];
@@ -132,7 +140,6 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     if (faceForward) { input.yaw = 0; input.pitch = 0; }
     acc = 0;
     showGun(sim.recipe);
-    shownAmmo = '';
   }
 
   function lock(): void {
@@ -174,6 +181,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
 
   function restart(): void {
     deathCard = null;
+    bannerRoom = -1;
     hud.hideCard();
     void run.start(newSeed(), Date.now());
   }
@@ -212,6 +220,17 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
 
   /** Presentation for one sim event. */
   function onEvent(e: SimEvent, sim: Sim): void {
+    if (e.t === 'kill') {
+      // A killed enemy stays in sim.targets until the next step: its kind and rank are still there.
+      const t = sim.targets.find((x) => x.id === e.target);
+      if (t && t.kind !== 'dummy') { const l = killLine(kindOf(t), t.rank); hud.arena.kill(l.text, l.tone); }
+    } else if (e.t === 'fire') {
+      heat = fireHeat(heat, sim.recipe.emitter.kick, sim.recipe.emitter.rate);
+    } else if (e.t === 'playerHurt') {
+      hurtThisStep = true;
+    } else if (e.t === 'bossPhase') {
+      hud.arena.toast(`WARDEN · PHASE ${e.phase}`, 'phase');
+    }
     if (e.t === 'playerMove') {
       me.pos[0] = e.pos[0]; me.pos[1] = e.pos[1]; me.pos[2] = e.pos[2];
       me.vel[0] = e.vel[0]; me.vel[1] = e.vel[1]; me.vel[2] = e.vel[2];
@@ -227,11 +246,59 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     view.onEvent(e);
   }
 
-  /** Events to the presentation, then to the run or range, which then updates. */
+  /** Events to the presentation, then the step's room notices, then to the run or range, which then updates. */
   function settle(cur: Run | Range, events: SimEvent[]): void {
+    hurtThisStep = false;
     for (const e of events) onEvent(e, cur.sim);
+    const feed = worldOf(cur.sim).feed;
+    let hazardHurt = false;
+    for (const f of feed) {
+      audio.onFeed(f);
+      const toast = f.t === 'phase' ? null : toastFor(f); // a phase change toasts from its bossPhase event
+      if (toast) hud.arena.toast(toast.text, toast.tone);
+      if (f.t === 'hazard') hazardHurt = true;
+    }
+    if (hurtThisStep && !hazardHurt) showHurtDirection(cur.sim, feed);
     cur.onSimEvents(events);
     cur.update();
+  }
+
+  // ------------------------------------------------------------ damage direction
+
+  /** The hostile orb nearest the player before the step (the one that hits is gone after it). */
+  const orbNear = { d2: Infinity, x: 0, z: 0, vx: 0, vz: 0 };
+  let hurtThisStep = false;
+  function noteNearestOrb(sim: Sim): void {
+    orbNear.d2 = Infinity;
+    const p = sim.player.pos;
+    for (const o of sim.orbs) {
+      const dx = o.pos[0] - p[0], dy = o.pos[1] - p[1] - 1, dz = o.pos[2] - p[2];
+      const d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 < orbNear.d2) { orbNear.d2 = d2; orbNear.x = o.pos[0]; orbNear.z = o.pos[2]; orbNear.vx = o.vel[0]; orbNear.vz = o.vel[2]; }
+    }
+  }
+  /**
+   * A hit landed: a wedge points where it came from — a blast going off this step,
+   * else the orb that was about to hit (back along its flight), else the nearest enemy.
+   */
+  function showHurtDirection(sim: Sim, feed: readonly { t: string; pos: Vec3 }[]): void {
+    const p = sim.player.pos;
+    let sx = NaN, sz = NaN;
+    for (const f of feed) if (f.t === 'blast') { sx = f.pos[0]; sz = f.pos[2]; }
+    if (Number.isNaN(sx) && orbNear.d2 < 16) {
+      // Where the orb came from: back along its velocity.
+      sx = orbNear.x - orbNear.vx * 0.3; sz = orbNear.z - orbNear.vz * 0.3;
+    }
+    if (Number.isNaN(sx)) {
+      let best = Infinity;
+      for (const t of sim.targets) {
+        if (!t.alive || t.kind === 'dummy') continue;
+        const d2 = (t.pos[0] - p[0]) ** 2 + (t.pos[2] - p[2]) ** 2;
+        if (d2 < best) { best = d2; sx = t.pos[0]; sz = t.pos[2]; }
+      }
+    }
+    if (Number.isNaN(sx) || (Math.abs(sx - p[0]) < 1e-3 && Math.abs(sz - p[2]) < 1e-3)) return;
+    hud.arena.hurt(hurtAngle(p[0], p[2], input.yaw, sx, sz));
   }
 
   function tick(): void {
@@ -242,6 +309,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     audio.onMove(motionOf(me).events);
     // Position, velocity, aim, airborne, and the dash's moment of invulnerability.
     syncToSim(me, sim.player);
+    noteNearestOrb(sim);
     settle(cur, sim.step(fire));
   }
 
@@ -260,20 +328,85 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     return `Paused · click to play${typing} · \` or F1: practice range`;
   }
 
-  // HUD text changes only when the value does.
-  let shownPips = -1;
-  let shownAmmo = '';
+  // HUD: everything is written through hud.arena.frame, which writes only what changed.
   let shownNotice: string | null = null;
-  function updateHud(): void {
+  /** Crosshair fire heat (0..1). */
+  let heat = 0;
+  /** The run's combo last frame (milestones), and the room whose modifier banner has shown. */
+  let shownCombo = 0;
+  let bannerRoom = -1;
+  const hf = emptyFrame();
+  let waveRoom = -1;
+  let roomWaves: readonly WaveEntry[] = [];
+  function updateHud(dt: number): void {
     const sim = active().sim;
-    if (sim.player.pips !== shownPips) { shownPips = sim.player.pips; hud.setPips(shownPips); }
-    const ammo = sim.reloadLeft > 0 ? 'reloading' : `${sim.ammo}/${sim.recipe.emitter.magazine}`;
-    if (ammo !== shownAmmo) {
-      shownAmmo = ammo;
-      hud.setAmmo(sim.reloadLeft > 0 ? 0 : sim.ammo, sim.recipe.emitter.magazine);
+    const st = run.state;
+    const inRun = mode === 'run';
+    const mo = motionOf(me);
+    heat = coolHeat(heat, dt);
+    hf.run = inRun;
+    hf.pips = sim.player.pips;
+    hf.shieldS = sim.player.shieldS;
+    hf.boostS = sim.damageBoostS;
+    hf.ammo = sim.ammo;
+    hf.mag = sim.recipe.emitter.magazine;
+    hf.reload01 = reloadProgress(sim.reloadLeft, sim.recipe.emitter.reloadS);
+    hf.charge01 = chargeFraction();
+    hf.dash01 = mo.dashReady01;
+    hf.speed = mo.hSpeed;
+    hf.gap = crosshairGap(sim.recipe.emitter.spreadDeg, heat, mo.speed01 + Math.max(0, (mo.hSpeed - PLAYER.speed) / PLAYER.speed), me.airborne);
+    if (inRun) {
+      hf.score = st.score;
+      hf.combo = st.combo;
+      hf.comboMult = comboMultiplier(st.combo);
+      hf.combo01 = st.comboS / COMBO_WINDOW_S;
+      const fighting = st.phase === 'fighting';
+      if (fighting) {
+        // The room's wave list (rooms.ts) against the run's room clock: entries due so far of all.
+        if (waveRoom !== st.room) { waveRoom = st.room; roomWaves = wavesFor(st.room); }
+        const clock = run.fightClock();
+        let due = 0;
+        for (const w of roomWaves) if (w.atS <= clock + 1e-9) due++;
+        hf.wave = due;
+        hf.waves = roomWaves.length;
+      } else { hf.wave = 0; hf.waves = 0; }
+      hf.boss = st.boss !== null;
+      hf.bossHp01 = st.boss ? Math.max(0, st.boss.hp / st.boss.maxHp) : 0;
+      hf.bossPhase = st.boss?.phase ?? 1;
+      // Combo milestones, and the room's modifiers as its fight starts.
+      const m = comboMilestone(shownCombo, st.combo);
+      if (m > 0) { hud.arena.toast(`${m} KILL COMBO`, 'info'); audio.comboMilestone(m); }
+      shownCombo = st.combo;
+      if (fighting && bannerRoom !== st.room) {
+        bannerRoom = st.room;
+        const items = st.modifiers.map((k) => MODIFIER_INFO[k]);
+        if (isBossRoom(st.room)) items.unshift({ label: 'BOSS', blurb: 'The Warden is coming' });
+        hud.arena.modifiers(items);
+        if (items.length > 0) audio.banner();
+      }
     }
+    hud.arena.frame(hf, dt);
     const notice = pauseNotice();
     if (notice !== shownNotice) { shownNotice = notice; hud.setPaused(notice); }
+  }
+
+  /** Arrows to the last few enemies when they are off screen. */
+  const arrowPts: ScreenPoint[] = Array.from({ length: ARROW_ENEMIES }, () => ({ onScreen: true, x: 0, y: 0, angle: 0, dist: 0 }));
+  const enemyPos: Vec3 = [0, 0, 0];
+  function updateArrows(eyeAt: Vec3, yaw: number, pitch: number): void {
+    const sim = active().sim;
+    let living = 0;
+    for (const t of sim.targets) if (t.alive && t.kind !== 'dummy') living++;
+    let n = 0;
+    if (living > 0 && living <= ARROW_ENEMIES && !dead()) {
+      const aspect = window.innerWidth / Math.max(1, window.innerHeight);
+      for (const t of sim.targets) {
+        if (!t.alive || t.kind === 'dummy' || n >= ARROW_ENEMIES) continue;
+        enemyPos[0] = t.pos[0]; enemyPos[1] = t.pos[1]; enemyPos[2] = t.pos[2];
+        screenPoint(arrowPts[n++]!, eyeAt, yaw, pitch, enemyPos, view.camera.fov, aspect);
+      }
+    }
+    hud.arena.arrows(arrowPts, n, window.innerWidth, window.innerHeight);
   }
 
   /** Charge gun being held: 0..1 of the way to full; 0 otherwise. */
@@ -298,7 +431,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
 
   /** The presentation part of a frame, before rendering. */
   function present(dt: number): void {
-    updateHud();
+    updateHud(dt);
     shots.sync(active().sim.shots);
     gun.setCharge(chargeFraction());
     // Sideways speed relative to the view (right = (cos yaw, 0, -sin yaw)), for the gun's dash lean.
@@ -310,7 +443,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     audio.frame(dt, { sim, phase: phase(), room: mode === 'run' ? run.state.room : 0, enemies: mode === 'run' ? run.enemiesLeft() : 0, charge01: chargeFraction() });
   }
 
-  const eye: [number, number, number] = [0, 0, 0];
+  const eye: Vec3 = [0, 0, 0];
   function draw(dt: number): void {
     const s = fx.shakePos;
     const sim = active().sim;
@@ -318,6 +451,8 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     eye[0] = me.pos[0] + s.x; eye[1] = me.pos[1] + PLAYER.eyeHeight + motionOf(me).eyeOffset + s.y; eye[2] = me.pos[2] + s.z;
     const mo = motionOf(me);
     view.setFovKick(mo.fovKick);
+    view.setDarkness(mode === 'run' && run.state.modifiers.includes('darkness'));
+    updateArrows(eye, input.yaw, input.pitch);
     view.render(eye, input.yaw + fx.shakeYaw, input.pitch + fx.shakePitch, sim.targets, dt, sim.orbs, mo.strafeTilt, worldOf(sim));
   }
 
@@ -395,6 +530,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
       return {
         room: mode === 'run' ? run.state.room : 0, pips: sim.player.pips, live: sim.liveShots, phase: phase(), mode,
         enemies: mode === 'run' ? run.enemiesLeft() : 0,
+        score: run.state.score, combo: run.state.combo, bestCombo: run.state.bestCombo, modifiers: [...run.state.modifiers],
       };
     },
     debug: {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { DUMMY_RESPAWN_S, DUMMY_SPOTS, Range, newGunText } from '../../src/game/range';
-import { RANGE_LAYOUT } from '../../src/game/rooms';
+import { DUMMY_RESPAWN_S, DUMMY_SPOTS, Range, newGunText, strafeX } from '../../src/game/range';
+import { ARENA_BOUNDS, RANGE_DUMMIES, RANGE_LAYOUT } from '../../src/game/rooms';
 import { gunDescription, type Interpreter } from '../../src/game/run';
 import { budgetForRoom } from '../../src/balance/budget';
 import { STARTER, normalize, type Recipe } from '../../src/recipe/schema';
@@ -36,11 +36,54 @@ describe('newGunText', () => {
 });
 
 describe('Range', () => {
-  it('has the range layout and six dummies', () => {
+  it('has the range layout and its dummies', () => {
     const { r } = range();
     expect(r.layout).toBe(RANGE_LAYOUT);
-    expect(r.sim.targets.filter((t) => t.kind === 'dummy')).toHaveLength(6);
+    expect(r.sim.targets.filter((t) => t.kind === 'dummy')).toHaveLength(RANGE_DUMMIES.length);
     expect(r.sim.targets.map((t) => t.pos)).toEqual(DUMMY_SPOTS);
+  });
+
+  it('is laid out for testing guns at the 60 m scale', () => {
+    const start = RANGE_LAYOUT.playerStart;
+    const flat = (p: readonly number[]) => Math.hypot(p[0]! - start[0], p[2]! - start[2]);
+    const lane = RANGE_DUMMIES.filter((d) => d.label.endsWith(' m')).map((d) => flat(d.pos));
+    // Dummies near and far: 5 m to at least 35 m.
+    expect(Math.min(...lane)).toBeLessThanOrEqual(5.5);
+    expect(Math.max(...lane)).toBeGreaterThanOrEqual(35);
+    // A cluster of at least four within 1.5 m of its middle.
+    const cluster = RANGE_DUMMIES.filter((d) => d.label === 'cluster');
+    expect(cluster.length).toBeGreaterThanOrEqual(4);
+    for (const d of cluster) expect(Math.hypot(d.pos[0] - cluster[0]!.pos[0], d.pos[2] - cluster[0]!.pos[2])).toBeLessThanOrEqual(1.5);
+    // A wall at least 3 m high and 10 m long to bounce shots off.
+    expect(RANGE_LAYOUT.solids.some((b) => b.max[1] >= 3 && Math.max(b.max[0] - b.min[0], b.max[2] - b.min[2]) >= 10)).toBe(true);
+    // Every dummy is inside the arena and clear of every solid.
+    for (const d of RANGE_DUMMIES) {
+      expect(Math.abs(d.pos[0])).toBeLessThan(ARENA_BOUNDS.max[0] - 1);
+      expect(Math.abs(d.pos[2])).toBeLessThan(ARENA_BOUNDS.max[2] - 1);
+      for (const b of RANGE_LAYOUT.solids) {
+        const inside = d.pos[0] > b.min[0] - 0.6 && d.pos[0] < b.max[0] + 0.6 && d.pos[2] > b.min[2] - 0.6 && d.pos[2] < b.max[2] + 0.6
+          && d.pos[1] - 0.6 < b.max[1];
+        expect(inside, d.label).toBe(false);
+      }
+    }
+  });
+
+  it('moves the strafing dummy side to side, with a velocity, and never the others', () => {
+    const { r } = range();
+    const i = RANGE_DUMMIES.findIndex((d) => d.strafe);
+    expect(i).toBeGreaterThanOrEqual(0);
+    const d = RANGE_DUMMIES[i]!;
+    const tg = r.sim.targets[i]!;
+    const still = r.sim.targets[0]!;
+    const xs: number[] = [];
+    for (let k = 0; k < Math.round(d.strafe!.periodS / DT); k++) {
+      r.onSimEvents(r.sim.step(IDLE)); r.update();
+      xs.push(tg.pos[0]);
+      expect(tg.pos[0]).toBeCloseTo(strafeX(d, r.sim.time), 9);
+    }
+    expect(Math.max(...xs) - Math.min(...xs)).toBeGreaterThan(d.strafe!.amp * 1.8);
+    expect(Math.abs(tg.vel[0])).toBeGreaterThan(0);
+    expect(still.pos).toEqual(DUMMY_SPOTS[0]);
   });
 
   it('takes the run gun on enter; plain prompts change it, "new …" starts a fresh gun', async () => {

@@ -9,22 +9,107 @@
     #game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
     .hud { position: fixed; inset: 0; pointer-events: none; color: #f2f2f2;
       font: 15px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace; text-shadow: 0 1px 2px #000; }
-    .hud-top { position: absolute; top: 12px; left: 16px; right: 16px; display: flex; justify-content: space-between; }
-    .hud-room { font-weight: bold; letter-spacing: 0.08em; }
-    .hud-enemies { opacity: 0.85; }
-    .hud-banner { position: absolute; left: 50%; top: 56px; transform: translateX(-50%); padding: 6px 14px;
+    /* Top left: room, enemies, wave, model. */
+    .hud-tl { position: absolute; top: 12px; left: 16px; display: flex; flex-direction: column; gap: 2px; }
+    .hud-room { font-weight: 800; font-size: 20px; letter-spacing: 0.12em; }
+    .hud-enemies { font-weight: bold; color: #ffd36a; }
+    .hud-wave { font-size: 12px; opacity: 0.8; letter-spacing: 0.08em; }
+    .hud-model { font-size: 11px; opacity: 0.55; margin-top: 4px; }
+    /* Top centre: banner, boss bar. */
+    .hud-banner { position: absolute; left: 50%; top: 84px; transform: translateX(-50%); padding: 6px 14px;
       background: rgba(0, 0, 0, 0.55); border-radius: 6px; font-weight: bold; white-space: nowrap; }
-    .hud-pips { color: #ff5a5a; font-size: 20px; letter-spacing: 0.1em; }
-    .hud-model { opacity: 0.75; }
-    .hud-crosshair { position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px;
-      border-radius: 50%; background: #fff; box-shadow: 0 0 2px #000; }
-    .hud-corner { position: absolute; left: 16px; bottom: 16px; max-width: 42vw; }
+    .hud-boss { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); width: min(560px, 60vw); text-align: center; }
+    .hud-boss-name { font-weight: 800; letter-spacing: 0.3em; font-size: 14px; color: #ff8aa8; }
+    .hud-boss-bar { height: 14px; margin-top: 4px; background: rgba(0, 0, 0, 0.6); border: 2px solid #1a0a10; box-shadow: 0 0 0 1px #ff4a7a; }
+    .hud-boss-fill { height: 100%; transform-origin: left; background: linear-gradient(#ff5a7a, #c0103a); }
+    .hud-boss.phase-2 .hud-boss-fill { background: linear-gradient(#ffb04a, #e0501a); }
+    .hud-boss.phase-3 .hud-boss-fill { background: linear-gradient(#ffffff, #ff2a2a); animation: hud-pulse 0.5s infinite alternate; }
+    .hud-boss-pips { display: flex; justify-content: center; gap: 6px; margin-top: 5px; }
+    .hud-boss-pip { width: 22px; height: 6px; background: rgba(255, 255, 255, 0.18); transform: skewX(-20deg); }
+    .hud-boss-pip.on { background: #ff4a7a; box-shadow: 0 0 6px #ff4a7a; }
+    /* Top right: score, combo, kill feed. */
+    .hud-tr { position: absolute; top: 12px; right: 16px; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+    .hud-score { font-size: 28px; font-weight: 800; letter-spacing: 0.04em; transform-origin: right; }
+    .hud-combo { display: flex; flex-direction: column; align-items: flex-end; }
+    .hud-combo-text { font-weight: 800; color: #ffd23f; font-size: 18px; transform-origin: right; }
+    .hud-combo.hot .hud-combo-text { color: #ff6a2a; text-shadow: 0 0 8px #ff6a2a, 0 1px 2px #000; }
+    .hud-combo-bar { width: 120px; height: 4px; background: rgba(0, 0, 0, 0.5); margin-top: 2px; }
+    .hud-combo-fill { height: 100%; background: #ffd23f; transform-origin: right; }
+    .hud-feed { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; margin-top: 6px; }
+    .hud-feed-line { font-size: 13px; font-weight: bold; padding: 2px 8px; background: rgba(0, 0, 0, 0.45); border-right: 3px solid #f2f2f2; }
+    .hud-feed-line::before { content: '✕ '; color: #ff5a5a; }
+    .hud-feed-line.elite { color: #ffd23f; border-color: #ffd23f; }
+    .hud-feed-line.miniboss { color: #ff7af0; border-color: #ff7af0; }
+    .hud-feed-line.boss { color: #ff4a7a; border-color: #ff4a7a; font-size: 16px; }
+    /* Crosshair: four ticks that open by --gap, and a dot. */
+    .hud-crosshair { --gap: 4px; position: absolute; left: 50%; top: 50%; width: 0; height: 0; }
+    .hud-cross-tick { position: absolute; background: #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.7); transition: transform 0.05s linear; }
+    .hud-cross-t, .hud-cross-b { width: 2px; height: 8px; left: -1px; }
+    .hud-cross-l, .hud-cross-r { width: 8px; height: 2px; top: -1px; }
+    .hud-cross-t { top: -8px; transform: translateY(calc(-1 * var(--gap))); }
+    .hud-cross-b { top: 0; transform: translateY(var(--gap)); }
+    .hud-cross-l { left: -8px; transform: translateX(calc(-1 * var(--gap))); }
+    .hud-cross-r { left: 0; transform: translateX(var(--gap)); }
+    .hud-cross-dot { position: absolute; width: 2px; height: 2px; left: -1px; top: -1px; background: #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.7); }
+    /* Damage direction: wedges on a ring round the crosshair, rotated to where the hit came from. */
+    .hud-wedges { position: absolute; left: 50%; top: 50%; width: 0; height: 0; }
+    .hud-wedge { position: absolute; left: -45px; top: -150px; width: 90px; height: 150px; opacity: 0; transform-origin: 45px 150px; }
+    .hud-wedge::before { content: ''; position: absolute; left: 0; top: 0; width: 90px; height: 26px;
+      background: radial-gradient(ellipse at 50% 0%, rgba(255, 40, 40, 0.95), rgba(255, 40, 40, 0) 70%);
+      clip-path: polygon(0 0, 100% 0, 75% 100%, 25% 100%); }
+    /* Arrows to the last few enemies, on an ellipse inside the screen edge. */
+    .hud-arrows { position: absolute; inset: 0; }
+    .hud-arrow { position: absolute; left: -11px; top: -11px; width: 22px; height: 22px; }
+    .hud-arrow::before { content: ''; position: absolute; inset: 0; background: #ff5a3c;
+      clip-path: polygon(100% 50%, 0 0, 25% 50%, 0 100%); filter: drop-shadow(0 0 3px #000); animation: hud-pulse 0.6s infinite alternate; }
+    /* Toasts and the modifier banner. */
+    .hud-toasts { position: absolute; left: 50%; top: 60%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 4px; }
+    .hud-toast { font-weight: 800; font-size: 18px; letter-spacing: 0.08em; white-space: nowrap; padding: 2px 12px; background: rgba(0, 0, 0, 0.5); border-radius: 4px; }
+    .hud-toast.pip { color: #6aff8a; }
+    .hud-toast.overcharge { color: #ffe03a; text-shadow: 0 0 10px #ffb000, 0 1px 2px #000; }
+    .hud-toast.hazard { color: #ff6a2a; }
+    .hud-toast.phase { color: #ff4a7a; font-size: 24px; }
+    .hud-toast.info { color: #ffd23f; font-size: 22px; }
+    .hud-mods { position: absolute; left: 50%; top: 24%; transform: translateX(-50%); display: flex; gap: 18px; }
+    .hud-mod { text-align: center; padding: 8px 18px; background: rgba(10, 8, 20, 0.7); border-top: 3px solid #ff5a3c; border-bottom: 3px solid #ff5a3c; }
+    .hud-mod-label { font-size: 30px; font-weight: 900; letter-spacing: 0.14em; color: #ffcf4a; }
+    .hud-mod-blurb { font-size: 14px; opacity: 0.85; }
+    /* Low health: the screen edge reddens; at one pip it pulses. */
+    .hud-vignette { position: absolute; inset: 0; opacity: 0; transition: opacity 0.3s;
+      background: radial-gradient(ellipse at center, rgba(160, 0, 0, 0) 55%, rgba(200, 0, 0, 0.55) 100%); }
+    .hud-vignette.low { opacity: 0.6; }
+    .hud-vignette.crit { opacity: 1; animation: hud-pulse 0.6s infinite alternate; }
+    @keyframes hud-pulse { from { opacity: 1; } to { opacity: 0.55; } }
+    /* Bottom left: health above the prompts (the prompts are always on screen). */
+    .hud-health { position: absolute; left: 16px; bottom: 16px; display: flex; align-items: center; gap: 4px; }
+    .hud-pip { width: 30px; height: 16px; background: rgba(0, 0, 0, 0.5); border: 2px solid rgba(255, 255, 255, 0.25); transform: skewX(-12deg); }
+    .hud-pip.on { background: linear-gradient(#7aff8a, #22b84a); border-color: #c8ffd0; }
+    .hud-health.low .hud-pip.on { background: linear-gradient(#ff7a6a, #d0201a); border-color: #ffc8c0; }
+    .hud-chip { margin-left: 8px; font-size: 11px; font-weight: bold; padding: 1px 6px; border-radius: 3px; }
+    .hud-chip-shield { background: #2a8cff; }
+    .hud-chip-boost { background: #e0a000; color: #1a1000; text-shadow: none; }
+    .hud-corner { position: absolute; left: 16px; bottom: 48px; max-width: 42vw; }
     /* The run and range send at most six lines (clipPrompts); the height cap keeps long wrapped prompts low too. */
-    .hud-prompts { max-height: 40vh; overflow: hidden; }
+    .hud-prompts { max-height: 38vh; overflow: hidden; }
     .hud-prompts div:first-child { font-size: 17px; }
     .hud-prompts div + div { color: #9fe3a8; }
     .hud-description { margin-top: 6px; opacity: 0.8; font-size: 13px; }
-    .hud-ammo { position: absolute; right: 20px; bottom: 16px; font-size: 22px; font-weight: bold; }
+    /* Bottom centre: speed and dash. */
+    .hud-move { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 4px; }
+    .hud-speed { font-size: 14px; font-weight: bold; opacity: 0.85; }
+    .hud-move.fast .hud-speed { color: #7af0ff; opacity: 1; }
+    .hud-dash { position: relative; width: 110px; height: 12px; background: rgba(0, 0, 0, 0.5); border: 1px solid rgba(255, 255, 255, 0.3); }
+    .hud-dash-fill { position: absolute; inset: 0; transform-origin: left; background: #5a6a80; }
+    .hud-dash.ready .hud-dash-fill { background: #4ad8ff; }
+    .hud-dash-label { position: absolute; inset: 0; font-size: 9px; line-height: 12px; text-align: center; font-weight: bold; letter-spacing: 0.2em; }
+    /* Bottom right: ammo, big. */
+    .hud-ammo { position: absolute; right: 22px; bottom: 16px; text-align: right; font-weight: 900; }
+    .hud-ammo-now { font-size: 44px; line-height: 1; }
+    .hud-ammo-mag { font-size: 18px; opacity: 0.7; margin-left: 4px; }
+    .hud-ammo.empty .hud-ammo-now { color: #ff4a3a; }
+    .hud-reload { width: 120px; height: 5px; margin: 4px 0 0 auto; background: rgba(0, 0, 0, 0.55); }
+    .hud-reload-fill { height: 100%; transform-origin: left; background: #ffd23f; }
+    .hud-reload.charge .hud-reload-fill { background: #7af0ff; }
     .hud-paused { position: absolute; left: 50%; top: 38%; transform: translateX(-50%); padding: 10px 16px;
       background: rgba(0, 0, 0, 0.55); border-radius: 6px; }
     .hud-box { position: absolute; left: 50%; top: 42%; transform: translateX(-50%); width: min(640px, 90vw);

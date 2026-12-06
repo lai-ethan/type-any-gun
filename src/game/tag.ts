@@ -15,8 +15,14 @@ export interface Tag {
   readonly sim: Sim;
   /** Answers whatever is being asked: the run's first gun or change (a dead run restarts first), or a range prompt. */
   typeGun(text: string): Promise<InterpretResult>;
-  /** room 0 and mode 'range' in the range; enemies = left in the run's room (alive + still to arrive). */
-  state(): { room: number; pips: number; live: number; phase: string; mode: Mode; enemies: number };
+  /**
+   * room 0 and mode 'range' in the range; enemies = left in the run's room (alive + still to arrive).
+   * score, combo, bestCombo and modifiers are the run's (also while in the range).
+   */
+  state(): {
+    room: number; pips: number; live: number; phase: string; mode: Mode; enemies: number;
+    score: number; combo: number; bestCombo: number; modifiers: string[];
+  };
   /** For automated checks; no effect unless called. */
   debug: {
     /** true: the sim runs without pointer lock or window focus (an open text box still pauses). */

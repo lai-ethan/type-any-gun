@@ -197,10 +197,19 @@ export function blockedSound(rand: Rand): Sound {
   return { cat: 'hit', priority: 0, layers: [osc('square', 330 * p, 300 * p, 0.05, 0.08), noise('bandpass', 1400 * p, 900, 0.06, 0.15, 0, 4)] };
 }
 
-export type EnemyKindName = 'chaser' | 'shooter' | 'shield' | 'swarm' | 'boss' | 'dummy';
+export type BaseEnemyName = 'chaser' | 'shooter' | 'shield' | 'swarm' | 'boss';
+export type VariantName = 'bomber' | 'sniper' | 'splitter' | 'splitling' | 'charger' | 'healer';
+/** An enemy's real kind (sim/enemies.ts kindOf), or a dummy. */
+export type EnemyKindName = BaseEnemyName | VariantName | 'dummy';
+/** The body a variant borrows: its sound when it has none of its own. */
+export const VARIANT_BASE: Record<VariantName, BaseEnemyName> = {
+  bomber: 'shooter', sniper: 'shooter', healer: 'shooter', splitter: 'chaser', charger: 'chaser', splitling: 'swarm',
+};
+const baseOf = (k: EnemyKindName): BaseEnemyName | 'dummy' => (k in VARIANT_BASE ? VARIANT_BASE[k as VariantName] : k as BaseEnemyName | 'dummy');
 
 /** Kill confirm (the same for every kill, so it reads at once) plus a death layer per kind. */
-export function killSound(kind: EnemyKindName, rand: Rand): Sound {
+export function killSound(real: EnemyKindName, rand: Rand): Sound {
+  const kind = baseOf(real);
   const confirm: Layer[] = [
     osc('square', 1318, 1318, 0.05, 0.12, 0, 0.001),
     osc('square', 1975, 1975, 0.09, 0.11, 0.045, 0.001),
@@ -326,10 +335,13 @@ export function effectSound(kind: EffectKind | 'bounce', radius: number, rand: R
 
 export type EnemyCue = 'spawn' | 'windup' | 'fire' | 'stomp' | 'roar';
 
-export function enemySound(kind: EnemyKindName, cue: EnemyCue, rand: Rand): Sound | null {
+export function enemySound(real: EnemyKindName, cue: EnemyCue, rand: Rand): Sound | null {
   const p = 0.95 + rand() * 0.1;
   const s = (layers: Layer[], priority = 1): Sound => ({ cat: 'enemy', priority, layers });
-  if (kind === 'dummy') return null;
+  if (real === 'dummy') return null;
+  const own = variantSound(real, cue, p, rand);
+  if (own !== undefined) return own;
+  const kind = baseOf(real);
   if (cue === 'roar' || (kind === 'boss' && cue === 'spawn')) {
     return s([
       osc('sawtooth', 70 * p, 48, 1.1, 0.25, 0, 0.12),
@@ -358,6 +370,124 @@ export function enemySound(kind: EnemyKindName, cue: EnemyCue, rand: Rand): Soun
   // Hostile orb fire.
   if (kind === 'boss') return s([osc('sine', 300, 90, 0.25, 0.3), noise('lowpass', 1500, 200, 0.2, 0.25), osc('square', 600, 200, 0.12, 0.06)], 2);
   return s([osc('sine', 750 * p, 360 * p, 0.14, 0.12), osc('triangle', 1500 * p, 720 * p, 0.1, 0.04)]);
+}
+
+/**
+ * A variant's own sound for `cue`; undefined to fall back to its body's, null for none.
+ *   bomber   spawn: a heavy clank; fire: a mortar thoonk and a falling whistle (the lob)
+ *   sniper   spawn: a scope ping; windup: a long rising charge with ticks; fire: a hard crack
+ *   charger  spawn: an engine snort; windup: an engine revving up for the dash
+ *   healer   spawn: a soft chord
+ *   splitter spawn: a wet double pop; splitling: none (the split has its own sound)
+ */
+function variantSound(kind: EnemyKindName, cue: EnemyCue, p: number, rand: Rand): Sound | null | undefined {
+  const s = (layers: Layer[], priority = 1): Sound => ({ cat: 'enemy', priority, layers });
+  switch (kind) {
+    case 'bomber':
+      if (cue === 'spawn') return s([osc('square', 140 * p, 90 * p, 0.12, 0.1), noise('bandpass', 900, 500, 0.15, 0.18, 0, 3)]);
+      if (cue === 'fire') return s([
+        osc('sine', 190 * p, 55, 0.22, 0.45), noise('lowpass', 1400, 150, 0.18, 0.35), // the thoonk
+        osc('sine', 2200 * p, 700 * p, 1.05, 0.05, 0.12, 0.2), // the whistle as it falls
+      ], 2);
+      return undefined;
+    case 'sniper':
+      if (cue === 'spawn') return s([osc('sine', 2637 * p, 2637 * p, 0.12, 0.06, 0, 0.002), osc('sine', 3951 * p, 3951 * p, 0.1, 0.04, 0.09, 0.002)]);
+      if (cue === 'windup') return s([
+        osc('sine', 300 * p, 2400 * p, 1.45, 0.08, 0, 0.9),
+        ...[0, 0.5, 0.9, 1.15, 1.3, 1.4].map((t) => osc('square', 1760, 1760, 0.025, 0.06, t, 0.001)),
+      ], 2);
+      if (cue === 'fire') return s([
+        noise('highpass', 6000, 2500, 0.05, 0.6, 0, 1, 0.001), osc('square', 3200 * p, 180, 0.12, 0.25, 0, 0.001),
+        noise('lowpass', 3000, 200, 0.35, 0.3),
+      ], 3);
+      return undefined;
+    case 'charger':
+      if (cue === 'spawn') return s([noise('lowpass', 700, 150, 0.3, 0.25, 0, 1, 0.02), osc('sawtooth', 70 * p, 50, 0.3, 0.12)]);
+      if (cue === 'windup') return s([
+        osc('sawtooth', 55 * p, 210 * p, 0.8, 0.2, 0, 0.1), osc('square', 110 * p, 420 * p, 0.8, 0.06, 0, 0.1),
+        noise('bandpass', 300, 1600, 0.8, 0.15, 0, 2, 0.2),
+      ], 2);
+      return undefined;
+    case 'healer':
+      if (cue === 'spawn') return s([72, 76, 79].map((m, i) => osc('triangle', hz(m) * p, hz(m) * p, 0.25, 0.05, i * 0.04)));
+      return undefined;
+    case 'splitter':
+      if (cue === 'spawn') return s([osc('sine', 300 * p, 120, 0.1, 0.12), osc('sine', 260 * p, 100, 0.1, 0.1, 0.09)]);
+      return undefined;
+    case 'splitling':
+      return cue === 'spawn' ? null : undefined;
+    default:
+      void rand;
+      return undefined;
+  }
+}
+
+// ------------------------------------------------------------------ room events
+
+export type RoomCue = 'bombBlast' | 'barrelBlast' | 'split' | 'healBeam' | 'lava' | 'spikes' | 'pickupPip' | 'pickupOvercharge'
+  | 'bossPhase' | 'bossSummon' | 'stick' | 'mineBeep' | 'banner';
+
+/** Sounds for the room's own events (blasts, splits, heals, hazards, pickups, the boss, sticky mines, the modifier banner). */
+export function roomSound(cue: RoomCue, rand: Rand): Sound {
+  const p = 0.95 + rand() * 0.1;
+  switch (cue) {
+    case 'bombBlast':
+      return { cat: 'effect', priority: 2, layers: [
+        noise('highpass', 3000, 1200, 0.03, 0.35), osc('sine', 90 * p, 30, 0.45, 0.6), noise('lowpass', 1800, 80, 0.5, 0.45),
+      ] };
+    case 'barrelBlast':
+      return { cat: 'effect', priority: 3, layers: [
+        noise('highpass', 4000, 1500, 0.04, 0.6), osc('sine', 60 * p, 22, 1.0, 0.85), osc('square', 120 * p, 40, 0.3, 0.2),
+        noise('lowpass', 2600, 50, 1.2, 0.75), noise('bandpass', 900, 300, 0.4, 0.3, 0.05, 2), // a metal clang in the roar
+        osc('triangle', 520 * p, 480 * p, 0.35, 0.08, 0.02),
+      ] };
+    case 'split':
+      return { cat: 'effect', priority: 2, layers: [
+        noise('bandpass', 1200, 300, 0.12, 0.3, 0, 3), osc('sine', 500 * p, 160, 0.12, 0.2), osc('sine', 650 * p, 200, 0.1, 0.15, 0.06),
+      ] };
+    case 'healBeam':
+      return { cat: 'enemy', priority: 1, layers: [osc('sine', hz(84) * p, hz(88) * p, 0.25, 0.05, 0, 0.05), osc('triangle', hz(79) * p, hz(84) * p, 0.25, 0.04, 0.05, 0.05)] };
+    case 'lava':
+      return { cat: 'player', priority: 3, layers: [noise('highpass', 2500, 6000, 0.45, 0.35, 0, 1, 0.01), noise('lowpass', 600, 150, 0.3, 0.25)] };
+    case 'spikes':
+      return { cat: 'player', priority: 3, layers: [osc('square', 1200 * p, 900 * p, 0.06, 0.15, 0, 0.001), noise('bandpass', 3000, 2000, 0.1, 0.3, 0, 4), osc('triangle', 2400 * p, 2300 * p, 0.2, 0.05)] };
+    case 'pickupPip':
+      return { cat: 'ui', priority: 3, layers: [72, 79, 84, 91].map((m, i) => osc('square', hz(m), hz(m), 0.09, 0.06, i * 0.05)) };
+    case 'pickupOvercharge':
+      return { cat: 'ui', priority: 3, layers: [
+        osc('sawtooth', 220, 1760, 0.4, 0.08, 0, 0.05), osc('square', 440, 3520, 0.4, 0.04, 0, 0.05), noise('highpass', 5000, 9000, 0.3, 0.06, 0.1, 1, 0.05),
+        osc('sine', hz(96), hz(96), 0.3, 0.06, 0.38),
+      ] };
+    case 'bossPhase':
+      return { cat: 'enemy', priority: 3, layers: [
+        osc('sawtooth', 55, 110, 1.4, 0.3, 0, 0.2), osc('sawtooth', 82, 165, 1.4, 0.2, 0, 0.2), osc('sine', 40, 30, 1.6, 0.5),
+        noise('lowpass', 1200, 100, 1.5, 0.35, 0, 1, 0.3), noise('highpass', 5000, 2000, 0.1, 0.3),
+      ] };
+    case 'bossSummon':
+      return { cat: 'enemy', priority: 3, layers: [
+        osc('sawtooth', 70 * p, 48, 1.1, 0.25, 0, 0.12), osc('sawtooth', 105 * p, 70, 1.0, 0.15, 0, 0.12), noise('lowpass', 900, 200, 1.0, 0.25, 0, 1, 0.15),
+      ] };
+    case 'stick':
+      return { cat: 'effect', priority: 1, layers: [osc('square', 900 * p, 600 * p, 0.03, 0.1, 0, 0.001), noise('bandpass', 2500, 1800, 0.04, 0.2, 0, 4, 0.001)] };
+    case 'mineBeep':
+      return { cat: 'effect', priority: 1, layers: [osc('square', 1975, 1975, 0.05, 0.06, 0, 0.002), osc('square', 1975, 1975, 0.05, 0.06, 0.12, 0.002)] };
+    case 'banner':
+      return { cat: 'ui', priority: 3, layers: [
+        osc('sawtooth', hz(45), hz(45), 0.5, 0.12, 0, 0.01), osc('square', hz(57), hz(57), 0.12, 0.08), osc('square', hz(64), hz(64), 0.3, 0.08, 0.12),
+        noise('highpass', 3000, 8000, 0.4, 0.06, 0, 1, 0.1),
+      ] };
+  }
+}
+
+/** A combo milestone sting: higher and fuller the longer the chain (n = the milestone, 5, 10, …). */
+export function comboSound(n: number): Sound {
+  const step = Math.min(6, Math.floor(n / 5));
+  const root = 72 + step * 2;
+  return { cat: 'ui', priority: 3, layers: [
+    osc('square', hz(root), hz(root), 0.07, 0.06), osc('square', hz(root + 4), hz(root + 4), 0.07, 0.06, 0.06),
+    osc('square', hz(root + 7), hz(root + 7), 0.07, 0.06, 0.12), osc('square', hz(root + 12), hz(root + 12), 0.22, 0.07, 0.18),
+    ...(step >= 2 ? [osc('triangle', hz(root + 19), hz(root + 19), 0.22, 0.04, 0.18)] : []),
+  ] };
 }
 
 // ------------------------------------------------------------------ player
