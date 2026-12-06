@@ -3,7 +3,8 @@
 // Pure data code: no three.js, no DOM, no randomness, no clock.
 
 export type EmitterKind = 'single' | 'burst' | 'spread' | 'beam' | 'charge' | 'thrown';
-export type Flight = 'straight' | 'homing' | 'bouncing' | 'orbiting' | 'boomerang' | 'piercing' | 'sticky';
+export type Flight = 'straight' | 'homing' | 'bouncing' | 'orbiting' | 'boomerang' | 'piercing' | 'sticky'
+  | 'phasing' | 'accelerating' | 'airdrop';
 export type Trigger = 'onFire' | 'onHit' | 'onBounce' | 'onKill' | 'onExpire' | 'onTimer' | 'whileHeld'
   | 'onReload' | 'onEmpty' | 'whenLowHealth' | 'whenAirborne' | 'onDamaged';
 export type EffectKind = 'spawn' | 'explode' | 'freeze' | 'burn' | 'shock' | 'pull' | 'push' | 'swap' | 'shrink'
@@ -13,6 +14,12 @@ export type EffectKind = 'spawn' | 'explode' | 'freeze' | 'burn' | 'shock' | 'pu
 export interface Emitter {
   kind: EmitterKind; rate: number; count: number; spreadDeg: number;
   magazine: number; reloadS: number; chargeS: number; kick: number; selfDamage: number;
+  /**
+   * 0-1: the lower the player's health, the faster the gun fires and the harder its
+   * shots hit, up to (1 + desperation)× at one pip. Optional for older callers that
+   * build emitters by hand; normalize always sets it (0 when absent).
+   */
+  desperation?: number;
 }
 export interface Projectile {
   shape: 'sphere' | 'cube' | 'shard' | 'disc' | 'glyph'; glyph: string;
@@ -33,16 +40,23 @@ export interface Recipe {
   look: Look; description: string;
 }
 
+/**
+ * A charge emitter always takes at least this long to charge, so it charges for real
+ * (the HUD shows a charge bar only for a charge time above 0). It is LIMITS.chargeS's
+ * floor; other emitters ignore chargeS and keep it anywhere from 0.
+ */
+export const CHARGE_MIN_S = 0.2;
+
 export const LIMITS = {
   rate: [0.2, 20], count: [1, 24], spreadDeg: [0, 60], magazine: [1, 200],
-  reloadS: [0.2, 8], chargeS: [0, 6], kick: [0, 1], selfDamage: [0, 2], speed: [2, 120], size: [0.05, 3],
+  reloadS: [0.2, 8], chargeS: [CHARGE_MIN_S, 6], kick: [0, 1], selfDamage: [0, 2], desperation: [0, 1], speed: [2, 120], size: [0.05, 3],
   gravity: [0, 2], lifeS: [0.1, 10], damage: [0, 100], power: [0, 1], radius: [0, 12], durationS: [0, 10],
   effectCount: [1, 12], everyS: [0.2, 10], maxRules: 8, maxDepth: 3, maxLive: 400,
 } as const;
 
 export const STARTER: Recipe = {
   v: 1,
-  emitter: { kind: 'single', rate: 4, count: 1, spreadDeg: 0, magazine: 12, reloadS: 1.2, chargeS: 0, kick: 0.3, selfDamage: 0 },
+  emitter: { kind: 'single', rate: 4, count: 1, spreadDeg: 0, magazine: 12, reloadS: 1.2, chargeS: 0, kick: 0.3, selfDamage: 0, desperation: 0 },
   projectile: { shape: 'sphere', glyph: '', speed: 60, size: 0.15, gravity: 0, lifeS: 2, damage: 12, flight: ['straight'] },
   rules: [],
   look: { name: 'Starter Pistol', primary: '#e8e8e8', secondary: '#ff5a36', sound: 'pew', recoil: 'snap', body: 'pistol' },
@@ -57,7 +71,8 @@ const GLYPH_MAX = 2;
 
 // Runtime allow-lists, one entry per member of each union.
 export const EMITTER_KINDS: readonly EmitterKind[] = ['single', 'burst', 'spread', 'beam', 'charge', 'thrown'];
-export const FLIGHT_KINDS: readonly Flight[] = ['straight', 'homing', 'bouncing', 'orbiting', 'boomerang', 'piercing', 'sticky'];
+export const FLIGHT_KINDS: readonly Flight[] = ['straight', 'homing', 'bouncing', 'orbiting', 'boomerang', 'piercing', 'sticky',
+  'phasing', 'accelerating', 'airdrop'];
 export const TRIGGER_KINDS: readonly Trigger[] = ['onFire', 'onHit', 'onBounce', 'onKill', 'onExpire', 'onTimer', 'whileHeld',
   'onReload', 'onEmpty', 'whenLowHealth', 'whenAirborne', 'onDamaged'];
 export const EFFECT_KINDS: readonly EffectKind[] = ['spawn', 'explode', 'freeze', 'burn', 'shock', 'pull', 'push', 'swap',
@@ -67,6 +82,7 @@ export const SHAPE_KINDS: readonly Projectile['shape'][] = ['sphere', 'cube', 's
 export const SOUND_KINDS: readonly Look['sound'][] = ['thump', 'zap', 'pew', 'boom', 'whir', 'chime'];
 export const RECOIL_KINDS: readonly Look['recoil'][] = ['snap', 'heavy', 'float', 'none'];
 export const BODY_KINDS: readonly Look['body'][] = ['pistol', 'long', 'wide', 'orb', 'blocky'];
+
 
 const HEX_COLOUR = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
 
@@ -102,16 +118,19 @@ function colour(x: unknown, fallback: string): string {
 function normalizeEmitter(input: unknown): Emitter {
   const e = asObj(input);
   const d = STARTER.emitter;
+  const kind = oneOf(e.kind, EMITTER_KINDS, d.kind);
   return {
-    kind: oneOf(e.kind, EMITTER_KINDS, d.kind),
+    kind,
     rate: num(e.rate, d.rate, LIMITS.rate),
     count: num(e.count, d.count, LIMITS.count, true),
     spreadDeg: num(e.spreadDeg, d.spreadDeg, LIMITS.spreadDeg),
     magazine: num(e.magazine, d.magazine, LIMITS.magazine, true),
     reloadS: num(e.reloadS, d.reloadS, LIMITS.reloadS),
-    chargeS: num(e.chargeS, d.chargeS, LIMITS.chargeS),
+    // A charge emitter with no charge time would fire like a single shot with no charge bar.
+    chargeS: num(e.chargeS, d.chargeS, kind === 'charge' ? LIMITS.chargeS : [0, LIMITS.chargeS[1]]),
     kick: num(e.kick, d.kick, LIMITS.kick),
     selfDamage: num(e.selfDamage, d.selfDamage, LIMITS.selfDamage),
+    desperation: num(e.desperation, 0, LIMITS.desperation),
   };
 }
 
@@ -195,7 +214,7 @@ function normalizeRecipe(input: unknown, depth: number): Recipe {
 
 /**
  * Turns anything into a valid Recipe: missing or invalid fields come from STARTER,
- * numbers are clamped to LIMITS, unknown rules are dropped, nesting stops at
+ * numbers are clamped to LIMITS (a charge emitter's chargeS to at least CHARGE_MIN_S), unknown rules are dropped, nesting stops at
  * LIMITS.maxDepth. Never throws; always returns a fresh object.
  */
 export function normalize(input: unknown): Recipe {

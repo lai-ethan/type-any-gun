@@ -23,7 +23,7 @@ function worstCase(offset: number): Recipe {
   }));
   return {
     ...STARTER,
-    emitter: { ...STARTER.emitter, kind: 'burst', count: 24, chargeS: 5.5, magazine: 2, selfDamage: 2 },
+    emitter: { ...STARTER.emitter, kind: 'charge', count: 24, chargeS: 5.5, magazine: 2, reloadS: 3, selfDamage: 2 },
     projectile: { ...STARTER.projectile, flight: ['homing', 'bouncing', 'orbiting', 'boomerang', 'piercing'] },
     rules,
   };
@@ -41,8 +41,8 @@ group('describe: spawn children said plainly', () => {
   });
 
   it('an orbiting child circles you', () => {
-    expect(describe(spawnOf(shot({ size: 0.07, flight: ['orbiting'] })))).toBe('Fires single shots; when empty, releases a shot that circles you.');
-    expect(describe(spawnOf(shot({ size: 0.07, flight: ['orbiting'] }), 3))).toBe('Fires single shots; when empty, releases 3 shots that circle you.');
+    expect(describe(spawnOf(shot({ size: 0.07, flight: ['orbiting'] })))).toBe('Fires single shots; when empty, adds a shot that circles you.');
+    expect(describe(spawnOf(shot({ size: 0.07, flight: ['orbiting'] }), 3))).toBe('Fires single shots; when empty, adds 3 shots that circle you.');
   });
 
   it('a single emoji child is named by its emoji', () => {
@@ -68,14 +68,24 @@ group('describe', () => {
     expect(describe(STARTER)).toBe('Fires single shots.');
   });
 
-  it('states prices', () => {
-    expect(describe(withEmitter({ chargeS: 6 }))).toMatch(/6 s charge/);
-    expect(describe(withEmitter({ chargeS: 1.5 }))).toMatch(/1\.5 s charge/);
-    expect(describe(withEmitter({ chargeS: 0.9 }))).not.toMatch(/charge/);
-    expect(describe(withEmitter({ magazine: 3 }))).toMatch(/3-shot magazine/);
-    expect(describe(withEmitter({ magazine: 4 }))).not.toMatch(/magazine/);
-    expect(describe(withEmitter({ selfDamage: 0.5 }))).toMatch(/hurts you/);
-    expect(describe(STARTER)).not.toMatch(/hurts you/);
+  it('states prices as plain consequences', () => {
+    const charge = (chargeS: number): Recipe => withEmitter({ kind: 'charge', chargeS });
+    expect(describe(charge(6))).toBe('Fires single shots. Takes 6 s to charge.');
+    expect(describe(charge(1.1))).toMatch(/Takes 1\.1 s to charge/);
+    expect(describe(charge(0.5))).toMatch(/Takes 0\.5 s to charge/);
+    // Only the charge emitter charges; the sim ignores chargeS on the others.
+    expect(describe(withEmitter({ chargeS: 6 }))).not.toMatch(/charge/);
+    expect(describe(withEmitter({ magazine: 3 }))).toBe('Fires single shots. Only 3 shots before reloading.');
+    expect(describe(withEmitter({ magazine: 3, reloadS: 2.5 }))).toBe('Fires single shots. Only 3 shots, then a slow 2.5 s reload.');
+    expect(describe(withEmitter({ magazine: 1 }))).toBe('Fires single shots. Reloads after every shot.');
+    expect(describe(withEmitter({ magazine: 1, reloadS: 3 }))).toBe('Fires single shots. Reloads after every shot (3 s).');
+    expect(describe(withEmitter({ reloadS: 2.1 }))).toBe('Fires single shots. Reloads slowly (2.1 s).');
+    expect(describe(withEmitter({ magazine: 4 }))).not.toMatch(/reload/i);
+    expect(describe(withEmitter({ reloadS: 1.9 }))).not.toMatch(/reload/i);
+    expect(describe(withEmitter({ selfDamage: 0.5 }))).toBe('Fires single shots. Hurts you to fire.');
+    expect(describe(STARTER)).not.toMatch(/hurts you/i);
+    expect(describe(withEmitter({ kind: 'charge', chargeS: 1.1, magazine: 3, selfDamage: 0.5 })))
+      .toBe('Fires single shots. Takes 1.1 s to charge, only 3 shots before reloading, hurts you to fire.');
   });
 
   it('uses the singular for a count of 1 and names split pieces', () => {
@@ -115,9 +125,7 @@ group('describe', () => {
     for (let offset = 0; offset < 25; offset++) {
       const d = describe(worstCase(offset));
       expect(d.length).toBeLessThanOrEqual(140);
-      expect(d).toMatch(/5\.5 s charge/);
-      expect(d).toMatch(/2-shot magazine/);
-      expect(d).toMatch(/hurts you/);
+      expect(d).toMatch(/Takes 5\.5 s to charge, only 2 shots, then a slow 3 s reload, hurts you to fire\.$/);
       expect(d).toMatch(/…/);
     }
   });
@@ -145,6 +153,6 @@ group('describe', () => {
     const boom = (trigger: Rule['trigger']): Rule => ({ trigger, effect: { kind: 'explode', power: 0.6, radius: 4, durationS: 2, count: 1 }, everyS: 1 });
     const bomb: Recipe = { ...withEmitter({ kind: 'thrown' }), rules: [boom('onHit'), boom('onExpire')] };
     expect(describe(bomb)).toBe('Throws shots; on any impact, explodes.');
-    expect(describe({ ...bomb, rules: [boom('onExpire')] })).toBe('Throws shots; when it lands or fades, explodes.');
+    expect(describe({ ...bomb, rules: [boom('onExpire')] })).toBe('Throws shots; where it lands, explodes.');
   });
 });

@@ -27,6 +27,11 @@ const ZONE_REF_S = 2;
 const SELF_DAMAGE_CREDIT = 15;
 /** Self damage beyond this many pips a second earns no more credit. */
 const SELF_DAMAGE_MAX_PIPS_PER_S = 1;
+/**
+ * Desperation multiplies fire rate and the gun's own shot damage by up to (1 + d) at one
+ * pip; over a fight the player is that far down this share of the time on average.
+ */
+export const DESPERATION_SHARE = 0.3;
 /** Bisection steps: 2^-60 of the range is far below anything a player could notice. */
 const STEPS = 60;
 /** Stand-in for a zero or missing rate in a raw recipe, so cost stays finite. */
@@ -170,7 +175,9 @@ function ruleCost(r: Recipe, rule: Rule, depth: number, perS: number): number {
  * gun-level rules add EFFECTS cost × power × firings per second (capped at
  * maxPerS): per reload, freq × pulls / magazine; per second, freq (÷ everyS
  * for onTimer); minus 15 × min(selfDamage × pulls, 1) (pips lost per second:
- * past one a second the player is dead, so more is no further price). Never negative.
+ * past one a second the player is dead, so more is no further price). Desperation
+ * (emitter.desperation, 0-1) scales the shots' and rules' points by
+ * (1 + DESPERATION_SHARE × desperation)², for faster fire and harder shots. Never negative.
  * At LIMITS.maxDepth the sim ignores spawn and split, so there they cost nothing.
  */
 export function cost(r: Recipe): number {
@@ -185,6 +192,8 @@ export function cost(r: Recipe): number {
       : rule.trigger === 'onTimer' ? t.freq / atLeast(rule.everyS, LIMITS.everyS[0]) : t.freq;
     total += ruleCost(r, rule, 1, perS);
   }
+  const hurt = 1 + DESPERATION_SHARE * Math.min(1, atLeast(e.desperation ?? 0, 0));
+  total *= hurt * hurt;
   total -= SELF_DAMAGE_CREDIT * Math.min(atLeast(e.selfDamage, 0) * pulls, SELF_DAMAGE_MAX_PIPS_PER_S);
   return Math.max(0, total);
 }

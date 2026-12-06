@@ -89,4 +89,7 @@ export const FLIGHTS: Record<Flight, FlightPart> = {
   boomerang: { flight: 'boomerang', meaning: 'Flies out and comes back to the player.', mult: 1.1 },
   piercing: { flight: 'piercing', meaning: 'Passes through enemies instead of stopping.', mult: 1.25 },
   sticky: { flight: 'sticky', meaning: 'Sticks where it lands and waits; goes off when an enemy comes near.', mult: 1 },
+  phasing: { flight: 'phasing', meaning: 'Passes through walls and cover (not the arena\'s edge).', mult: 1.1 },
+  accelerating: { flight: 'accelerating', meaning: 'Speeds up as it flies, to three times its launch speed.', mult: 1.05 },
+  airdrop: { flight: 'airdrop', meaning: 'Falls from the sky onto where it is released (a gun\'s own shots land 12 m ahead).', mult: 1 },
 };

@@ -14,6 +14,14 @@
 // any bounces they have left) and sit there, ignoring walls and gravity, until a
 // living target comes within MINE_TRIGGER_RADIUS or their life runs out; either way
 // they expire, so their onExpire rules go off.
+// Phasing shots pass through solids (walls, cover) but not the arena bounds.
+// Accelerating shots gain ACCEL_PER_S × their launch speed every second, up to
+// ACCEL_MAX × it (orbiting and returning boomerang shots set their own speed).
+// Airdrop shots start AIRDROP_HEIGHT above where they are released and fall
+// straight down onto it (a gun's own airdrop shots land AIRDROP_AHEAD m along the
+// aim, on the floor); the first of a volley lands on that point and the rest
+// round a ring AIRDROP_SCATTER m wide. Spawned
+// airdrop shots may hit the target their parent hit (they are the strike on it).
 
 import type { Recipe } from '../recipe/schema';
 import { DT, EYE_HEIGHT, shotLife, type Sim } from './sim';
@@ -26,6 +34,9 @@ export const FLIGHT_ORBITING = 4;
 export const FLIGHT_BOOMERANG = 8;
 export const FLIGHT_PIERCING = 16;
 export const FLIGHT_STICKY = 32;
+export const FLIGHT_PHASING = 64;
+export const FLIGHT_ACCELERATING = 128;
+export const FLIGHT_AIRDROP = 256;
 
 /** Homing looks for targets within this many metres of the shot. */
 export const HOMING_RANGE = 25;
@@ -45,6 +56,19 @@ export const ORBIT_REHIT_S = 0.5;
 export const CATCH_RADIUS = 1;
 /** A stuck sticky shot goes off when a living target's surface comes within this many metres of its centre. */
 export const MINE_TRIGGER_RADIUS = 2;
+/** Accelerating shots gain this many times their launch speed per second... */
+export const ACCEL_PER_S = 1.5;
+/** ...up to this many times it, and never past ACCEL_MAX_SPEED m/s. */
+export const ACCEL_MAX = 3;
+export const ACCEL_MAX_SPEED = 240;
+/** Airdrop shots start this far above the point they fall on (below the arena's ceiling). */
+export const AIRDROP_HEIGHT = 12;
+/** A gun's own airdrop shots fall on the floor this far along the aim. */
+export const AIRDROP_AHEAD = 12;
+/** Radius of the ring an airdrop volley falls on. */
+export const AIRDROP_SCATTER = 2;
+/** Airdrop shots fall at least this fast, m/s. */
+export const AIRDROP_MIN_SPEED = 20;
 /** Pushes a bounced shot this far off the surface so the next sweep does not see it again. */
 const BOUNCE_NUDGE = 1e-6;
 const EPS = 1e-9;
@@ -60,6 +84,9 @@ export function flightFlags(r: Recipe): number {
     else if (k === 'boomerang') f |= FLIGHT_BOOMERANG;
     else if (k === 'piercing') f |= FLIGHT_PIERCING;
     else if (k === 'sticky') f |= FLIGHT_STICKY;
+    else if (k === 'phasing') f |= FLIGHT_PHASING;
+    else if (k === 'accelerating') f |= FLIGHT_ACCELERATING;
+    else if (k === 'airdrop') f |= FLIGHT_AIRDROP;
   }
   return f;
 }
@@ -67,10 +94,12 @@ export function flightFlags(r: Recipe): number {
 /**
  * Sets a new shot's flight state. Orbiting starts at the angle of its offset
  * from the player's eye, plus `volleyIndex × 2π / volleyCount` so the shots of
- * one volley spread evenly around the circle instead of overlapping.
+ * one volley spread evenly around the circle instead of overlapping. Airdrop
+ * moves the shot up into the sky over its landing point (see dropFromSky).
  */
 export function initFlight(sim: Sim, s: Shot, volleyIndex = 0, volleyCount = 1): void {
   s.flightFlags = flightFlags(s.recipe);
+  if (s.flightFlags & FLIGHT_AIRDROP) dropFromSky(sim, s, volleyIndex, volleyCount);
   if (s.flightFlags & FLIGHT_ORBITING) {
     const p = sim.player;
     let dx = s.pos[0] - p.pos[0];
@@ -104,6 +133,7 @@ export function stepFlight(sim: Sim, s: Shot, events: SimEvent[]): ShotFate {
     if (s.returning) return steerReturn(sim, s, events);
   }
   if (f & FLIGHT_HOMING) steerHoming(sim, s);
+  if (f & FLIGHT_ACCELERATING) accelerate(s);
   return 'keep';
 }
 
@@ -175,6 +205,11 @@ export function ignoresWalls(s: Shot): boolean {
   return (s.flightFlags & FLIGHT_ORBITING) !== 0 || s.stuck;
 }
 
+/** Phasing shots pass through solids (still stopped by the bounds). */
+export function ignoresSolids(s: Shot): boolean {
+  return (s.flightFlags & FLIGHT_PHASING) !== 0;
+}
+
 /**
  * Whether shot `s` may hit living target `tg` now. A target in `hitIds` is
  * never hit again, except by an orbiting shot once ORBIT_REHIT_S has passed.
@@ -218,6 +253,51 @@ function stepStuck(sim: Sim, s: Shot, events: SimEvent[]): ShotFate {
   }
   sim.expireShot(s, events);
   return 'remove';
+}
+
+/**
+ * Airdrop: the shot's landing point is where it was released (a gun's own shot:
+ * AIRDROP_AHEAD m along the aim, on the floor); the volley's first shot falls on
+ * it and the rest round a ring of AIRDROP_SCATTER m, all kept inside the bounds. It
+ * starts AIRDROP_HEIGHT above that (below the ceiling) and falls straight down at
+ * its speed, at least AIRDROP_MIN_SPEED.
+ */
+function dropFromSky(sim: Sim, s: Shot, volleyIndex: number, volleyCount: number): void {
+  const b = sim.cfg.bounds;
+  const p = s.pos;
+  let x = p[0];
+  let y = p[1];
+  let z = p[2];
+  if (s.depth <= 1) {
+    const a = sim.player.aim;
+    const l = Math.hypot(a[0], a[2]);
+    if (l > EPS) { x += (a[0] / l) * AIRDROP_AHEAD; z += (a[2] / l) * AIRDROP_AHEAD; }
+    y = b.min[1];
+  }
+  if (volleyCount > 1 && volleyIndex > 0) {
+    // The first of a volley falls on the point itself, the rest round the ring.
+    const ang = ((volleyIndex - 1) * 2 * Math.PI) / (volleyCount - 1);
+    x += Math.cos(ang) * AIRDROP_SCATTER;
+    z += Math.sin(ang) * AIRDROP_SCATTER;
+  }
+  const r = s.radius + 0.01;
+  p[0] = Math.min(b.max[0] - r, Math.max(b.min[0] + r, x));
+  p[2] = Math.min(b.max[2] - r, Math.max(b.min[2] + r, z));
+  p[1] = Math.max(b.min[1] + r, Math.min(b.max[1] - r, y + AIRDROP_HEIGHT));
+  const v = s.vel;
+  const speed = Math.max(AIRDROP_MIN_SPEED, Math.hypot(v[0], v[1], v[2]));
+  v[0] = 0; v[1] = -speed; v[2] = 0;
+}
+
+/** Accelerating: speed grows by ACCEL_PER_S × launch speed per second, up to ACCEL_MAX × it (and ACCEL_MAX_SPEED). */
+function accelerate(s: Shot): void {
+  const v = s.vel;
+  const speed = Math.hypot(v[0], v[1], v[2]);
+  const base = s.recipe.projectile.speed;
+  const cap = Math.min(ACCEL_MAX * base, ACCEL_MAX_SPEED);
+  if (speed < EPS || speed >= cap) return;
+  const k = Math.min(cap, speed + ACCEL_PER_S * base * DT) / speed;
+  v[0] *= k; v[1] *= k; v[2] *= k;
 }
 
 /** Sets the velocity that carries the shot to its next point on the orbit this step. */

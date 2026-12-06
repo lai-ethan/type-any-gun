@@ -1,6 +1,6 @@
 import { describe as group, expect, it } from 'vitest';
 import {
-  SHOT_POINTS, SPAWN_SHARE, SPREAD_REF_DEG, areaFactor, budgetForRoom, cost, fitToBudget, pullRate, spreadHits,
+  DESPERATION_SHARE, SHOT_POINTS, SPAWN_SHARE, SPREAD_REF_DEG, areaFactor, budgetForRoom, cost, fitToBudget, pullRate, spreadHits,
 } from '../../src/balance/budget';
 import { EFFECTS, FLIGHTS, TRIGGERS } from '../../src/recipe/parts';
 import { describe } from '../../src/recipe/describe';
@@ -366,7 +366,7 @@ group('fitToBudget', () => {
   it('refreshes the description', () => {
     const r = fitToBudget(healStorm, 100);
     expect(r.description).toBe(describe(r));
-    expect(r.description).toContain('6 s charge');
+    expect(r.description).toContain('Takes 6 s to charge');
   });
 
   it('every effect kind on every trigger fits room 1', () => {
@@ -412,5 +412,24 @@ group('explosive pairs (onHit + onExpire of the same effect)', () => {
     const base = cost(pierce);
     const pair = cost(withRules(boomPair(), pierce)) - base;
     expect(pair).toBeCloseTo((cost(withRules(onHitOnly(), pierce)) - base) + (cost(withRules(onExpireOnly(), pierce)) - base), 9);
+  });
+});
+
+group('desperation', () => {
+  it(`costs (1 + ${DESPERATION_SHARE} × desperation)² of the gun before the self-damage credit`, () => {
+    const gun = withProjectile({ damage: 30 }, withEmitter({ rate: 3 }));
+    const base = cost(gun);
+    expect(base).toBeGreaterThan(0);
+    expect(cost(withEmitter({ desperation: 0 }, gun))).toBeCloseTo(base, 9);
+    expect(cost(withEmitter({ desperation: 1 }, gun))).toBeCloseTo(base * (1 + DESPERATION_SHARE) ** 2, 9);
+    expect(cost(withEmitter({ desperation: 0.5 }, gun))).toBeCloseTo(base * (1 + 0.5 * DESPERATION_SHARE) ** 2, 9);
+  });
+
+  it('fitToBudget pays for it: without its desperation, a fitted desperate gun is cheaper than the calm one', () => {
+    const gun = withProjectile({ damage: 100 }, withEmitter({ rate: 6 }));
+    const calm = fitToBudget(gun, 100);
+    const desperate = fitToBudget(withEmitter({ desperation: 1 }, gun), 100);
+    expect(cost(desperate)).toBeLessThanOrEqual(100 + 1e-6);
+    expect(cost(withEmitter({ desperation: 0 }, desperate))).toBeLessThan(cost(calm) * 0.9);
   });
 });

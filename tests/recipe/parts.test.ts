@@ -8,7 +8,7 @@ describe('parts catalogue', () => {
   it('covers every kind exactly once', () => {
     expect(EFFECT_KINDS).toHaveLength(25);
     expect(TRIGGER_KINDS).toHaveLength(12);
-    expect(FLIGHT_KINDS).toHaveLength(7);
+    expect(FLIGHT_KINDS).toHaveLength(10);
     expect(sorted(Object.keys(EFFECTS))).toEqual(sorted(EFFECT_KINDS));
     expect(sorted(Object.keys(TRIGGERS))).toEqual(sorted(TRIGGER_KINDS));
     expect(sorted(Object.keys(FLIGHTS))).toEqual(sorted(FLIGHT_KINDS));

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { budgetForRoom, fitToBudget } from '../../src/balance/budget';
 import { DUMMIES, MAX_MEASURES, RANGE_S, calibrate, measure, targetDps } from '../../src/balance/range';
 import { describe as describeRecipe } from '../../src/recipe/describe';
-import { LIMITS, STARTER, normalize, type Effect, type Recipe, type Rule } from '../../src/recipe/schema';
+import { CHARGE_MIN_S, LIMITS, STARTER, normalize, type Effect, type Recipe, type Rule } from '../../src/recipe/schema';
 
 const withEmitter = (e: Partial<Recipe['emitter']>, r: Recipe = STARTER): Recipe => ({ ...r, emitter: { ...r.emitter, ...e } });
 const withProjectile = (p: Partial<Recipe['projectile']>, r: Recipe = STARTER): Recipe =>
@@ -202,11 +202,12 @@ describe('calibrate', () => {
     expect(r.emitter.magazine).toBe(LIMITS.magazine[1]);
     expect(r.emitter.rate).toBeGreaterThan(0.8);
     expect(r.emitter.rate).toBeLessThanOrEqual(3 * 0.8);
-    // A charge cannon: charge first, then reload and magazine, then rate.
+    // A charge cannon: charge first (down to CHARGE_MIN_S, never 0), then reload and magazine, then rate.
     const cannon = withProjectile({ damage: 100 }, withEmitter({ kind: 'charge', chargeS: 3, rate: 0.7, magazine: 1, reloadS: 3 }));
     const c = calibrate(cannon, budgetForRoom(8));
     within(measure(c).dps, targetDps(budgetForRoom(8)), 0.25);
     expect(c.emitter.kind).toBe('charge');
+    expect(c.emitter.chargeS).toBeGreaterThanOrEqual(CHARGE_MIN_S);
     expect(c.emitter.rate).toBeLessThanOrEqual(3 * 0.7);
   });
 

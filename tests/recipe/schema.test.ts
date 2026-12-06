@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LIMITS, STARTER, normalize, type Recipe } from '../../src/recipe/schema';
+import { CHARGE_MIN_S, LIMITS, STARTER, normalize, type Recipe } from '../../src/recipe/schema';
 
 /** Nesting depth of a recipe: 1 for a recipe with no spawn children. */
 function depth(r: Recipe): number {
@@ -185,11 +185,34 @@ describe('STARTER', () => {
   it('is the plain pistol', () => {
     expect(STARTER).toEqual({
       v: 1,
-      emitter: { kind: 'single', rate: 4, count: 1, spreadDeg: 0, magazine: 12, reloadS: 1.2, chargeS: 0, kick: 0.3, selfDamage: 0 },
+      emitter: { kind: 'single', rate: 4, count: 1, spreadDeg: 0, magazine: 12, reloadS: 1.2, chargeS: 0, kick: 0.3, selfDamage: 0, desperation: 0 },
       projectile: { shape: 'sphere', glyph: '', speed: 60, size: 0.15, gravity: 0, lifeS: 2, damage: 12, flight: ['straight'] },
       rules: [],
       look: { name: 'Starter Pistol', primary: '#e8e8e8', secondary: '#ff5a36', sound: 'pew', recoil: 'snap', body: 'pistol' },
       description: 'A plain pistol.',
     });
+  });
+});
+
+describe('charge time and desperation', () => {
+  const emitter = (e: Record<string, unknown>) => normalize({ ...STARTER, emitter: { ...STARTER.emitter, ...e } }).emitter;
+
+  it('a charge emitter charges for at least CHARGE_MIN_S, whatever it asks for', () => {
+    expect(LIMITS.chargeS[0]).toBe(CHARGE_MIN_S);
+    for (const chargeS of [0, -3, 0.1, Number.NaN, undefined]) expect(emitter({ kind: 'charge', chargeS }).chargeS).toBe(CHARGE_MIN_S);
+    expect(emitter({ kind: 'charge', chargeS: 2 }).chargeS).toBe(2);
+    expect(emitter({ kind: 'charge', chargeS: 99 }).chargeS).toBe(LIMITS.chargeS[1]);
+  });
+
+  it('other emitters keep a charge time of 0 (the sim ignores it)', () => {
+    expect(emitter({ kind: 'single', chargeS: 0 }).chargeS).toBe(0);
+    expect(emitter({ kind: 'burst', chargeS: 0.2 }).chargeS).toBe(0.2);
+  });
+
+  it('desperation is 0 to 1, 0 when missing', () => {
+    expect(emitter({}).desperation).toBe(0);
+    expect(emitter({ desperation: 0.6 }).desperation).toBe(0.6);
+    expect(emitter({ desperation: 5 }).desperation).toBe(1);
+    expect(emitter({ desperation: -1 }).desperation).toBe(0);
   });
 });

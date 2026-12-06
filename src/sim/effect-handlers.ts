@@ -18,6 +18,7 @@
 // onKill, burn and zone kills fire nothing.
 
 import { LIMITS, type Effect, type EffectKind, type Recipe } from '../recipe/schema';
+import { FLIGHT_AIRDROP } from './flight';
 import { EYE_HEIGHT, type Sim } from './sim';
 import { isEnemyTarget, type Shot, type ShotFx, type SimEvent, type Target, type TriggerCtx, type Vec3 } from './types';
 
@@ -193,7 +194,8 @@ function halfCopy(r: Recipe): Recipe {
 /**
  * `count` copies of the child gun, each firing its emitter's `count` shots
  * within its `spreadDeg` around the event direction, at depth + 1. Each child
- * shot fires the child recipe's onFire. Children skip the target that was hit.
+ * shot fires the child recipe's onFire. Children skip the target that was hit
+ * (except airdrop children, which fall on it).
  */
 function spawn(sim: Sim, recipe: Recipe, e: Effect, ctx: TriggerCtx, events: SimEvent[]): void {
   const child = e.child ?? halfCopy(recipe);
@@ -207,7 +209,8 @@ function spawn(sim: Sim, recipe: Recipe, e: Effect, ctx: TriggerCtx, events: Sim
   for (let i = 0; i < n; i++) {
     sim.spreadDir(base, child.emitter.spreadDeg, dir);
     const s = sim.spawnShot(child, ctx.pos, dir, depth, hostile, events, i, n);
-    if (ctx.target) { s.hitIds.push(ctx.target.id); s.hitAt.push(sim.time); }
+    // An airdrop child is the strike on the point: it may hit the target that was hit.
+    if (ctx.target && !(s.flightFlags & FLIGHT_AIRDROP)) { s.hitIds.push(ctx.target.id); s.hitAt.push(sim.time); }
     sim.trigger(child, 'onFire', s.pos, dir, depth, events, undefined, s);
   }
 }

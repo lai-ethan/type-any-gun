@@ -19,10 +19,10 @@
 
 import { LIMITS, STARTER, normalize, type Recipe, type Trigger } from '../recipe/schema';
 import { sweepSphereAABBInto, sweepSphereExit, sweepSphereSphere } from './collide';
-import { dealDamage } from './effect-handlers';
+import { MAX_PIPS, dealDamage } from './effect-handlers';
 import { fireTrigger, stepStatuses, targetDamageTaken } from './effects';
 import { PLAYER_INVULN_S, blockShot, hitPlayer, shieldBlocks, stepEnemies, sweepPlayerShot } from './enemies';
-import { canHitTarget, flightHitTarget, flightHitWall, ignoresWalls, initFlight, stepFlight } from './flight';
+import { canHitTarget, flightHitTarget, flightHitWall, ignoresSolids, ignoresWalls, initFlight, stepFlight } from './flight';
 import { makeRng, type Rng } from './rng';
 import type { AABB, FireInput, Orb, PlayerState, Shot, ShotFate, SimEvent, Target, TriggerCtx, Vec3, Zone } from './types';
 
@@ -60,6 +60,8 @@ function expireChildRadius(r: Recipe): number {
   }
   return most;
 }
+/** What a phasing shot collides with among the solids. */
+const NO_SOLIDS: readonly AABB[] = [];
 /** Slack for comparisons of accumulated times. */
 const EPS = 1e-9;
 
@@ -518,7 +520,7 @@ export class Sim {
   private pull(events: SimEvent[]): void {
     const e = this.recipe.emitter;
     this.ammo--;
-    this.cooldown += 1 / (e.rate * this.rateBoostMult);
+    this.cooldown += 1 / (e.rate * this.rateBoostMult * this.desperationFactor());
     if (e.kind === 'burst') {
       this.launch(1, events);
       this.burstLeft = e.count - 1;
@@ -551,14 +553,28 @@ export class Sim {
     this.trigger(this.recipe, 'onReload', this.muzzlePos(), this.player.aim, 1, events);
   }
 
+  /**
+   * The emitter's `desperation` at the player's health: 1 + desperation × missing,
+   * where missing is 0 at MAX_PIPS and 1 at one pip (or none). Multiplies the gun's
+   * fire rate and its own shots' damage.
+   */
+  desperationFactor(): number {
+    const d = this.recipe.emitter.desperation ?? 0;
+    if (d <= 0) return 1;
+    const missing = Math.min(1, Math.max(0, (MAX_PIPS - this.player.pips) / (MAX_PIPS - 1)));
+    return 1 + d * missing;
+  }
+
   /** Fires `n` shots at once from the muzzle, spread within the emitter's spreadDeg. Emits one `fire`. */
   private launch(n: number, events: SimEvent[]): void {
     const r = this.recipe;
     events.push({ t: 'fire', kick: r.emitter.kick });
     this.makeRoom(n, events);
+    const hurt = this.desperationFactor();
     for (let i = 0; i < n; i++) {
       this.spreadDir(this.player.aim, r.emitter.spreadDeg, this.dir);
       const shot = this.spawnShot(r, this.muzzlePos(), this.dir, 1, false, events, i, n);
+      shot.damage *= hurt;
       this.trigger(r, 'onFire', shot.pos, this.dir, 1, events, undefined, shot);
     }
   }
@@ -709,7 +725,8 @@ export class Sim {
         kind = CONTACT_WALL;
         this.copyNormal();
       }
-      const solids = this.cfg.solids;
+      // Phasing shots pass through solids; the bounds still stop them.
+      const solids = ignoresSolids(s) ? NO_SOLIDS : this.cfg.solids;
       for (let i = 0; i < solids.length; i++) {
         const t = sweepSphereAABBInto(p, v, r, solids[i]!, maxT, this.scratchNormal);
         if (t >= 0 && t < best) {

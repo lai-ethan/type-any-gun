@@ -57,11 +57,11 @@ describe('applyEdit', () => {
   });
 
   it('returns a normalized recipe with the description regenerated', () => {
-    const r = applyEdit(STARTER, { emitter: { rate: 9999, chargeS: 6 } });
+    const r = applyEdit(STARTER, { emitter: { kind: 'charge', rate: 9999, chargeS: 6 } });
     expect(r.emitter.rate).toBe(LIMITS.rate[1]);
     expect(r).toEqual(normalize(r));
     expect(r.description).toBe(describeRecipe(r));
-    expect(r.description).toMatch(/6 s charge/);
+    expect(r.description).toMatch(/Takes 6 s to charge/);
     expect(applyEdit(STARTER, {}).description).toBe(describeRecipe(STARTER));
   });
 
