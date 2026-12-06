@@ -345,7 +345,10 @@ export class GameScene {
     this.camera.rotation.order = 'YXZ';
     this.scene.add(this.camera); // the gun is a child of the camera
     // Dev builds: the scene and camera for in-page checks (glare.ts measureGlare); stripped from production.
-    if ((import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV && typeof window !== 'undefined') (window as unknown as { __looks: unknown }).__looks = { scene: this.scene, camera: this.camera };
+    if ((import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV && typeof window !== 'undefined') {
+      (window as unknown as { __looks: unknown }).__looks = { scene: this.scene, camera: this.camera };
+      void import('./devlooks');
+    }
     this.hemi = new THREE.HemisphereLight(0xffffff, 0x444444, 1.6);
     this.scene.add(this.hemi);
     this.sun = new THREE.DirectionalLight(0xffffff, 2.4);

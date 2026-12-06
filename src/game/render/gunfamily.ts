@@ -70,6 +70,16 @@ export function explosive(r: Pick<Recipe, 'rules'> | undefined): boolean {
     && (x.trigger === 'onHit' || x.trigger === 'onExpire' || x.trigger === 'onBounce'));
 }
 
+/** What the player typed for the gun in hand, by its name (main sets it whenever the gun changes): the view, its shots and its hold read it. */
+let player: { name: string; typed: string } | null = null;
+export function setPlayerTyped(name: string, typed: string): void {
+  player = typed.trim() ? { name, typed: typed.trim() } : null;
+}
+/** The words typed for the player's gun named `name` (undefined for any other name). */
+export function playerTyped(name: string | undefined): string | undefined {
+  return player && name === player.name ? player.typed : undefined;
+}
+
 const HOLD_FAMILIES = new Map<string, GunFamily>();
 /** A concept hold (Look.hold) and the family it is drawn as (holdfamilies.ts registers them). */
 export function registerHoldFamily(hold: string, family: GunFamily): void {
@@ -84,7 +94,9 @@ export function gunFamily(look: Pick<Look, 'body'> & Partial<Pick<Look, 'name' |
   if (held === 'hands' && e.kind === 'melee') return 'fist';
   if (held) return held;
   const name = look.name ?? '';
-  for (const [fam, re] of WORD_FAMILY) if (re.test(name)) return fam;
+  // Hold words count in what was typed too ("bear trap" may come back as a "Bear Launcher").
+  const said = `${name} ${playerTyped(look.name) ?? ''}`;
+  for (const [fam, re] of WORD_FAMILY) if (re.test(said)) return fam;
   // A melee body (a hammer, a fist, a chainsaw, a blade) is what is held, whatever it emits.
   if (MELEE_BODIES.has(look.body)) return look.body;
   const byEmitter = EMITTER_FAMILY.get(e.kind as string);

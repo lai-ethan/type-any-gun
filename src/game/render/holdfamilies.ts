@@ -159,11 +159,10 @@ function trap(_e: Emitter): GunLayout {
     part('box', [0.012, 0.008, 0.15], [0, 0.016, -0.05], 'metal'), // spring bar
   ];
   for (const side of [-1, 1]) {
-    // Each jaw: a half-ring stood open, teeth along its edge.
-    parts.push(part('ring', [0.068, 0.068, 0.068], [side * 0.012, 0.03, -0.05], 'primary', [0, HALF_PI, side * 0.9]));
+    // Each jaw: a steel plate leaning out of the base in a V, a row of teeth along its top edge leaning in.
+    parts.push(part('box', [0.01, 0.05, 0.13], [side * 0.035, 0.045, -0.05], 'primary', [0, 0, -side * 0.5]));
     for (let i = 0; i < 4; i++) {
-      const a = -0.9 + i * 0.6;
-      parts.push(part('cone', [0.008, 0.02, 0.008], [side * (0.03 + 0.05 * Math.cos(side * 0.9)), 0.03 + 0.05 * Math.cos(a), -0.05 + 0.06 * Math.sin(a)], 'white', [0, 0, -side * 0.9]));
+      parts.push(part('cone', [0.009, 0.022, 0.009], [side * 0.045, 0.074, -0.1 + i * 0.033], 'white', [0, 0, side * 0.5]));
     }
   }
   return { parts, muzzle: [0, 0.03, -0.08], scale: 1 };

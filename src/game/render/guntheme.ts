@@ -17,7 +17,7 @@
 import type { Emitter, Look, Recipe } from '../../recipe/schema';
 import { parseModel } from '../../recipe/model';
 import type { GunLayout, PartPaint, PartRole, PartShape, PartSpec } from './gunparts';
-import type { GunFamily } from './gunfamily';
+import { playerTyped, type GunFamily } from './gunfamily';
 import { MATERIAL_BASE, type PayloadDesc, type PayloadMaterial, type PayloadShape, payloadColours } from './payloadmodel';
 
 export type SigPart = 'eyes' | 'fin' | 'jaw' | 'ears' | 'slots' | 'leaves' | 'drips' | 'spikes' | 'glow' | 'tufts' | 'bubbles' | 'wings'
@@ -49,14 +49,10 @@ export type ThemeInput = { look: Pick<Look, 'name' | 'primary' | 'secondary'> & 
     typed?: string;
   };
 
-/** What the player typed for the gun in hand, by its name (main sets it whenever the gun changes): its shots read it too. */
-let player: { name: string; typed: string } | null = null;
-export function setPlayerTyped(name: string, typed: string): void {
-  player = typed.trim() ? { name, typed: typed.trim() } : null;
-}
+export { setPlayerTyped } from './gunfamily';
 /** The words typed for a recipe: its own, else the player's when it is the player's gun. */
 export function typedOf(r: ThemeInput): string | undefined {
-  return r.typed ?? (player && r.look.name === player.name ? player.typed : undefined);
+  return r.typed ?? playerTyped(r.look.name);
 }
 
 /** The words a theme reads: the recipe's name and what was typed. */
