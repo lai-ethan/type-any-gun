@@ -210,3 +210,59 @@ export function reloadProgress(left: number, total: number): number {
   if (left <= 0) return -1;
   return total > 0 ? Math.max(0, Math.min(1, 1 - left / total)) : 0;
 }
+
+// ---------------------------------------------------------------- crosshair shapes
+
+/**
+ * The crosshair's shape for a gun: `lines` (dot and four ticks) for single shots,
+ * bursts and beams; `circle` (a ring the size of the cone) for spread guns;
+ * `bracket` (two brackets that close as it charges) for charge guns; `lob` (a
+ * small ring, plus a marker where the throw lands) for thrown guns.
+ */
+export type CrossShape = 'lines' | 'circle' | 'bracket' | 'lob';
+
+export function crosshairShape(kind: string): CrossShape {
+  switch (kind) {
+    case 'spread': return 'circle';
+    case 'charge': return 'bracket';
+    case 'thrown': return 'lob';
+    default: return 'lines';
+  }
+}
+
+/**
+ * Radius in px of a spread gun's cone on screen: the cone's half-angle against
+ * the vertical field of view `fovDeg` on a view `heightPx` tall, plus the
+ * movement/fire `gap` (px) beyond the resting gap, kept on screen.
+ */
+export function coneRadiusPx(spreadDeg: number, fovDeg: number, heightPx: number, gap = CROSS_MIN_PX): number {
+  const half = (Math.max(0, spreadDeg) * Math.PI) / 360;
+  const t = Math.tan((fovDeg * Math.PI) / 360);
+  const r = t > 0 ? (Math.tan(half) / t) * (heightPx / 2) : 0;
+  return Math.max(8, Math.min(heightPx * 0.45, r + Math.max(0, gap - CROSS_MIN_PX)));
+}
+
+/**
+ * Where a thrown shot lands on flat floor, as NDC y below the crosshair's own
+ * screen y (always ≤ 0; NaN when it does not come down within `lifeS` or 80 m).
+ * The shot leaves `muzzle` m along the aim from an eye `eyeH` m above the floor at
+ * `speed` m/s plus `up` m/s straight up, falling at `g` m/s²; `pitch` is the aim
+ * (up positive) and `fovDeg` the vertical field of view.
+ */
+export function lobLandingNdcY(speed: number, up: number, g: number, pitch: number, eyeH: number, fovDeg: number, lifeS: number, muzzle = 0.5): number {
+  if (!(g > 0) || !(speed >= 0)) return NaN;
+  const cp = Math.cos(pitch), sp = Math.sin(pitch);
+  const h = eyeH + sp * muzzle;
+  const vy = speed * sp + up;
+  const vx = speed * cp;
+  // h + vy t − g t² / 2 = 0, the later root.
+  const t = (vy + Math.sqrt(vy * vy + 2 * g * Math.max(0, h))) / g;
+  if (!(t > 0) || t > lifeS) return NaN;
+  const dist = cp * muzzle + vx * t;
+  if (!(dist > 0.3) || dist > 80) return NaN;
+  // The landing point in view space (eye at origin, looking along pitch).
+  const fwd = dist * cp - eyeH * sp;
+  const upv = -eyeH * cp - dist * sp;
+  if (!(fwd > 0.05)) return NaN;
+  return Math.min(0, upv / (fwd * Math.tan((fovDeg * Math.PI) / 360)));
+}

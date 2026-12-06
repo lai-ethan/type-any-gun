@@ -41,16 +41,59 @@
     .hud-feed-line.elite { color: #ffd23f; border-color: #ffd23f; }
     .hud-feed-line.miniboss { color: #ff7af0; border-color: #ff7af0; }
     .hud-feed-line.boss { color: #ff4a7a; border-color: #ff4a7a; font-size: 16px; }
-    /* Crosshair: four ticks that open by --gap, and a dot. */
-    .hud-crosshair { --gap: 4px; position: absolute; left: 50%; top: 50%; width: 0; height: 0; }
-    .hud-cross-tick { position: absolute; background: #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.7); transition: transform 0.05s linear; }
-    .hud-cross-t, .hud-cross-b { width: 2px; height: 8px; left: -1px; }
-    .hud-cross-l, .hud-cross-r { width: 8px; height: 2px; top: -1px; }
-    .hud-cross-t { top: -8px; transform: translateY(calc(-1 * var(--gap))); }
+    /* Crosshair, shaped by the gun (class lines / circle / bracket / lob): thick white
+       marks with a dark outline so it reads over bright skies and explosions. */
+    .hud-crosshair { --gap: 4px; --ring: 20px; --charge: 0; --ink: #fff; --edge: 0 0 0 1.5px rgba(0, 0, 0, 0.85), 0 0 4px rgba(0, 0, 0, 0.45);
+      position: absolute; left: 50%; top: 50%; width: 0; height: 0; }
+    .hud-crosshair > * { position: absolute; display: none; }
+    .hud-cross-tick { background: var(--ink); box-shadow: var(--edge); transition: transform 0.05s linear; }
+    .hud-cross-t, .hud-cross-b { width: 3px; height: 10px; left: -1.5px; }
+    .hud-cross-l, .hud-cross-r { width: 10px; height: 3px; top: -1.5px; }
+    .hud-cross-t { top: -10px; transform: translateY(calc(-1 * var(--gap))); }
     .hud-cross-b { top: 0; transform: translateY(var(--gap)); }
-    .hud-cross-l { left: -8px; transform: translateX(calc(-1 * var(--gap))); }
+    .hud-cross-l { left: -10px; transform: translateX(calc(-1 * var(--gap))); }
     .hud-cross-r { left: 0; transform: translateX(var(--gap)); }
-    .hud-cross-dot { position: absolute; width: 2px; height: 2px; left: -1px; top: -1px; background: #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.7); }
+    .hud-cross-dot { width: 4px; height: 4px; left: -2px; top: -2px; background: var(--ink); box-shadow: var(--edge); border-radius: 1px; }
+    .hud-cross-ring { left: calc(-1 * var(--ring)); top: calc(-1 * var(--ring)); width: calc(2 * var(--ring)); height: calc(2 * var(--ring));
+      box-sizing: border-box; border: 2.5px solid var(--ink); border-radius: 50%;
+      box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.8), inset 0 0 0 1.5px rgba(0, 0, 0, 0.8); transition: all 0.06s linear; }
+    .hud-cross-brk { top: -11px; width: 7px; height: 22px; box-sizing: border-box; border: 3px solid var(--ink);
+      filter: drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000); }
+    .hud-cross-brk-l { left: -7px; border-right: none; transform: translateX(calc(-1 * (var(--gap) + 6px + (1 - var(--charge)) * 12px))); }
+    .hud-cross-brk-r { left: 0; border-left: none; transform: translateX(calc(var(--gap) + 6px + (1 - var(--charge)) * 12px)); }
+    .hud-cross-charge { left: -16px; top: 18px; width: 32px; height: 4px; background: rgba(0, 0, 0, 0.6); box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.8); }
+    .hud-cross-charge-fill { width: 100%; height: 100%; background: #ffd23f; transform-origin: left; transform: scaleX(0); }
+    .hud-cross-land { left: -7px; top: -4px; width: 14px; height: 8px; box-sizing: border-box; border: 2.5px solid #ffd23f; border-radius: 50%;
+      box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.8); }
+    .hud-crosshair.lines .hud-cross-tick, .hud-crosshair.lines .hud-cross-dot { display: block; }
+    .hud-crosshair.circle .hud-cross-ring, .hud-crosshair.circle .hud-cross-dot { display: block; }
+    .hud-crosshair.bracket .hud-cross-brk, .hud-crosshair.bracket .hud-cross-dot, .hud-crosshair.bracket .hud-cross-charge { display: block; }
+    .hud-crosshair.lob .hud-cross-dot, .hud-crosshair.lob .hud-cross-ring { display: block; }
+    .hud-crosshair.lob .hud-cross-ring { --ring: 9px; border-width: 2px; }
+    .hud-crosshair.lob .hud-cross-land:not([hidden]) { display: block; }
+    .hud-crosshair.bracket.full { --ink: #ffd23f; }
+    .hud-crosshair.flash { animation: hud-cross-flash 0.22s ease-out; }
+    @keyframes hud-cross-flash { 0% { --ink: #ff3a3a; filter: drop-shadow(0 0 6px #ff3a3a); } 100% { filter: none; } }
+    /* Hit marker: four diagonal bars that pop on a hit; a red X on a kill, gold on a crit. */
+    .hud-hit { position: absolute; left: 50%; top: 50%; width: 34px; height: 34px; pointer-events: none; will-change: transform, opacity; }
+    .hud-hit-bar { position: absolute; left: 50%; top: 50%; width: 10px; height: 3px; margin: -1.5px 0 0 -5px; background: #fff;
+      box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.85); }
+    .hud-hit-0 { transform: rotate(45deg) translateX(11px); }
+    .hud-hit-1 { transform: rotate(135deg) translateX(11px); }
+    .hud-hit-2 { transform: rotate(225deg) translateX(11px); }
+    .hud-hit-3 { transform: rotate(315deg) translateX(11px); }
+    .hud-hit.crit .hud-hit-bar { background: #ffd23f; }
+    .hud-hit.kill .hud-hit-bar { background: #ff2a2a; width: 14px; height: 4px; margin: -2px 0 0 -7px; box-shadow: 0 0 0 1.5px #000, 0 0 8px rgba(255, 40, 40, 0.9); }
+    .hud-hit.kill .hud-hit-0 { transform: rotate(45deg) translateX(9px); }
+    .hud-hit.kill .hud-hit-1 { transform: rotate(135deg) translateX(9px); }
+    .hud-hit.kill .hud-hit-2 { transform: rotate(225deg) translateX(9px); }
+    .hud-hit.kill .hud-hit-3 { transform: rotate(315deg) translateX(9px); }
+    /* Multi-kill and combo callouts, big and short, above the crosshair. */
+    .hud-callout { position: absolute; left: 50%; top: 31%; transform: translate(-50%, 0); font-weight: 900; font-size: 30px; letter-spacing: 0.1em;
+      white-space: nowrap; font-style: italic; color: #fff; text-shadow: 0 2px 0 #000, 0 0 10px rgba(0, 0, 0, 0.6); pointer-events: none; }
+    .hud-callout.tier-2 { color: #ffd23f; font-size: 34px; text-shadow: 0 2px 0 #000, 0 0 14px #ff9a00; }
+    .hud-callout.tier-3 { color: #ff6a2a; font-size: 40px; text-shadow: 0 2px 0 #000, 0 0 18px #ff2a00; }
+    @media (max-height: 720px) { .hud-callout { font-size: 24px; top: 29%; } .hud-callout.tier-2 { font-size: 27px; } .hud-callout.tier-3 { font-size: 31px; } }
     /* Damage direction: wedges on a ring round the crosshair, rotated to where the hit came from. */
     .hud-wedges { position: absolute; left: 50%; top: 50%; width: 0; height: 0; }
     .hud-wedge { position: absolute; left: -45px; top: -150px; width: 90px; height: 150px; opacity: 0; transform-origin: 45px 150px; }

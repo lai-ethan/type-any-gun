@@ -2,21 +2,25 @@
 //   top left      room, enemies left and the wave, model status
 //   top centre    a banner (room cleared, death), the boss bar with its phase pips
 //   top right     score, combo multiplier with its draining timer, the kill feed
-//   centre        a crosshair that opens with spread, fire and movement; damage-
-//                 direction wedges; arrows to the last few enemies; pickup toasts;
-//                 the room's modifier banner; the pause notice, the text box, the card
+//   centre        a crosshair shaped by the gun (dot and ticks; a ring the size of a
+//                 spread gun's cone; brackets that close as a charge gun charges; a
+//                 small ring and a landing mark for thrown guns) that opens with
+//                 spread, fire and movement; a hit marker that grows with damage and
+//                 snaps into a red X on a kill (gold on a crit); multi-kill and combo
+//                 callouts; damage-direction wedges; arrows to the last few enemies;
+//                 pickup toasts; the room's modifier banner; the pause notice, the
+//                 text box, the card
 //   bottom left   health pips (with shield and overcharge chips) above the prompts
 //                 that made the gun and its description — always visible
 //   bottom centre speed and the dash cooldown
 //   bottom right  ammo, big, with the reload bar
-// The screen edge reddens at low health. Hit and kill markers are fx.ts's (on the
-// crosshair, in 3D); this file never draws them.
+// The screen edge reddens at low health. Score pops at the enemy are fx.ts's (in 3D).
 //
 // `Hud` is what the run and the range write (each only while its mode is active);
 // `ArenaHud` (hud.arena) is what main.ts writes every frame from the active mode.
 // Every write happens only when the shown value changes (rounded to what can be seen).
 
-import { FEED_LIFE_S, KillFeed, feedText, type FeedTone, type ScreenPoint, type ToastTone } from './hudmodel';
+import { FEED_LIFE_S, KillFeed, feedText, type CrossShape, type FeedTone, type ScreenPoint, type ToastTone } from './hudmodel';
 
 export interface Hud {
   /** Opens the text box with `label` and resolves with what was typed, trimmed ('' for an empty Enter; null when cancelled with Escape). */
@@ -71,6 +75,12 @@ export interface HudFrame {
   speed: number;
   /** Crosshair gap, px. */
   gap: number;
+  /** Crosshair shape for the gun in hand. */
+  shape: CrossShape;
+  /** Spread ring radius, px (circle). */
+  ringPx: number;
+  /** Lob landing mark, px below the centre (lob; NaN hides it). */
+  landPx: number;
   pips: number;
   shieldS: number;
   boostS: number;
@@ -79,7 +89,8 @@ export interface HudFrame {
 export function emptyFrame(): HudFrame {
   return {
     run: false, score: 0, combo: 0, comboMult: 1, combo01: 0, wave: 0, waves: 0, boss: false, bossHp01: 0, bossPhase: 1,
-    ammo: 0, mag: 0, reload01: -1, charge01: 0, dash01: 1, speed: 0, gap: 4, pips: 5, shieldS: 0, boostS: 0,
+    ammo: 0, mag: 0, reload01: -1, charge01: 0, dash01: 1, speed: 0, gap: 4, shape: 'lines', ringPx: 0, landPx: Number.NaN,
+    pips: 5, shieldS: 0, boostS: 0,
   };
 }
 
@@ -88,8 +99,14 @@ export interface ArenaHud {
   frame(f: HudFrame, dt: number): void;
   /** A kill feed line. */
   kill(text: string, tone: FeedTone): void;
-  /** A short notice that rises and fades (pickups, hazards, boss phases, combo milestones). */
+  /** A short notice that rises and fades (pickups, hazards, boss phases). */
   toast(text: string, tone: ToastTone): void;
+  /** A hit landed: the marker flashes, sized by `scale` (feel.hitMarkerScale); gold when `crit`. */
+  hit(scale: number, crit: boolean): void;
+  /** A kill: the marker snaps into a red X and the crosshair flashes. */
+  killMark(): void;
+  /** A big callout above the crosshair (multi-kills, combo milestones); `tier` 1–3 sets its heat. */
+  callout(text: string, tier: number): void;
   /** A hit came from `angle` (radians, 0 ahead, π/2 right; hudmodel.hurtAngle). */
   hurt(angle: number): void;
   /** Arrows for the first `n` of `points` (off-screen ones only); screen size in px. */
@@ -155,9 +172,23 @@ export function createHud(root: HTMLElement): GameHud {
   const feedEl = div(topRight, 'hud-feed');
 
   // Centre.
-  const cross = div(root, 'hud-crosshair');
+  const cross = div(root, 'hud-crosshair lines');
   for (const c of ['t', 'b', 'l', 'r']) div(cross, `hud-cross-tick hud-cross-${c}`);
   div(cross, 'hud-cross-dot');
+  const ring = div(cross, 'hud-cross-ring');
+  div(cross, 'hud-cross-brk hud-cross-brk-l');
+  div(cross, 'hud-cross-brk hud-cross-brk-r');
+  const chargeBar = div(cross, 'hud-cross-charge');
+  const chargeFill = div(chargeBar, 'hud-cross-charge-fill');
+  const land = div(cross, 'hud-cross-land');
+  // Hit marker: four diagonal bars round the centre.
+  const hitEl = div(root, 'hud-hit');
+  for (let i = 0; i < 4; i++) div(hitEl, `hud-hit-bar hud-hit-${i}`);
+  hitEl.style.opacity = '0';
+  const hitState = { t: 0, dur: 0.12, scale: 1, kill: false, crit: false, cls: '' };
+  const calloutEl = div(root, 'hud-callout');
+  calloutEl.hidden = true;
+  let calloutAnim: Animation | null = null;
   const wedgeRing = div(root, 'hud-wedges');
   const wedges = Array.from({ length: WEDGES }, () => div(wedgeRing, 'hud-wedge'));
   let nextWedge = 0;
@@ -266,6 +297,7 @@ export function createHud(root: HTMLElement): GameHud {
     run: null as boolean | null, score: '', combo: '', combo01: NaN, wave: '', boss: null as boolean | null, bossHp: NaN, bossPhase: -1,
     ammo: '', mag: '', reload: NaN, charge: NaN, dash: NaN, dashReady: null as boolean | null, speed: '', gap: NaN,
     shield: null as boolean | null, boost: null as boolean | null,
+    shape: '' as string, ring: NaN, land: NaN, chargeFill: NaN, chargeFull: null as boolean | null,
   };
   let modsLeft = 0;
 
@@ -339,6 +371,40 @@ export function createHud(root: HTMLElement): GameHud {
 
       const gap = Math.round(f.gap);
       if (gap !== shown.gap) { shown.gap = gap; cross.style.setProperty('--gap', `${gap}px`); }
+      if (f.shape !== shown.shape) { shown.shape = f.shape; cross.className = `hud-crosshair ${f.shape}`; }
+      if (f.shape === 'circle') {
+        const r = Math.round(f.ringPx);
+        if (r !== shown.ring) { shown.ring = r; ring.style.setProperty('--ring', `${r}px`); }
+      }
+      if (f.shape === 'bracket') {
+        const c = Math.round(f.charge01 * 40) / 40;
+        if (c !== shown.chargeFill) {
+          shown.chargeFill = c;
+          cross.style.setProperty('--charge', String(c));
+          chargeFill.style.transform = `scaleX(${c})`;
+        }
+        const full = f.charge01 >= 0.999;
+        if (full !== shown.chargeFull) { shown.chargeFull = full; cross.classList.toggle('full', full); }
+      }
+      if (f.shape === 'lob') {
+        const l = Number.isFinite(f.landPx) ? Math.round(f.landPx) : NaN;
+        if (l !== shown.land && !(Number.isNaN(l) && Number.isNaN(shown.land))) {
+          shown.land = l;
+          land.hidden = Number.isNaN(l);
+          if (!Number.isNaN(l)) land.style.transform = `translateY(${l}px)`;
+        }
+      }
+      // Hit marker: a quick pop, held, then gone; the kill X snaps big and shrinks into place.
+      if (hitState.t > 0) {
+        hitState.t = Math.max(0, hitState.t - dt);
+        const u = 1 - hitState.t / hitState.dur;
+        const pop = hitState.kill ? 1.7 - 0.55 * Math.min(1, u * 4) : 1.25 - 0.25 * Math.min(1, u * 5);
+        const cls = hitState.kill ? 'hud-hit kill' : hitState.crit ? 'hud-hit crit' : 'hud-hit';
+        if (cls !== hitState.cls) { hitState.cls = cls; hitEl.className = cls; }
+        hitEl.style.transform = `translate(-50%, -50%) scale(${(hitState.scale * pop).toFixed(3)})`;
+        hitEl.style.opacity = hitState.t > 0 ? Math.min(1, (hitState.t / hitState.dur) * 2.5).toFixed(2) : '0';
+        if (hitState.t <= 0) { hitState.kill = false; hitState.crit = false; }
+      }
 
       const sh = f.shieldS > 0;
       if (sh !== shown.shield) { shown.shield = sh; shieldChip.hidden = !sh; }
@@ -369,6 +435,34 @@ export function createHud(root: HTMLElement): GameHud {
       }
     },
     kill(t, tone) { feed.push(t, tone); },
+    hit(scale, crit) {
+      if (hitState.kill && hitState.t > 0) return; // a kill X is showing: let it finish
+      hitState.t = hitState.dur = crit ? 0.2 : 0.13;
+      hitState.scale = scale;
+      hitState.crit = crit;
+    },
+    killMark() {
+      hitState.t = hitState.dur = 0.34;
+      hitState.scale = 1.15;
+      hitState.kill = true;
+      cross.classList.remove('flash');
+      void cross.offsetWidth; // restart the flash
+      cross.classList.add('flash');
+    },
+    callout(t, tier) {
+      calloutEl.textContent = t;
+      calloutEl.className = `hud-callout tier-${Math.max(1, Math.min(3, tier))}`;
+      calloutEl.hidden = false;
+      calloutAnim?.cancel();
+      calloutAnim = calloutEl.animate([
+        { transform: 'translate(-50%, 0) scale(1.8)', opacity: 0 },
+        { transform: 'translate(-50%, 0) scale(0.94)', opacity: 1, offset: 0.08 },
+        { transform: 'translate(-50%, 0) scale(1)', opacity: 1, offset: 0.14 },
+        { transform: 'translate(-50%, 0) scale(1)', opacity: 1, offset: 0.75 },
+        { transform: 'translate(-50%, -10px) scale(1)', opacity: 0 },
+      ], { duration: 1300, easing: 'ease-out' });
+      calloutAnim.onfinish = () => { calloutEl.hidden = true; };
+    },
     toast(t, tone) {
       const el = div(toasts, `hud-toast ${tone}`);
       el.textContent = t;
@@ -424,6 +518,8 @@ export function createHud(root: HTMLElement): GameHud {
     reset() {
       feed.clear();
       toasts.replaceChildren();
+      calloutAnim?.cancel();
+      calloutEl.hidden = true;
       mods.hidden = true;
       modsLeft = 0;
       for (let i = 0; i < ARROWS; i++) { arrowEls[i]!.hidden = true; arrowShown[i]!.on = false; }

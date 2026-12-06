@@ -16,22 +16,23 @@
 //
 // Presentation (gun view, shots, effects, sound, the arena HUD) reads the sim's
 // events, its room notices (worldOf(sim).feed, read after every step since each
-// step clears them) and state after the steps. Hit-stop on a kill pauses the frame accumulation for 40 ms;
-// screen shake moves only the rendered camera. Neither touches the sim.
+// step clears them) and state after the steps. Hit-stop on a kill slows only the
+// rendered effects and robots for a few frames (fx.timeScale); screen shake and the
+// kill punch move only the rendered camera. Neither touches the sim.
 
 import * as THREE from 'three';
 import type { InterpretDeps, InterpretResult } from '../interpret/index';
 import { DEFAULT_MODEL, loadModel, webgpuAvailable } from '../interpret/model';
 import type { Recipe } from '../recipe/schema';
-import { DT, Sim } from '../sim/sim';
+import { DT, Sim, THROW_UP_SPEED, shotGravity, shotLife } from '../sim/sim';
 import { ENEMY_KINDS, kindOf, spawnEnemy, type SpawnKind } from '../sim/enemies';
 import type { FireInput, PlayerState, SimEvent, Vec3 } from '../sim/types';
 import { worldOf } from '../sim/world';
 import { cardElement } from './card';
 import { createHud, emptyFrame } from './hud';
 import {
-  ARROW_ENEMIES, comboMilestone, coolHeat, crosshairGap, fireHeat, hurtAngle, killLine, reloadProgress, screenPoint, toastFor,
-  type ScreenPoint,
+  ARROW_ENEMIES, comboMilestone, coneRadiusPx, coolHeat, crosshairGap, crosshairShape, fireHeat, hurtAngle, killLine, lobLandingNdcY,
+  reloadProgress, screenPoint, toastFor, type ScreenPoint,
 } from './hudmodel';
 import { Input, PITCH_LIMIT } from './input';
 import { PLAYER, motionOf, resetMotion, stepPlayer, syncToSim, type MoveInput } from './player';
@@ -41,6 +42,7 @@ import { COMBO_WINDOW_S, FIRST_GUN_LABEL, Run, comboMultiplier } from './run';
 import { overrideInput, type DebugInput, type Mode } from './tag';
 import { Audio as GunAudio } from './render/audio';
 import { Fx } from './render/fx';
+import { MultiKill, hitMarkerScale, multiKillName } from './render/feel';
 import { GunView } from './render/gunview';
 import { gunLayout } from './render/gunparts';
 import { GameScene, type ArenaLayout } from './render/scene';
@@ -96,7 +98,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     if (key !== shownKey || apart) gun.build(r.look, r.emitter);
     shownKey = key;
     apart = false;
-    fx.setGun(r.look, r.emitter, gun.muzzle);
+    fx.setGun(r.look, r.emitter, gun.muzzle, r.projectile.speed);
   };
   // The gun comes apart while it is rebuilt (the model takes seconds, the matcher none).
   const assemble = () => {
@@ -144,6 +146,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     hud.arena.reset();
     heat = 0;
     shownCombo = 0;
+    multi.reset();
     const p = sim.player;
     me.pos = [...p.pos];
     me.vel = [...p.vel];
@@ -237,6 +240,16 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
       // A killed enemy stays in sim.targets until the next step: its kind and rank are still there.
       const t = sim.targets.find((x) => x.id === e.target);
       if (t && t.kind !== 'dummy') { const l = killLine(kindOf(t), t.rank); hud.arena.kill(l.text, l.tone); }
+      hud.arena.killMark();
+      killAt[0] = e.pos[0]; killAt[1] = e.pos[1]; killAt[2] = e.pos[2];
+      killedThisStep = true;
+      const n = multi.kill();
+      if (n >= 2) { hud.arena.callout(multiKillName(n), n >= 4 ? 3 : n >= 3 ? 2 : 1); }
+    } else if (e.t === 'hit') {
+      // A hit on a marked target counts as a crit (the mark adds damage): the marker goes gold.
+      let crit = false;
+      for (const x of sim.targets) if (x.id === e.target) { crit = (x.status.mark ?? 0) > 0; break; }
+      hud.arena.hit(hitMarkerScale(e.damage), crit);
     } else if (e.t === 'fire') {
       heat = fireHeat(heat, sim.recipe.emitter.kick, sim.recipe.emitter.rate);
     } else if (e.t === 'playerHurt') {
@@ -262,6 +275,8 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   /** Events to the presentation, then the step's room notices, then to the run or range, which then updates. */
   function settle(cur: Run | Range, events: SimEvent[]): void {
     hurtThisStep = false;
+    killedThisStep = false;
+    const scoreBefore = run.state.score;
     for (const e of events) onEvent(e, cur.sim);
     const feed = worldOf(cur.sim).feed;
     let hazardHurt = false;
@@ -274,7 +289,14 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     if (hurtThisStep && !hazardHurt) showHurtDirection(cur.sim, feed);
     cur.onSimEvents(events);
     cur.update();
+    // The score a kill earned pops up where the enemy died.
+    const gained = Math.round(run.state.score - scoreBefore);
+    if (killedThisStep && gained > 0 && cur === run) fx.scorePop(killAt, `+${gained}`);
   }
+  /** Where this step's last kill happened, for its score pop; multi-kill chains. */
+  const killAt: Vec3 = [0, 0, 0];
+  let killedThisStep = false;
+  const multi = new MultiKill();
 
   // ------------------------------------------------------------ damage direction
 
@@ -368,6 +390,13 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     hf.dash01 = mo.dashReady01;
     hf.speed = mo.hSpeed;
     hf.gap = crosshairGap(sim.recipe.emitter.spreadDeg, heat, mo.speed01 + Math.max(0, (mo.hSpeed - PLAYER.speed) / PLAYER.speed), me.airborne);
+    const rc = sim.recipe;
+    hf.shape = crosshairShape(rc.emitter.kind);
+    if (hf.shape === 'circle') hf.ringPx = coneRadiusPx(rc.emitter.spreadDeg, view.camera.fov, window.innerHeight, hf.gap);
+    if (hf.shape === 'lob') {
+      const ndc = lobLandingNdcY(rc.projectile.speed, THROW_UP_SPEED, shotGravity(rc), input.pitch, PLAYER.eyeHeight + mo.eyeOffset, view.camera.fov, shotLife(rc));
+      hf.landPx = Number.isFinite(ndc) ? (-ndc * window.innerHeight) / 2 : Number.NaN;
+    }
     if (inRun) {
       hf.score = st.score;
       hf.combo = st.combo;
@@ -388,7 +417,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
       hf.bossPhase = st.boss?.phase ?? 1;
       // Combo milestones, and the room's modifiers as its fight starts.
       const m = comboMilestone(shownCombo, st.combo);
-      if (m > 0) { hud.arena.toast(`${m} KILL COMBO`, 'info'); audio.comboMilestone(m); }
+      if (m > 0) { hud.arena.callout(`${m} KILL COMBO`, m >= 20 ? 3 : m >= 10 ? 2 : 1); audio.comboMilestone(m); }
       shownCombo = st.combo;
       if (fighting && bannerRoom !== st.room) {
         bannerRoom = st.room;
@@ -434,7 +463,6 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   /** The sim part of a frame: fixed steps for `dt` of real time. `go` ignores pause (debug.frames). */
   function simulate(dt: number, go: boolean): void {
     if (hud.asking || dead() || (!go && paused())) { acc = 0; return; }
-    if (fx.hitStopped) return; // hit-stop: this frame's time is not counted
     acc += dt;
     let n = 0;
     // A room clear or death mid-frame opens the box or stops the run: no more steps this frame.
@@ -449,8 +477,9 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     // Sideways speed relative to the view (right = (cos yaw, 0, -sin yaw)), for the gun's dash lean.
     gun.setMotion(motionOf(me), me.airborne, me.vel[1], me.vel[0] * Math.cos(input.yaw) - me.vel[2] * Math.sin(input.yaw));
     gun.update(dt, Math.hypot(me.vel[0], me.vel[2]), dt > 0 ? input.takeYawDelta() / dt : 0);
+    multi.step(dt);
     fx.update(dt);
-    fx.syncZones(active().sim.zones, dt);
+    fx.syncZones(active().sim.zones, dt * fx.timeScale);
     const sim = active().sim;
     audio.frame(dt, { sim, phase: phase(), room: mode === 'run' ? run.state.room : 0, enemies: mode === 'run' ? run.enemiesLeft() : 0, charge01: chargeFraction() });
   }
@@ -472,7 +501,8 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     view.pose(eye, yaw, pitch, mo.strafeTilt);
     gun.muzzle.getWorldPosition(muzzleW);
     shots.sync(sim.shots, eyeW.set(eye[0], eye[1], eye[2]), muzzleW);
-    view.render(eye, yaw, pitch, sim.targets, dt, sim.orbs, mo.strafeTilt, worldOf(sim));
+    // Robots animate on the effects' clock: a kill's hit-stop slows them too.
+    view.render(eye, yaw, pitch, sim.targets, dt * fx.timeScale, sim.orbs, mo.strafeTilt, worldOf(sim));
   }
 
   let last = performance.now();

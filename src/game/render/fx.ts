@@ -1,11 +1,14 @@
 // Hit and fire effects, all presentation (wall-clock dt, Math.random):
 //   - muzzle flash: a star card and two crossed flame cards at the gun's muzzle,
 //     a point light, sparks, a smoke puff and an ejected shell casing;
-//   - a hit marker on the crosshair (white per hit, big and red on a kill);
 //   - hit sparks in the hitting shot's colour (hit.color; the gun's colour without
-//     one), sparks and a scorch mark where a shot strikes a wall or the floor;
+//     one); where a shot ends on a wall, the floor or a block: a bullet hole (fast
+//     shots) or a scorch mark, sparks, and a dust puff in the surface's own colour;
+//   - a kill: a white flash puff at the enemy, a score pop, a screen-edge kick, a
+//     camera punch and a short render-side slow-down (the sim never pauses);
 //   - explosions: a white flash, a fireball of low-poly puffs, a shockwave ring
 //     and dome, smoke, embers, rubble chunks, a light, a scorch decal and shake;
+//     far blasts are drawn bigger (feel.blastScale) so they never shrink to a dot;
 //   - other area effects: an expanding ring and dome tinted per kind, frost
 //     shards for freeze, flames for burn, forked bolts for shock, rim particles
 //     rushing in for pull, confetti for confetti;
@@ -13,8 +16,8 @@
 //     and for getting hurt;
 //   - screen shake proportional to kick, scaled down on fast guns so sustained fire
 //     stays under ~35% of maximum (feel.ts; read shakePos / shakeYaw / shakePitch);
-//   - hit-stop: `hitStopped` is true for 40 ms after a kill; the game pauses its
-//     frame accumulation meanwhile (the sim itself is untouched);
+//   - hit-stop: for HIT_STOP_S after a kill `timeScale` drops (the effects, robots
+//     and gun are drawn slowed); the sim keeps running at full speed;
 //   - damage numbers that pop, rise and fade, merged per target while hits keep
 //     coming (for at most 0.6 s, so a beam's number restarts), redrawn at most once a frame;
 //   - each live `zone`: a pulsing ground ring and disc, a glowing column and rising motes (syncZones).
@@ -25,7 +28,9 @@ import * as THREE from 'three';
 import type { EffectKind, Emitter, Look } from '../../recipe/schema';
 import type { AABB, SimEvent, Vec3, Zone } from '../../sim/types';
 import { MAX_ZONES } from '../../sim/effect-handlers';
-import { canMergeNumber, decayTrauma, fireTrauma, NUMBER_LIFE_S, numberOpacity, puffNearFade, zoneOpacity } from './feel';
+import {
+  blastScale, canMergeNumber, decayTrauma, fireTrauma, HIT_STOP_S, hitStopScale, NUMBER_LIFE_S, numberOpacity, puffNearFade, zoneOpacity,
+} from './feel';
 import { sharedFx, updateSharedFx, type Particles, type SharedFx } from './particles';
 import { colorOf } from './scene';
 import { impactSurface } from './surface';
@@ -37,14 +42,15 @@ const DECALS = 96;
 const BOLTS = 12;
 const BOLT_SEGS = 8;
 const XLIGHTS = 2;
-const HIT_STOP_S = 0.04;
+const HOLES = 64;
+/** A gun whose shots fly at least this fast (m/s) leaves bullet holes, not scorch marks. */
+const HOLE_SPEED = 45;
 /** Height of zone rings above the floor, clear of floor paint. */
 const ZONE_Y = 0.03;
 const SHAKE_MAX_M = 0.08;
 const SHAKE_MAX_RAD = 0.03;
 /** Distance of the screen-tint card and hit marker in front of the camera (beyond the 0.05 near plane). */
 const TINT_Z = 0.06;
-const MARKER_Z = 0.5;
 const DECAL_LIFE_S = 10;
 
 /** Tint per effect kind. */
@@ -82,7 +88,9 @@ interface Ring { group: THREE.Group; ring: THREE.Mesh; shell: THREE.Mesh; mat: T
 
 /** `t`: seconds since the last hit merged in; `age`: since it appeared; `dirty`: redraw the canvas in update. */
 interface DamageNumber { sprite: THREE.Sprite; ctx: CanvasRenderingContext2D; tex: THREE.CanvasTexture; mat: THREE.SpriteMaterial;
-  t: number; age: number; target: number; total: number; big: boolean; dirty: boolean }
+  t: number; age: number; target: number; total: number; big: boolean; dirty: boolean;
+  /** A score pop's text (drawn gold, bigger); null for a damage number. */
+  label: string | null }
 
 /** A pooled zone look. */
 interface ZoneLook { group: THREE.Group; ringMat: THREE.MeshBasicMaterial; discMat: THREE.MeshBasicMaterial; colMat: THREE.MeshBasicMaterial; column: THREE.Mesh }
@@ -151,14 +159,18 @@ export class Fx {
   private tintDur = 1;
   private tintPeak = 0;
 
-  // Hit marker: four short bars round the crosshair.
-  private readonly marker: THREE.Group;
-  private readonly markerMat: THREE.MeshBasicMaterial;
-  private markerT = 0;
-  private markerKill = false;
+  // Bullet holes: small dark holes with a pale chipped rim.
+  private readonly holes: THREE.InstancedMesh;
+  private readonly holeLife = new Float32Array(HOLES);
+  private readonly holeMat4: THREE.Matrix4[] = [];
+  private nextHole = 0;
+  private liveHoles = 0;
+  private shotSpeed = 60;
 
   private trauma = 0;
   private stopLeft = 0;
+  /** Camera punch on a kill (rad of pitch), easing back. */
+  private punch = 0;
 
   private readonly v = new THREE.Vector3();
   private readonly w = new THREE.Vector3();
@@ -201,7 +213,7 @@ export class Fx {
       sprite.renderOrder = 20;
       sprite.visible = false;
       scene.add(sprite);
-      this.numbers.push({ sprite, ctx: canvas.getContext('2d')!, tex, mat, t: NUMBER_LIFE_S, age: 0, target: -1, total: 0, big: false, dirty: false });
+      this.numbers.push({ sprite, ctx: canvas.getContext('2d')!, tex, mat, t: NUMBER_LIFE_S, age: 0, target: -1, total: 0, big: false, dirty: false, label: null });
     }
 
     // Zones: one per possible zone (the sim keeps at most MAX_ZONES), shown by syncZones.
@@ -264,6 +276,36 @@ export class Fx {
     this.decals.frustumCulled = false;
     this.decals.renderOrder = 1;
     scene.add(this.decals);
+
+    const hole = canvasTexture((c, s) => {
+      // A pale chipped ring, a dark core, a few cracks.
+      const m = s / 2;
+      const g = c.createRadialGradient(m, m, 0, m, m, m);
+      g.addColorStop(0, 'rgba(6,6,8,1)');
+      g.addColorStop(0.32, 'rgba(12,12,14,1)');
+      g.addColorStop(0.42, 'rgba(235,228,215,0.9)');
+      g.addColorStop(0.6, 'rgba(120,115,108,0.55)');
+      g.addColorStop(1, 'rgba(60,58,55,0)');
+      c.fillStyle = g;
+      c.fillRect(0, 0, s, s);
+      c.strokeStyle = 'rgba(20,20,22,0.7)';
+      c.lineWidth = 1.5;
+      for (let i = 0; i < 5; i++) {
+        const a = (i / 5) * Math.PI * 2 + 0.4;
+        c.beginPath();
+        c.moveTo(m + Math.cos(a) * s * 0.18, m + Math.sin(a) * s * 0.18);
+        c.lineTo(m + Math.cos(a + 0.2) * s * 0.42, m + Math.sin(a + 0.2) * s * 0.42);
+        c.stroke();
+      }
+    }, 32);
+    this.holes = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1),
+      new THREE.MeshBasicMaterial({ map: hole, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }),
+      HOLES);
+    this.holes.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    for (let i = 0; i < HOLES; i++) { this.holes.setMatrixAt(i, this.zeroM); this.holeMat4.push(new THREE.Matrix4()); }
+    this.holes.frustumCulled = false;
+    this.holes.renderOrder = 1;
+    scene.add(this.holes);
 
     for (let i = 0; i < BOLTS; i++) {
       const pos = new Float32Array(BOLT_SEGS * 2 * 3 * 2); // a main bolt and a fork
@@ -343,22 +385,6 @@ export class Fx {
     this.tint.visible = false;
     camera.add(this.tint);
 
-    this.markerMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, depthTest: false, depthWrite: false });
-    this.marker = new THREE.Group();
-    const bar = new THREE.PlaneGeometry(1, 1);
-    for (let i = 0; i < 4; i++) {
-      const b = new THREE.Mesh(bar, this.markerMat);
-      const a = Math.PI / 4 + (i * Math.PI) / 2;
-      b.position.set(Math.cos(a), Math.sin(a), 0);
-      b.rotation.z = a;
-      b.scale.set(0.9, 0.22, 1);
-      b.renderOrder = 1001;
-      this.marker.add(b);
-    }
-    this.marker.position.set(0, 0, -MARKER_Z);
-    this.marker.visible = false;
-    camera.add(this.marker);
-
     // The tint card follows the window (GameScene updates the camera first).
     if (camera instanceof THREE.PerspectiveCamera) {
       const onResize = () => {
@@ -371,9 +397,10 @@ export class Fx {
   }
 
   /** The gun now in hand: colours for sparks, its kick, and the muzzle to flash at. */
-  setGun(look: Look, emitter: Emitter, muzzle: THREE.Object3D): void {
+  setGun(look: Look, emitter: Emitter, muzzle: THREE.Object3D, shotSpeed = 60): void {
     this.look = look;
     this.emitter = emitter;
+    this.shotSpeed = shotSpeed;
     if (muzzle !== this.muzzle) {
       muzzle.add(this.flash, this.light);
       this.muzzle = muzzle;
@@ -385,9 +412,9 @@ export class Fx {
     this.flashSize = emitter.kind === 'beam' ? 0.07 : 0.1 + 0.26 * emitter.kick + 0.012 * Math.min(8, emitter.count);
   }
 
-  /** True during hit-stop: the game should not advance the sim this frame. */
-  get hitStopped(): boolean {
-    return this.stopLeft > 0;
+  /** Render time scale: below 1 during a kill's hit-stop (effects, robots and the gun play slowed). The sim is never slowed. */
+  get timeScale(): number {
+    return hitStopScale(this.stopLeft);
   }
 
   /** Live particle count (sparks + smoke), for checks. */
@@ -411,17 +438,18 @@ export class Fx {
         this.burst(e.pos, e.color ? colorOf(e.color) : primary, n, 3, 9, 0.3, 0.07, 9, true);
         this.burst(e.pos, this.c2.setRGB(1, 1, 1), 3, 1, 3, 0.12, 0.14, 0, true);
         this.damageNumber(e.target, e.pos, e.damage);
-        if (!this.markerKill || this.markerT <= 0) { this.markerT = 0.14; this.markerKill = false; }
         break;
       }
       case 'kill':
         this.stopLeft = HIT_STOP_S;
         this.trauma = Math.min(1, this.trauma + 0.3);
+        this.punch = Math.min(0.03, this.punch + 0.018);
+        // A snap: a white flash puff, a hard burst, a quick ring, and a warm kick at the screen edge.
+        this.puff(e.pos[0], e.pos[1], e.pos[2], 0, 0, 0, 0.25, 0.9, 0.09, 0);
         this.burst(e.pos, primary, 30, 4, 11, 0.6, 0.09, 10, false);
         this.burst(e.pos, this.c2.setRGB(1, 1, 1), 14, 2, 7, 0.35, 0.13, 3, false);
-        this.ring(e.pos, 1.8, 0.35, '#ffffff', false, 0.15);
-        this.markerT = 0.3;
-        this.markerKill = true;
+        this.ring(e.pos, 1.8, 0.3, '#ffffff', false, 0.15);
+        this.screenTint('#fff0c8', 0.2, 0.2);
         break;
       case 'bounce':
         this.burst(e.pos, secondary, 6, 2, 6, 0.25, 0.05, 9, false);
@@ -429,7 +457,8 @@ export class Fx {
         break;
       case 'expire':
         this.burst(e.pos, primary, 6, 0.3, 1.2, 0.4, 0.08, -0.5, false);
-        this.impact(e.pos, 0.22, primary);
+        if (this.shotSpeed >= HOLE_SPEED && this.emitter?.kind !== 'beam' && this.emitter?.kind !== 'thrown') this.hole(e.pos, primary);
+        else this.impact(e.pos, 0.22, primary);
         break;
       case 'effect':
         this.effect(e.kind, e.pos, e.radius);
@@ -450,10 +479,14 @@ export class Fx {
     }
   }
 
-  update(dt: number): void {
-    if (!(dt > 0)) dt = 0;
-    this.stopLeft = Math.max(0, this.stopLeft - dt);
+  /** Advances every effect by real `realDt` (slowed by timeScale during hit-stop). */
+  update(realDt: number): void {
+    if (!(realDt > 0)) realDt = 0;
+    const dt = realDt * this.timeScale;
+    this.stopLeft = Math.max(0, this.stopLeft - realDt);
+    this.camera.getWorldPosition(this.shared.chunks.eye);
     updateSharedFx(this.shared, dt);
+    this.updateHoles(dt);
     this.updatePuffs(dt);
     this.updateDecals(dt);
     this.updateBolts(dt);
@@ -508,46 +541,34 @@ export class Fx {
       d.age += dt;
       if (d.t >= NUMBER_LIFE_S) { d.sprite.visible = false; d.target = -1; continue; }
       d.sprite.position.y += dt * 1.3 * (1 - d.t / NUMBER_LIFE_S);
+      if (d.label !== null) d.sprite.position.y += dt * 0.9 * (1 - d.t / NUMBER_LIFE_S);
       const pop = d.t < 0.06 ? 1 + 8 * d.t : 1.48 - Math.min(0.48, (d.t - 0.06) * 3);
-      const s = (d.big ? 0.8 : 0.55) * pop;
+      // A score pop keeps a readable size on screen however far away the kill was.
+      if (d.label !== null && !eyeKnown) { this.camera.getWorldPosition(this.eyeP); eyeKnown = true; }
+      const s = (d.label !== null ? Math.max(1.05, this.eyeP.distanceTo(d.sprite.position) * 0.09) : d.big ? 0.8 : 0.55) * pop;
       d.sprite.scale.set(s, s / 2, 1);
       d.mat.opacity = numberOpacity(d.t);
     }
 
-    if (this.markerT > 0) {
-      this.markerT -= dt;
-      const on = this.markerT > 0;
-      this.marker.visible = on;
-      if (on) {
-        const kill = this.markerKill;
-        const f = this.markerT / (kill ? 0.3 : 0.14);
-        const s = (kill ? 0.016 : 0.011) * (1 + (1 - f) * 0.4);
-        this.marker.scale.setScalar(s);
-        this.markerMat.color.setHex(kill ? 0xff3030 : 0xffffff);
-        this.markerMat.opacity = Math.min(1, f * 2);
-      } else {
-        this.markerKill = false;
-      }
-    }
-
     if (this.tintT > 0) {
-      this.tintT -= dt;
+      this.tintT -= realDt;
       const f = Math.max(0, this.tintT / this.tintDur);
       this.tintMat.opacity = this.tintPeak * f;
       this.tint.visible = f > 0;
     }
 
-    // Shake: trauma squared, so small kicks stay subtle; decays linearly.
-    this.trauma = decayTrauma(this.trauma, dt);
+    // Shake: trauma squared, so small kicks stay subtle; decays linearly (in real time).
+    this.trauma = decayTrauma(this.trauma, realDt);
+    this.punch = Math.max(0, this.punch - realDt * 0.25);
     const s = this.trauma * this.trauma;
     if (s > 0) {
       this.shakePos.set(rand(-1, 1), rand(-1, 1), 0).multiplyScalar(s * SHAKE_MAX_M);
       this.shakeYaw = rand(-1, 1) * s * SHAKE_MAX_RAD;
-      this.shakePitch = rand(-1, 1) * s * SHAKE_MAX_RAD;
+      this.shakePitch = rand(-1, 1) * s * SHAKE_MAX_RAD + this.punch;
     } else {
       this.shakePos.set(0, 0, 0);
       this.shakeYaw = 0;
-      this.shakePitch = 0;
+      this.shakePitch = this.punch;
     }
   }
 
@@ -647,7 +668,10 @@ export class Fx {
 
   /** A big explosion: flash, fireball, shockwave, smoke, embers, rubble, light, scorch and shake. */
   private explosion(pos: Vec3, radius: number): void {
-    const R = radius;
+    // Far blasts are drawn bigger (never smaller than BLAST_MIN_ANGLE on screen); the damage radius is the sim's.
+    this.camera.getWorldPosition(this.w);
+    // The fireball that shows is about half the blast radius across: that is what gets the floor.
+    const R = radius * blastScale(radius * 0.5, this.w.distanceTo(this.v.set(pos[0], pos[1], pos[2])));
     // Flash: one big white puff that is gone almost at once.
     this.puff(pos[0], pos[1], pos[2], 0, 0, 0, R * 0.2, R * 0.95, 0.12, 0);
     // Fireball: puffs thrown out from the centre, growing and rising, cooling as they go.
@@ -699,8 +723,8 @@ export class Fx {
     x.light.distance = 6 + R * 4;
     x.t = 0;
     x.light.intensity = x.peak;
-    this.impact(pos, R * 0.9, null, R * 0.9);
-    this.camShakeAt(pos, 0.35 + 0.08 * R);
+    this.impact(pos, radius * 0.9, null, radius * 0.9);
+    this.camShakeAt(pos, 0.35 + 0.08 * radius);
   }
 
   private puff(x: number, y: number, z: number, vx: number, vy: number, vz: number, s0: number, s1: number, life: number, delay: number): void {
@@ -778,14 +802,75 @@ export class Fx {
     this.decalMat4[i]!.compose(this.v, this.q, this.s);
     this.decals.setMatrixAt(i, this.decalMat4[i]!);
     this.decals.instanceMatrix.needsUpdate = true;
-    if (spark) {
-      for (let k = 0; k < 4; k++) {
-        this.sparks.spawn(this.v.x, this.v.y, this.v.z, n[0] * rand(2, 5) + rand(-2, 2), n[1] * rand(2, 5) + rand(-1, 3), n[2] * rand(2, 5) + rand(-2, 2),
-          spark, rand(0.15, 0.3), 0.05, 12, 2);
-      }
-      this.c2.setRGB(0.6, 0.58, 0.55);
-      this.smoke.spawn(this.v.x, this.v.y, this.v.z, n[0], n[1] + 0.3, n[2], this.c2, 0.5, 0.18, 0, 2, 2.5);
+    if (spark) this.impactPuff(n, spark);
+  }
+
+  /** Sparks off the surface at this.v (normal `n`) and a dust puff in the surface's own colour. */
+  private impactPuff(n: readonly number[], spark: THREE.Color): void {
+    for (let k = 0; k < 5; k++) {
+      this.sparks.spawn(this.v.x, this.v.y, this.v.z, n[0]! * rand(2, 6) + rand(-2, 2), n[1]! * rand(2, 6) + rand(-1, 3), n[2]! * rand(2, 6) + rand(-2, 2),
+        spark, rand(0.12, 0.28), 0.045, 12, 2);
     }
+    this.surfaceColor(n, this.c2);
+    for (let k = 0; k < 3; k++) {
+      this.smoke.spawn(this.v.x, this.v.y, this.v.z, n[0]! * rand(0.8, 2) + rand(-0.4, 0.4), n[1]! * rand(0.8, 2) + 0.3, n[2]! * rand(0.8, 2) + rand(-0.4, 0.4),
+        this.c2, rand(0.35, 0.6), rand(0.1, 0.18), 0, 3, 2.6);
+    }
+  }
+
+  /** The colour of the surface facing `n` in the current room (the floor, a wall or a block), lightened as dust, into `out`. */
+  private surfaceColor(n: readonly number[], out: THREE.Color): THREE.Color {
+    const arena = this.scene.userData.arena as { colors?: { floor: number; wall: number; block: number } } | undefined;
+    const cols = arena?.colors;
+    if (!cols) return out.setRGB(0.6, 0.58, 0.55);
+    // Up-facing hits are the floor (or a block's top); sideways ones a wall or block side: walls are the common case.
+    out.setHex(n[1]! > 0.5 ? cols.floor : cols.wall);
+    return out.lerp(this.c.setRGB(0.92, 0.9, 0.86), 0.35);
+  }
+
+  /** A bullet hole where a fast shot ends on a surface, with sparks and a dust puff. */
+  private hole(pos: Vec3, spark: THREE.Color): void {
+    const arena = this.scene.userData.arena as { bounds: AABB; solids: AABB[] } | undefined;
+    if (!arena) return;
+    const hit = impactSurface(pos, arena.bounds, arena.solids, 0.45);
+    if (!hit) return;
+    const n = hit.normal;
+    const i = this.nextHole;
+    this.nextHole = (i + 1) % HOLES;
+    if (this.holeLife[i]! <= 0) this.liveHoles++;
+    this.holeLife[i] = DECAL_LIFE_S;
+    this.w.set(n[0], n[1], n[2]);
+    this.q.setFromUnitVectors(this.up, this.w);
+    this.q.multiply(this.puffQ.setFromAxisAngle(this.up, Math.random() * Math.PI * 2));
+    this.v.set(hit.point[0] + n[0] * 0.008, hit.point[1] + n[1] * 0.008, hit.point[2] + n[2] * 0.008);
+    const size = rand(0.075, 0.1);
+    this.s.set(size, size, 1);
+    this.holeMat4[i]!.compose(this.v, this.q, this.s);
+    this.holes.setMatrixAt(i, this.holeMat4[i]!);
+    this.holes.instanceMatrix.needsUpdate = true;
+    this.impactPuff(n, spark);
+  }
+
+  private updateHoles(dt: number): void {
+    if (this.liveHoles === 0) return;
+    let live = 0;
+    let changed = false;
+    for (let i = 0; i < HOLES; i++) {
+      let l = this.holeLife[i]!;
+      if (l <= 0) continue;
+      l -= dt;
+      this.holeLife[i] = l;
+      if (l <= 0) { this.holes.setMatrixAt(i, this.zeroM); changed = true; continue; }
+      live++;
+      if (l < 1) {
+        this.m.copy(this.holeMat4[i]!);
+        this.m.scale(this.s.set(l, l, 1));
+        this.holes.setMatrixAt(i, this.m);
+        changed = true;
+      }
+    }
+    this.liveHoles = live;
+    if (changed) this.holes.instanceMatrix.needsUpdate = true;
   }
   private readonly puffQ = new THREE.Quaternion();
 
@@ -908,11 +993,15 @@ export class Fx {
     // A wisp of smoke, and a shell casing thrown out to the right and up.
     this.c2.setRGB(0.75, 0.75, 0.78);
     this.smoke.spawn(x, y, z, fwd.x * 1.2, fwd.y * 1.2 + 0.4, fwd.z * 1.2, this.c2, 0.35, 0.06, -0.3, 3, 4);
-    if (this.emitter && this.emitter.kind !== 'thrown') {
+    if (this.emitter && this.emitter.kind !== 'thrown' && this.emitter.kind !== 'charge') {
+      // A casing flicked out to the right and up; it tumbles, bounces on the floor and lies there a moment.
       this.u.set(1, 0, 0).applyQuaternion(this.camera.quaternion);
-      this.c2.setRGB(0.95, 0.72, 0.25);
+      const shell = this.emitter.kind === 'spread';
+      if (shell) this.c2.setRGB(0.85, 0.12, 0.1);
+      else this.c2.setRGB(1, 0.78, 0.28);
+      const w = shell ? 0.022 : 0.014, l = shell ? 0.06 : 0.04;
       this.shared.chunks.spawn(x - fwd.x * 0.25, y - fwd.y * 0.25 - 0.02, z - fwd.z * 0.25,
-        this.u.x * rand(2, 3.5), rand(2, 3.5), this.u.z * rand(2, 3.5), 0.012, 0.012, 0.035, this.c2, 0.8);
+        this.u.x * rand(2, 3.5) + fwd.x * 0.5, rand(2.2, 3.6), this.u.z * rand(2, 3.5) + fwd.z * 0.5, w, w, l, this.c2, rand(1.4, 2));
     }
   }
 
@@ -945,6 +1034,7 @@ export class Fx {
       d.total = damage;
       d.target = target;
       d.age = 0;
+      d.label = null;
       d.sprite.position.set(pos[0] + rand(-0.3, 0.3), pos[1] + 0.55, pos[2] + rand(-0.3, 0.3));
     }
     d.t = 0;
@@ -953,19 +1043,34 @@ export class Fx {
     d.dirty = true; // drawn once in update, however many hits merged this frame
   }
 
+  /** A score pop rising from where an enemy died ("+150"). */
+  scorePop(pos: Vec3, text: string): void {
+    const d = this.numbers[this.nextNumber]!;
+    this.nextNumber = (this.nextNumber + 1) % NUMBERS;
+    d.target = -1;
+    d.total = 0;
+    d.age = 0;
+    d.t = 0;
+    d.label = text;
+    d.big = true;
+    d.sprite.position.set(pos[0], pos[1] + 0.9, pos[2]);
+    d.sprite.visible = true;
+    d.dirty = true;
+  }
+
   private drawNumber(d: DamageNumber): void {
     d.dirty = false;
-    const text = String(Math.round(d.total));
+    const text = d.label ?? String(Math.round(d.total));
     const c = d.ctx;
     c.clearRect(0, 0, 128, 64);
-    c.font = '900 46px system-ui, sans-serif';
+    c.font = d.label !== null ? `italic 900 ${text.length > 5 ? 34 : 42}px system-ui, sans-serif` : '900 46px system-ui, sans-serif';
     c.textAlign = 'center';
     c.textBaseline = 'middle';
     c.lineJoin = 'round';
     c.lineWidth = 9;
     c.strokeStyle = 'rgba(0,0,0,0.95)';
     c.strokeText(text, 64, 34);
-    c.fillStyle = d.big ? '#ffd23f' : '#ffffff';
+    c.fillStyle = d.label !== null ? '#ffe14a' : d.big ? '#ffd23f' : '#ffffff';
     c.fillText(text, 64, 34);
     d.tex.needsUpdate = true;
   }
