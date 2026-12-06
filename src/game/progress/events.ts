@@ -46,18 +46,18 @@ const LEAVE: EventOption = { label: 'Walk away', cost: {}, gain: {} };
 
 export const EVENTS: readonly GameEvent[] = [
   { id: 'medic', title: 'The Back-Room Medic', text: 'A medic with steady hands and no questions. Her prices are in blood.',
-    options: [{ label: 'Sell a pip for a rare+ perk', cost: { pips: 1 }, gain: { draft: 'rare' } }, LEAVE] },
+    options: [{ label: 'Give 1 health for a rare-or-better perk', cost: { pips: 1 }, gain: { draft: 'rare' } }, LEAVE] },
   { id: 'dice', title: 'Loaded Dice', text: 'Two scavengers roll bones on an upturned crate. "Half your scrap. Even odds."',
     options: [{ label: 'Bet half your scrap (even odds to double it)', cost: {}, gain: { gamble: { share: 0.5, chance: 0.5 } } }, LEAVE] },
   { id: 'crate', title: 'The Humming Crate', text: 'A sealed crate, warm to the touch. Whatever is inside wants out.',
     options: [{ label: 'Pry it open: 60 scrap, but Dull Rounds for 3 rooms', cost: { curse: { id: 'dull', rooms: 3 } }, gain: { scrap: 60 } }, LEAVE] },
   { id: 'field-kit', title: 'Field Kit', text: 'A dented locker of field dressings, chained shut. The chain takes scrap.',
-    options: [{ label: 'Pay 35 scrap: mend 2 pips', cost: { scrap: 35 }, gain: { heal: 2 } }, LEAVE] },
+    options: [{ label: 'Pay 35 scrap: heal 2 health', cost: { scrap: 35 }, gain: { heal: 2 } }, LEAVE] },
   { id: 'rig', title: 'Overclock Rig', text: 'A harness that hums against your ribs. It makes you sturdier and your hands shakier.',
-    options: [{ label: '+1 max pip, but Jitters for 3 rooms', cost: { curse: { id: 'jitters', rooms: 3 } }, gain: { maxPip: 1 } }, LEAVE] },
+    options: [{ label: '+1 max health, but Jitters for 3 rooms', cost: { curse: { id: 'jitters', rooms: 3 } }, gain: { maxPip: 1 } }, LEAVE] },
   { id: 'broker', title: 'The Word Broker', text: '"Words are cheap," says the broker. "Mine are not."',
     options: [
-      { label: 'Sell a pip for an extra gun change', cost: { pips: 1 }, gain: { changeTokens: 1 } },
+      { label: 'Give 1 health for an extra gun change', cost: { pips: 1 }, gain: { changeTokens: 1 } },
       { label: 'Pay 50 scrap for an extra gun change', cost: { scrap: 50 }, gain: { changeTokens: 1 } },
       LEAVE,
     ] },
@@ -68,7 +68,7 @@ export const EVENTS: readonly GameEvent[] = [
       LEAVE,
     ] },
   { id: 'pact', title: 'The Black Pact', text: 'A contract written in a hand you almost recognise. The terms are steep.',
-    options: [{ label: 'A legendary perk, for a pip and Debt Collector for 4 rooms', cost: { pips: 1, curse: { id: 'debt', rooms: 4 } }, gain: { draft: 'legendary' } }, LEAVE] },
+    options: [{ label: 'A legendary perk, for 1 health and Debt Collector for 4 rooms', cost: { pips: 1, curse: { id: 'debt', rooms: 4 } }, gain: { draft: 'legendary' } }, LEAVE] },
   { id: 'tinkerer', title: 'Wandering Tinkerer', text: 'A tinkerer offers to tune your luck, or just to pay you for spare parts.',
     options: [
       { label: 'Two free draft rerolls', cost: {}, gain: { rerolls: 2 } },
@@ -98,7 +98,7 @@ export const eventScrap = (n: number, act: ActNumber): number => Math.round(n * 
 
 /** Why option `o` cannot be taken now, or null. A pip cost may never take the last pip. */
 export function optionBlocked(o: EventOption, act: ActNumber, held: { pips: number; scrap: number }): string | null {
-  if (o.cost.pips && held.pips <= o.cost.pips) return 'Not enough pips';
+  if (o.cost.pips && held.pips <= o.cost.pips) return 'Not enough health';
   if (o.cost.scrap && held.scrap < eventScrap(o.cost.scrap, act)) return 'Not enough scrap';
   if (o.gain.gamble && held.scrap < 2) return 'Nothing to bet';
   return null;

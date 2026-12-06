@@ -541,6 +541,57 @@ export function pickExamples(rand: () => number, n = PROMPT_CHIPS_SHOWN, from: r
   return out;
 }
 
+/** Example changes for the room-cleared box (three shown, like the gun box's). */
+export const CHANGE_EXAMPLES: readonly string[] = [
+  'bigger magazine', 'make it explode', 'fire faster', 'bullets bounce off walls', 'freeze what it hits', 'shoot three at once',
+  'faster reload', 'homing shots', 'set enemies on fire', 'more damage, slower fire', 'shots pierce through enemies', 'add a scope',
+];
+
+/** What the text box says under its line, by what it asks: a new gun, or a change to the one in hand. */
+export interface BoxHelp { hint: string; examples: readonly string[] | null; kind: 'gun' | 'change' | 'other' }
+export function boxHelp(label: string): BoxHelp {
+  if (/^describe your gun/i.test(label)) return { kind: 'gun', hint: 'Any gun, in your own words · Enter to build it', examples: PROMPT_EXAMPLES };
+  if (/change/i.test(label)) {
+    return { kind: 'change', hint: 'Free after every fight: one change to your gun · Enter to build · Enter on an empty box keeps it', examples: CHANGE_EXAMPLES };
+  }
+  return { kind: 'other', hint: 'Enter to build · Esc to cancel', examples: null };
+}
+
+/**
+ * The top-left room line in the game's words: "ACT I · 2/5 · 37 scrap" (run.roomLabel) reads
+ * "ACT I · ROOM 2 OF 5 · 37 SCRAP", and any "step" is a room.
+ */
+export function roomLine(label: string): string {
+  return plainWords(label).replace(/\b(\d+)\/(\d+)\b/, 'ROOM $1 OF $2').replace(/\bscrap\b/, 'SCRAP');
+}
+
+/** One word per thing in text the game shows: a map "step" is a room; health is never counted in "pips". */
+export function plainWords(text: string): string {
+  return text.replace(/\bstep (\d+)/g, 'room $1').replace(/\bpips?\b/g, 'health');
+}
+
+/**
+ * What the run shows beyond the basics (health, ammo, enemies left, the gun). On a first run (no run finished yet)
+ * all of it waits: the score, the combo chain and its callouts, the score popping out of kills, and the room
+ * twists printed on the map cards (the room still announces its own when the fight starts).
+ */
+export interface Extras { score: boolean; combo: boolean; scorePops: boolean; comboCallouts: boolean; mapTwists: boolean }
+export function extrasShown(firstRun: boolean): Extras {
+  const on = !firstRun;
+  return { score: on, combo: on, scorePops: on, comboCallouts: on, mapTwists: on };
+}
+
+/** The first fight's controls card: shown this long (seconds of fighting), then it gets out of the way. */
+export const CONTROLS_CARD_S = 14;
+
+/** The budget panel's own words: its title, its sum, and the one line that says why an edit took power from somewhere. */
+export const POWER_TITLE = 'GUN POWER';
+export const POWER_WHY = 'Every gun gets the same power. Strong words cost more of it.';
+export const TRADE_WHY = 'A change has to fit the same power, so something else got weaker to pay for it.';
+export function powerSum(spent: number, total: number, tuning: number): string {
+  return `${spent} of ${total} used${tuning > 0 ? ` · +${tuning} bonus from changes` : ''}`;
+}
+
 // ---------------------------------------------------------------- callouts and the spread ring (round-3 feel)
 
 

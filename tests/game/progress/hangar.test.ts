@@ -12,8 +12,8 @@ describe('lockReason', () => {
   it('names the level and the feature for each gated tab', () => {
     expect(featureLevel('locker')).toBe(2);
     expect(featureLevel('daily')).toBe(5);
-    expect(lockReason('locker', 1)).toBe('Reach pilot level 2 to open the Gun locker');
-    expect(lockReason('daily', 4)).toBe('Reach pilot level 5 to open the Daily run');
+    expect(lockReason('locker', 1)).toBe('Reach level 2 to open the Gun locker');
+    expect(lockReason('daily', 4)).toBe('Reach level 5 to open the Daily run');
     expect(lockReason('daily')).toMatch(/level 5/);
   });
   it('is null for open tabs and for tabs that are never gated', () => {

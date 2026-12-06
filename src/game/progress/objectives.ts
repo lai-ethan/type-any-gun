@@ -64,7 +64,7 @@ export const OBJECTIVES: Readonly<Record<ObjectiveKind, ObjectiveSpec>> = {
     notes: 'Waves repeat (composeRoom with the same plan, re-rolled each loop) until the timer ends; then every enemy left dies with no score.',
   },
   noHit: {
-    kind: 'noHit', name: 'Untouched', brief: () => 'Clear the room without losing a pip',
+    kind: 'noHit', name: 'Untouched', brief: () => 'Clear the room without losing any health',
     goal: () => 1, endsRoom: false, spawnMode: 'normal',
     notes: 'A shield absorb is not a hit. Fails on the first pip lost; the room continues as a normal fight.',
   },

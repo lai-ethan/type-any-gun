@@ -9,8 +9,8 @@ import {
 const SAVE = freshSave();
 
 describe('screen models', () => {
-  it('depthText names the act and step, the boss at step 5', () => {
-    expect(depthText(12)).toBe('Act I · step 3');
+  it('depthText names the act and room, the boss at room 5', () => {
+    expect(depthText(12)).toBe('Act I · room 3');
     expect(depthText(25)).toBe('Act II · boss');
     expect(depthText(0)).toBe('—');
   });
@@ -83,7 +83,7 @@ describe('screen models', () => {
 
   it('the cache shows its scrap', () => {
     const p = { ...startRun({ seed: 3 }), cache: { scrap: 30, perkFloor: null } };
-    expect(cacheView(p)).toEqual({ scrap: 30, perk: null });
+    expect(cacheView(p)).toMatchObject({ scrap: 30, perk: null });
   });
 
   it('perksLine counts stacks', () => {
@@ -127,7 +127,7 @@ describe('screen models', () => {
     const report = applyRun(SAVE, sum, { name: 'a pistol', description: 'x' }, 1);
     const v = runEndView(report, sum);
     expect(v.title).toBe('Run over');
-    expect(v.depth).toBe('Act II · step 2');
+    expect(v.depth).toBe('Act II · room 2');
     expect(v.xp.total).toBeGreaterThan(0);
     expect(v.level.after).toBeGreaterThanOrEqual(v.level.before);
   });

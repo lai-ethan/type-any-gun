@@ -1,4 +1,4 @@
-// Hangar copy the screens need: why a tab is locked ("Reach pilot level 2 to
+// Hangar copy the screens need: why a tab is locked ("Reach level 2 to
 // open the Gun locker") and what a difficulty tier means in full (the twist it
 // adds, the ones it keeps, what it pays, how it unlocks).
 //
@@ -31,7 +31,7 @@ function featureLabel(f: Feature): string {
 }
 
 /**
- * Why `tab` is locked for a pilot at `level` ("Reach pilot level 2 to open the
+ * Why `tab` is locked for a pilot at `level` ("Reach level 2 to open the
  * Gun locker"), or null when it is open. Without `level` it always gives the
  * reason for a gated tab (for a tooltip on a tab already known to be locked).
  */
@@ -41,7 +41,7 @@ export function lockReason(tab: HangarTabId, level?: number): string | null {
   const at = featureLevel(f);
   if (at === null) return null;
   if (level !== undefined && level >= at) return null;
-  return `Reach pilot level ${at} to open the ${featureLabel(f)}`;
+  return `Reach level ${at} to open the ${featureLabel(f)}`;
 }
 
 export interface TierDetails {

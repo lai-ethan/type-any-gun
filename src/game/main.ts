@@ -43,14 +43,14 @@ import {
   ARENA_TUNE, bossFor, completeTutorial, legalLoadout, loadSave, memoryStore, profileOf, setPinned, toggleChip, writeSave, applyRun,
   type KeyValueStore, type LockerEntry, type SaveData, type TutorialContext, type TutorialEvent,
 } from './progress/index';
-import { COMBO_WINDOW_S, FIRST_GUN_LABEL, PAD_RADIUS, Run, comboMultiplier, depthLabel, type RunOptions } from './run';
-import { Screens, type HangarTab } from './screens';
+import { COMBO_WINDOW_S, FIRST_GUN_LABEL, PAD_RADIUS, Run, comboMultiplier, type RunOptions } from './run';
+import { Screens, type HangarTab, type ScreenHint } from './screens';
 import { showEvent } from './eventscreen';
 import { eventView } from './eventview';
 import { rangeToggleAllowed } from './rangekey';
 import {
-  cacheView, challengesView, dailyView, draftView, hangarView, mapView, perksLine, restView, runEndView, statsLines, tutorialLine, workshopView,
-  type RunEndView,
+  CONTROLS, cacheView, challengesView, dailyView, draftView, firstRun, hangarView, hintSeen, hintsReset, mapView, perksLine, restView, runEndView, screenHint,
+  statsLines, tutorialLine, whereLine, workshopView, type HintKey, type RunEndView,
 } from './screenmodel';
 import { debugSpawn, grantSave, overrideInput, resetSaveData, type DebugInput, type Mode } from './tag';
 import { Audio as GunAudio } from './render/audio';
@@ -58,7 +58,7 @@ import { Fx } from './render/fx';
 import { MultiKill, hitMarkerScale, multiKillName } from './render/feel';
 import { GunView, viewKey } from './render/gunview';
 import { setPlayerTyped } from './render/guntheme';
-import { bossLabel, gunNote, type BannerItem } from './hudmodel';
+import { CONTROLS_CARD_S, bossLabel, extrasShown, gunNote, type BannerItem } from './hudmodel';
 import { GameScene, type ArenaLayout } from './render/scene';
 import { ShotLayer } from './render/shots';
 import { desperationLook } from './render/flightfx';
@@ -131,10 +131,8 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   let endView: RunEndView | null = null;
   /** A locker gun's first prompt, typed into the next gun box. */
   let prefill: string | null = null;
-  /** The intro (first run): the gun box waits until the player has moved a little. */
+  /** A gun box held back (none now: the first gun's box opens at once so no keystroke is lost). */
   let heldAsk: string | null = null;
-  let introS = 0;
-  const introFrom: Vec3 = [0, 0, 0];
   let focused = document.hasFocus();
   /** Shared by every interpret call; `model` is set once it has loaded. */
   const interpretDeps: InterpretDeps = {};
@@ -197,8 +195,8 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   const run = new Run({
     hud, interpretDeps, makeSim,
     ask: (label) => {
-      // The first run's intro: the box waits until the player has moved (or 6 s).
-      if (label === FIRST_GUN_LABEL && !save.tutorial.includes('move')) { heldAsk = label; introS = 0; introFrom[0] = me.pos[0]; introFrom[2] = me.pos[2]; return; }
+      // The box opens at once, focused, so no key typed after Enter is lost; the controls show in the first fight instead.
+      if (label === FIRST_GUN_LABEL) learn('moved');
       void openBox(label);
     },
     on: {
@@ -461,7 +459,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     cur.update();
     // The score a kill earned pops up where the enemy died.
     const gained = Math.round(run.state.score - scoreBefore);
-    if (killedThisStep && gained > 0 && cur === run) fx.scorePop(killAt, `+${gained}`);
+    if (killedThisStep && gained > 0 && cur === run && extras.scorePops) fx.scorePop(killAt, `+${gained}`);
   }
   /** Where this step's last kill happened, for its score pop; multi-kill chains. */
   const killAt: Vec3 = [0, 0, 0];
@@ -546,6 +544,8 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   let shownCombo = 0;
   let bannerRoom = -1;
   const hf = emptyFrame();
+  /** What shows beyond the basics (hudmodel.extrasShown): nothing extra until a first run is over. */
+  let extras = extrasShown(firstRun(save));
   function updateHud(dt: number): void {
     const sim = active().sim;
     const st = run.state;
@@ -553,6 +553,8 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     const mo = motionOf(me);
     heat = coolHeat(heat, dt);
     hf.run = inRun;
+    extras = extrasShown(firstRun(save));
+    hf.simple = !extras.score;
     hf.pips = sim.player.pips;
     hf.maxPips = mode === 'run' ? run.progress.health.maxPips : 0;
     hf.shieldS = sim.player.shieldS;
@@ -595,7 +597,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
       hf.bossPhase = st.boss?.phase ?? 1;
       // Combo milestones, and the room's modifiers as its fight starts.
       const m = comboMilestone(shownCombo, st.combo);
-      if (m > 0) { hud.arena.callout(`${m} KILL COMBO`, m >= 20 ? 3 : m >= 10 ? 2 : 1); audio.comboMilestone(m); }
+      if (m > 0 && extras.comboCallouts) { hud.arena.callout(`${m} KILL COMBO`, m >= 20 ? 3 : m >= 10 ? 2 : 1); audio.comboMilestone(m); }
       // A chain of 3 or more running out mid-fight (its timer, or a hit taken) is heard breaking.
       if (fighting && shownCombo >= 3 && st.combo === 0) audio.comboBreak(shownCombo);
       shownCombo = st.combo;
@@ -649,8 +651,13 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
 
   function drawScreen(want: string): void {
     const p = run.progress;
-    const after = () => { shownScreen = ''; if (run.state.phase === 'fighting') lock(); };
-    const tip = (c: TutorialContext) => tutorialLine(save, c);
+    // Leaving a screen (any choice on it) counts as having seen its first-time note.
+    const after = () => { if (hintFor) seeHint(hintFor); hintFor = null; shownScreen = ''; if (run.state.phase === 'fighting') lock(); };
+    const hint = (k: HintKey): ScreenHint | null => {
+      const text = screenHint(save, k);
+      hintFor = text ? k : null;
+      return text ? { text, dismiss: () => { seeHint(k); hintFor = null; } } : null;
+    };
     switch (want) {
       case '': screens.hide(); return;
       case 'hangar': drawHangar(); return;
@@ -661,39 +668,42 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
           pick: (id) => { run.pickPerk(id); learn('perkTaken'); after(); },
           reroll: () => { run.reroll(); after(); },
           skip: () => { run.skipPerk(); after(); },
-        }, run.state.phase === 'building', tip('draft'), hud.lastBudget);
+        }, run.state.phase === 'building', hint('draft'), hud.lastBudget);
         return;
       }
       case 'map': screens.map(mapView(p), {
         pick: (id) => { run.chooseNode(id); learn('nodeChosen'); after(); },
         boss: () => { run.enterBoss(); after(); },
-      }, tip('map')); return;
+      }, hint('map'), !extras.mapTwists); return;
       case 'workshop': {
         const v = workshopView(p);
         if (v) screens.workshop(v, {
           buy: (it) => { try { run.buy(it.buy); learn('workshopUsed'); } catch (err) { screens.toast(String((err as Error).message), 2); } after(); },
           leave: () => { run.leaveWorkshop(); run.showBudget('quiet'); after(); },
-        }, tip('workshop'));
+        }, hint('workshop'));
         // The workshop keeps the gun's POWER panel open at the budget its chips buy.
         run.showBudget('hold');
         return;
       }
-      case 'rest': screens.rest(restView(p), { heal: () => { run.rest('heal'); after(); }, fortify: () => { run.rest('fortify'); after(); } }); return;
-      case 'cache': { const v = cacheView(p); if (v) screens.cache(v, { leave: () => { run.leaveCache(); after(); } }); return; }
+      case 'rest': screens.rest(restView(p), { heal: () => { run.rest('heal'); after(); }, fortify: () => { run.rest('fortify'); after(); } }, hint('rest')); return;
+      case 'cache': { const v = cacheView(p); if (v) screens.cache(v, { leave: () => { run.leaveCache(); after(); } }, hint('cache')); return; }
       case 'event': {
         const v = eventView(p);
-        if (v) showEvent(screens, v, (i) => { run.chooseEvent(i); if (run.progress.eventResult) screens.toast(run.progress.eventResult, 4); after(); });
+        if (v) showEvent(screens, v, (i) => { run.chooseEvent(i); if (run.progress.eventResult) screens.toast(run.progress.eventResult, 4); after(); }, hint('event'));
         return;
       }
       case 'won': screens.hide(); return; // the run-end sequence follows once the career has it
       case 'pause': {
         const st = run.state;
         screens.pause({
-          depth: depthLabel(st.act, st.step), scrap: p.scrap, perks: perksLine(p.perks), prompts: st.prompts, objective: run.objectiveText(),
-          volume: { ...audio.settings },
+          depth: whereLine(p), scrap: p.scrap, perks: perksLine(p.perks), prompts: st.prompts, objective: run.objectiveText(),
+          volume: { ...audio.settings }, howTo: pauseHowTo,
         }, {
-          resume: () => { screens.hide(); shownScreen = 'resumed'; const label = heldAsk === null ? run.prompt() : null; if (label) void openBox(label); else lock(); },
-          abandon: () => { toHangar(); },
+          howTo: () => { pauseHowTo = !pauseHowTo; shownScreen = ''; },
+          restart: () => { pauseHowTo = false; startRun(false); },
+          resetTips: () => { save = { ...save, tutorial: hintsReset(save.tutorial) }; persist(); screens.toast('The first-time notes will show again', 3); },
+          resume: () => { pauseHowTo = false; screens.hide(); shownScreen = 'resumed'; const label = heldAsk === null ? run.prompt() : null; if (label) void openBox(label); else lock(); },
+          abandon: () => { pauseHowTo = false; toHangar(); },
           volume: (ch, v) => audio.setVolume(ch, v),
           mute: () => { audio.toggleMute(); shownScreen = ''; },
           range: () => toggleRange(),
@@ -725,7 +735,25 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
       tier: (n) => { save = { ...save, loadout: { ...save.loadout, tier: n } }; persist(); shownScreen = ''; },
       play: (e: LockerEntry) => { prefill = e.prompts[0] ?? null; startRun(false); },
       pin: (e: LockerEntry) => { save = { ...save, locker: setPinned(save.locker, e.key, !e.pinned) }; persist(); shownScreen = ''; },
-    }, tutorialLine(save, 'hangar'));
+    }, hangarView(save).newPilot ? null : hangarHint());
+  }
+
+  /** The Hangar's first-time note (its own: the hangar redraws on every change, so closing it redraws too). */
+  function hangarHint(): ScreenHint | null {
+    const text = screenHint(save, 'hangar');
+    return text ? { text, dismiss: () => { seeHint('hangar'); shownScreen = ''; } } : null;
+  }
+
+  /** The screen whose first-time note is up (marked seen when the player leaves the screen). */
+  let hintFor: HintKey | null = null;
+  /** The pause panel shows How to play. */
+  let pauseHowTo = false;
+  /** A screen's first-time note was seen: the save remembers it. */
+  function seeHint(k: HintKey): void {
+    const t = hintSeen(save.tutorial, k);
+    if (t.length === save.tutorial.length) return;
+    save = { ...save, tutorial: t };
+    persist();
   }
 
   /** A tutorial step's event: the save remembers it. */
@@ -736,19 +764,19 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     persist();
   }
 
+  /** Seconds the controls card has been up. */
+  let controlsS = 0;
   function tutorialTick(dt: number): void {
-    if (mode !== 'run' || atHangar) { screens.tutorial(null); return; }
+    if (mode !== 'run' || atHangar) { screens.tutorial(null); hud.setControls(null); return; }
     const st = run.state;
-    // The intro: move a little (or wait 6 s), then the gun box opens.
-    if (heldAsk !== null) {
-      if (locked() || debugPlay) introS += dt;
-      if (introS >= 6 || Math.hypot(me.pos[0] - introFrom[0], me.pos[2] - introFrom[2]) >= 3) {
-        learn('moved');
-        const label = heldAsk;
-        heldAsk = null;
-        if (st.phase === 'typing') void openBox(label);
-      }
+    // The first fight's controls card: up for CONTROLS_CARD_S seconds of fighting, then never again (the pause
+    // screen's How to play lists them; "show the first-time notes again" brings the card back).
+    const controls = st.phase === 'fighting' && !screens.open && !hud.asking && !save.tutorial.includes('hint:controls');
+    if (controls && !paused()) {
+      controlsS += dt;
+      if (controlsS >= CONTROLS_CARD_S) { save = { ...save, tutorial: [...save.tutorial, 'hint:controls'] }; persist(); controlsS = 0; }
     }
+    hud.setControls(controls ? CONTROLS : null);
     if (st.prompts.length >= 1) learn('gunBuilt');
     if (run.summary.nodesByAct.some((n) => n > 0)) learn('roomCleared');
     let ctx: TutorialContext = 'other';

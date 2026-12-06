@@ -30,7 +30,7 @@ export const TIERS: readonly Tier[] = [
     mods: { telegraphMul: 0.85, enemyFireRateMul: 1.1, xpMul: 1.15, scoreMul: 1.1 } },
   { level: 5, name: 'Quickened', twist: 'Enemies and their shots move 10% faster',
     mods: { enemySpeedMul: 1.1, orbSpeedMul: 1.1, xpMul: 1.15, scoreMul: 1.1 } },
-  { level: 6, name: 'Glass Pilot', twist: '−1 max pip; bosses have 15% more hp',
+  { level: 6, name: 'Glass Pilot', twist: '−1 max health; bosses have 15% more hp',
     mods: { maxPips: -1, bossHpMul: 1.15, xpMul: 1.15, scoreMul: 1.1 } },
 ];
 

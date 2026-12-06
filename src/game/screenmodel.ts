@@ -18,8 +18,81 @@ export function depthText(depth: number): string {
   const act = Math.floor(depth / 10);
   const step = depth % 10;
   if (act <= 0) return '—';
-  return step >= STEPS_PER_ACT ? `Act ${ROMAN[act] ?? act} · boss` : `Act ${ROMAN[act] ?? act} · step ${step + 1}`;
+  return step >= STEPS_PER_ACT ? `Act ${ROMAN[act] ?? act} · boss` : `Act ${ROMAN[act] ?? act} · room ${step + 1}`;
 }
+
+/**
+ * Where the run is, for the top of every between-rooms screen: "Act I of 3 · room 2 of 5 · then the boss".
+ * The room is the one being played (a shop, a rest) or, on the map, the one about to be picked.
+ */
+export function whereLine(p: Pick<RunProgress, 'act' | 'phase' | 'node' | 'path'>): string {
+  const act = `Act ${ROMAN[p.act] ?? p.act} of 3`;
+  if (p.phase === 'boss') return `${act} · the boss`;
+  const step = p.node ? p.node.step : Math.min(STEPS_PER_ACT, p.path.length);
+  if (step >= STEPS_PER_ACT) return `${act} · the boss is next`;
+  return `${act} · room ${step + 1} of ${STEPS_PER_ACT}, then the boss`;
+}
+
+// ------------------------------------------------------------------ the words the game uses
+
+/**
+ * The game's words, each said once and the same way everywhere (the pause screen's How to play, the
+ * first-time notes on each screen). Health is counted in bars ("3 health"), never in any other unit.
+ */
+export const HOW_TO_PLAY: readonly { term: string; text: string }[] = [
+  { term: 'The run', text: 'Three acts. Each act is a map of 5 rooms and a boss. Lose all your health and the run is over.' },
+  { term: 'Your gun', text: 'Type any gun in your own words and press Enter: the game builds it.' },
+  { term: 'Gun changes', text: 'After every fight you clear, type one change to your gun ("bigger magazine", "make it explode"). It is free. Leave it blank to keep the gun.' },
+  { term: 'Perks', text: 'A bonus for the rest of the run, picked from three cards after a fight. Separate from your gun: you never type a perk.' },
+  { term: 'Health', text: 'The bars at the bottom left. Clearing a room heals a little; rests, the Workshop and health pickups heal more.' },
+  { term: 'Scrap', text: 'Money. You earn it in fights and spend it in the Workshop.' },
+  { term: 'The map', text: 'Between rooms you pick where to go next. Glowing rooms can be picked now.' },
+  { term: 'Gun power', text: 'Every gun gets the same power to spend. Strong words cost more, so a change may weaken something else to pay for itself.' },
+];
+
+/** The controls, as shown in the first fight and on the pause screen. */
+export const CONTROLS: readonly [string, string][] = [
+  ['WASD', 'move'], ['Mouse', 'aim'], ['Left click', 'shoot'], ['R', 'reload'], ['Right click', 'zoom in'],
+  ['Shift', 'dash'], ['Space', 'jump'], ['C', 'crouch'], ['Enter', 'type a gun or change'], ['Esc', 'pause'],
+];
+
+export type HintKey = 'map' | 'draft' | 'workshop' | 'event' | 'cache' | 'rest' | 'hangar';
+/** One line of "what this is", shown the first time each screen appears (dismissible, remembered in the save). */
+export const SCREEN_HINTS: Readonly<Record<HintKey, string>> = {
+  map: 'This is the act map. Pick your next room: fights earn perks and scrap, the rest are safe stops. After room 5 comes the boss.',
+  draft: 'A perk is a bonus that lasts the whole run. It is not your gun: you change the gun by typing, perks you pick from cards.',
+  workshop: 'The Workshop is a shop. Spend scrap here; buying an extra gun change lets you type one more change after your next fight.',
+  event: 'An event: a stranger offers a trade. Take one, or walk away for free.',
+  cache: 'A cache: free scrap, sometimes a perk. No fight.',
+  rest: 'A rest: heal, or raise your max health by one. No fight.',
+  hangar: 'Between runs. Chips are bonuses you bring into every run; earn levels to unlock more. Start a run when ready.',
+};
+const hintId = (k: HintKey) => `hint:${k}`;
+
+/** The first-time line for screen `k`, or null once it has been seen (save.tutorial holds "hint:k"). */
+export function screenHint(save: Pick<SaveData, 'tutorial'>, k: HintKey): string | null {
+  return save.tutorial.includes(hintId(k)) ? null : SCREEN_HINTS[k];
+}
+/** The save's tutorial list with `k`'s hint marked seen (the same list when it already was). */
+export function hintSeen(tutorial: readonly string[], k: HintKey): string[] {
+  return tutorial.includes(hintId(k)) ? [...tutorial] : [...tutorial, hintId(k)];
+}
+/** The save's tutorial list with every screen hint (and the controls card) to be shown again. */
+export function hintsReset(tutorial: readonly string[]): string[] {
+  return tutorial.filter((t) => !t.startsWith('hint:'));
+}
+
+/** A first run (no run finished yet): the advanced readouts stay hidden until the basics are met. */
+export function firstRun(save: Pick<SaveData, 'stats'>): boolean {
+  return save.stats.runs === 0;
+}
+
+/** The map's legend: each kind of room in plain words. */
+export const MAP_LEGEND: readonly { glyph: string; label: string }[] = [
+  { glyph: '⚔', label: 'Fight' }, { glyph: '☠', label: 'Elite: harder fight' }, { glyph: '◎', label: 'Challenge: fight with a goal' },
+  { glyph: '▣', label: 'Cache: free scrap' }, { glyph: '⚙', label: 'Workshop: shop' }, { glyph: '✚', label: 'Rest: heal' },
+  { glyph: '❖', label: 'Event: a trade' }, { glyph: '♛', label: 'Boss' },
+];
 
 // ------------------------------------------------------------------ map
 
@@ -51,11 +124,12 @@ export function fitLine(s: string, max = NODE_FACE_CHARS): string {
 
 /**
  * A map card's face from its type, its risk/reward line (`blurb`, nodetext.nodeRisk: the numbers are read from
- * it, so they stay the economy's), how many enemies its room sends (`foes`, null when not a fight or unknown) and
+ * it, so they stay the economy's), how many waves its room sends (`waves`, null when not a fight or unknown: the
+ * same count as the fight's WAVE n/N line, a rough sense of how long it lasts) and
  * which way its modifiers lean. Fights: Elite is high risk, a Fight or Challenge medium (low on the act's first
  * step); a modifier that makes it harder raises it one, rooms whose modifiers only help lower it one.
  */
-export function nodeFace(type: NodeType, step: number, blurb: string, foes: number | null, leans: readonly ('harder' | 'easier' | 'mixed')[] = []): NodeFace {
+export function nodeFace(type: NodeType, step: number, blurb: string, waves: number | null, leans: readonly ('harder' | 'easier' | 'mixed')[] = []): NodeFace {
   const scrap = /(~?\d+(?:[–-]\d+)?) scrap/.exec(blurb)?.[1];
   const lines: string[] = [];
   let risk: NodeRiskLevel = 'safe';
@@ -65,22 +139,22 @@ export function nodeFace(type: NodeType, step: number, blurb: string, foes: numb
     if (leans.includes('harder')) r++;
     else if (leans.length > 0 && leans.every((l) => l === 'easier')) r--;
     risk = order[Math.max(0, Math.min(2, r))]!;
-    if (foes !== null && foes > 0) lines.push(`~${foes} foes`);
+    if (waves !== null && waves > 0) lines.push(`${waves} wave${waves === 1 ? '' : 's'}`);
     if (type === 'challenge') { if (scrap) lines.push(`+${scrap.replace(/^[+~]/, '')} if won`); }
     else {
-      lines.push(/rare\+/.test(blurb) ? 'rare+ perk' : 'perk');
+      lines.push(/rare/.test(blurb) ? 'rare perk' : 'a perk');
       if (scrap) lines.push(`${scrap} scrap`);
     }
   } else if (type === 'cache') {
     if (scrap) lines.push(`${scrap} scrap`);
-    lines.push(/perk/.test(blurb) ? 'maybe perk' : 'loot');
+    lines.push(/perk/.test(blurb) ? 'maybe perk' : 'free scrap');
   } else if (type === 'rest') {
     const heal = /heal (\d+)/.exec(blurb)?.[1];
-    lines.push(heal ? `+${heal} pips` : 'heal', 'or +1 max');
+    lines.push(heal ? `+${heal} health` : 'heal', 'or +1 max');
   } else if (type === 'workshop') {
-    lines.push('buy perks', 'and repairs');
+    lines.push('a shop', 'spend scrap');
   } else {
-    lines.push('an offer', 'risk/prize');
+    lines.push('an offer', 'a trade');
   }
   return { risk, riskText: RISK_TEXT[risk], lines: lines.map((l) => fitLine(l)) };
 }
@@ -89,6 +163,8 @@ export interface MapView {
   steps: MapNodeView[][];
   boss: { name: string; title: string; next: boolean };
   pips: number; maxPips: number; scrap: number; perks: string;
+  /** Where the run is (whereLine). */
+  where: string;
 }
 
 export function mapView(p: RunProgress): MapView {
@@ -114,12 +190,12 @@ export function mapView(p: RunProgress): MapView {
     const combat = n.type === 'fight' || n.type === 'elite' || n.type === 'challenge';
     const rolled = combat ? rollArenaModifiers(p.seed, p.act, n.step, n.lane, false, bias) : [];
     const mods = rolled.map((m) => ARENA_MODIFIERS[m]?.label ?? m);
-    // How many the room sends: the run's own room plan for this node (its "double" modifier doubles it).
-    let foes: number | null = null;
+    // How long the room is, roughly: its waves (the run's own room plan for this node; the fight's WAVE n/N counts the same rows).
+    let waves: number | null = null;
     if (combat) {
-      try { foes = roomSetup({ ...p, phase: 'room', node: n }).plan.units * (rolled.includes('double') ? 2 : 1); } catch { foes = null; }
+      try { waves = roomSetup({ ...p, phase: 'room', node: n }).plan.rows.length; } catch { waves = null; }
     }
-    const face = nodeFace(n.type, n.step, blurb, foes, rolled.map((m) => ARENA_MODIFIERS[m]?.leans ?? 'mixed'));
+    const face = nodeFace(n.type, n.step, blurb, waves, rolled.map((m) => ARENA_MODIFIERS[m]?.leans ?? 'mixed'));
     return { id: n.id, step: n.step, lane: n.lane, type: n.type, label: info.label, glyph: NODE_GLYPH[n.type], blurb, state, next: [...n.next], mods, face };
   };
   const biome = BIOME_BY_ID.get(p.map.biome);
@@ -128,7 +204,7 @@ export function mapView(p: RunProgress): MapView {
     act: p.act, title: `Act ${ROMAN[p.act]} — ${biome?.name ?? ACT_SPECS[p.act].name}`, biome: biome?.name ?? p.map.biome, biomeBlurb: biome?.blurb ?? '',
     steps: p.map.steps.map((row) => row.map(view)),
     boss: { name: b.name, title: b.title, next: bossNext(p) },
-    pips: p.health.pips, maxPips: p.health.maxPips, scrap: p.scrap, perks: perksLine(p.perks),
+    pips: p.health.pips, maxPips: p.health.maxPips, scrap: p.scrap, perks: perksLine(p.perks), where: whereLine(p),
   };
 }
 
@@ -159,46 +235,83 @@ export function perkCard(id: string, owned: Readonly<Record<string, number>>): P
   };
 }
 
-export interface DraftView { header: string; cards: PerkCard[]; rerolls: number; skipScrap: number }
+/** The small print under a perk card, in plain words: how many you have, and what kind of gun it suits. */
+export function perkCardMeta(c: Pick<PerkCard, 'stacks' | 'feeds'>): string {
+  const [have, max] = c.stacks.split('/');
+  return [
+    c.stacks ? `you have ${have} of ${max}` : '',
+    c.feeds ? `best with a ${c.feeds.replace(/ \/ /g, ' or ')} gun` : '',
+  ].filter(Boolean).join(' · ');
+}
+
+export interface DraftView {
+  header: string; cards: PerkCard[]; rerolls: number; skipScrap: number;
+  /** What a perk is, and how it differs from typing a change to the gun (one line). */
+  sub: string;
+  /** Where the run is (whereLine). */
+  where: string;
+}
+export const DRAFT_SUB = 'A perk is a bonus for the rest of this run, separate from your gun. Your typed change builds meanwhile.';
 export function draftView(p: RunProgress): DraftView | null {
   if (!p.draft) return null;
   // The floor holds for the first offer only (draft.ts), so the header says "one".
-  const floor = p.draftFloor === 'rare' ? ' · one Rare+' : p.draftFloor === 'epic' ? ' · one Epic+' : p.draftFloor === 'legendary' ? ' · one Legendary' : '';
+  const floor = p.draftFloor === 'rare' ? ' · one is rare or better' : p.draftFloor === 'epic' ? ' · one is epic or better' : p.draftFloor === 'legendary' ? ' · one is legendary' : '';
   return {
     header: `Pick a perk${floor}`, cards: p.draft.offers.map((id) => perkCard(id, p.perks)), rerolls: p.rerolls,
-    skipScrap: Math.round(EMPTY_DRAFT_SCRAP / 2),
+    skipScrap: Math.round(EMPTY_DRAFT_SCRAP / 2), sub: DRAFT_SUB, where: whereLine(p),
   };
 }
 
 // ------------------------------------------------------------------ workshop, rest, cache
 
 export interface ShopItem { key: string; buy: WorkshopBuy; label: string; blurb: string; price: number; why: string | null; card?: PerkCard }
-export interface WorkshopView { scrap: number; items: ShopItem[]; pips: number; maxPips: number }
+export interface WorkshopView {
+  scrap: number; items: ShopItem[]; pips: number; maxPips: number;
+  /** What the Workshop is, how it differs from the perk pick, and where gun changes are typed. */
+  sub: string;
+  where: string;
+}
+export const WORKSHOP_SUB = 'A shop: spend scrap (earned in fights) on health, perks or an extra gun change. Gun changes are typed after each room you clear.';
+/** The Workshop's extra change, said where it is sold: what it buys and when it is typed. */
+export const CHANGE_BLURB = 'Type one more change to your gun after your next fight';
 export function workshopView(p: RunProgress): WorkshopView | null {
   const w = p.workshop;
   if (!w) return null;
   const item = (key: string, buy: WorkshopBuy, label: string, blurb: string, card?: PerkCard): ShopItem => ({
     key, buy, label, blurb, price: priceOf(w, buy), why: cannotBuy(w, buy, p.scrap, p.health.pips, p.health.maxPips), ...(card ? { card } : {}),
   });
-  const items: ShopItem[] = w.shelf.map((id, i) => {
+  const perks: ShopItem[] = w.shelf.map((id, i) => {
     const c = perkCard(id, p.perks);
     return item(`perk${i}`, { t: 'perk', id, rarity: c.rarity }, c.name, c.blurb, c);
   });
-  items.push(
-    item('heal', { t: 'heal' }, 'Repair', `+1 pip (${w.healsLeft} left)`),
-    item('maxPip', { t: 'maxPip' }, 'Reinforce', '+1 max pip'),
-    item('change', { t: 'change' }, 'Extra change', 'One more gun change, spend it at any clear'),
-    item('reroll', { t: 'reroll' }, 'Restock', 'New perks on the shelf'),
-  );
-  return { scrap: p.scrap, items, pips: p.health.pips, maxPips: p.health.maxPips };
+  const services: ShopItem[] = [
+    item('heal', { t: 'heal' }, 'Heal +1 health', `${w.healsLeft} left this visit`),
+    item('maxPip', { t: 'maxPip' }, '+1 max health', 'One more health bar, filled'),
+    item('change', { t: 'change' }, 'Extra gun change', CHANGE_BLURB),
+    item('reroll', { t: 'reroll' }, 'New perks on the shelf', 'Swap the perks for sale for new ones'),
+  ];
+  // What can be bought now comes first (each group keeps its order).
+  const order = (xs: ShopItem[]) => [...xs.filter((x) => x.why === null), ...xs.filter((x) => x.why !== null)];
+  return { scrap: p.scrap, items: [...order(perks), ...order(services)], pips: p.health.pips, maxPips: p.health.maxPips, sub: WORKSHOP_SUB, where: whereLine(p) };
 }
 
-export function restView(p: RunProgress): { heal: number; pips: number; maxPips: number; scrap: number } {
-  return { heal: Math.round(p.mods.restHeal), pips: p.health.pips, maxPips: p.health.maxPips, scrap: p.scrap };
+export interface RestView {
+  heal: number; pips: number; maxPips: number; scrap: number; where: string;
+  /** Why healing is not offered (already full), or null. */
+  healWhy: string | null;
+  /** The option Enter takes: heal when it helps, else +1 max health. */
+  primary: 'heal' | 'fortify';
+}
+export function restView(p: RunProgress): RestView {
+  const full = p.health.pips >= p.health.maxPips;
+  return {
+    heal: Math.round(p.mods.restHeal), pips: p.health.pips, maxPips: p.health.maxPips, scrap: p.scrap, where: whereLine(p),
+    healWhy: full ? 'Already at full health' : null, primary: full ? 'fortify' : 'heal',
+  };
 }
 
-export function cacheView(p: RunProgress): { scrap: number; perk: string | null } | null {
-  return p.cache ? { scrap: p.cache.scrap, perk: p.cache.perkFloor } : null;
+export function cacheView(p: RunProgress): { scrap: number; perk: string | null; where: string } | null {
+  return p.cache ? { scrap: p.cache.scrap, perk: p.cache.perkFloor, where: whereLine(p) } : null;
 }
 
 /**

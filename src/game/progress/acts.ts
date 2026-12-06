@@ -176,7 +176,7 @@ export type Affix = 'hasted' | 'armored' | 'volatile' | 'regenerating' | 'wardin
 export const AFFIXES: Readonly<Record<Affix, { name: string; behaviour: string; minAct: ActNumber }>> = {
   hasted: { name: 'Hasted', behaviour: 'moves and winds up 25% faster', minAct: 2 },
   armored: { name: 'Armored', behaviour: 'takes 30% less from non-weak-point hits; plating glints', minAct: 2 },
-  volatile: { name: 'Volatile', behaviour: 'on death, glows for 0.8 s then bursts (3.5 m, 1 pip)', minAct: 2 },
+  volatile: { name: 'Volatile', behaviour: 'on death, glows for 0.8 s then bursts (3.5 m, 1 damage)', minAct: 2 },
   regenerating: { name: 'Regenerating', behaviour: 'heals 2% max hp a second unless hit in the last 2 s', minAct: 3 },
   warding: { name: 'Warding', behaviour: 'every 8 s gives allies within 6 m a one-hit ward (visible ring)', minAct: 3 },
   splitting: { name: 'Splitting', behaviour: 'on death, breaks into two splitlings', minAct: 2 },
@@ -460,7 +460,7 @@ export const BOSSES: readonly BossSpec[] = [
     phases: [
       { fromHp: 1, patterns: ['lamp-mortar', 'lamp-trail'], onEnter: 'lights its lantern; four wall braziers ignite' },
       { fromHp: 0.6, patterns: ['lamp-mortar', 'lamp-sweep', 'lamp-trail'], adds: { kind: 'bomber', count: 1, everyS: 18, maxAlive: 2 },
-        onEnter: 'slams the lantern down: a 1-pip shockwave ring (1 s tell, jumpable)' },
+        onEnter: 'slams the lantern down: a shockwave ring (1 damage) (1 s tell, jumpable)' },
       { fromHp: 0.3, patterns: ['lamp-toss', 'lamp-mortar', 'lamp-sweep'], onEnter: 'blows out the braziers: darkness; only lit trails and its lantern glow' },
     ],
     patterns: [

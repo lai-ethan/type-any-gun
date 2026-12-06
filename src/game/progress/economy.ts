@@ -136,7 +136,7 @@ export function priceOf(w: Workshop, b: WorkshopBuy): number {
 /** Why a buy is not possible right now, or null when it is. */
 export function cannotBuy(w: Workshop, b: WorkshopBuy, scrap: number, pips: number, maxPips: number): string | null {
   if (priceOf(w, b) > scrap) return 'not enough scrap';
-  if (b.t === 'heal' && w.healsLeft <= 0) return 'no more repairs this visit';
+  if (b.t === 'heal' && w.healsLeft <= 0) return 'no more heals this visit';
   if (b.t === 'heal' && pips >= maxPips) return 'already at full health';
   if (b.t === 'maxPip' && w.maxPipLeft <= 0) return 'sold out';
   if (b.t === 'perk' && !w.shelf.includes(b.id)) return 'not on the shelf';

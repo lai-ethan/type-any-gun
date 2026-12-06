@@ -40,7 +40,7 @@ export const ARENA_MODIFIERS: Readonly<Record<ArenaModifier, ArenaModifierSpec>>
   salvage: m('salvage', 'SALVAGE RUSH', 'Double scrap in this room', 1, 8, 'easier'),
   plated: m('plated', 'PLATED', 'Enemies have 30% more hp', 1, 7, 'harder'),
   swarm: m('swarm', 'SWARM SURGE', 'An extra swarm pack with every wave', 1, 7, 'harder'),
-  spring: m('spring', 'MENDING SPRING', 'Stand in the spring to mend a pip every few seconds', 1, 7, 'easier'),
+  spring: m('spring', 'MENDING SPRING', 'Stand in the spring to heal 1 health every few seconds', 1, 7, 'easier'),
   lavaTide: m('lavaTide', 'LAVA TIDE', 'Lava creeps in from the walls', 2, 6, 'harder'),
   warded: m('warded', 'WARDED', 'Every enemy arrives with a one-hit ward', 2, 6, 'harder'),
 };

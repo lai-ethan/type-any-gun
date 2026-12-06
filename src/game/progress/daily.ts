@@ -28,7 +28,7 @@ export function dailySeed(date: string): number {
 /** Headline twists for dailies: one per day, on top of the normal run. Keep them fun, not punishing. */
 export const DAILY_TWISTS: readonly { id: string; name: string; blurb: string; mods: ModDelta }[] = [
   { id: 'rich', name: 'Payday', blurb: 'Scrap +50%, prices +25%', mods: { scrapMul: 1.5, priceMul: 1.25 } },
-  { id: 'glass', name: 'Glass Cannon', blurb: 'Gun budget +30%, −2 max pips', mods: { budgetMul: 1.3, maxPips: -2 } },
+  { id: 'glass', name: 'Glass Cannon', blurb: 'Gun power +30%, −2 max health', mods: { budgetMul: 1.3, maxPips: -2 } },
   { id: 'fast', name: 'Overclocked', blurb: 'You and enemies move 15% faster', mods: { speedMul: 1.15, enemySpeedMul: 1.15 } },
   { id: 'chooser', name: 'Spoiled for Choice', blurb: 'Drafts show 4 perks; no rest heals', mods: { draftChoices: 1, restHeal: -2 } },
   { id: 'elites', name: 'Elite Day', blurb: 'More elites; each pays more (+50% scrap)', mods: { eliteChanceAdd: 0.15, scrapMul: 1.5 } },

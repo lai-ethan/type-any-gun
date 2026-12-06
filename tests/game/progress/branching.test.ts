@@ -84,6 +84,6 @@ describe('map branching', () => {
       expect(nodeRisk(n, 1)).toMatch(/^[A-Z][a-z]+: /);
     }
     const elite: MapNode = { id: 'e', step: 2, lane: 0, type: 'elite', next: [], layout: 'plaza', seed: 1 };
-    expect(nodeRisk(elite, 1)).toMatch(/^Elite: tougher fight.*perk.*\d+ scrap/);
+    expect(nodeRisk(elite, 1)).toMatch(/^Elite: a harder fight.*perk.*\d+ scrap/);
   });
 });

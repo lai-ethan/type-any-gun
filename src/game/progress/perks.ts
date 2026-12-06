@@ -73,22 +73,22 @@ export const PERKS: readonly Perk[] = [
     mods: { speedMul: 1.1 }, hooks: [{ on: 'slide', do: 'damageBuff', amount: 0.3, durationS: 2.5, cooldownS: 0.5 }] }),
 
   // ---------------------------------------------------------------- survival
-  P({ id: 'spare-plating', name: 'Spare Plating', blurb: '+1 max pip (and fills it)', rarity: 'common', category: 'survival', pool: 'base', maxStacks: 2,
+  P({ id: 'spare-plating', name: 'Spare Plating', blurb: '+1 max health (and fills it)', rarity: 'common', category: 'survival', pool: 'base', maxStacks: 2,
     mods: { maxPips: 1 } }),
-  P({ id: 'patch-kit', name: 'Patch Kit', blurb: 'Clearing a room heals a sixth of a pip more', rarity: 'common', category: 'survival', pool: 'base', maxStacks: 2,
+  P({ id: 'patch-kit', name: 'Patch Kit', blurb: 'Clearing a room heals 1/6 health more', rarity: 'common', category: 'survival', pool: 'base', maxStacks: 2,
     mods: { healOnClear: 1 / 6 } }),
-  P({ id: 'field-medic', name: 'Field Medic', blurb: 'Rests heal 1 more pip', rarity: 'common', category: 'survival', pool: 'base', maxStacks: 1,
+  P({ id: 'field-medic', name: 'Field Medic', blurb: 'Rests heal 1 more health', rarity: 'common', category: 'survival', pool: 'base', maxStacks: 1,
     mods: { restHeal: 1 } }),
   P({ id: 'bulwark', name: 'Bulwark', blurb: 'Start every room with a shield charge', rarity: 'rare', category: 'survival', pool: 'base', maxStacks: 2,
     mods: { startShield: 1 } }),
-  P({ id: 'scrap-leech', name: 'Scrap Leech', blurb: 'Elite kills have a 25% chance to heal a pip (once per room)', rarity: 'rare', category: 'survival', pool: 'base',
+  P({ id: 'scrap-leech', name: 'Scrap Leech', blurb: 'Elite kills have a 25% chance to heal 1 health (once per room)', rarity: 'rare', category: 'survival', pool: 'base',
     maxStacks: 1, mods: {}, hooks: [{ on: 'eliteKill', do: 'heal', amount: 1, chance: 0.25, perRoom: 1 }] }),
-  P({ id: 'last-stand', name: 'Last Stand', blurb: 'Dropping to 1 pip slows time and makes you untouchable for 2 s (once per room)', rarity: 'rare',
+  P({ id: 'last-stand', name: 'Last Stand', blurb: 'Dropping to 1 health slows time and makes you untouchable for 2 s (once per room)', rarity: 'rare',
     category: 'survival', pool: 'base', maxStacks: 1, mods: {},
     hooks: [{ on: 'lowHealth', do: 'invuln', amount: 2, perRoom: 1 }, { on: 'lowHealth', do: 'slowTime', amount: 0.5, durationS: 1.5, perRoom: 1 }] }),
   P({ id: 'reactive-plate', name: 'Reactive Plate', blurb: 'Taking a hit sets off a 6 m blast around you', rarity: 'epic', category: 'survival', pool: 'base', maxStacks: 1,
     mods: {}, hooks: [{ on: 'hurt', do: 'blast', amount: 60, radius: 6 }, { on: 'hurt', do: 'invuln', amount: 0.5 }] }),
-  P({ id: 'second-ignition', name: 'Second Ignition', blurb: 'Once per run, a killing hit revives you at 2 pips', rarity: 'legendary', category: 'survival', pool: 'salvage',
+  P({ id: 'second-ignition', name: 'Second Ignition', blurb: 'Once per run, a killing hit revives you at 2 health', rarity: 'legendary', category: 'survival', pool: 'salvage',
     maxStacks: 1, defining: true, mods: {}, hooks: [{ on: 'lethal', do: 'revive', amount: 2, perRun: 1 }] }),
 
   // ---------------------------------------------------------------- gun handling
@@ -108,7 +108,7 @@ export const PERKS: readonly Perk[] = [
     mods: {}, hooks: [{ on: 'reload', do: 'damageBuff', amount: 0.2, durationS: 2 }] }),
   P({ id: 'executioner', name: 'Executioner', blurb: 'Weak-point kills reload you instantly', rarity: 'epic', category: 'handling', pool: 'base', maxStacks: 1,
     mods: { critMul: 1.1 }, hooks: [{ on: 'headshotKill', do: 'reloadInstant', amount: 1 }] }),
-  P({ id: 'overdrive-core', name: 'Overdrive Core', blurb: 'Your gun gets 25% more power budget; −1 max pip', rarity: 'legendary', category: 'handling',
+  P({ id: 'overdrive-core', name: 'Overdrive Core', blurb: 'Your gun gets 25% more power; −1 max health', rarity: 'legendary', category: 'handling',
     pool: 'arsenal', maxStacks: 1, defining: true, mods: { budgetMul: 1.25, maxPips: -1 } }),
 
   // ---------------------------------------------------------------- economy

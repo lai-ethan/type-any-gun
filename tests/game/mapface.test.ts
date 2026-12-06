@@ -24,14 +24,14 @@ describe('map card face', () => {
       }
     }
   });
-  it('reads its numbers from the risk line: scrap, the perk and the foes', () => {
-    const f = nodeFace('elite', 2, 'Elite: tougher fight with a mini-boss · rare+ perk + ~22 scrap', 12);
-    expect(f.lines).toEqual(['~12 foes', 'rare+ perk', '~22 scrap']);
+  it('reads its numbers from the risk line: scrap, the perk and the waves', () => {
+    const f = nodeFace('elite', 2, 'Elite: a harder fight with a mini-boss · a rare-or-better perk + ~22 scrap', 3);
+    expect(f.lines).toEqual(['3 waves', 'rare perk', '~22 scrap']);
     expect(f.risk).toBe('high');
-    expect(nodeFace('fight', 2, 'Fight: a room of enemies · perk + ~14 scrap', 9).lines).toEqual(['~9 foes', 'perk', '~14 scrap']);
-    expect(nodeFace('challenge', 2, 'Challenge: Do not get hit · +9 scrap if done', 7).lines).toEqual(['~7 foes', '+9 if won']);
+    expect(nodeFace('fight', 2, 'Fight: a room of enemies · a perk + ~14 scrap', 2).lines).toEqual(['2 waves', 'a perk', '~14 scrap']);
+    expect(nodeFace('challenge', 2, 'Challenge: Do not get hit · +9 scrap if done', 1).lines).toEqual(['1 wave', '+9 if won']);
     expect(nodeFace('cache', 2, 'Cache: no fight · 30–45 scrap, maybe a perk', null).lines).toEqual(['30–45 scrap', 'maybe perk']);
-    expect(nodeFace('rest', 2, 'Rest: no fight · heal 2 pips or +1 max pip', null).lines[0]).toBe('+2 pips');
+    expect(nodeFace('rest', 2, 'Rest: no fight · heal 2 health or +1 max health', null).lines[0]).toBe('+2 health');
   });
   it('rates risk: elites high, the first step low, harder modifiers up one, helpful ones down one; no fight is safe', () => {
     const b = 'Fight: a room of enemies · perk + ~14 scrap';
@@ -55,7 +55,7 @@ describe('map card face', () => {
       for (const row of v.steps) {
         for (const n of row) {
           expect(n.face).toBeDefined();
-          if (n.type === 'fight' || n.type === 'elite' || n.type === 'challenge') expect(n.face!.lines[0]).toMatch(/^~\d+ foes$/);
+          if (n.type === 'fight' || n.type === 'elite' || n.type === 'challenge') expect(n.face!.lines[0]).toMatch(/^\d+ waves?$/);
         }
       }
     }

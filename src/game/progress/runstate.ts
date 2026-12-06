@@ -368,7 +368,7 @@ export function chooseEvent(p: RunProgress, i: number): RunProgress {
   let health = p.health;
   let scrap = p.scrap;
   let curses = p.curses;
-  if (o.cost.pips) { health = { ...health, pips: Math.max(1, health.pips - o.cost.pips) }; said.push(`−${o.cost.pips} pip`); }
+  if (o.cost.pips) { health = { ...health, pips: Math.max(1, health.pips - o.cost.pips) }; said.push(`−${o.cost.pips} health`); }
   if (o.cost.scrap) { const c = eventScrap(o.cost.scrap, p.act); scrap -= c; said.push(`−${c} scrap`); }
   if (o.cost.curse) { curses = addCurse(curses, o.cost.curse.id, o.cost.curse.rooms); said.push(`cursed: ${CURSES[o.cost.curse.id].name}`); }
   const g = o.gain;
@@ -379,9 +379,9 @@ export function chooseEvent(p: RunProgress, i: number): RunProgress {
     scrap += won ? stake : -stake;
     said.push(won ? `won ${stake} scrap` : `lost ${stake} scrap`);
   }
-  if (g.heal) { health = { ...health, pips: Math.min(health.maxPips, health.pips + g.heal) }; said.push(`+${g.heal} pips`); }
-  if (g.healFull) { health = { ...health, pips: health.maxPips }; said.push('mended to full'); }
-  if (g.maxPip) { for (let k = 0; k < g.maxPip; k++) health = rest(health, 'fortify', p.mods); said.push(`+${g.maxPip} max pip`); }
+  if (g.heal) { health = { ...health, pips: Math.min(health.maxPips, health.pips + g.heal) }; said.push(`+${g.heal} health`); }
+  if (g.healFull) { health = { ...health, pips: health.maxPips }; said.push('healed to full'); }
+  if (g.maxPip) { for (let k = 0; k < g.maxPip; k++) health = rest(health, 'fortify', p.mods); said.push(`+${g.maxPip} max health`); }
   if (g.changeTokens) said.push(`+${g.changeTokens} gun change`);
   if (g.rerolls) said.push(`+${g.rerolls} rerolls`);
   if (g.draft) said.push(g.draft === 'common' ? 'a perk' : `a ${g.draft}+ perk`);

@@ -30,14 +30,14 @@ export interface TutorialSpec {
 
 /** The order is the lesson plan. */
 export const TUTORIAL: readonly TutorialSpec[] = [
-  { step: 'move', text: 'WASD to move, mouse to look, Space to jump', context: 'intro', doneOn: 'moved' },
-  { step: 'typeGun', text: 'Describe any gun you can imagine, then press Enter', context: 'typingGun', doneOn: 'gunBuilt' },
-  { step: 'clear', text: 'Clear the room. Shift dashes through danger', context: 'fighting', doneOn: 'roomCleared' },
-  { step: 'change', text: 'Type one change to your gun: anything goes', context: 'typingChange', doneOn: 'changeTyped' },
-  { step: 'perk', text: 'Pick one perk. It lasts the whole run', context: 'draft', doneOn: 'perkTaken' },
-  { step: 'map', text: 'Choose your next room. Rests heal, Workshops sell', context: 'map', doneOn: 'nodeChosen' },
-  { step: 'workshop', text: 'Spend scrap here: repairs, perks, extra changes', context: 'workshop', doneOn: 'workshopUsed', optional: true },
-  { step: 'hangar', text: 'Equip chips before a run. Strong chips take more slots', context: 'hangar', doneOn: 'chipEquipped', optional: true },
+  { step: 'move', text: 'WASD to move, mouse to aim, Space to jump', context: 'intro', doneOn: 'moved' },
+  { step: 'typeGun', text: 'Describe any gun in your own words, then press Enter', context: 'typingGun', doneOn: 'gunBuilt' },
+  { step: 'clear', text: 'Kill every enemy to clear the room', context: 'fighting', doneOn: 'roomCleared' },
+  { step: 'change', text: 'Type one change to your gun, or press Enter to keep it', context: 'typingChange', doneOn: 'changeTyped' },
+  { step: 'perk', text: 'Pick one perk: a bonus for the rest of this run', context: 'draft', doneOn: 'perkTaken' },
+  { step: 'map', text: 'Pick your next room: the glowing ones are open', context: 'map', doneOn: 'nodeChosen' },
+  { step: 'workshop', text: 'Spend scrap here on health, perks or a gun change', context: 'workshop', doneOn: 'workshopUsed', optional: true },
+  { step: 'hangar', text: 'Chips are bonuses for every run; strong ones take 2+ slots', context: 'hangar', doneOn: 'chipEquipped', optional: true },
 ];
 
 /** The prompt to show now, or null. */

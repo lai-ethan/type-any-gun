@@ -12,7 +12,7 @@
 //                 text box, the card
 //   bottom left   health pips (with shield and overcharge chips) above the prompts
 //                 that made the gun and its description — always visible
-//   bottom centre speed and the dash cooldown
+//   bottom centre the dash bar (its key on it)
 //   bottom right  ammo, big, with the reload bar
 // The screen edge reddens at low health. Score pops at the enemy are fx.ts's (in 3D).
 //
@@ -22,7 +22,7 @@
 
 import { desperationPulse } from './render/flightfx';
 import {
-  BUDGET_OPEN_S, BannerQueue, CALLOUT_HOLD_S, FEED_LIFE_S, KillFeed, calloutAction, calloutPriority, feedText, hudLayout, pickExamples, roomModsLine,
+  BUDGET_OPEN_S, BannerQueue, CALLOUT_HOLD_S, FEED_LIFE_S, KillFeed, calloutAction, calloutPriority, feedText, hudLayout, pickExamples, roomModsLine, boxHelp, extrasShown, plainWords, powerSum, roomLine, POWER_TITLE, POWER_WHY, TRADE_WHY,
   type BudgetPanel, type ShownCallout, type CrossShape, type FeedTone, type ScreenPoint, type ToastTone,
 } from './hudmodel';
 
@@ -65,6 +65,8 @@ export interface Hud {
 export interface HudFrame {
   /** The run's own widgets (score, combo, wave, boss) show; false in the range. */
   run: boolean;
+  /** A first run (hudmodel.extrasShown): the score and the combo chain stay hidden until the basics are met. */
+  simple?: boolean;
   score: number;
   /** Kills chained, the multiplier they give and 0..1 of the chain's timer left. */
   combo: number;
@@ -154,6 +156,8 @@ export interface GameHud extends Hud {
   setCurses(s: string): void;
   /** The note under the gun's description (hudmodel.gunNote): "no change: already homing", "hold to charge"; empty hides it. */
   setGunNote(s: string): void;
+  /** The first fight's controls card (key, what it does), left of centre; null hides it. */
+  setControls(rows: readonly (readonly [string, string])[] | null): void;
   /** The boss died: a big BOSS DEFEATED banner that punches in and fades (Fx.onBossDown; presentation only). */
   bossDefeated(): void;
   /** The budget panel last set (null when none): the perk draft shows it as the gun's readback. */
@@ -204,7 +208,7 @@ export function budgetNodes(p: BudgetPanel, maxRows = 6): HTMLElement[] {
     return e;
   };
   const head = el('div', 'hud-budget-head');
-  head.append(el('span', 'hud-budget-title', 'POWER'), el('span', 'hud-budget-sum', `${p.spent}/${p.total} pts${p.tuning > 0 ? ` · +${p.tuning} tuning` : ''}`));
+  head.append(el('span', 'hud-budget-title', POWER_TITLE), el('span', 'hud-budget-sum', powerSum(p.spent, p.total, p.tuning)));
   const bar = el('div', 'hud-budget-bar');
   for (const sg of p.segments) {
     const seg = el('div', `hud-seg k-${sg.kind}${sg.refund ? ' refund' : ''}`);
@@ -235,7 +239,8 @@ export function budgetNodes(p: BudgetPanel, maxRows = 6): HTMLElement[] {
     list.appendChild(row);
   }
   if (p.items.length > maxRows) list.appendChild(el('div', 'hud-budget-row more', `+${p.items.length - maxRows} more`));
-  const parts: HTMLElement[] = [head, said];
+  // What the numbers mean, in one line (shown with the open panel).
+  const parts: HTMLElement[] = [head, el('div', 'hud-budget-why', POWER_WHY), said];
   if (p.unknown.length > 0) parts.push(el('div', 'hud-budget-unknown', `not understood: ${p.unknown.join(', ')}`));
   parts.push(list);
   if (p.diff.length > 0) {
@@ -243,7 +248,7 @@ export function budgetNodes(p: BudgetPanel, maxRows = 6): HTMLElement[] {
     for (const d of p.diff.slice(0, 6)) diff.appendChild(el('span', `d ${d.better ? 'good' : 'bad'}`, `${d.label} ${d.from}→${d.to} ${d.arrow}`));
     parts.push(diff);
   }
-  if (p.trade) parts.push(el('div', 'hud-budget-trade', p.trade));
+  if (p.trade) parts.push(el('div', 'hud-budget-trade', p.trade), el('div', 'hud-budget-why', TRADE_WHY));
   return parts;
 }
 
@@ -370,6 +375,8 @@ export function createHud(root: HTMLElement): GameHud {
     budgetEl.replaceChildren(...budgetNodes(p));
   }
   const health = div(root, 'hud-health');
+  // Its name, said once on the bars (the game's word for them everywhere is "health").
+  div(health, 'hud-label').textContent = 'HEALTH';
   const pipEls = Array.from({ length: MAX_PIPS }, () => div(health, 'hud-pip'));
   const firstChip = (): Element | null => health.querySelector('.hud-chip');
   /** Grows the bars to `n` (6 or 7 pips with max-pip perks); never shrinks within a run. */
@@ -390,12 +397,12 @@ export function createHud(root: HTMLElement): GameHud {
   boostChip.hidden = true;
 
   // Bottom centre.
+  // The dash bar says its key; the speed readout was a number nobody needed and is gone.
   const move = div(root, 'hud-move');
-  const speed = div(move, 'hud-speed');
   const dash = div(move, 'hud-dash');
   const dashFill = div(dash, 'hud-dash-fill');
   const dashLabel = div(dash, 'hud-dash-label');
-  dashLabel.textContent = 'DASH';
+  dashLabel.textContent = 'DASH · SHIFT';
 
   // Bottom right.
   const ammoBox = div(root, 'hud-ammo');
@@ -403,10 +410,17 @@ export function createHud(root: HTMLElement): GameHud {
   ammoNow.className = 'hud-ammo-now';
   const ammoMag = document.createElement('span');
   ammoMag.className = 'hud-ammo-mag';
-  ammoBox.append(ammoNow, ammoMag);
+  const ammoLabel = document.createElement('span');
+  ammoLabel.className = 'hud-label';
+  ammoLabel.textContent = 'AMMO · R RELOADS';
+  ammoBox.append(ammoLabel, ammoNow, ammoMag);
   const reloadBar = div(ammoBox, 'hud-reload');
   const reloadFill = div(reloadBar, 'hud-reload-fill');
   reloadBar.hidden = true;
+
+  const controls = div(root, 'hud-controls');
+  controls.hidden = true;
+  let controlsShown: readonly (readonly [string, string])[] | null = null;
 
   const paused = div(root, 'hud-paused');
   paused.hidden = true;
@@ -426,13 +440,13 @@ export function createHud(root: HTMLElement): GameHud {
   box.appendChild(label);
   const hint = div(box, 'hud-box-hint');
   hint.textContent = 'Enter to build · Esc to cancel';
-  // Three example prompts under "Describe your gun"; clicking one fills the box.
+  // Three examples under the box (a gun, or a change after a fight: hudmodel.boxHelp); clicking one fills the box.
   const chips = div(box, 'hud-chips');
   chips.hidden = true;
-  function showChips(on: boolean): void {
-    chips.hidden = !on;
-    if (!on) return;
-    chips.replaceChildren(...pickExamples(Math.random).map((ex) => {
+  function showChips(from: readonly string[] | null): void {
+    chips.hidden = from === null;
+    if (from === null) return;
+    chips.replaceChildren(...pickExamples(Math.random, undefined, from).map((ex) => {
       const c = document.createElement('button');
       c.type = 'button';
       c.className = 'hud-chip-ex';
@@ -490,7 +504,7 @@ export function createHud(root: HTMLElement): GameHud {
   /** What each widget shows now (NaN / '' forces the first write). */
   const shown = {
     despOpacity: -1, despPeriod: -1,
-    run: null as boolean | null, score: '', combo: '', combo01: NaN, wave: '', boss: null as boolean | null, bossHp: NaN, bossPhase: -1,
+    run: null as boolean | null, extras: null as boolean | null, score: '', combo: '', combo01: NaN, wave: '', boss: null as boolean | null, bossHp: NaN, bossPhase: -1,
     ammo: '', mag: '', reload: NaN, charge: NaN, dash: NaN, dashReady: null as boolean | null, speed: '', gap: NaN,
     shield: null as boolean | null, boost: null as boolean | null,
     shape: '' as string, ring: NaN, land: NaN, chargeFill: NaN, chargeFull: null as boolean | null,
@@ -524,9 +538,12 @@ export function createHud(root: HTMLElement): GameHud {
       cross.classList.toggle('idle', sinceShot > RING_IDLE_S);
       if (f.maxPips) pipBars(f.maxPips);
       pips(f.pips);
-      if (f.run !== shown.run) {
+      const extras = extrasShown(f.simple === true);
+      if (f.run !== shown.run || extras.score !== shown.extras) {
         shown.run = f.run;
-        score.hidden = !f.run;
+        shown.extras = extras.score;
+        score.hidden = !f.run || !extras.score;
+        if (!extras.combo) { combo.hidden = true; shown.combo = ''; }
         wave.hidden = !f.run;
         if (!f.run) { combo.hidden = true; shown.combo = ''; }
       }
@@ -538,7 +555,7 @@ export function createHud(root: HTMLElement): GameHud {
           score.textContent = sc;
           if (up) score.animate([{ transform: 'scale(1.18)' }, { transform: 'none' }], { duration: 160 });
         }
-        const cs = f.combo >= 2 ? `×${f.comboMult.toFixed(1)} · ${f.combo} chain` : '';
+        const cs = extras.combo && f.combo >= 2 ? `×${f.comboMult.toFixed(1)} · ${f.combo} chain` : '';
         if (cs !== shown.combo) {
           const grew = cs !== '' && shown.combo !== '';
           shown.combo = cs;
@@ -596,8 +613,6 @@ export function createHud(root: HTMLElement): GameHud {
       }
 
       // Movement.
-      const sp = `${Math.round(f.speed)} m/s`;
-      if (sp !== shown.speed) { shown.speed = sp; speed.textContent = sp; move.classList.toggle('fast', f.speed > 10); }
       const d01 = Math.round(f.dash01 * 40) / 40;
       if (d01 !== shown.dash) { shown.dash = d01; dashFill.style.transform = `scaleX(${d01})`; }
       const ready = f.dash01 >= 1;
@@ -817,7 +832,10 @@ export function createHud(root: HTMLElement): GameHud {
       (label.firstChild as HTMLElement).textContent = t;
       input.value = '';
       box.hidden = false;
-      showChips(/^describe your gun/i.test(t));
+      const help = boxHelp(t);
+      hint.textContent = help.hint;
+      box.classList.toggle('change', help.kind === 'change');
+      showChips(help.examples);
       syncBanner();
       syncBudget();
       input.focus();
@@ -832,7 +850,7 @@ export function createHud(root: HTMLElement): GameHud {
       }));
     },
     setPips: pips,
-    setRoom(t) { text(room, t); },
+    setRoom(t) { text(room, roomLine(t)); },
     setEnemies(n) {
       enemiesText = n === null ? '' : `${n} ${n === 1 ? 'ENEMY' : 'ENEMIES'} LEFT`;
       if (!shown.boss) text(enemies, enemiesText);
@@ -840,7 +858,7 @@ export function createHud(root: HTMLElement): GameHud {
     setBanner(t) {
       bannerText = t;
       syncBanner();
-      text(banner, t ?? '');
+      text(banner, t === null ? '' : plainWords(t));
     },
     setAmmo(a, mag) { text(ammoNow, String(a)); text(ammoMag, `/${mag}`); },
     setDescription(s) { text(description, s); },
@@ -851,6 +869,22 @@ export function createHud(root: HTMLElement): GameHud {
       const same = s.startsWith('no change');
       gunNoteEl.classList.toggle('same', same);
       if (same) gunNoteEl.animate([{ opacity: 0, transform: 'translateX(-6px)' }, { opacity: 1, transform: 'none' }], { duration: 220 });
+    },
+    setControls(rows) {
+      if (rows === controlsShown) return;
+      controlsShown = rows;
+      controls.hidden = rows === null;
+      if (!rows) return;
+      const kids: HTMLElement[] = [];
+      for (const [k, what] of rows) {
+        const key = document.createElement('span');
+        key.className = 'k';
+        key.textContent = k;
+        const w = document.createElement('span');
+        w.textContent = what;
+        kids.push(key, w);
+      }
+      controls.replaceChildren(...kids);
     },
     setModelStatus(s) {
       model.hidden = s === '';

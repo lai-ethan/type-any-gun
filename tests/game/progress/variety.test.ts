@@ -263,7 +263,7 @@ describe('events and curses', () => {
     expect(q.draftFloor).toBe('rare');
     expect(pickPerk(q, q.draft!.offers[0]!).phase).toBe('map');
     const low = { ...p, health: { ...p.health, pips: 1 } };
-    expect(eventBlocked(low, 0)).toMatch(/pips/);
+    expect(eventBlocked(low, 0)).toMatch(/health/);
     expect(() => chooseEvent(low, 0)).toThrow();
   });
 

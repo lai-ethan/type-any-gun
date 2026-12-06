@@ -125,7 +125,7 @@ const u = (kind: UnlockKind, id: string, label: string): Unlock => ({ kind, id, 
  * past 24 the track is cosmetics and titles.
  */
 export const UNLOCK_TRACK: Readonly<Record<number, readonly Unlock[]>> = {
-  1: [u('feature', 'hangar', 'Hangar'), u('feature', 'challenges', 'Challenge list'), u('chip', 'sprinter', 'Chip: Sprinter'),
+  1: [u('feature', 'hangar', 'Hangar'), u('feature', 'challenges', 'Achievements'), u('chip', 'sprinter', 'Chip: Sprinter'),
     u('chip', 'spare-cell', 'Chip: Spare Cell'), u('perkPool', 'base', 'Base perks')],
   2: [u('feature', 'locker', 'Gun locker'), u('chip', 'scrapper', 'Chip: Scrapper'), u('skin', 'arm-tape', 'Arm wrap: Grip Tape')],
   3: [u('slot', 'slot-3', '3rd chip slot'), u('chip', 'feather', 'Chip: Feather'), u('startBonus', 'nest-egg', 'Start bonus: Nest Egg')],
@@ -133,7 +133,7 @@ export const UNLOCK_TRACK: Readonly<Record<number, readonly Unlock[]>> = {
   5: [u('feature', 'daily', 'Daily run'), u('chip', 'steady-hands', 'Chip: Steady Hands'), u('skin', 'gun-brass', 'Gun finish: Brass')],
   6: [u('slot', 'slot-4', '4th chip slot'), u('perkPool', 'kinetic', 'Perk pool: Kinetic')],
   7: [u('biome', 'glasshouse', 'Act I biome: Glasshouse'), u('chip', 'amplifier', 'Chip: Amplifier')],
-  8: [u('feature', 'overclock', 'Overclock (one slot over, −1 pip)'), u('startBonus', 'thick-hide', 'Start bonus: Thick Hide')],
+  8: [u('feature', 'overclock', 'Overclock (one slot over, −1 health)'), u('startBonus', 'thick-hide', 'Start bonus: Thick Hide')],
   9: [u('slot', 'slot-5', '5th chip slot'), u('chip', 'marksman', 'Chip: Marksman')],
   10: [u('perkPool', 'arsenal', 'Perk pool: Arsenal'), u('skin', 'arm-carbon', 'Arm wrap: Carbon')],
   11: [u('chip', 'medkit', 'Chip: Medkit'), u('objective', 'combo', 'Challenge rooms: Chain')],
