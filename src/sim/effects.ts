@@ -19,6 +19,7 @@ import { LIMITS, type Recipe, type Rule, type Trigger } from '../recipe/schema';
 import { active, maxPips, stepBuffs } from './buffs';
 import { FLOAT_LIFT, SHRINK_SCALE, SLOW_TIME_SCALE, dealDamage, runEffect, targetDamageTaken } from './effect-handlers';
 import { BIG_SCALE, CRITTER_SCALE } from './extra-effects';
+import { stepMatter, stepMatterStatus } from './matter';
 import { DT, shotLife, type Sim } from './sim';
 import { isEnemyTarget, type SimEvent, type Target, type TriggerCtx } from './types';
 
@@ -80,7 +81,7 @@ function dispatch(sim: Sim, recipe: Recipe, trigger: Trigger, ctx: TriggerCtx, e
       const rule = rules[i]!;
       if (rule.trigger !== trigger || (only >= 0 && i !== only)) continue;
       const kind = rule.effect.kind;
-      if ((kind === 'spawn' || kind === 'split') && ctx.depth >= LIMITS.maxDepth) continue;
+      if ((kind === 'spawn' || kind === 'split' || kind === 'shatter') && ctx.depth >= LIMITS.maxDepth) continue;
       if (!nth(sim, rule)) continue;
       if (budget <= 0) return;
       budget--;
@@ -102,6 +103,7 @@ export function stepStatuses(sim: Sim, events: SimEvent[]): void {
   const targets = sim.targets;
   for (let i = 0; i < targets.length; i++) stepTarget(sim, targets[i]!, events);
   stepZones(sim, events);
+  stepMatter(sim, events);
   stepGrowth(sim);
   stepTimedTriggers(sim, events);
 }
@@ -174,6 +176,7 @@ function stepTarget(sim: Sim, tg: Target, events: SimEvent[]): void {
   if (st.volatile !== undefined && tick(st, 'volatile')) { delete sp.volatile; delete sp.volatileP; }
   if (st.critter !== undefined && tick(st, 'critter')) tg.radius /= CRITTER_SCALE;
   if (st.big !== undefined && tick(st, 'big')) tg.radius /= BIG_SCALE;
+  stepMatterStatus(sim, tg, events);
 }
 
 /** Each zone damages living targets within its radius by dps × DT, then counts down; expired zones are removed. */

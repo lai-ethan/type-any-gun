@@ -3,9 +3,12 @@
 // Pure data code: no three.js, no DOM, no randomness, no clock.
 
 /** melee: a close swing (sim MELEE_REACH_M) that cuts through what it reaches and knocks enemy shots out of the air. */
-export type EmitterKind = 'single' | 'burst' | 'spread' | 'beam' | 'charge' | 'thrown' | 'melee';
+/** stream: held and continuous like a beam, but a chain of droplets that arc under gravity and take time to arrive. */
+export type EmitterKind = 'single' | 'burst' | 'spread' | 'beam' | 'charge' | 'thrown' | 'melee' | 'stream';
 export type Flight = 'straight' | 'homing' | 'bouncing' | 'orbiting' | 'boomerang' | 'piercing' | 'sticky'
-  | 'phasing' | 'accelerating' | 'airdrop';
+  | 'phasing' | 'accelerating' | 'airdrop'
+  /** Drops to the floor, skids along it with a little friction, rebounds off walls, bowls over what it passes. */
+  | 'sliding';
 export type Trigger = 'onFire' | 'onHit' | 'onBounce' | 'onKill' | 'onExpire' | 'onTimer' | 'whileHeld'
   | 'onReload' | 'onEmpty' | 'whenLowHealth' | 'whenAirborne' | 'onDamaged'
   // The player's own movement (sim/types.ts PlayerState.motion, set by game/player.ts syncToSim).
@@ -26,7 +29,9 @@ export type EffectKind = 'spawn' | 'explode' | 'freeze' | 'burn' | 'shock' | 'pu
   | 'dropPickup' | 'luck' | 'slowEnemies' | 'stunDance' | 'polymorph' | 'fear' | 'corpseExplode' | 'chainOnDeath'
   | 'gravityWorld' | 'freezeTime' | 'reveal' | 'enlarge' | 'launchEnemy' | 'yank' | 'bounty'
   // Companions (sim/companions.ts).
-  | 'summonDrone' | 'summonPet' | 'summonTurret' | 'summonOrbs' | 'summonDecoy';
+  | 'summonDrone' | 'summonPet' | 'summonTurret' | 'summonOrbs' | 'summonDecoy'
+  // Matter and creatures (sim/matter.ts): what a THING does when it lands or touches.
+  | 'knockDown' | 'glue' | 'repelAura' | 'shatter' | 'puddle' | 'gasCloud' | 'poison' | 'blind' | 'critter' | 'eat' | 'slam';
 
 export interface Emitter {
   kind: EmitterKind; rate: number; count: number; spreadDeg: number;
@@ -47,14 +52,25 @@ export interface Emitter {
   critBonus?: number;
   /** 0 or 1: each shot also has a twin fired straight backwards (no onFire rules on it). Absent = 0. */
   rear?: number;
+  /** 0-6 m: a melee swing first dashes the player this far toward the enemy nearest the crosshair (bites, tackles). Absent = 0. */
+  lunge?: number;
 }
+/**
+ * wave: an expanding arc of sound that sweeps through every enemy once and pushes it.
+ * `model` (optional): the payload's look as a compact descriptor (recipe/model.ts), drawn instead of the glyph.
+ */
 export interface Projectile {
-  shape: 'sphere' | 'cube' | 'shard' | 'disc' | 'glyph'; glyph: string;
+  shape: 'sphere' | 'cube' | 'shard' | 'disc' | 'glyph' | 'wave'; glyph: string;
   speed: number; size: number; gravity: number; lifeS: number; damage: number; flight: Flight[];
+  model?: string;
 }
+/**
+ * `fuel` (optional, 1): the puddle, cloud or zone this effect leaves is flammable: fire touching it
+ * sets it off (an explosion of its radius and a burn). Absent: not flammable.
+ */
 export interface Effect {
   kind: EffectKind; power: number; radius: number; durationS: number;
-  count: number; child?: Recipe;
+  count: number; child?: Recipe; fuel?: 1;
 }
 /**
  * `n` (2-20, optional): the rule fires only on every n-th time its trigger happens ("every 3 kills",
@@ -69,7 +85,15 @@ export interface Look {
   sound: 'thump' | 'zap' | 'pew' | 'boom' | 'whir' | 'chime'; recoil: 'snap' | 'heavy' | 'float' | 'none';
   /** blade, hammer, fist and saw are melee bodies (a sword, a hammer, a glove, a chainsaw). */
   body: 'pistol' | 'long' | 'wide' | 'orb' | 'blocky' | 'blade' | 'hammer' | 'fist' | 'saw';
+  /** Optional hints from the concept reading: what the player holds (HOLD_KINDS), the shot's trail and impact flavour. */
+  hold?: Hold; trail?: TrailKind; impact?: ImpactKind;
 }
+export type Hold = 'launcher' | 'gun' | 'cannon' | 'sprayer' | 'hose' | 'hands' | 'teeth' | 'glove' | 'boot' | 'held' | 'wand' | 'bow'
+  | 'blade' | 'hammer' | 'whip' | 'megaphone' | 'box' | 'none';
+export type TrailKind = 'none' | 'drips' | 'stink' | 'sparkle' | 'fire' | 'frost' | 'spark' | 'smoke' | 'bubbles' | 'confetti'
+  | 'leaves' | 'feathers' | 'dust' | 'hearts' | 'notes';
+export type ImpactKind = 'splat' | 'shatter' | 'puff' | 'bonk' | 'slice' | 'scorch' | 'zap' | 'blast' | 'crunch' | 'splash'
+  | 'poof' | 'squish' | 'ring' | 'pop';
 export interface Recipe {
   v: 1; emitter: Emitter; projectile: Projectile; rules: Rule[];
   look: Look; description: string;
@@ -91,8 +115,8 @@ export const CHARGE_DAMAGE_MAX = 300;
 export const LIMITS = {
   rate: [0.2, 20], count: [1, 24], spreadDeg: [0, 60], magazine: [1, 200],
   reloadS: [0.2, 8], chargeS: [CHARGE_MIN_S, 6], kick: [0, 1], selfDamage: [0, 2], desperation: [0, 1], speed: [2, 120], size: [0.05, 3],
-  gravity: [0, 2], lifeS: [0.1, 10], damage: [0, 100], power: [0, 1], radius: [0, 12], durationS: [0, 10],
-  effectCount: [1, 12], everyS: [0.2, 10], ruleN: [2, 20], aimAssist: [0, 1], zoom: [1, 4], hands: [1, 2], critBonus: [0, 2], rear: [0, 1], maxRules: 8, maxDepth: 3, maxLive: 400,
+  gravity: [-0.5, 2], lifeS: [0.1, 10], damage: [0, 100], power: [0, 1], radius: [0, 12], durationS: [0, 10],
+  effectCount: [1, 12], everyS: [0.2, 10], ruleN: [2, 20], aimAssist: [0, 1], zoom: [1, 4], hands: [1, 2], critBonus: [0, 2], rear: [0, 1], lunge: [0, 6], maxRules: 8, maxDepth: 3, maxLive: 400,
 } as const;
 
 export const STARTER: Recipe = {
@@ -111,9 +135,9 @@ const NAME_MAX = 40;
 const GLYPH_MAX = 2;
 
 // Runtime allow-lists, one entry per member of each union.
-export const EMITTER_KINDS: readonly EmitterKind[] = ['single', 'burst', 'spread', 'beam', 'charge', 'thrown', 'melee'];
+export const EMITTER_KINDS: readonly EmitterKind[] = ['single', 'burst', 'spread', 'beam', 'charge', 'thrown', 'melee', 'stream'];
 export const FLIGHT_KINDS: readonly Flight[] = ['straight', 'homing', 'bouncing', 'orbiting', 'boomerang', 'piercing', 'sticky',
-  'phasing', 'accelerating', 'airdrop'];
+  'phasing', 'accelerating', 'airdrop', 'sliding'];
 export const TRIGGER_KINDS: readonly Trigger[] = ['onFire', 'onHit', 'onBounce', 'onKill', 'onExpire', 'onTimer', 'whileHeld',
   'onReload', 'onEmpty', 'whenLowHealth', 'whenAirborne', 'onDamaged',
   'onDash', 'onJump', 'onLand', 'onSlide', 'whileMoving', 'whileStill', 'whileSliding',
@@ -127,10 +151,24 @@ export const EFFECT_KINDS: readonly EffectKind[] = ['spawn', 'explode', 'freeze'
   'scoreMult', 'thorns', 'armor', 'rampDamage', 'rocketJump', 'grapple', 'blink',
   'dropPickup', 'luck', 'slowEnemies', 'stunDance', 'polymorph', 'fear', 'corpseExplode', 'chainOnDeath',
   'gravityWorld', 'freezeTime', 'reveal', 'enlarge', 'launchEnemy', 'yank', 'bounty',
-  'summonDrone', 'summonPet', 'summonTurret', 'summonOrbs', 'summonDecoy'];
+  'summonDrone', 'summonPet', 'summonTurret', 'summonOrbs', 'summonDecoy',
+  'knockDown', 'glue', 'repelAura', 'shatter', 'puddle', 'gasCloud', 'poison', 'blind', 'critter', 'eat', 'slam'];
+/** The matter and creature effects (sim/matter.ts); the tagger's model is not offered them (its prompt stays short). */
+export const MATTER_KINDS: readonly EffectKind[] = ['knockDown', 'glue', 'repelAura', 'shatter', 'puddle', 'gasCloud', 'poison', 'blind', 'critter', 'eat', 'slam'];
+/** Effects that leave something that can carry `fuel`. */
+export const FUEL_KINDS: readonly EffectKind[] = ['puddle', 'gasCloud', 'zone'];
 /** The effects that summon a companion (sim/companions.ts). */
 export const SUMMON_KINDS: readonly EffectKind[] = ['summonDrone', 'summonPet', 'summonTurret', 'summonOrbs', 'summonDecoy'];
-export const SHAPE_KINDS: readonly Projectile['shape'][] = ['sphere', 'cube', 'shard', 'disc', 'glyph'];
+export const SHAPE_KINDS: readonly Projectile['shape'][] = ['sphere', 'cube', 'shard', 'disc', 'glyph', 'wave'];
+export const HOLD_KINDS: readonly Hold[] = ['launcher', 'gun', 'cannon', 'sprayer', 'hose', 'hands', 'teeth', 'glove', 'boot', 'held', 'wand', 'bow',
+  'blade', 'hammer', 'whip', 'megaphone', 'box', 'none'];
+export const TRAIL_KINDS: readonly TrailKind[] = ['none', 'drips', 'stink', 'sparkle', 'fire', 'frost', 'spark', 'smoke', 'bubbles', 'confetti',
+  'leaves', 'feathers', 'dust', 'hearts', 'notes'];
+export const IMPACT_KINDS: readonly ImpactKind[] = ['splat', 'shatter', 'puff', 'bonk', 'slice', 'scorch', 'zap', 'blast', 'crunch', 'splash',
+  'poof', 'squish', 'ring', 'pop'];
+/** A model descriptor (recipe/model.ts): at most this long, of these characters. */
+export const MODEL_MAX = 40;
+const MODEL_RE = /^[a-z0-9:.#-]+$/;
 export const SOUND_KINDS: readonly Look['sound'][] = ['thump', 'zap', 'pew', 'boom', 'whir', 'chime'];
 export const RECOIL_KINDS: readonly Look['recoil'][] = ['snap', 'heavy', 'float', 'none'];
 export const BODY_KINDS: readonly Look['body'][] = ['pistol', 'long', 'wide', 'orb', 'blocky', 'blade', 'hammer', 'fist', 'saw'];
@@ -189,6 +227,7 @@ function normalizeEmitter(input: unknown): Emitter {
     ...passive('hands', e.hands, 1, LIMITS.hands, true),
     ...passive('critBonus', e.critBonus, 0, LIMITS.critBonus),
     ...passive('rear', e.rear, 0, LIMITS.rear, true),
+    ...passive('lunge', kind === 'melee' ? e.lunge : undefined, 0, LIMITS.lunge),
   };
 }
 
@@ -222,6 +261,8 @@ function normalizeProjectile(input: unknown, kind: EmitterKind): Projectile {
     lifeS: num(p.lifeS, d.lifeS, LIMITS.lifeS),
     damage: num(p.damage, d.damage, damageLimits(kind)),
     flight: flight.length > 0 ? flight : [...d.flight],
+    // A model descriptor is kept only when it is well formed, so old recipes and stray text load unchanged.
+    ...(typeof p.model === 'string' && p.model.length > 0 && p.model.length <= MODEL_MAX && MODEL_RE.test(p.model) ? { model: p.model } : {}),
   };
 }
 
@@ -239,6 +280,7 @@ function normalizeRule(input: unknown, depth: number): Rule | null {
     durationS: num(e.durationS, EFFECT_DEFAULTS.durationS, LIMITS.durationS),
     count: num(e.count, EFFECT_DEFAULTS.count, LIMITS.effectCount, true),
   };
+  if (e.fuel === 1 && FUEL_KINDS.includes(kind)) effect.fuel = 1;
   // Children only belong to spawn, and the recipe at maxDepth may not have one.
   if (kind === 'spawn' && isObj(e.child) && depth < LIMITS.maxDepth) {
     effect.child = normalizeRecipe(e.child, depth + 1);
@@ -261,6 +303,9 @@ function normalizeLook(input: unknown): Look {
     sound: oneOf(l.sound, SOUND_KINDS, d.sound),
     recoil: oneOf(l.recoil, RECOIL_KINDS, d.recoil),
     body: oneOf(l.body, BODY_KINDS, d.body),
+    ...(HOLD_KINDS.includes(l.hold as Hold) ? { hold: l.hold as Hold } : {}),
+    ...(TRAIL_KINDS.includes(l.trail as TrailKind) && l.trail !== 'none' ? { trail: l.trail as TrailKind } : {}),
+    ...(IMPACT_KINDS.includes(l.impact as ImpactKind) ? { impact: l.impact as ImpactKind } : {}),
   };
 }
 

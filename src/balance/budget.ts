@@ -162,11 +162,16 @@ export function areaFactor(radius: number): number {
  */
 function ruleCost(r: Recipe, rule: Rule, depth: number, perS: number): number {
   const fx = rule.effect;
-  if ((fx.kind === 'spawn' || fx.kind === 'split') && depth >= LIMITS.maxDepth) return 0;
+  if ((fx.kind === 'spawn' || fx.kind === 'split' || fx.kind === 'shatter') && depth >= LIMITS.maxDepth) return 0;
   const part = EFFECTS[fx.kind];
   let perFiring = (part?.cost ?? 0) + (part?.shotShare ?? 0) * damagePoints(r);
   if (part?.area) perFiring *= areaFactor(fx.radius);
-  if (fx.kind === 'zone') perFiring *= atLeast(fx.durationS, 0) / ZONE_REF_S;
+  // What lingers is priced by how long it lingers (a puddle, a cloud or a repel patch like a zone).
+  if (fx.kind === 'zone' || fx.kind === 'puddle' || fx.kind === 'gasCloud' || fx.kind === 'repelAura') perFiring *= atLeast(fx.durationS, 0) / ZONE_REF_S;
+  // A flammable patch is a bomb waiting for fire.
+  if (fx.fuel) perFiring *= FUEL_PRICE;
+  // Shards are more hits.
+  if (fx.kind === 'shatter') perFiring *= Math.min(8, Math.max(2, atLeast(fx.count, 1))) / 4;
   // Chain lightning past the usual three hops hits more enemies.
   if (fx.kind === 'shock') perFiring *= Math.min(SHOCK_CHAINS_MAX, Math.max(SHOCK_CHAINS, Math.round(atLeast(fx.count, 1)))) / SHOCK_CHAINS;
   let total = perFiring * atLeast(fx.power, 0) * Math.min(perS, part?.maxPerS ?? Infinity);
@@ -219,11 +224,16 @@ export const CRIT_BONUS_PRICE = 0.15;
 export const ZOOM_PRICE = 0.02;
 /** A backwards twin per shot: rarely where the enemies are, so a quarter more, not double. */
 export const REAR_PRICE = 0.25;
+/** A melee lunge: reaches enemies up to `lunge` m further, worth this share per metre. */
+export const LUNGE_PRICE = 0.04;
+/** A flammable puddle or cloud costs this many times a plain one. */
+export const FUEL_PRICE = 1.3;
 function passiveFactor(e: Emitter): number {
   return (1 + AIM_ASSIST_PRICE * Math.min(1, atLeast(e.aimAssist ?? 0, 0)))
     * (1 + CRIT_BONUS_PRICE * Math.min(2, atLeast(e.critBonus ?? 0, 0)))
     * (1 + ZOOM_PRICE * Math.max(0, (e.zoom ?? 1) - 1))
-    * (1 + REAR_PRICE * Math.min(1, atLeast(e.rear ?? 0, 0)));
+    * (1 + REAR_PRICE * Math.min(1, atLeast(e.rear ?? 0, 0)))
+    * (1 + LUNGE_PRICE * Math.min(6, atLeast(e.lunge ?? 0, 0)));
 }
 
 /**

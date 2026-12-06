@@ -20,6 +20,7 @@
 import { LIMITS, type Effect, type EffectKind, type Recipe } from '../recipe/schema';
 import { maxPips } from './buffs';
 import { runExtraEffect } from './extra-effects';
+import { igniteAt, runMatterEffect } from './matter';
 import { FLIGHT_AIRDROP } from './flight';
 import { EYE_HEIGHT, type Sim } from './sim';
 import { tuneOf } from './world';
@@ -100,13 +101,18 @@ export function runEffect(sim: Sim, recipe: Recipe, e: Effect, ctx: TriggerCtx, 
   switch (e.kind) {
     case 'spawn': emit(events, e.kind, ctx.pos, 0); spawn(sim, recipe, e, ctx, events); return;
     case 'split': emit(events, e.kind, ctx.pos, 0); split(sim, recipe, e, ctx, events); return;
-    case 'explode': emit(events, e.kind, ctx.pos, e.radius); explode(sim, recipe, p, e.radius, ctx, events); return;
+    case 'explode':
+      emit(events, e.kind, ctx.pos, e.radius);
+      explode(sim, recipe, p, e.radius, ctx, events);
+      if (sim.patches.length > 0) igniteAt(sim, ctx.pos, e.radius, events);
+      return;
     case 'shock': emit(events, e.kind, ctx.pos, SHOCK_RANGE); shock(sim, recipe, ctx, events, e.count); return;
     case 'pull': emit(events, e.kind, ctx.pos, e.radius); impulse(sim, ctx.pos, e.radius, -PUSH_SPEED * p); return;
     case 'push': emit(events, e.kind, ctx.pos, e.radius); impulse(sim, ctx.pos, e.radius, PUSH_SPEED * p); return;
     case 'freeze': case 'burn': case 'shrink': case 'charm': case 'mark':
       emit(events, e.kind, ctx.pos, livingTarget(ctx) ? 0 : e.radius);
       targetStatus(sim, e, ctx);
+      if (e.kind === 'burn' && sim.patches.length > 0) igniteAt(sim, ctx.pos, livingTarget(ctx) ? 0.5 : e.radius, events);
       return;
     case 'gravityFlip':
       emit(events, e.kind, ctx.pos, e.radius);
@@ -149,7 +155,7 @@ export function runEffect(sim: Sim, recipe: Recipe, e: Effect, ctx: TriggerCtx, 
       leech(sim, p, ctx.damage ?? 0);
       return;
     case 'confetti': emit(events, e.kind, ctx.pos, 0); return;
-    default: runExtraEffect(sim, recipe, e, ctx, events); return;
+    default: if (!runExtraEffect(sim, recipe, e, ctx, events)) runMatterEffect(sim, recipe, e, ctx, events); return;
   }
 }
 

@@ -913,6 +913,28 @@ export const LEXICON: LexiconEntry[] = [
     'slam', 'slams', 'slamming', 'crush', 'crushes', 'crushing', 'stomp', 'stomps'], 'explode', 'onHit', { power: 0.4, radius: 4 },
   { addRules: [fx('push', 'onHit', { power: 0.6, radius: 4 })], look: { sound: 'boom', recoil: 'heavy' } }),
 
+  // ── Matter and creature parts (sim/matter.ts): words that ask for them by name ──
+  on(['knock down', 'knocks down', 'knocks enemies down', 'knocks them down', 'knock over', 'knocks over', 'knocks them over',
+    'knocks enemies over', 'topple', 'topples', 'toppling', 'trips enemies', 'trips them', 'bowls them over', 'bowls over'], 'knockDown'),
+  on(['superglue', 'super glue', 'glue gun', 'gluey', 'glues them', 'glues enemies', 'sticks them down', 'glues them down'], 'glue'),
+  on(['repel aura', 'repelling aura', 'repel field', 'keeps enemies away', 'keeps them away', 'keep enemies away', 'keep away',
+    'stink aura'], 'repelAura', 'onHit', { radius: 3, durationS: 3 }),
+  on(['splinter', 'splinters', 'splintering', 'shatters into shards', 'breaks into shards', 'glass shards', 'shatters on impact'],
+    'shatter', 'onHit', { count: 4 }),
+  on(['leaves a puddle', 'puddles', 'slick', 'oil slick', 'spill', 'spills', 'slippery puddle', 'splat puddle'], 'puddle', 'onExpire',
+    { power: 0.6, radius: 2.5, durationS: 5 }),
+  on(['gas cloud', 'gas clouds', 'stink cloud', 'cloud of gas', 'smoke bomb', 'smoke cloud', 'fart cloud'], 'gasCloud', 'onExpire',
+    { radius: 3, durationS: 5, count: 2 }),
+  on(['envenom', 'envenoms', 'stacking poison', 'poison stacks', 'poison over time'], 'poison', 'onHit', { power: 1, durationS: 4 }, { look: POISON }),
+  on(['blinds enemies', 'blinds them', 'pocket sand', 'sand in the eyes', 'flash blind', 'blinding flash'], 'blind', 'onHit', { durationS: 3 }),
+  on(['becomes a creature', 'becomes creatures', 'creature launcher', 'living ammo', 'living bullets', 'biting critter', 'biting critters'],
+    'critter', 'onHit', { durationS: 4 }),
+  on(['eat', 'eats', 'eating', 'devour', 'devours', 'devouring', 'munch', 'munches', 'gobble', 'gobbles'], 'eat'),
+  on(['ground slam', 'groundpound', 'body slam', 'belly flop'], 'slam', 'onHit', { power: 0.8, radius: 3.5 }),
+  projectile(['slides', 'sliding', 'slide', 'skids', 'skidding', 'along the floor', 'along the ground', 'floor sliding'], { flight: ['sliding'] }),
+  emitter(['squirt', 'squirts', 'squirting', 'squirter', 'arcing stream', 'spurt', 'spurts', 'gush', 'gushes', 'dribble', 'dribbles'],
+    { kind: 'stream', rate: 14 }),
+
   // ── Things a gun is or shoots ──────────────────────────────────────────────
   // A noun the player names gets a behaviour of its own (its emoji is the shot: GLYPHS).
   on(['chicken', 'chickens', 'hen', 'hens', 'rooster', 'roosters', 'angry chickens', 'angry birds', 'duck', 'ducks', 'goose', 'geese',

@@ -110,6 +110,18 @@ export const EFFECTS: Record<EffectKind, EffectPart> = {
   summonTurret: { kind: 'summonTurret', meaning: 'Places a turret that stays and shoots enemies.', cost: 50, defaults: { durationS: 10 }, maxPerS: 0.25 },
   summonOrbs: { kind: 'summonOrbs', meaning: 'Orbs circle the player, block enemy shots and burn what they touch.', cost: 40, defaults: { durationS: 10 }, maxPerS: 0.25 },
   summonDecoy: { kind: 'summonDecoy', meaning: 'Leaves a decoy that enemies chase and shoot instead.', cost: 40, defaults: { durationS: 5 }, maxPerS: 0.25, utility: true },
+  // ── Matter and creatures (sim/matter.ts) ──
+  knockDown: { kind: 'knockDown', meaning: 'Knocks the target over: helpless for 0.6 to 2 s (bosses only stagger).', cost: 22, defaults: {}, maxPerS: 1, utility: true },
+  glue: { kind: 'glue', meaning: 'Gums the target up: slower with each stack; three stacks root it for 1 s.', cost: 16, defaults: {}, maxPerS: 2, utility: true },
+  repelAura: { kind: 'repelAura', meaning: 'A patch of radius enemies flee out of and will not attack from, for durationS.', cost: 14, defaults: { radius: 3, durationS: 3 }, area: true, maxPerS: 0.75, utility: true },
+  shatter: { kind: 'shatter', meaning: 'The shot shatters into count small, short-lived shards.', cost: 2, defaults: { count: 4 }, shotShare: 0.35 },
+  puddle: { kind: 'puddle', meaning: 'Leaves a slippery puddle of radius for durationS: enemies in it slow down and slide.', cost: 12, defaults: { radius: 2, durationS: 4 }, area: true, maxPerS: 1, utility: true },
+  gasCloud: { kind: 'gasCloud', meaning: 'A lingering, drifting gas cloud; count: 1 chokes, 2 makes enemies flee, 3 makes them sleepy.', cost: 16, defaults: { radius: 3, durationS: 4, count: 1 }, area: true, maxPerS: 1, utility: true },
+  poison: { kind: 'poison', meaning: 'Poisons the target: damage over durationS, stacking three times.', cost: 22, defaults: { durationS: 4 }, maxPerS: 2 },
+  blind: { kind: 'blind', meaning: 'The target loses sight of the player: it wanders and does not attack for durationS.', cost: 24, defaults: { durationS: 2 }, maxPerS: 0.75, utility: true },
+  critter: { kind: 'critter', meaning: 'The shot lands as a small creature that runs at the nearest enemy and bites for 3 to 5 s.', cost: 40, defaults: { durationS: 4 }, maxPerS: 0.6 },
+  eat: { kind: 'eat', meaning: 'Eats a bite of the target: heals the player a share of the damage dealt.', cost: 6, defaults: {}, shotShare: 0.35 },
+  slam: { kind: 'slam', meaning: 'A ground slam ring of radius: knocks back and briefly stuns everything in it.', cost: 14, defaults: { radius: 3 }, area: true, maxPerS: 1 },
 };
 
 /**
@@ -163,4 +175,5 @@ export const FLIGHTS: Record<Flight, FlightPart> = {
   phasing: { flight: 'phasing', meaning: 'Passes through walls and cover (not the arena\'s edge).', mult: 1.1 },
   accelerating: { flight: 'accelerating', meaning: 'Speeds up as it flies, to three times its launch speed.', mult: 1.05 },
   airdrop: { flight: 'airdrop', meaning: 'Falls from the sky onto where it is released (a gun\'s own shots land 12 m ahead).', mult: 1 },
+  sliding: { flight: 'sliding', meaning: 'Drops to the floor and skids along it, rebounding off walls and bowling over enemies.', mult: 1.15 },
 };

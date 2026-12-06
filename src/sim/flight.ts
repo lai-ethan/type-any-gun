@@ -24,6 +24,9 @@
 // airdrop shots may hit the target their parent hit (they are the strike on it).
 
 import type { Recipe } from '../recipe/schema';
+import { PUSH_SPEED } from './effect-handlers';
+import { knockDownTarget } from './matter';
+import { floorAt } from './nav';
 import { DT, EYE_HEIGHT, shotLife, type Sim } from './sim';
 import { isEnemyTarget, type Shot, type ShotFate, type SimEvent, type Target, type Vec3 } from './types';
 
@@ -37,6 +40,17 @@ export const FLIGHT_STICKY = 32;
 export const FLIGHT_PHASING = 64;
 export const FLIGHT_ACCELERATING = 128;
 export const FLIGHT_AIRDROP = 256;
+export const FLIGHT_SLIDING = 512;
+
+/** Sliding: drops to the floor within this many seconds of leaving the muzzle... */
+export const SLIDE_DROP_S = 0.2;
+/** ...loses this share of its speed per second along it... */
+export const SLIDE_FRICTION = 0.05;
+/** ...rebounds off this many walls (angle in = angle out), and knocks down what it passes with this power. */
+export const SLIDE_BOUNCES = 8;
+export const SLIDE_KNOCK = 0.6;
+/** A sound wave shoves what it sweeps along its travel at this share of PUSH_SPEED. */
+export const WAVE_PUSH = 0.6;
 
 /** Homing looks for targets within this many metres of the shot. */
 export const HOMING_RANGE = 25;
@@ -87,6 +101,7 @@ export function flightFlags(r: Recipe): number {
     else if (k === 'phasing') f |= FLIGHT_PHASING;
     else if (k === 'accelerating') f |= FLIGHT_ACCELERATING;
     else if (k === 'airdrop') f |= FLIGHT_AIRDROP;
+    else if (k === 'sliding') f |= FLIGHT_SLIDING;
   }
   return f;
 }
@@ -132,13 +147,57 @@ export function stepFlight(sim: Sim, s: Shot, events: SimEvent[]): ShotFate {
     }
     if (s.returning) return steerReturn(sim, s, events);
   }
-  if (f & FLIGHT_HOMING) steerHoming(sim, s);
+  if (f & FLIGHT_SLIDING) slide(sim, s);
+  else if (f & FLIGHT_HOMING) steerHoming(sim, s);
   if (f & FLIGHT_ACCELERATING) accelerate(s);
   return 'keep';
 }
 
+/**
+ * Sliding: off the floor, it drops onto it within SLIDE_DROP_S; on it, it skids, keeping its
+ * horizontal speed less SLIDE_FRICTION per second (gravity undone).
+ */
+function slide(sim: Sim, s: Shot): void {
+  const p = s.pos;
+  const v = s.vel;
+  const fy = Math.max(sim.cfg.bounds.min[1], floorAt(sim.cfg.solids, p[0], p[2], s.radius * 0.5, p[1] - s.radius)) + s.radius;
+  if (p[1] > fy + 0.02) {
+    v[1] = Math.min(v[1], -(p[1] - fy) / Math.max(DT, SLIDE_DROP_S - Math.min(s.age, SLIDE_DROP_S - DT)));
+  } else {
+    p[1] = fy + 1e-4;
+    v[1] = 0;
+  }
+  const k = Math.max(0, 1 - SLIDE_FRICTION * DT);
+  v[0] *= k; v[2] *= k;
+}
+
 /** The `onShotHitWall` hook: bounce while bounces remain, otherwise expire. */
 export function flightHitWall(sim: Sim, s: Shot, normal: Vec3, events: SimEvent[]): ShotFate {
+  if (s.flightFlags & FLIGHT_SLIDING) {
+    const v = s.vel;
+    const vn = v[0] * normal[0] + v[1] * normal[1] + v[2] * normal[2];
+    if (vn >= 0) return 'keep';
+    // The floor (or a crate's top) carries it on; a wall turns it, angle in = angle out.
+    if (normal[1] > 0.7) {
+      v[1] = 0;
+      s.pos[1] += normal[1] * BOUNCE_NUDGE;
+      return 'keep';
+    }
+    if (s.bounces < SLIDE_BOUNCES) {
+      v[0] -= 2 * vn * normal[0];
+      v[2] -= 2 * vn * normal[2];
+      if (v[1] > 0) v[1] = 0;
+      s.bounces++;
+      const pos: Vec3 = [s.pos[0], s.pos[1], s.pos[2]];
+      s.pos[0] += normal[0] * BOUNCE_NUDGE;
+      s.pos[2] += normal[2] * BOUNCE_NUDGE;
+      events.push({ t: 'bounce', pos, n: s.bounces });
+      sim.trigger(s.recipe, 'onBounce', pos, v, s.depth, events, undefined, s);
+      return 'keep';
+    }
+    sim.expireShot(s, events, normal);
+    return 'remove';
+  }
   if (s.flightFlags & FLIGHT_BOUNCING) {
     const v = s.vel;
     const vn = v[0] * normal[0] + v[1] * normal[1] + v[2] * normal[2];
@@ -183,6 +242,20 @@ export function flightHitWall(sim: Sim, s: Shot, normal: Vec3, events: SimEvent[
  */
 export function flightHitTarget(sim: Sim, s: Shot, tg: Target, events: SimEvent[]): ShotFate {
   const f = s.flightFlags;
+  // A sliding shell bowls through: everything it passes takes the hit and falls over.
+  if (f & FLIGHT_SLIDING) {
+    sim.damageTarget(s, tg, events);
+    knockDownTarget(sim, tg, SLIDE_KNOCK, events);
+    return 'keep';
+  }
+  // A sound wave sweeps through everything once, shoving it along.
+  if (s.recipe.projectile.shape === 'wave') {
+    sim.damageTarget(s, tg, events);
+    const v = s.vel;
+    const l = Math.hypot(v[0], v[2]);
+    if (tg.alive && l > EPS && tg.kind !== 'dummy') { tg.vel[0] += (v[0] / l) * PUSH_SPEED * WAVE_PUSH; tg.vel[2] += (v[2] / l) * PUSH_SPEED * WAVE_PUSH; }
+    return 'keep';
+  }
   if (f & (FLIGHT_ORBITING | FLIGHT_BOOMERANG)) {
     sim.damageTarget(s, tg, events);
     return 'keep';

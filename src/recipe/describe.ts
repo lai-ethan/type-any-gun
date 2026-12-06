@@ -34,6 +34,7 @@ function pickupName(count: number): string {
 const CHILD_GUN: Record<EmitterKind, [string, string]> = {
   single: ['pistol', 'pistols'], burst: ['burst gun', 'burst guns'], spread: ['shotgun', 'shotguns'],
   beam: ['beam gun', 'beam guns'], charge: ['cannon', 'cannons'], thrown: ['grenade', 'grenades'], melee: ['blade', 'blades'],
+  stream: ['squirter', 'squirters'],
 };
 
 /** Numbers at most one decimal place, without a trailing ".0". */
@@ -142,6 +143,20 @@ function doing(e: Effect, parent: Recipe): string {
     case 'summonTurret': return e.count === 1 ? 'places a turret' : `places ${e.count} turrets`;
     case 'summonOrbs': return 'summons shield orbs';
     case 'summonDecoy': return 'leaves a decoy';
+    case 'knockDown': return 'knocks enemies over';
+    case 'glue': return 'glues them down';
+    case 'repelAura': return 'drives enemies out of the area';
+    case 'shatter': return `shatters into ${e.count} shards`;
+    case 'puddle': return e.fuel ? 'leaves a slippery, flammable puddle' : 'leaves a slippery puddle';
+    case 'gasCloud': {
+      const what = e.count >= 3 ? 'a sleepy cloud' : e.count === 2 ? 'a cloud enemies flee' : 'a choking cloud';
+      return `leaves ${e.fuel ? `${what.replace(/^a /, 'a flammable ')}` : what}`;
+    }
+    case 'poison': return 'poisons';
+    case 'blind': return 'blinds enemies';
+    case 'critter': return 'becomes a biting critter';
+    case 'eat': return 'eats: heals you';
+    case 'slam': return 'slams the ground';
   }
 }
 
@@ -161,7 +176,7 @@ function ordinal(k: number): string {
 /** Flight words in the fire clause ("homing, bouncing shots"); straight says nothing. */
 const FLIGHT_WORD: Record<Flight, string> = {
   straight: '', homing: 'homing', bouncing: 'bouncing', orbiting: 'orbiting', boomerang: 'boomerang', piercing: 'piercing',
-  sticky: 'sticky', phasing: 'wall-phasing', accelerating: 'accelerating', airdrop: 'sky-dropped',
+  sticky: 'sticky', phasing: 'wall-phasing', accelerating: 'accelerating', airdrop: 'sky-dropped', sliding: 'floor-sliding',
 };
 
 function fireClause(r: Recipe): string {
@@ -170,6 +185,8 @@ function fireClause(r: Recipe): string {
   const shots = `${kinds}shots`;
   const { kind, count } = r.emitter;
   const counted = `${count} ${kinds}${shotWord(count)}`;
+  const shape = r.projectile.shape === 'wave';
+  if (shape && kind !== 'melee' && kind !== 'beam') return count > 1 ? `Sends out ${count} sound waves at a time` : 'Sends out sound waves';
   switch (kind) {
     case 'single': return count > 1 ? `Fires ${counted} at a time` : `Fires single ${shots}`;
     case 'burst': return `Fires bursts of ${counted}`;
@@ -181,8 +198,10 @@ function fireClause(r: Recipe): string {
     // A swing always cuts through (piercing goes unsaid); other flights are said.
     case 'melee': {
       const rest = flights.filter((f) => !/pierc/.test(f));
-      return rest.length > 0 ? `Swings up close (${rest.join(', ')}), knocking shots away` : 'Swings up close, cutting through and knocking shots away';
+      const lunge = (r.emitter.lunge ?? 0) > 0 ? 'Lunges in and swings' : 'Swings up close';
+      return rest.length > 0 ? `${lunge} (${rest.join(', ')}), knocking shots away` : `${lunge}, cutting through and knocking shots away`;
     }
+    case 'stream': return flights.length > 0 ? `Squirts a ${flights.join(', ')} stream` : 'Squirts an arcing stream';
   }
 }
 
@@ -232,6 +251,8 @@ const TERSE: Partial<Record<EffectKind, string>> = {
   fear: 'scares', launchEnemy: 'launches foes', reveal: 'reveals', grapple: 'grapples', yank: 'yanks', luck: 'luck',
   corpseExplode: 'corpses explode', chainOnDeath: 'spreads statuses', freezeTime: 'stops time', enlarge: 'enlarges',
   extraLife: 'extra life', maxPipUp: 'max health', invulnerable: 'invulnerable', magnet: 'magnet', scoreMult: 'score x2',
+  knockDown: 'trips', glue: 'glue', repelAura: 'repels', puddle: 'puddle', gasCloud: 'cloud', poison: 'poison', blind: 'blinds',
+  critter: 'critter', eat: 'eats', slam: 'slam',
 };
 
 /** An effect in its fewest words, if it has a short form. */
@@ -276,7 +297,8 @@ function shortFireClause(r: Recipe): string {
     case 'spread': return `spread of ${count} ${shots || 'shots'}`;
     case 'beam': return flights.length > 0 ? `${flights.join(', ')} beam` : 'beam';
     case 'thrown': return `throws ${shots || 'shots'}`;
-    case 'melee': return 'swings up close';
+    case 'melee': return (r.emitter.lunge ?? 0) > 0 ? 'lunges in' : 'swings up close';
+    case 'stream': return 'stream';
   }
 }
 

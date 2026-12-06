@@ -63,7 +63,7 @@ const CHILD_SCALE = 0.5;
 const CHILD_SHOTS = 3;
 
 /** Every flight but straight and airdrop (airdrop is for strikes the matcher builds; a model asking for it would mean the gun's own shots fall 12 m ahead). */
-export const TAG_FLIGHTS: readonly Flight[] = FLIGHT_KINDS.filter((f) => f !== 'straight' && f !== 'airdrop');
+export const TAG_FLIGHTS: readonly Flight[] = FLIGHT_KINDS.filter((f) => f !== 'straight' && f !== 'airdrop' && f !== 'sliding');
 /**
  * The triggers and effects the model may pick: the core ones plus a handful of the movement,
  * buff and companion ones, so the prompt stays near 2,000 characters. The matcher reads every
@@ -74,7 +74,7 @@ export const TAG_TRIGGERS: readonly Trigger[] = ['onFire', 'onHit', 'onBounce', 
 export const TAG_EFFECTS: readonly EffectKind[] = ['spawn', 'explode', 'freeze', 'burn', 'shock', 'pull', 'push', 'swap',
   'shrink', 'grow', 'slowTime', 'split', 'teleport', 'heal', 'shield', 'zone', 'charm', 'damageBoost', 'rateBoost',
   'recoilJump', 'ricochet', 'leech', 'mark', 'gravityFlip', 'confetti', 'speedBoost', 'summonDrone', 'polymorph'];
-export const TAG_EMITTERS: readonly TagRead['emitter'][] = [...EMITTER_KINDS, 'none'];
+export const TAG_EMITTERS: readonly TagRead['emitter'][] = [...EMITTER_KINDS.filter((k) => k !== 'stream'), 'none'];
 export const TAG_CHILDREN: readonly TagRead['child'][] = ['none', 'smaller', ...TAG_EFFECTS];
 
 export const COLOR_HEX: Record<ColorName, string> = {

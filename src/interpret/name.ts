@@ -51,10 +51,12 @@ const EFFECT_ADJ: Record<EffectKind, string> = {
   chainOnDeath: 'Contagious', gravityWorld: 'Lunar', freezeTime: 'Timestop', reveal: 'Seeing', enlarge: 'Bloating',
   launchEnemy: 'Launching', yank: 'Hooking', bounty: 'Bounty', summonDrone: 'Drone', summonPet: 'Beast',
   summonTurret: 'Turret', summonOrbs: 'Orbital', summonDecoy: 'Decoy',
+  knockDown: 'Bowling', glue: 'Gluey', repelAura: 'Stinky', shatter: 'Shattering', puddle: 'Sloshing', gasCloud: 'Gassy',
+  poison: 'Venomous', blind: 'Blinding', critter: 'Critter', eat: 'Hungry', slam: 'Slamming',
 };
 const FLIGHT_ADJ: Record<Flight, string> = {
   straight: 'Straight', homing: 'Homing', bouncing: 'Bouncing', orbiting: 'Orbiting', boomerang: 'Boomerang', piercing: 'Piercing', sticky: 'Sticky',
-  phasing: 'Phasing', accelerating: 'Accelerating', airdrop: 'Orbital',
+  phasing: 'Phasing', accelerating: 'Accelerating', airdrop: 'Orbital', sliding: 'Sliding',
 };
 /** "<Thing> <Agent>" for a gun that shoots a thing. */
 const AGENT: Record<string, string> = {
@@ -64,7 +66,7 @@ const AGENT: Record<string, string> = {
 };
 /** A noun for the gun when the text names none. */
 const KIND_NOUN: Record<EmitterKind, string> = {
-  single: 'Gun', burst: 'Gun', spread: 'Scattergun', beam: 'Ray', charge: 'Cannon', thrown: 'Launcher', melee: 'Blade',
+  single: 'Gun', burst: 'Gun', spread: 'Scattergun', beam: 'Ray', charge: 'Cannon', thrown: 'Launcher', melee: 'Blade', stream: 'Hose',
 };
 /** Written in capitals. */
 const ACRONYMS = new Set(['smg', 'lmg', 'rpg', 'ak', 'ak47', 'm16', 'emp', 'tnt', 'c4', 'aoe', 'cqc', 'ufo', 'cd', 'op', 'uzi']);

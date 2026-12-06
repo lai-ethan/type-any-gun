@@ -81,9 +81,10 @@ describe('TAG_SCHEMA', () => {
   });
 
   it('enums cover the parts lists', () => {
-    expect(s.properties!.emitter!.enum).toEqual([...EMITTER_KINDS, 'none']);
-    // airdrop is for strikes the matcher builds, not a flight the model picks.
-    expect(s.properties!.flights!.items!.enum).toEqual(FLIGHT_KINDS.filter((f) => f !== 'straight' && f !== 'airdrop'));
+    // stream is a concept-built emitter (squirters, hoses), not one the model picks; the prompt stays short.
+    expect(s.properties!.emitter!.enum).toEqual([...EMITTER_KINDS.filter((k) => k !== 'stream'), 'none']);
+    // airdrop is for strikes the matcher builds and sliding for concept-built shells, not flights the model picks.
+    expect(s.properties!.flights!.items!.enum).toEqual(FLIGHT_KINDS.filter((f) => f !== 'straight' && f !== 'airdrop' && f !== 'sliding'));
     expect(Object.keys(s.properties!.rules!.items!.properties!)).toEqual(['when', 'do']);
     // The model picks from fixed subsets (the prompt stays short); the matcher reads every kind.
     expect(s.properties!.rules!.items!.properties!.when!.enum).toEqual([...TAG_TRIGGERS]);

@@ -25,8 +25,9 @@ import { MAX_PIPS, dealDamage } from './effect-handlers';
 import { afterStep, fireTrigger, stepStatuses, targetDamageTaken } from './effects';
 import { ARMORED_TAKEN, PLAYER_INVULN_S, blockShot, critMultiplier, headHit, headZone, hitPlayer, shieldBlocks, stepEnemies, sweepPlayerShot } from './enemies';
 import {
-  FLIGHT_AIRDROP, FLIGHT_ORBITING, canHitTarget, flightHitTarget, flightHitWall, ignoresSolids, ignoresWalls, initFlight, stepFlight,
+  FLIGHT_AIRDROP, FLIGHT_ORBITING, FLIGHT_SLIDING, canHitTarget, flightHitTarget, flightHitWall, ignoresSolids, ignoresWalls, initFlight, stepFlight,
 } from './flight';
+import { lunge, type Critter, type Patch } from './matter';
 import { makeRng, type Rng } from './rng';
 import { tuneOf } from './world';
 import type { AABB, FireInput, Orb, PlayerState, Shot, ShotFate, SimEvent, Target, TriggerCtx, Vec3, Zone } from './types';
@@ -100,8 +101,15 @@ export const MELEE_PARRY_DEG = 70;
 /** Downward acceleration of a shot of this recipe, m/s². */
 export function shotGravity(r: Recipe): number {
   const g = r.projectile.gravity;
-  return GRAVITY * (r.emitter.kind === 'thrown' ? Math.max(THROWN_MIN_GRAVITY, g) : g);
+  const k = r.emitter.kind;
+  return GRAVITY * (k === 'thrown' ? Math.max(THROWN_MIN_GRAVITY, g) : k === 'stream' ? Math.max(STREAM_MIN_GRAVITY, g) : g);
 }
+/** `stream` droplets fall at least this hard: they arc. */
+export const STREAM_MIN_GRAVITY = 0.5;
+/** A `wave` shot's radius grows to this by the end of its life (an arc 4 m wide). */
+export const WAVE_RADIUS = 2;
+/** A floor-sliding shot hits targets whose underside is at most this far above it. */
+export const SLIDE_REACH_UP = 1.6;
 
 export class Sim {
   readonly cfg: SimConfig;
@@ -144,6 +152,10 @@ export class Sim {
   slowTimeS = 0;
   /** `zone` areas, oldest first (at most MAX_ZONES). */
   zones: Zone[] = [];
+  /** Puddles, gas clouds and repel patches (matter.ts), oldest first, capped per kind. */
+  patches: Patch[] = [];
+  /** Creatures shots became (matter.ts critter), oldest first, at most MAX_CRITTERS. */
+  critters: Critter[] = [];
   /** Time-based rule timers for the equipped recipe; effects.ts owns and resets them. */
   ruleTimers: { recipe: Recipe | null; onTimer: number[]; whileHeld: number; lowHealth: number; airborne: number; state: Partial<Record<Trigger, number>> } =
     { recipe: null, onTimer: [], whileHeld: 0, lowHealth: 0, airborne: 0, state: {} };
@@ -181,6 +193,12 @@ export class Sim {
   private readonly dir: Vec3 = [0, 0, 0];
   private readonly normal: Vec3 = [0, 0, 0];
   private readonly scratchNormal: Vec3 = [0, 0, 0];
+  private readonly scratchLeg: Vec3 = [0, 0, 0];
+  private legPoint(tg: Target, y: number): Vec3 {
+    const l = this.scratchLeg;
+    l[0] = tg.pos[0]; l[1] = y; l[2] = tg.pos[2];
+    return l;
+  }
   /** A target's weak-point centre (findContact). */
   private readonly head: Vec3 = [0, 0, 0];
   /** Results of the last findContact. */
@@ -308,6 +326,8 @@ export class Sim {
       fx: null,
     };
     if (r.emitter.kind === 'thrown') shot.vel[1] += THROW_UP_SPEED;
+    // A sound wave widens as it travels (effects.ts stepGrowth).
+    if (r.projectile.shape === 'wave') shot.fx = { grow: Math.max(0, WAVE_RADIUS / Math.max(0.05, shot.radius) - 1), baseRadius: shot.radius, ricocheted: false, keepOnce: false };
     initFlight(this, shot, volleyIndex, volleyCount);
     (this.movingShots ? this.pending : this.shots).push(shot);
     this.live++;
@@ -639,6 +659,8 @@ export class Sim {
   private launch(n: number, events: SimEvent[]): void {
     const r = this.recipe;
     const e = r.emitter;
+    // A lunging melee attack closes the gap first, so the swing lands from where the lunge ends.
+    if (e.kind === 'melee' && (e.lunge ?? 0) > 0) lunge(this, e.lunge!, events);
     events.push({ t: 'fire', kick: e.kick });
     this.makeRoom(n, events);
     const hurt = this.desperationFactor();
@@ -906,7 +928,10 @@ export class Sim {
       for (let i = 0; i < targets.length; i++) {
         const tg = targets[i]!;
         if (!tg.alive || (s.hitIds.length > 0 && !canHitTarget(this, s, tg))) continue;
-        let t = sweepSphereSphere(p, v, r, tg.pos, tg.radius, maxT);
+        // A floor-sliding shot hits the legs of anything standing over it: the target as an upright column.
+        const low = (s.flightFlags & FLIGHT_SLIDING) !== 0 && p[1] < tg.pos[1] && tg.pos[1] - tg.radius - p[1] < SLIDE_REACH_UP;
+        const tp = low ? this.legPoint(tg, p[1]) : tg.pos;
+        let t = sweepSphereSphere(p, v, r, tp, tg.radius, maxT);
         const hr = headZone(tg, this.head);
         if (hr > 0) {
           const th = sweepSphereSphere(p, v, r, this.head, hr, maxT);

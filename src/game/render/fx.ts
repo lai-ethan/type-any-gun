@@ -75,6 +75,8 @@ export const EFFECT_TINT: Record<EffectKind, string> = {
   chainOnDeath: '#c9ff3a', gravityWorld: '#9a7aff', freezeTime: '#c8f0ff', reveal: '#ff2a6a', enlarge: '#ffb05c',
   launchEnemy: '#9a7aff', yank: '#7a5cff', bounty: '#ffd700', summonDrone: '#7df9ff', summonPet: '#ffb86c',
   summonTurret: '#c8c8c8', summonOrbs: '#c9a7ff', summonDecoy: '#ff8ad8',
+  knockDown: '#ffe0a0', glue: '#f0d070', repelAura: '#a0c040', shatter: '#e0f4ff', puddle: '#6aa0ff', gasCloud: '#b8d860',
+  poison: '#5cff3a', blind: '#fffbe0', critter: '#ffb86c', eat: '#ff5c8a', slam: '#d0a070',
 };
 /** Effects felt by the player: they also tint the screen edge. */
 const SCREEN_TINT: Partial<Record<EffectKind, number>> = {

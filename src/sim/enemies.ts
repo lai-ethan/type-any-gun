@@ -32,6 +32,7 @@ import { dealDamage } from './effect-handlers';
 import { flightHitWall } from './flight';
 import { DT, type Sim } from './sim';
 import { sweepSphereSphere } from './collide';
+import { SLIP_KEEP, matterSpeed, repelFrom } from './matter';
 import { NAV_BAND_TOP, NAV_MIN_S, NAV_REFRESH_S, buildGrid, floorAt, navStep, nodeOf, pathClear, refreshField, sightClear, surfaceLine, type NavMove } from './nav';
 import { addDrop, tellOf, tuneOf, worldOf, type Drop, type PendingSpawn, type DropKind, type Hazard, type SimMods, type Telegraph, type World } from './world';
 import { active, buff, buffsOf, maxPips, perksOf, power as buffPower } from './buffs';
@@ -573,7 +574,7 @@ function statusSpeed(sim: Sim, t: Target): number {
   if (st.big! > 0) f *= BIG_SPEED;
   if (st.critter! > 0) f *= CRITTER_SPEED;
   if (active(sim, 'gravityWorld')) f *= GRAVITY_WORLD_SPEED;
-  return f;
+  return f * matterSpeed(t);
 }
 
 function stunned(t: Target): boolean {
@@ -704,7 +705,8 @@ function stepEnemy(sim: Sim, w: World, t: Target, edt: number, events: SimEvent[
     const st = t.status;
     for (const k of SHRUGGED) if (st[k]! > 0) st[k] = Math.max(1e-6, st[k]! - (STUN_SHRUG - 1) * DT);
   }
-  if (stunned(t) || t.status.dance! > 0) {
+  // Knocked over (matter.ts knockDown): it lies there, no moving, no attacking, until it gets up.
+  if (stunned(t) || t.status.dance! > 0 || t.status.down! > 0) {
     v[0] = 0; v[1] = 0; v[2] = 0;
     if (ai.act === ACT_GO) ai.act = ACT_IDLE;
     // Dancing: spins on the spot (the renderer reads status.dance for the dance pose).
@@ -716,7 +718,11 @@ function stepEnemy(sim: Sim, w: World, t: Target, edt: number, events: SimEvent[
   if (leaping(t)) { stepLeap(t, dt); return; }
   const charmed = t.status.charm! > 0;
   // Scared or turned into a critter: runs from the player and never attacks.
-  const scared = t.status.fear! > 0 || t.status.critter! > 0;
+  // A repel patch or a routing cloud (matter.ts): it gets out of it, away from its middle, and does not attack from inside.
+  const repel = repelFrom(sim, t);
+  // Blinded: it has lost the player and wanders.
+  const blind = t.status.blind! > 0;
+  const scared = t.status.fear! > 0 || t.status.critter! > 0 || repel !== null || blind;
   const pos = t.pos;
   const pl = focus.pos;
   const pdx = pl[0] - pos[0];
@@ -759,8 +765,12 @@ function stepEnemy(sim: Sim, w: World, t: Target, edt: number, events: SimEvent[
 
   if (ai.recoilS > 0) {
     ai.recoilS -= dt; // knocked back: let the impulse play out
+  } else if (blind && !repel && t.status.fear! <= 0) {
+    // Wanders: a slow turn that depends only on who it is and the time.
+    const a = t.id * 2.4 + sim.time * 0.9;
+    wx = Math.cos(a); wz = Math.sin(a); fx = wx; fz = wz; sp = speed * 0.5;
   } else if (scared) {
-    const rp = sim.player.pos;
+    const rp = repel ? repel.pos : sim.player.pos;
     const ax = pos[0] - rp[0];
     const az = pos[2] - rp[2];
     const al = Math.hypot(ax, az);
@@ -948,7 +958,8 @@ function stepEnemy(sim: Sim, w: World, t: Target, edt: number, events: SimEvent[
   }
 
   // Steer, then move.
-  const k = snap ? 1 : Math.min(1, STEER_RATE * dt);
+  // Slipping in a puddle: it keeps SLIP_KEEP of its old velocity when it tries to turn.
+  const k = snap ? 1 : Math.min(1, STEER_RATE * dt) * (t.status.slip! > 0 ? 1 - SLIP_KEEP : 1);
   v[0] += (wx * sp - v[0]) * k;
   v[2] += (wz * sp - v[2]) * k;
   v[1] = 0;

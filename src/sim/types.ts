@@ -236,7 +236,11 @@ export type SimEvent =
   // pickup: the player collected pickup `kind` (world.ts DropKind) at `pos`. revive: an extra life was spent
   // (the player is back at `pips`). companion: a companion (`kind`, companions.ts) arrived or left.
   | { t: 'pickup'; kind: string; pos: Vec3 } | { t: 'revive'; pips: number }
-  | { t: 'companion'; kind: string; pos: Vec3; gone?: true };
+  | { t: 'companion'; kind: string; pos: Vec3; gone?: true }
+  // matter (sim/matter.ts): puddle / cloud / repel (a patch formed; `<kind>Gone` when it ends), ignite (a fuel
+  // patch went up), knockDown / standUp, glue / root, blind, shatter, critter / critterGone / bite, chomp /
+  // eatHeal, slam, lunge. `target` names the enemy when there is one.
+  | { t: 'matter'; kind: string; pos: Vec3; radius: number; target?: number };
 
 /** What a contact or flight handler decides for a shot. */
 export type ShotFate = 'keep' | 'remove';

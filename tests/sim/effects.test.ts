@@ -459,7 +459,7 @@ describe('effects: one test per kind', () => {
       expect(ev[0], kind).toEqual(fx[0]);
       expect(fx[0]!.kind).toBe(kind);
       expect(fx[0]!.pos).toEqual([1, 2, 3]);
-      const areal = ['explode', 'pull', 'push', 'zone', 'gravityFlip'].includes(kind);
+      const areal = ['explode', 'pull', 'push', 'zone', 'gravityFlip', 'repelAura', 'puddle', 'gasCloud', 'slam'].includes(kind);
       expect(fx[0]!.radius, kind).toBe(areal ? 5 : kind === 'shock' ? 6 : 0);
     }
   });

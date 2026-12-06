@@ -492,6 +492,11 @@ function extras(e: Emitter, m: [number, number, number], shows: readonly string[
       out.push(part('cyl', [0.045, 0.05, 0.045], [mx, my + 0.01, mz + 0.01], 'secondary', [HALF_PI, 0, 0]));
       out.push(part('box', [0.008, 0.06, 0.008], [mx + 0.045, my + 0.02, mz + 0.06], 'dark', [0.6, 0, 0]));
       break;
+    case 'stream':
+      // A squirter: a round tank under the barrel and a thin nozzle.
+      out.push(part('ball', [0.035, 0.035, 0.035], [mx, my - 0.05, Math.min(0, mz + 0.16)], 'secondary'));
+      out.push(part('cyl', [0.008, 0.06, 0.008], [mx, my, mz - 0.03], 'glow', [HALF_PI, 0, 0]));
+      break;
     case 'single':
       break;
   }
