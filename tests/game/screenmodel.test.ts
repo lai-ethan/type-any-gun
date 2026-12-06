@@ -107,6 +107,13 @@ describe('screen models', () => {
     expect(v.level.after).toBeGreaterThanOrEqual(v.level.before);
   });
 
+  it('the run end shows no record line for a run that scored nothing', () => {
+    const sum = { ...emptySummary(1, 0, null, [], 0), kills: 0, score: 0 };
+    const report = applyRun(SAVE, sum, { name: 'a pistol', description: 'x' }, 1);
+    expect(runEndView({ ...report, record: 'New best for this gun · 0' }, sum).record).toBeNull();
+    expect(runEndView({ ...report, record: 'New best for this gun · 4000' }, sum).record).toMatch(/4000/);
+  });
+
   it('the tutorial line follows the save', () => {
     expect(tutorialLine(SAVE, 'intro')).toMatch(/WASD/);
     expect(tutorialLine({ ...SAVE, tutorial: ['move', 'typeGun', 'clear', 'change', 'perk', 'map'] }, 'intro')).toBeNull();

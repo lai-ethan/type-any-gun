@@ -242,7 +242,8 @@ export function runEndView(report: RunReport, summary: RunSummary): RunEndView {
     newTier: tier ? `Tier ${tier.level} unlocked: ${tier.name} — ${tier.twist}` : null,
     lockerBest: report.lockerBest,
     dailyRank: report.dailyRank !== null ? `Daily rank ${report.dailyRank} / 10` : null,
-    record: typeof report.record === 'string' ? report.record : null,
+    // A best of nothing (a run that scored 0) is no record worth a line.
+    record: typeof report.record === 'string' && !/·\s*0$/.test(report.record) ? report.record : null,
     reveal: Array.isArray(report.reveal) ? report.reveal : [],
     nextUnlock: (() => { const n = nextUnlock(report.levelAfter); return n ? `Level ${n.level}: ${n.name}` : null; })(),
   };
