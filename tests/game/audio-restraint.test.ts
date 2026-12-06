@@ -208,3 +208,26 @@ describe('restraint: voice budget', () => {
     expect(peak).toBeLessThanOrEqual(24);
   });
 });
+
+describe('restraint: a silenced gun', () => {
+  it('fires a soft, muffled shot: quieter, with nothing bright', async () => {
+    const { SILENT_SHOT_LP } = await import('../../src/game/audio/sounds');
+    for (const sound of SOUNDS) {
+      const loud = fireSound(gunVoice(gun({}, {}, { sound })), half);
+      const soft = fireSound(gunVoice(gun({}, {}, { sound, silent: 1 })), half);
+      const peakOf = (s: Sound) => Math.max(...s.layers.map((l) => l.vol));
+      expect(peakOf(soft)).toBeLessThan(peakOf(loud) * 0.6);
+      for (const l of soft.layers) {
+        expect(l.filter).not.toBe('highpass');
+        expect(Math.max(l.f0, l.f1)).toBeLessThanOrEqual(SILENT_SHOT_LP);
+      }
+    }
+  });
+});
+
+describe('restraint: the level-up sting', () => {
+  it('is quieter than the room-clear cue', () => {
+    const peakOf = (s: Sound) => Math.max(...s.layers.map((l) => l.vol));
+    expect(peakOf(uiSound('levelUp', half))).toBeLessThan(peakOf(uiSound('clear', half)));
+  });
+});

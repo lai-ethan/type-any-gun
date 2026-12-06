@@ -23,7 +23,7 @@ import { stepCompanions } from './companions';
 import { sweepSphereAABBInto, sweepSphereExit, sweepSphereSphere } from './collide';
 import { MAX_PIPS, dealDamage } from './effect-handlers';
 import { afterStep, fireTrigger, stepStatuses, targetDamageTaken } from './effects';
-import { ARMORED_TAKEN, PLAYER_INVULN_S, blockShot, critMultiplier, headHit, headZone, hitPlayer, shieldBlocks, stepEnemies, sweepPlayerShot } from './enemies';
+import { ARMORED_TAKEN, PLAYER_INVULN_S, blockShot, critMultiplier, headHit, headZone, hitPlayer, shieldBlocks, shotNoise, stepEnemies, sweepPlayerShot } from './enemies';
 import {
   FLIGHT_AIRDROP, FLIGHT_ORBITING, FLIGHT_SLIDING, canHitTarget, flightHitTarget, flightHitWall, ignoresSolids, ignoresWalls, initFlight, stepFlight,
 } from './flight';
@@ -674,6 +674,7 @@ export class Sim {
     // A lunging melee attack closes the gap first, so the swing lands from where the lunge ends.
     if (e.kind === 'melee' && (e.lunge ?? 0) > 0) lunge(this, e.lunge!, events);
     events.push({ t: 'fire', kick: e.kick });
+    shotNoise(this, events);
     this.makeRoom(n, events);
     const hurt = this.desperationFactor();
     const aim = this.assistedAim();

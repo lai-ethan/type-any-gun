@@ -189,6 +189,8 @@ export function neutralMods(): PlayerMods {
 
 export interface MotionFlags {
   dashed: boolean; jumped: boolean; landed: boolean; slid: boolean; sliding: boolean;
+  /** This step's jump was an air jump (a double jump the gun or a perk granted): emits 'doubleJump'. */
+  doubleJumped?: boolean;
   /** Horizontal speed, m/s. */
   speed: number;
 }
@@ -214,6 +216,8 @@ export type SimEvent =
   | { t: 'fire'; kick: number } | { t: 'spawn'; shot: number } | { t: 'hit'; target: number; pos: Vec3; damage: number; color?: string; crit?: true }
   | { t: 'kill'; target: number; pos: Vec3; crit?: true } | { t: 'bounce'; pos: Vec3; /** The shot's bounce count so far (1 on its first). */ n?: number }
   | { t: 'alert'; target: number; pos: Vec3 } | { t: 'expire'; pos: Vec3 }
+  // The player jumped in the air (MotionFlags.doubleJumped); recipe rules on 'onDoubleJump' fire with it.
+  | { t: 'doubleJump'; pos: Vec3 }
   | { t: 'effect'; kind: EffectKind; pos: Vec3; radius: number } | { t: 'reload'; s: number } | { t: 'empty' }
   | { t: 'playerHurt'; pips: number; absorbed?: true } | { t: 'playerMove'; pos: Vec3; vel: Vec3 } | { t: 'cull'; count: number }
   // hit.color (Task 16): the hitting shot's recipe look.primary (a plain hex string); absent for

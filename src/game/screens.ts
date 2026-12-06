@@ -426,9 +426,11 @@ export class Screens {
       void fill.offsetWidth;
       fill.style.transition = '';
       let i = 0;
+      let stung = false;
       const step = () => {
         const st = v.reveal[i];
-        if (!st) { next.style.opacity = '1'; return; }
+        // The end: the bar settles on the career's level after the run (never the stale one from before it).
+        if (!st) { label.textContent = `Level ${v.level.after}`; fill.style.width = pctOf(v.level.into, v.level.need); next.style.opacity = '1'; return; }
         lines[i]!.classList.add('on');
         if (st.levelUps.length > 0) {
           fill.style.width = '100%';
@@ -436,7 +438,8 @@ export class Screens {
             label.textContent = `Level ${st.to.level}`;
             label.classList.add('up');
             label.animate([{ transform: 'scale(1.35)', color: '#7aff8a' }, { transform: 'none' }], { duration: 500, easing: 'ease-out' });
-            this.sound.levelUp();
+            // One quiet sting for the whole reveal, however many levels it crosses.
+            if (!stung) { stung = true; this.sound.levelUp(); }
             fill.style.transition = 'none';
             fill.style.width = '0%';
             void fill.offsetWidth;

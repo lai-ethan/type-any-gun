@@ -129,6 +129,8 @@ export interface GunVoice {
   power: number;
   /** Reload seconds (for the reload sequence). */
   reloadS: number;
+  /** A silenced gun (recipe look.silent): each shot is a soft, muffled cough (fireSound). */
+  silent?: boolean;
 }
 
 const ELEMENT_OF: Partial<Record<EffectKind, Element>> = {
@@ -182,6 +184,7 @@ export function gunVoice(r: Recipe): GunVoice {
     elements: elements.slice(0, 2),
     power: clamp01(Math.log10(dps) / 3),
     reloadS: e.reloadS,
+    ...(r.look.silent === 1 ? { silent: true } : {}),
   };
 }
 
@@ -212,7 +215,28 @@ export function rateGain(fast: number): number {
  * gets the full voice. `charge01` (charge guns) makes the release bigger; `n`
  * counts shots (fast guns drop a shell casing only every few shots).
  */
+/** How quiet a silenced shot is against the same gun unsilenced (peak gain). */
+export const SILENT_SHOT_GAIN = 0.35;
+/** A silenced shot keeps nothing above this (Hz): no crack, only the cough. */
+export const SILENT_SHOT_LP = 900;
+
+/** One shot of the gun `v` (a silenced gun's shot is the same shot, muffled: low-passed and soft). */
 export function fireSound(v: GunVoice, rand: Rand, charge01 = 0, n = 0): Sound {
+  const s = loudFire(v, rand, charge01, n);
+  if (!v.silent) return s;
+  const layers: Layer[] = [];
+  for (const l of s.layers) {
+    if (l.src === 'noise' && l.filter === 'highpass') continue; // the crack goes
+    const m: Layer = { ...l, vol: l.vol * SILENT_SHOT_GAIN, f0: Math.min(l.f0, SILENT_SHOT_LP), f1: Math.min(l.f1, SILENT_SHOT_LP) };
+    if (l.src === 'osc') m.lp = Math.min(l.lp ?? SILENT_SHOT_LP, SILENT_SHOT_LP);
+    layers.push(m);
+  }
+  // The cough: a short low puff of air.
+  layers.push(noise('lowpass', 800, 220, 0.06, clamp01(v.vol) * 0.25, 0, 1, 0.002));
+  return { ...s, layers };
+}
+
+function loudFire(v: GunVoice, rand: Rand, charge01 = 0, n = 0): Sound {
   const c = clamp01(charge01);
   const p = v.pitch * jitter(rand) * (1 - 0.15 * c);
   const L = v.len * (1 + 0.6 * c);
@@ -1118,8 +1142,9 @@ export function uiSound(cue: UiCue, rand: Rand, n = 0): Sound {
       return { cat: 'ui', priority: 2, layers: [tone(57, 0, 0.08, 0.06), tone(69, 0.07, 0.12, 0.07), osc('sine', 120, 45, 0.18, 0.25)] };
     case 'levelUp':
       return { cat: 'ui', priority: 3, layers: [
-        tone(67, 0, 0.07, 0.06), tone(71, 0.06, 0.07, 0.06), tone(74, 0.12, 0.07, 0.06), tone(79, 0.18, 0.3, 0.07),
-        ping(hz(91), 0.35, 0.035, 0.18, 2, 0.2),
+        // Quiet: a small rising arpeggio under the screen, not a fanfare.
+        tone(67, 0, 0.07, 0.035, 'triangle'), tone(71, 0.06, 0.07, 0.035, 'triangle'), tone(74, 0.12, 0.07, 0.035, 'triangle'), tone(79, 0.18, 0.3, 0.04, 'triangle'),
+        ping(hz(91), 0.35, 0.02, 0.18, 2, 0.2),
       ] };
     case 'perkPick':
       return { cat: 'ui', priority: 3, layers: [tone(76, 0, 0.05, 0.06), tone(83, 0.05, 0.18, 0.07, 'triangle'), noise('bandpass', 4000, 6000, 0.12, 0.04, 0.04, 2, 0.01)] };

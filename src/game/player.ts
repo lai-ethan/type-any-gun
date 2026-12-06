@@ -129,7 +129,7 @@ const NEUTRAL: PlayerMods = neutralMods();
 
 export type MoveEvent =
   | { t: 'step'; speed01: number }
-  | { t: 'jump'; speed: number }
+  | { t: 'jump'; speed: number; /** An air jump (double jump). */ air?: true }
   | { t: 'land'; impact: number }
   | { t: 'dash' }
   | { t: 'slide'; speed: number }
@@ -283,10 +283,10 @@ export function syncToSim(me: PlayerState, sp: PlayerState): void {
   const grace = mo.dashGraceS;
   if (grace > sp.invulnS) sp.invulnS = grace;
   const f = sp.motion ?? (sp.motion = { dashed: false, jumped: false, landed: false, slid: false, sliding: false, speed: 0 });
-  f.dashed = false; f.jumped = false; f.landed = false; f.slid = false;
+  f.dashed = false; f.jumped = false; f.landed = false; f.slid = false; f.doubleJumped = false;
   for (const e of mo.events) {
     if (e.t === 'dash') f.dashed = true;
-    else if (e.t === 'jump') f.jumped = true;
+    else if (e.t === 'jump') { f.jumped = true; if (e.air) f.doubleJumped = true; }
     else if (e.t === 'land') f.landed = true;
     else if (e.t === 'slide') f.slid = true;
   }
@@ -476,7 +476,7 @@ export function stepPlayer(p: PlayerState, m: MoveInput, solids: readonly AABB[]
     const h = Math.hypot(p.vel[0], p.vel[2]);
     if (h > maxSpeed) setHSpeed(p, maxSpeed);
     if (mo.sliding) { mo.sliding = false; ev.push({ t: 'slideEnd' }); }
-    ev.push({ t: 'jump', speed: Math.min(h, maxSpeed) });
+    ev.push({ t: 'jump', speed: Math.min(h, maxSpeed), ...(airJump ? { air: true as const } : {}) });
   }
   // Variable height: letting go while rising cuts the jump once.
   if (mo.jumpRising && !m.jump && p.vel[1] > 0) {

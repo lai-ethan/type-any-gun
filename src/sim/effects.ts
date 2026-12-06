@@ -232,6 +232,11 @@ function stepTimedTriggers(sim: Sim, events: SimEvent[]): void {
     T.state = {};
   }
   const mo = sim.player.motion;
+  // A double jump is an event of its own (audio, renderer), whatever the gun's rules.
+  if (mo?.doubleJumped) {
+    const p = sim.player.pos;
+    events.push({ t: 'doubleJump', pos: [p[0], p[1], p[2]] });
+  }
   if (rules.length === 0) { if (mo) clearEdges(mo); return; }
   let held = false;
   let low = false;
@@ -263,6 +268,8 @@ function stepTimedTriggers(sim: Sim, events: SimEvent[]): void {
   if (mo) {
     if (mo.dashed && want.has('onDash')) dispatch(sim, r, 'onDash', feetCtx(sim), events, -1);
     if (mo.jumped && want.has('onJump')) dispatch(sim, r, 'onJump', feetCtx(sim), events, -1);
+    // 'onDoubleJump' is not yet a schema Trigger (the interpreter maps it); its rules fire here once it is.
+    if (mo.doubleJumped && want.has(ON_DOUBLE_JUMP)) dispatch(sim, r, ON_DOUBLE_JUMP, feetCtx(sim), events, -1);
     if (mo.landed && want.has('onLand')) dispatch(sim, r, 'onLand', feetCtx(sim), events, -1);
     if (mo.slid && want.has('onSlide')) dispatch(sim, r, 'onSlide', feetCtx(sim), events, -1);
     clearEdges(mo);
@@ -278,8 +285,11 @@ function stepTimedTriggers(sim: Sim, events: SimEvent[]): void {
   cond('always', true);
 }
 
+/** The double-jump trigger's name (recipe/schema.ts Trigger gains it with the interpreter's matcher). */
+export const ON_DOUBLE_JUMP = 'onDoubleJump' as Trigger;
+
 function clearEdges(mo: NonNullable<Sim['player']['motion']>): void {
-  mo.dashed = false; mo.jumped = false; mo.landed = false; mo.slid = false;
+  mo.dashed = false; mo.jumped = false; mo.landed = false; mo.slid = false; mo.doubleJumped = false;
 }
 
 /** Event context at the player's feet, along the aim (dash mines, landing shockwaves, slide trails). */
