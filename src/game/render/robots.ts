@@ -49,6 +49,12 @@ import {
   leanFor, shoveStrength, zeroPose, type DeathStyle, type Gait, type StatePose,
 } from './rigmotion';
 import { animateCritter, buildCritter } from './critters';
+import {
+  BOSS_BLOW_S, BOSS_DEATH_S, BOSS_INTRO_CUES, BOSS_INTRO_S, BOSS_PALETTES, BOSS_PHASE_LOOK, BOSS_PHASE_S, RIG_BOX, actSeconds, bossAnchor, buildBossRig, deathPlateAt,
+  mindArm, newBossAnim, poseBoss, poseBossDeath, type BossAnim, type BossLook, type BossPlate, type BossRig, type PoseOut,
+} from './bossrigs';
+import { BossFx } from './bossfx';
+import { animateTrims, dressTrims, type Trims } from './enemytrims';
 
 export const ROBOT_COLORS: Record<EnemyKind, { body: number; dark: number; eye: number; glow: number }> = {
   chaser: { body: 0xff5a3c, dark: 0x2a2d38, eye: 0xfff04a, glow: 0xffb020 },
@@ -67,7 +73,6 @@ export const VARIANT_COLORS: Partial<Record<SpawnKind, { body: number; dark: num
   charger: { body: 0x9a2a20, dark: 0x1a1414, eye: 0xffd02a, glow: 0xff6a1a },
   healer: { body: 0x4ae08a, dark: 0x163022, eye: 0xffffff, glow: 0x7affb0 },
 };
-const ELITE_TRIM = 0xffd23f;
 
 /** A soft round glow, shared by every eye halo (darkness). */
 let haloTex: THREE.Texture | null = null;
@@ -141,7 +146,8 @@ export function easeOutBack(u: number): number {
 function clamp01(x: number): number { return x < 0 ? 0 : x > 1 ? 1 : x; }
 function clampAbs(x: number, a: number): number { return x > a ? a : x < -a ? -a : x; }
 
-const BOX = new THREE.BoxGeometry(1, 1, 1);
+/** Every rig part is this unit box (shared with bossrigs.ts: merging, outlines and death chunks key on it). */
+const BOX = RIG_BOX;
 const CONE = new THREE.ConeGeometry(1, 1, 6).rotateX(Math.PI).translate(0, -0.5, 0); // points down, base at 0
 const ICE_MAT = new THREE.MeshLambertMaterial({ color: 0xbfefff, emissive: 0x3a7fa8, transparent: true, opacity: 0.55, depthWrite: false });
 const FLAME_MAT = new THREE.MeshBasicMaterial({ color: 0xffa040, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false });
@@ -257,6 +263,13 @@ interface Rig {
   fidgetAt: number;
   /** Physical chunks for a blast death: the body's boxes in pose space, with their paint slot. */
   pieces: { m: THREE.Matrix4; sx: number; sy: number; sz: number; slot: 0 | 1 | 2 | 3 }[];
+  /** A boss: its own rig (bossrigs.ts), what drives it, its locked aim (world yaw), and how many death plates are off. */
+  boss: BossRig | null;
+  ba: BossAnim | null;
+  bossAim: number;
+  deathPops: number;
+  /** Rank trims and affix marker (enemytrims.ts), or null for a plain enemy. */
+  trims: Trims | null;
 }
 
 function add(parent: THREE.Object3D, mat: THREE.Material, w: number, h: number, d: number, x: number, y: number, z: number,
@@ -401,111 +414,65 @@ function buildShield(r: Rig): void {
   add(H, r.dark, 0.08, 0.3, 0.42, -0.22, -0.02, 0); // cheek guards
   add(H, r.dark, 0.08, 0.3, 0.42, 0.22, -0.02, 0);
   add(H, r.eye, 0.28, 0.05, 0.04, 0, 0.02, 0.21);
+  // The tower plate: a tall energy face in a heavy iron frame with a pointed crown, rivets and a lit chevron.
   const plate = pivot(P, 0, 0.02, 0.56);
   r.p.plate = plate;
-  add(plate, r.plate!, 1.5, 1.42, 0.08, 0, 0, 0);
-  add(plate, r.dark, 1.6, 0.12, 0.16, 0, 0.73, 0);
-  add(plate, r.dark, 1.6, 0.12, 0.16, 0, -0.73, 0);
-  add(plate, r.dark, 0.12, 1.5, 0.16, -0.78, 0, 0);
-  add(plate, r.dark, 0.12, 1.5, 0.16, 0.78, 0, 0);
+  add(plate, r.plate!, 1.46, 1.42, 0.08, 0, 0, 0);
+  add(plate, r.plate!, 1.0, 0.22, 0.08, 0, 0.82, 0); // the crown's face
+  add(plate, r.dark, 1.6, 0.14, 0.18, 0, -0.76, 0); // foot
+  add(plate, r.dark, 0.16, 1.62, 0.18, -0.78, 0.04, 0); // sides
+  add(plate, r.dark, 0.16, 1.62, 0.18, 0.78, 0.04, 0);
+  for (const s2 of [-1, 1]) {
+    add(plate, r.dark, 0.62, 0.14, 0.18, s2 * 0.5, 0.86, 0).rotation.z = s2 * -0.42; // the pointed crown
+    add(plate, r.body, 0.26, 0.26, 0.2, s2 * 0.78, -0.72, 0.01); // corner caps
+    add(plate, r.body, 0.22, 0.22, 0.2, s2 * 0.76, 0.76, 0.01);
+    for (const y of [-0.45, 0, 0.45]) add(plate, r.body, 0.06, 0.06, 0.04, s2 * 0.78, y, 0.1); // rivets
+    add(plate, r.glow, 0.42, 0.05, 0.1, s2 * 0.2, -0.25, 0.03).rotation.z = s2 * 0.6; // chevron
+  }
   add(plate, r.dark, 0.12, 1.42, 0.1, 0, 0, -0.03); // spine
-  add(plate, r.glow, 0.9, 0.05, 0.1, 0, 0.3, 0.02);
-  add(plate, r.glow, 0.9, 0.05, 0.1, 0, -0.3, 0.02);
-  add(plate, r.dark, 0.24, 0.24, 0.12, 0, 0, 0.03); // boss of the shield
-  add(plate, r.glow, 0.1, 0.1, 0.13, 0, 0, 0.04);
+  add(plate, r.body, 0.14, 0.14, 0.24, 0, 1.06, 0); // crown finial
+  add(plate, r.dark, 0.3, 0.3, 0.12, 0, 0.22, 0.03); // boss of the shield
+  add(plate, r.glow, 0.12, 0.12, 0.13, 0, 0.22, 0.04);
   for (const x of [-0.32, 0.32]) {
     const [hip, knee] = armLeg(r, P, x, -0.32, -0.18, 0.27, 0.4, 0.36);
     r.legs.push(hip); r.knees.push(knee);
   }
 }
 
+/** Swarm "Hornet": a drone-wasp, armoured thorax, banded abdomen with a lit stinger, red compound eyes, mandibles, two pairs of wings. */
 function buildSwarm(r: Rig): void {
   const P = r.pose;
-  add(P, r.body, 0.34, 0.26, 0.42, 0, 0, 0);
+  add(P, r.dark, 0.28, 0.24, 0.3, 0, 0.02, 0.02); // thorax
+  add(P, r.body, 0.32, 0.1, 0.3, 0, 0.15, 0.02); // thorax plate
+  add(P, r.body, 0.06, 0.08, 0.26, 0, 0.22, 0.0); // dorsal ridge
+  // The abdomen hangs back and down in bands, the stinger at its tip.
+  const abd = pivot(P, 0, 0.02, -0.14);
+  abd.rotation.x = 0.4;
+  add(abd, r.body, 0.3, 0.24, 0.14, 0, 0, -0.08);
+  add(abd, r.dark, 0.27, 0.21, 0.08, 0, 0, -0.18);
+  add(abd, r.body, 0.23, 0.18, 0.12, 0, 0, -0.27);
+  add(abd, r.dark, 0.15, 0.12, 0.1, 0, 0, -0.37);
+  r.p.stinger = add(abd, r.glow, 0.05, 0.05, 0.2, 0, -0.01, -0.5);
+  // The head (the weak point, HEAD_ZONES.swarm): big red eyes, mandibles.
   const H = weakPoint(r);
-  add(H, r.body, 0.26, 0.22, 0.2, 0, 0, 0);
-  add(H, r.eye, 0.07, 0.07, 0.04, -0.07, 0.02, 0.1);
-  add(H, r.eye, 0.07, 0.07, 0.04, 0.07, 0.02, 0.1);
-  add(P, r.dark, 0.32, 0.06, 0.3, 0, 0.15, -0.02);
-  r.p.stinger = add(P, r.glow, 0.08, 0.08, 0.22, 0, -0.04, -0.3);
+  add(H, r.dark, 0.24, 0.18, 0.2, 0, 0, 0);
   for (const s of [-1, 1]) {
-    const w = pivot(P, s * 0.15, 0.15, 0);
-    add(w, WING_MAT, 0.42, 0.015, 0.24, s * 0.21, 0, 0);
+    add(H, r.eye, 0.09, 0.12, 0.06, s * 0.09, 0.02, 0.09);
+    add(H, r.eye, 0.04, 0.04, 0.03, s * 0.04, 0.09, 0.08);
+    add(H, r.dark, 0.04, 0.04, 0.14, s * 0.06, -0.08, 0.14).rotation.y = -s * 0.5;
+  }
+  // Three pairs of thin legs folded under.
+  for (const s of [-1, 1]) for (const z of [0.1, 0.0, -0.1]) add(P, r.dark, 0.025, 0.22, 0.025, s * 0.15, -0.16, z).rotation.z = s * 0.45;
+  for (const s of [-1, 1]) {
+    const w = pivot(P, s * 0.13, 0.17, 0.02);
+    add(w, WING_MAT, 0.46, 0.015, 0.2, s * 0.23, 0, 0.04);
+    add(w, WING_MAT, 0.32, 0.015, 0.14, s * 0.17, -0.01, -0.13);
     r.legs.push(w); // flapping wings use the legs list
   }
 }
 
-/** Each act's boss wears the Warden's frame in its own colours, with its own extras (bossExtras). */
-export const BOSS_LOOKS: Record<string, { body: number; dark: number; eye: number; glow: number }> = {
-  warden: ROBOT_COLORS.boss,
-  lamplighter: { body: 0x9a5a1c, dark: 0x22180e, eye: 0xffd070, glow: 0xff8a20 },
-  'foundry-mind': { body: 0x56606e, dark: 0x16191e, eye: 0x6af0ff, glow: 0xff3a2a },
-};
-
-/** The act's boss's extras on the Warden frame: the Lamplighter's lantern on a chain arm, the Foundry Mind's two arm turrets and core. */
-function bossExtras(r: Rig, look: string): void {
-  const P = r.pose;
-  if (look === 'lamplighter') {
-    const arm = pivot(P, 1.35, 0.3, 0.4);
-    add(arm, r.dark, 0.18, 0.18, 1.1, 0, 0, 0.45);
-    add(arm, r.dark, 0.5, 0.08, 0.5, 0, -0.25, 1.0);
-    r.p.lantern = add(arm, r.glow, 0.42, 0.55, 0.42, 0, -0.6, 1.0);
-    add(arm, r.dark, 0.5, 0.08, 0.5, 0, -0.95, 1.0);
-    // A brazier crown instead of spikes reads as fire from across the arena.
-    for (const x of [-0.6, 0, 0.6]) add(P, r.glow, 0.22, 0.35, 0.22, x, 1.15, -0.3);
-  } else if (look === 'foundry-mind') {
-    for (const s of [-1, 1]) {
-      const arm = pivot(P, s * 1.6, 0.6, 0);
-      add(arm, r.dark, 0.5, 0.5, 1.8, 0, 0, 0.2);
-      add(arm, r.body, 0.7, 0.7, 0.7, 0, 0, -0.5);
-      add(arm, r.glow, 0.3, 0.3, 0.12, 0, 0, 1.12);
-      r.legs.push(arm);
-    }
-    // The core: an exposed glowing block under the head.
-    r.p.core = add(P, r.glow, 0.9, 0.5, 0.2, 0, -0.45, 0.95);
-  }
-}
-
-function buildBoss(r: Rig): void {
-  const P = r.pose;
-  add(P, r.body, 2.0, 1.6, 1.7, 0, 0, 0);
-  add(P, r.dark, 1.6, 0.95, 0.1, 0, 0.1, 0.86);
-  r.p.eye = add(P, r.eye, 1.15, 0.28, 0.08, 0, 0.18, 0.92);
-  add(P, r.dark, 0.7, 0.14, 0.14, -0.4, 0.48, 0.92).rotation.z = -0.25;
-  add(P, r.dark, 0.7, 0.14, 0.14, 0.4, 0.48, 0.92).rotation.z = 0.25;
-  add(P, r.dark, 1.2, 0.12, 0.08, 0, -0.22, 0.92);
-  for (let i = 0; i < 5; i++) {
-    const a = -0.6 + i * 0.3;
-    const spike = add(P, i === 2 ? r.glow : r.dark, 0.2, 0.6 + (i === 2 ? 0.3 : 0), 0.2, -0.7 + i * 0.35, 0.95, -0.4);
-    spike.rotation.z = -a;
-  }
-  // The crowned head on a thick neck (the weak point, HEAD_ZONES.boss), in front of the crown.
-  add(P, r.dark, 0.5, 0.4, 0.5, 0, 0.95, 0.28);
-  const H = weakPoint(r);
-  add(H, r.body, 0.8, 0.62, 0.72, 0, 0, 0);
-  add(H, r.glow, 0.6, 0.14, 0.06, 0, 0.04, 0.37);
-  add(H, r.dark, 0.86, 0.1, 0.78, 0, 0.3, 0);
-  const hatch = add(P, r.dark, 0.6, 0.12, 0.45, 0, 0.84, -0.62);
-  r.p.hatch = hatch;
-  const left = pivot(P, -1.12, 0, 0);
-  add(left, r.dark, 0.3, 1.3, 1.3, 0, 0, 0);
-  add(left, r.glow, 0.32, 0.1, 1.0, 0, 0.3, 0);
-  const right = pivot(P, 1.12, 0, 0);
-  add(right, r.dark, 0.3, 1.3, 1.3, 0, 0, 0);
-  add(right, r.glow, 0.32, 0.1, 1.0, 0, 0.3, 0);
-  r.p.left = left; r.p.right = right;
-  const ring = pivot(P, 0, -0.15, 0);
-  r.p.ring = ring;
-  for (let i = 0; i < 12; i++) {
-    const a = (i / 12) * Math.PI * 2;
-    const n = add(ring, r.glow, 0.24, 0.24, 0.24, Math.sin(a) * 1.5, 0, Math.cos(a) * 1.5);
-    n.rotation.y = a;
-  }
-  for (const [x, z] of [[-0.55, -0.5], [0.55, -0.5], [-0.55, 0.5], [0.55, 0.5]] as const) {
-    add(P, r.dark, 0.4, 0.3, 0.4, x, -0.92, z);
-    r.flames.push(add(P, FLAME_MAT, 0.18, 0.5, 0.18, x, -1.07, z, CONE));
-  }
-}
+/** Each act's boss colours (bossrigs.ts BOSS_PALETTES builds each its own body). */
+export const BOSS_LOOKS: Record<string, { body: number; dark: number; eye: number; glow: number }> = BOSS_PALETTES;
 
 /** Bomber "Mortar": a squat hover-hull, a fat mortar tube angled up, racked shells, four thrusters. */
 function buildBomber(r: Rig): void {
@@ -586,14 +553,27 @@ function buildHealer(r: Rig): void {
   for (const x of [-0.18, 0.18]) r.flames.push(add(P, FLAME_MAT, 0.07, 0.25, 0.07, x, -0.36, 0, CONE));
 }
 
-/** Splitter: a two-lobed hound, each half its own block, a glowing seam between, twin visors. */
+/** A crystal shard (the splitter family's mark): a tilted box in the body paint with a lit core. */
+function shard(r: Rig, parent: THREE.Object3D, x: number, y: number, z: number, s: number): THREE.Mesh {
+  const c = add(parent, r.body, s, s * 1.5, s, x, y, z);
+  c.rotation.set(0.5, 0.6, 0.3);
+  add(parent, r.glow, s * 0.45, s * 0.9, s * 0.45, x, y, z).rotation.set(0.5, 0.6, 0.3);
+  return c;
+}
+
+/** Splitter: a two-lobed crystal hound, each half its own block with shards on its hump, a glowing seam between, twin heads. */
 function buildSplitter(r: Rig): void {
   const P = r.pose;
   for (const s of [-1, 1]) {
     add(P, r.body, 0.44, 0.6, 1.05, s * 0.27, 0.05, 0);
     add(P, r.dark, 0.36, 0.2, 0.6, s * 0.27, 0.42, -0.05); // hump
+    shard(r, P, s * 0.3, 0.62, -0.1, 0.16);
+    shard(r, P, s * 0.22, 0.56, 0.2, 0.11);
+    for (const z of [-0.3, 0, 0.3]) add(P, r.dark, 0.05, 0.08, 0.12, s * 0.5, 0.15, z); // outer rib studs
   }
-  add(P, r.glow, 0.08, 0.66, 1.1, 0, 0.05, 0); // the seam
+  // The seam: a lit split down the middle, held by dark clasps that look ready to give.
+  add(P, r.glow, 0.08, 0.66, 1.1, 0, 0.05, 0);
+  for (const z of [-0.35, 0.05, 0.4]) add(P, r.dark, 0.22, 0.1, 0.1, 0, 0.36, z);
   add(P, r.dark, 0.3, 0.3, 0.24, 0, 0.3, 0.46); // neck
   // Twin heads held up on the neck (the weak point, HEAD_ZONES.splitter).
   const head = pivot(P, 0, 0.42, 0.5);
@@ -657,29 +637,28 @@ function buildCharger(r: Rig): void {
   }
 }
 
-/** Splitling "Shard": a tumbling pink crystal with stubby wings. */
+/** Splitling "Shard": one lobe of a splitter, flying: the body half with its lit broken seam, a shard on its hump, one head. */
 function buildSplitling(r: Rig): void {
   const P = r.pose;
-  const c = add(P, r.body, 0.36, 0.36, 0.36, 0, 0, 0);
-  c.rotation.set(0.6, 0.4, 0.6);
-  r.p.crystal = c;
-  add(P, r.glow, 0.2, 0.2, 0.2, 0, 0, 0).rotation.set(0.2, 0.8, 0.1);
+  add(P, r.body, 0.22, 0.28, 0.44, 0.02, 0, 0); // the lobe
+  add(P, r.dark, 0.18, 0.1, 0.26, 0.02, 0.18, -0.03); // hump
+  add(P, r.glow, 0.03, 0.3, 0.46, -0.1, 0, 0); // the broken seam face (where it split)
+  r.p.crystal = shard(r, P, 0.04, 0.3, -0.05, 0.1);
   const H = weakPoint(r); // the face (HEAD_ZONES.splitling)
-  add(H, r.body, 0.2, 0.16, 0.12, 0, 0, 0);
-  add(H, r.eye, 0.06, 0.06, 0.04, -0.06, -0.01, 0.06);
-  add(H, r.eye, 0.06, 0.06, 0.04, 0.06, -0.01, 0.06);
-  r.eyeAt = [0, 0.04, 0.26];
-  r.p.stinger = add(P, r.glow, 0.06, 0.06, 0.16, 0, -0.04, -0.24);
+  add(H, r.body, 0.18, 0.16, 0.14, 0, 0, 0);
+  r.p.eye = add(H, r.eye, 0.13, 0.05, 0.04, 0, 0.02, 0.07); // one visor (half the splitter's pair)
+  r.eyeAt = [0, 0.07, 0.28];
+  r.p.stinger = add(P, r.glow, 0.06, 0.06, 0.14, 0.02, -0.02, -0.28);
   for (const s of [-1, 1]) {
-    const w = pivot(P, s * 0.16, 0.1, 0);
-    add(w, WING_MAT, 0.26, 0.015, 0.16, s * 0.13, 0, 0);
+    const w = pivot(P, s * 0.12, 0.1, 0);
+    add(w, WING_MAT, 0.24, 0.015, 0.16, s * 0.12, 0, 0);
     r.legs.push(w);
   }
 }
 
 /** Every kind's body (variants included). */
 const BUILD: Record<SpawnKind, (r: Rig) => void> = {
-  chaser: buildChaser, shooter: buildShooter, shield: buildShield, swarm: buildSwarm, boss: buildBoss,
+  chaser: buildChaser, shooter: buildShooter, shield: buildShield, swarm: buildSwarm, boss: () => {}, // bosses: bossrigs.ts
   bomber: buildBomber, sniper: buildSniper, healer: buildHealer, splitter: buildSplitter, charger: buildCharger, splitling: buildSplitling,
 };
 /** Where the base bodies' eyes are (for the darkness halo). */
@@ -706,6 +685,7 @@ export class RobotLayer {
   private readonly v = new THREE.Vector3();
   private readonly s = new THREE.Vector3();
   private readonly c = new THREE.Color();
+  private readonly deathOut: PoseOut = { y: 0, pitch: 0, roll: 0, yaw: 0, heat: 0, shake: 0 };
   private readonly c2 = new THREE.Color();
   /** The camera's position last sync (impact chips fly toward it). */
   private readonly eye = new THREE.Vector3();
@@ -717,9 +697,20 @@ export class RobotLayer {
   /** Recent area effects (explode, shock, burn, freeze), to tell how a kill happened. */
   private readonly recent = Array.from({ length: 16 }, () => ({ t: -9, kind: '', x: 0, y: 0, z: 0, r: 0 }));
   private nextRecent = 0;
+  /** The bosses' attacks in the world (bossfx.ts). */
+  private readonly bossFx: BossFx;
+  /** The boss rig on screen (alive or dying), for its attacks' anchors. */
+  private bossRig: Rig | null = null;
+  private readonly anchorFn = (name: string, out: THREE.Vector3): boolean => {
+    const r = this.bossRig;
+    if (!r?.boss) return false;
+    if (name === 'muzzle') return bossAnchor(r.boss, `muzzle${mindArm(r.ba?.aimRel ?? 0)}`, out);
+    return bossAnchor(r.boss, name, out);
+  };
 
   constructor(private readonly scene: THREE.Scene) {
     this.fx = sharedFx(scene);
+    this.bossFx = new BossFx(scene);
     // Blob shadows: one instanced draw, a soft dark disc under every robot.
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = 64;
@@ -775,8 +766,9 @@ export class RobotLayer {
           r.hitP.kick(this.shove.pitch);
           r.hitR.kick(this.shove.roll);
           r.hitY.kick(this.shove.twist);
-          // A weak-point hit snaps the head back.
+          // A weak-point hit snaps the head back (a boss: a jolt scaled to its weight).
           if (e.crit) r.headKick.kick(-9 - Math.min(6, e.damage / 10));
+          if (r.ba) r.ba.jolt = Math.min(1, r.ba.jolt + (e.crit ? 0.5 : 0.12) + e.damage / 400);
           // Sparks and armour chips in its own paint; a crit adds the gold burst (impacts.ts).
           const imp = impactFx(this.scene);
           imp.armour(e.pos, r.baseBody, r.dark.color, e.damage, this.eye);
@@ -796,6 +788,26 @@ export class RobotLayer {
       case 'bossPhase': {
         const r = this.rigs.get(e.target);
         if (r) r.phaseT = 0;
+        if (r?.ba) { r.ba.phaseT = 0; r.ba.phase = Math.max(r.ba.phase, Math.min(3, e.phase)); }
+        this.bossFx.onEvent(e);
+        break;
+      }
+      case 'bossTell': {
+        const r = this.rigs.get(e.target);
+        if (r?.ba) {
+          r.ba.tellId = e.pattern; r.ba.tellT = 0; r.ba.tellS = Math.max(0.05, e.leftS);
+          r.bossAim = e.aim;
+        }
+        this.bossFx.onEvent(e);
+        break;
+      }
+      case 'bossAttack': {
+        const r = this.rigs.get(e.target);
+        if (r?.ba) {
+          r.ba.tellId = ''; r.ba.actId = e.pattern; r.ba.actT = 0; r.ba.actS = actSeconds(e.pattern);
+          r.squash.kick(-2.5);
+        }
+        this.bossFx.onEvent(e);
         break;
       }
       case 'blocked': {
@@ -818,12 +830,15 @@ export class RobotLayer {
         if (r && r.dying < 0) {
           r.dying = 0;
           r.root.position.set(e.pos[0], e.pos[1], e.pos[2]);
+          if (r.boss) this.bossFx.stop();
           const cause = this.causeAt(r, e.pos, e.crit === true);
           r.death = deathStyle(r.kind === 'boss', r.legs.length >= 2 && r.knees.length >= 2, cause, r.deathSeed);
           if (r.death === 'headpop' && r.p.weak) this.popHead(r);
           else if (r.death === 'headpop') r.death = 'collapse';
           if (r.critter && r.critter.visible) r.death = 'blast';
-          if (r.death === 'blast') this.burst(r);
+          // The splitter comes apart down its seam: two halves fly off sideways (the sim's splitlings appear there).
+          if (r.real === 'splitter' && !(r.critter && r.critter.visible)) { this.splitApart(r); r.death = 'blast'; }
+          if (r.death === 'blast') this.burst(r, r.real === 'splitter' ? 0.35 : 1);
         }
         break;
       }
@@ -877,13 +892,28 @@ export class RobotLayer {
       leanP: new Spring(60, 12), leanR: new Spring(60, 12), hitP: new Spring(150, 11), hitR: new Spring(150, 11), hitY: new Spring(120, 12),
       headKick: new Spring(220, 13), aimYaw: 0, aimPitch: 0, lastAct: 0, sw: {}, critter: null,
       death: 'collapse', deathDx: 0, deathDz: 0, deathSeed: Math.random(), phaseT: -1, sink: 0, fidgetT: 0, fidgetAt: 3 + Math.random() * 5, pieces: [],
+      boss: null, ba: null, bossAim: 0, deathPops: 0, trims: null,
     };
-    BUILD[real](r);
-    if (kind === 'boss') bossExtras(r, this.bossLook);
+    if (kind === 'boss') {
+      // The act's boss: its own rig (bossrigs.ts) with three more paints (trim, the hottest core, embers).
+      const look = (BOSS_PALETTES[this.bossLook as BossLook] ? this.bossLook : 'warden') as BossLook;
+      const pal = BOSS_PALETTES[look];
+      const accent = new THREE.MeshLambertMaterial({ color: pal.accent, flatShading: true });
+      const hot = new THREE.MeshBasicMaterial({ color: pal.hot });
+      const ember = new THREE.MeshBasicMaterial({ color: pal.ember });
+      accent.userData.slot = 'accent'; hot.userData.slot = 'hot'; ember.userData.slot = 'ember';
+      r.boss = buildBossRig(look, pose, { body, dark, accent, eye, glow, hot, ember, flame: FLAME_MAT, cone: CONE });
+      r.ba = newBossAnim();
+      r.p = r.boss.p;
+      r.eyeAt = r.boss.eyeAt;
+      r.mats.push(accent, hot, ember);
+      if (tg.id < 0) r.ba.introT = BOSS_INTRO_S;
+      this.bossFx.look = look;
+    } else BUILD[real](r);
     this.dress(r, tg);
     this.outline(r);
     this.collectPieces(r);
-    if (MERGE) this.mergeStatic(r, tg.rank ?? '');
+    if (MERGE) this.mergeStatic(r, `${tg.rank ?? ''}|${tg.affix ?? ''}|${r.boss?.look ?? ''}`);
     // Darkness: a glowing halo on the eye.
     const haloMat = new THREE.SpriteMaterial({ map: haloTexture(), color: col.eye, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false });
     r.halo.material = haloMat;
@@ -931,6 +961,11 @@ export class RobotLayer {
       const m = o as THREE.Mesh;
       if (m.isMesh && m.material === r.body && m.geometry === BOX && m.scale.x * m.scale.y * m.scale.z >= OUTLINE_MIN_VOLUME) found.push(m);
     });
+    // A boss is big and many-plated: outline only its largest masses (each shell is a draw).
+    if (r.boss) {
+      found.sort((a, b) => b.scale.x * b.scale.y * b.scale.z - a.scale.x * a.scale.y * a.scale.z);
+      found.length = Math.min(found.length, 8);
+    }
     for (const m of found) {
       const shell = new THREE.Mesh(BOX, OUTLINE_MAT);
       shell.renderOrder = -1;
@@ -963,27 +998,14 @@ export class RobotLayer {
     }
   }
 
-  /** Rank trims on top of the body. */
+  /** Rank trims and the affix marker (enemytrims.ts); every non-boss gets the ward bubble. */
   private dress(r: Rig, tg: Target): void {
-    const P = r.pose;
+    if (r.kind === 'boss') return;
     const R = ENEMY_STATS[r.real].radius;
-    if (tg.rank) {
-      // Elite: a gold band and a gold chevron overhead; mini-boss also wears a crown.
-      const gold = new THREE.MeshBasicMaterial({ color: ELITE_TRIM });
-      r.mats.push(gold);
-      add(P, gold, R * 2.1, 0.07, R * 2.1, 0, -R * 0.2, 0);
-      // Above the body and the head, whichever is higher.
-      const hz = HEAD_ZONES[r.real];
-      const top = Math.max(R, hz.up + hz.r) + (tg.rank === 'miniboss' ? 0.75 : 0.45);
-      add(P, gold, 0.32, 0.08, 0.08, -0.12, top, 0).rotation.z = -0.6;
-      add(P, gold, 0.32, 0.08, 0.08, 0.12, top, 0).rotation.z = 0.6;
-      if (tg.rank === 'miniboss') {
-        for (let i = 0; i < 4; i++) {
-          const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
-          add(P, gold, 0.12, 0.3, 0.12, Math.sin(a) * R * 0.6, top - 0.5, Math.cos(a) * R * 0.6);
-        }
-      }
-    }
+    // The top of the head (or the body, whichever is higher), pose space.
+    const hz = HEAD_ZONES[r.real];
+    const top = Math.max(R, hz.up + hz.r);
+    r.trims = dressTrims(r.pose, r.root, r.p.weak, R, top, tg.rank, tg.affix);
   }
 
   private spawnBeam(tg: Target): void {
@@ -1094,6 +1116,14 @@ export class RobotLayer {
     for (const r of this.rigs.values()) r.dying = -1;
     this.drop(true);
     for (const b of this.beams) { b.mesh.visible = false; b.t = 1; }
+    this.bossFx.clear();
+    this.bossRig = null;
+  }
+
+  /** True while a Lamplighter in its last phase is alive: its lantern is the light (scene.ts darkness). */
+  get bossDark(): boolean {
+    const r = this.bossRig;
+    return !!r && r.dying < 0 && r.boss?.look === 'lamplighter' && (r.ba?.phase ?? 1) >= 3 && (r.ba?.phaseT ?? -1) < 0;
   }
 
   sync(targets: Target[], dt: number, cam: THREE.Vector3): void {
@@ -1125,6 +1155,16 @@ export class RobotLayer {
     this.shadows.count = shadows;
     if (shadows > 0) this.shadows.instanceMatrix.needsUpdate = true;
     this.syncZones(targets);
+    // The boss's attacks, anchored on its rig.
+    let br: Rig | null = null;
+    for (const rig of this.rigs.values()) if (rig.boss && rig.root.parent && (!br || rig.dying < 0)) br = rig;
+    this.bossRig = br;
+    this.bossFx.floorY = this.floorY;
+    this.bossFx.eye.copy(cam);
+    if (br) br.root.updateMatrixWorld(true);
+    // The Lamplighter's lantern glows while it hangs on the boom.
+    this.bossFx.lit = !!br && br.dying < 0 && br.boss!.look === 'lamplighter' && br.boss!.p.lamp?.visible === true;
+    this.bossFx.update(dt, this.anchorFn, br && br.dying < 0 ? br.root.position : null);
     for (const b of this.beams) {
       if (!b.mesh.visible) continue;
       b.t += dt;
@@ -1278,7 +1318,7 @@ export class RobotLayer {
     P.rotation.z += idle * Math.sin(t * 1.3) * 0.025;
 
     // Aim: the head (and a little of the body) tracks the player.
-    const head = r.p.head ?? r.p.weak;
+    const head = r.boss ? undefined : r.p.head ?? r.p.weak;
     if (head) {
       const lx = cam.x - tg.pos[0], lz = cam.z - tg.pos[2];
       let rel = Math.atan2(lx, lz) - r.facing;
@@ -1362,60 +1402,7 @@ export class RobotLayer {
         break;
       }
       case 'boss': {
-        const ph = Math.max(1, Math.min(3, ai?.phase ?? 1)) as 1 | 2 | 3;
-        const look = BOSS_PHASES[ph];
-        if (ph !== r.bossPhase) {
-          r.bossPhase = ph;
-          r.baseGlow.setHex(look.glow);
-          r.baseEye.setHex(look.eye);
-          if (r.phaseT < 0) r.phaseT = 0;
-        }
-        // Weight: a slow heave, a lag before it moves, the ground taking it.
-        P.position.y += Math.sin(t * 0.8) * 0.1;
-        P.rotation.z += Math.sin(t * 0.5) * 0.03 * ph;
-        if (ph === 3) { P.position.x += Math.sin(t * 37) * 0.02; P.position.z += Math.sin(t * 29) * 0.02; }
-        // Phase change set piece: brace (crouch, rear back), blow open (a ring of sparks, the eye white), roar (shaking), settle.
-        let setOpen = 0;
-        if (r.phaseT >= 0) {
-          r.phaseT += dt;
-          const u = r.phaseT;
-          if (u < 0.35) { const b = u / 0.35; P.position.y -= 0.35 * b; P.rotation.x -= 0.25 * b; P.scale.y *= 1 - 0.12 * b; }
-          else if (u < 0.6) {
-            const b = (u - 0.35) / 0.25;
-            P.position.y -= 0.35 * (1 - b); P.rotation.x -= 0.25 * (1 - b) - 0.15 * Math.sin(b * Math.PI);
-            setOpen = 0.6 * Math.sin(b * Math.PI * 0.5);
-            if (u - dt < 0.35) this.bossBlow(r, tg);
-          } else if (u < 1.8) {
-            const b = (u - 0.6) / 1.2;
-            setOpen = 0.6 * (1 - b);
-            P.position.x += Math.sin(u * 61) * 0.06 * (1 - b);
-            P.rotation.z += Math.sin(u * 43) * 0.04 * (1 - b);
-            r.eye.color.copy(TINT.white);
-          } else r.phaseT = -1;
-        }
-        const ring = r.p.ring!;
-        ring.rotation.y += da * (look.spin + w * w * 6);
-        // Phase 2 on: smoke off the opened armour; phase 3: sparks pour off too (kept sparse: it must stay readable).
-        if (ph >= 2 && dt > 0 && Math.random() < dt * (ph === 3 ? 8 : 4)) {
-          const x = tg.pos[0] + (Math.random() - 0.5) * 2.4, y = tg.pos[1] + 0.6, z = tg.pos[2] + (Math.random() - 0.5) * 2.4;
-          this.c.setRGB(0.15, 0.13, 0.14);
-          this.fx.smoke.spawn(x, y, z, 0, 1.5, 0, this.c, 1.1, 0.5, -0.4, 0.6, 2);
-          if (ph === 3) {
-            this.c.setRGB(1, 0.5, 0.15);
-            for (let i = 0; i < 2; i++) this.fx.sparks.spawn(x, y, z, (Math.random() - 0.5) * 6, 2 + Math.random() * 4, (Math.random() - 0.5) * 6, this.c, 0.4, 0.08, 10, 1.5);
-          }
-        }
-        const open = look.open + w * 0.45 + setOpen;
-        r.p.left!.position.x = -1.12 - open;
-        r.p.right!.position.x = 1.12 + open;
-        r.p.eye!.scale.y = 0.28 * (1 + w * 0.8 + setOpen);
-        // Anticipation for the burst: the hull sinks and the ring spins up.
-        P.position.y -= 0.15 * w * w;
-        const spawnW = ai && ai.spawnS > 0 ? clamp01(1 - ai.spawnS / 1.5) : 0;
-        r.p.hatch!.position.y = 0.84 + spawnW * 0.25;
-        (r.p.hatch as THREE.Mesh).material = spawnW > 0.05 && Math.sin(t * 20) > -0.3 ? r.glow : r.dark;
-        for (const f of r.flames) f.scale.set(0.18 * look.flame, (0.4 + Math.random() * 0.25) * look.flame * (frozen ? 0 : 1), 0.18 * look.flame);
-        if (r.phaseT < 0) this.hot(r, w);
+        this.animateBoss(r, tg, dt, da, t, cam, speed / Math.max(0.05, sizeScale));
         break;
       }
     }
@@ -1439,9 +1426,10 @@ export class RobotLayer {
       body.color.copy(r.baseBody).lerp(tint, 0.6);
       body.emissive.copy(tint).multiplyScalar(0.3 * pulse);
     } else {
-      body.color.copy(TINT.hurt).lerp(r.baseBody, 0.45 + 0.55 * Math.max(0, tg.hp / tg.maxHp));
+      // Hurt darkening (a boss only a little: its phases already show the damage).
+      body.color.copy(TINT.hurt).lerp(r.baseBody, (r.boss ? 0.8 : 0.45) + (r.boss ? 0.2 : 0.55) * Math.max(0, tg.hp / tg.maxHp));
       // The boss's hull runs hot in phase 3.
-      if (r.bossPhase === 3) body.emissive.setRGB(0.45 + 0.3 * Math.sin(this.time * 8), 0.06, 0.02);
+      if (r.bossPhase === 3 && r.boss && r.boss.look !== 'lamplighter') body.emissive.setRGB(0.12 + 0.08 * Math.sin(this.time * 8), 0.02, 0.01);
       else body.emissive.copy(r.baseBody).multiplyScalar(0.38 * r.far);
     }
     // Materialising: the body glows the beam's colour and cools as it lands.
@@ -1477,12 +1465,137 @@ export class RobotLayer {
         }
       }
     }
+    if (r.trims) animateTrims(r.trims, this.time, r.phase, Math.max(0, tg.hp / tg.maxHp), !!tg.ward, (this.floorY - r.root.position.y) / Math.max(0.05, r.root.scale.y));
     // Shocked: arcs crawl over it.
     if ((r.sw.shocked ?? 0) > 0.3 && Math.random() < dt * 18) {
       this.c.setHex(0xd8c0ff);
       const rr = tg.radius;
       this.fx.sparks.spawn(tg.pos[0] + (Math.random() - 0.5) * rr * 2, tg.pos[1] + (Math.random() - 0.5) * rr * 2, tg.pos[2] + (Math.random() - 0.5) * rr * 2,
         (Math.random() - 0.5) * 4, (Math.random() - 0.5) * 4, (Math.random() - 0.5) * 4, this.c, 0.12, 0.06, 0, 1, 0);
+    }
+  }
+
+  /** One boss frame: its state from the sim's events, the pose (bossrigs.ts), the phase set piece, the intro's effects. */
+  private animateBoss(r: Rig, tg: Target, dt: number, da: number, t: number, cam: THREE.Vector3, speed: number): void {
+    const b = r.boss!, ba = r.ba!;
+    const P = r.pose;
+    const ph = Math.max(1, Math.min(3, Math.max(tg.ai?.phase ?? 1, ba.phase))) as 1 | 2 | 3;
+    if (ph !== r.bossPhase) {
+      r.bossPhase = ph;
+      ba.phase = ph;
+      const look = BOSS_PHASE_LOOK[b.look][ph];
+      r.baseGlow.setHex(look.glow);
+      r.baseEye.setHex(look.eye);
+      if (ba.phaseT < 0) ba.phaseT = 0;
+    }
+    ba.introT += dt;
+    if (ba.tellId) { ba.tellT += da; if (ba.tellT > ba.tellS + 0.5) ba.tellId = ''; }
+    if (ba.actId) { ba.actT += da; if (ba.actT > ba.actS + 1.5) ba.actId = ''; }
+    ba.aimRel = Math.atan2(Math.sin(r.bossAim - r.facing), Math.cos(r.bossAim - r.facing));
+    const lx = cam.x - tg.pos[0], lz = cam.z - tg.pos[2];
+    let rel = Math.atan2(lx, lz) - r.facing;
+    rel = Math.atan2(Math.sin(rel), Math.cos(rel));
+    const pitch = -Math.atan2(cam.y - (tg.pos[1] + 1.35), Math.max(0.5, Math.hypot(lx, lz)));
+    const ka = 1 - Math.exp(-3 * da);
+    ba.trackYaw += (rel - ba.trackYaw) * ka;
+    ba.trackPitch += (pitch - ba.trackPitch) * ka;
+    ba.speed = speed;
+    ba.jolt = Math.max(0, ba.jolt - dt * 3);
+    if (ba.phaseT >= 0) {
+      const was = ba.phaseT;
+      ba.phaseT += dt;
+      if (was < BOSS_BLOW_S && ba.phaseT >= BOSS_BLOW_S) this.blowPlates(r, tg, ph);
+      if (ba.phaseT >= BOSS_PHASE_S) ba.phaseT = -1;
+    }
+    for (const c of BOSS_INTRO_CUES[b.look]) if (ba.introT - dt < c.at && ba.introT >= c.at) this.introCue(r, tg, c.kind);
+    const o = poseBoss(b, ba, t, da);
+    P.position.y += o.y;
+    P.rotation.x += o.pitch;
+    P.rotation.z += o.roll;
+    P.rotation.y += o.yaw;
+    if (o.shake > 0) {
+      P.position.x += (Math.random() - 0.5) * o.shake * 2;
+      P.position.z += (Math.random() - 0.5) * o.shake * 2;
+    }
+    const heat = Math.min(1, Math.max(0, o.heat));
+    r.eye.color.copy(r.flash > 0 ? TINT.white : r.baseEye).lerp(TINT.white, heat * 0.4);
+    r.glow.color.copy(r.baseGlow).lerp(TINT.white, heat * 0.45);
+    if (ba.phaseT >= BOSS_BLOW_S && ba.phaseT < 1) r.eye.color.copy(TINT.white);
+    // From phase 2: smoke off the opened armour; phase 3: sparks pour off too (sparse: it must stay readable).
+    if (ph >= 2 && dt > 0 && Math.random() < dt * (ph === 3 ? 8 : 4)) {
+      const x = tg.pos[0] + (Math.random() - 0.5) * 2.4, y = tg.pos[1] + 0.6 + (b.look === 'foundry-mind' ? 0.8 : 0), z = tg.pos[2] + (Math.random() - 0.5) * 2.4;
+      this.c.setRGB(0.15, 0.13, 0.14);
+      this.fx.smoke.spawn(x, y, z, 0, 1.5, 0, this.c, 1.1, 0.5, -0.4, 0.6, 2);
+      if (ph === 3) {
+        this.c.copy(r.baseGlow);
+        for (let i = 0; i < 2; i++) this.fx.sparks.spawn(x, y, z, (Math.random() - 0.5) * 6, 2 + Math.random() * 4, (Math.random() - 0.5) * 6, this.c, 0.4, 0.08, 10, 1.5);
+      }
+    }
+    // The Lamplighter's stovepipe smokes; its lantern sheds embers.
+    if (b.look === 'lamplighter' && dt > 0 && Math.random() < dt * 5) {
+      if (bossAnchor(b, 'pipe', this.v)) { this.c.setRGB(0.1, 0.09, 0.09); this.fx.smoke.spawn(this.v.x, this.v.y, this.v.z, 0, 1.2, 0, this.c, 1.4, 0.35, -0.3, 0.6, 3); }
+      if (bossAnchor(b, 'lantern', this.v)) { this.c.copy(b.m.hot.color); this.fx.sparks.spawn(this.v.x, this.v.y - 0.2, this.v.z, (Math.random() - 0.5) * 0.6, -0.5, (Math.random() - 0.5) * 0.6, this.c, 0.6, 0.07, 2, 1, 0.3); }
+    }
+    // The Mind's vents breathe steam.
+    if (b.look === 'foundry-mind' && dt > 0 && Math.random() < dt * 3) {
+      const s2 = Math.random() < 0.5 ? -1 : 1;
+      this.c.setRGB(0.55, 0.55, 0.58);
+      this.fx.smoke.spawn(tg.pos[0] + s2 * 2.6, tg.pos[1] - 1.45, tg.pos[2] + (Math.random() - 0.5) * 3, s2 * 1.5, 0.8, 0, this.c, 1.2, 0.4, -0.3, 0.8, 2.5);
+    }
+  }
+
+  /** Plates come off the boss at its phase change: thrown as chunks in their own paint, with sparks. */
+  private blowPlates(r: Rig, tg: Target, ph: number): void {
+    for (const pl of r.boss!.plates) if (!pl.popped && pl.phase <= ph) this.popPlate(r, pl, 1);
+    this.bossBlow(r, tg);
+  }
+
+  private popPlate(r: Rig, pl: BossPlate, force: number): void {
+    const b = r.boss!;
+    pl.popped = true;
+    r.root.updateMatrixWorld(true);
+    const centre = r.root.position;
+    const sc = r.root.scale.x;
+    const paint = [r.baseBody, r.dark.color, b.base.accent, r.baseGlow];
+    for (const pc of pl.pieces) {
+      pl.obj.localToWorld(this.v.set(pc.x, pc.y, pc.z));
+      const ox = this.v.x - centre.x, oz = this.v.z - centre.z;
+      const l = Math.hypot(ox, oz) || 1;
+      const sp = (4 + Math.random() * 3) * force;
+      this.fx.chunks.spawn(this.v.x, this.v.y, this.v.z, (ox / l) * sp, 4 + Math.random() * 4, (oz / l) * sp,
+        Math.min(1.2, pc.sx * sc), Math.min(1.2, pc.sy * sc), Math.min(1.2, pc.sz * sc), paint[pc.slot]!, 2.4);
+    }
+    pl.obj.getWorldPosition(this.v);
+    this.c.copy(r.baseGlow);
+    for (let i = 0; i < 14; i++) {
+      this.fx.sparks.spawn(this.v.x, this.v.y, this.v.z, (Math.random() - 0.5) * 8, 2 + Math.random() * 5, (Math.random() - 0.5) * 8, this.c, 0.45, 0.1, 10, 1.4);
+    }
+    this.c.setRGB(0.16, 0.14, 0.14);
+    this.fx.smoke.spawn(this.v.x, this.v.y, this.v.z, 0, 1.2, 0, this.c, 1.1, 0.5, -0.3, 0.8, 2);
+    pl.obj.visible = false;
+  }
+
+  /** The intro's moments: dust as the Warden rises, the Lamplighter's landing, every boss powering up. */
+  private introCue(r: Rig, tg: Target, kind: 'rise' | 'land' | 'power'): void {
+    const p = tg.pos;
+    const fy = this.floorY;
+    if (kind === 'rise' || kind === 'land') {
+      this.c.setRGB(0.42, 0.38, 0.36);
+      const n = kind === 'land' ? 16 : 10;
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2;
+        this.fx.smoke.spawn(p[0] + Math.sin(a) * 1.8, fy + 0.3, p[2] + Math.cos(a) * 1.8, Math.sin(a) * 4, 0.6, Math.cos(a) * 4, this.c, 1.2, 0.9, -0.2, 1.4, 2.4);
+      }
+      this.c.copy(r.dark.color);
+      for (let i = 0; i < 10; i++) {
+        const a = Math.random() * Math.PI * 2;
+        this.fx.chunks.spawn(p[0] + Math.sin(a) * 1.5, fy + 0.2, p[2] + Math.cos(a) * 1.5, Math.sin(a) * 4, 4 + Math.random() * 5, Math.cos(a) * 4, 0.3, 0.2, 0.3, this.c, 1.6);
+      }
+      this.bossFx.ring(p[0], fy + 0.08, p[2], 1.5, kind === 'land' ? 9 : 6, 0.6, 0xffffff);
+      r.squash.kick(kind === 'land' ? -6 : -3);
+    } else {
+      this.bossFx.ring(p[0], fy + 0.1, p[2], 2, 26, 1.2, r.baseEye.getHex());
+      this.bossFx.flash(p[0], p[1] + 1.35, p[2], 0.6, 2.4, 0.3, r.baseEye.getHex());
     }
   }
 
@@ -1603,14 +1716,15 @@ export class RobotLayer {
         const m = c as THREE.Mesh;
         if (!m.isMesh || keep.has(m) || m.children.length > 0 || m.geometry !== BOX) continue;
         const mat = m.material as THREE.Material;
-        if (!slots.includes(mat) && !(mat as THREE.MeshBasicMaterial).userData?.trim) continue;
+        if (!slots.includes(mat) && !mat.userData?.trim && !mat.userData?.slot) continue;
         let list = bySlot.get(mat);
         if (!list) bySlot.set(mat, (list = []));
         list.push(m);
       }
       for (const [mat, list] of bySlot) {
         if (list.length < 2) continue;
-        const key = `${r.real}|${rank}|${gi}|${slots.indexOf(mat)}`;
+        const si = slots.indexOf(mat);
+        const key = `${r.real}|${rank}|${gi}|${si >= 0 ? si : String(mat.userData.slot ?? 'trim')}`;
         let geo = RobotLayer.merged.get(key);
         if (!geo) {
           geo = mergeGeometries(list.map((m) => { m.updateMatrix(); return BOX.clone().applyMatrix4(m.matrix); }), false)!;
@@ -1683,31 +1797,89 @@ export class RobotLayer {
         break;
       }
       case 'boss': {
-        // The boss shudders and flickers through its long death, small blasts across its hull, then goes up.
-        P.scale.setScalar(1 + u * 0.3 + Math.sin(r.dying * 90) * 0.04 * u);
-        P.rotation.set(Math.sin(r.dying * 13) * 0.08 * u - 0.2 * u, Math.sin(r.dying * 7) * 0.1 * u, Math.sin(r.dying * 11) * 0.12 * u);
-        P.position.y = -0.4 * u * u;
-        r.body.color.copy(TINT.white);
-        r.body.emissive.setRGB(flick ? 1 : 0.5, flick ? 0.9 : 0.3, flick ? 0.8 : 0.1);
-        r.dark.emissive.setRGB(flick ? 0.6 : 0.2, flick ? 0.4 : 0.1, 0.05);
-        r.eye.color.copy(TINT.white);
-        if (Math.random() < dt * 10) {
-          const p = r.root.position;
-          this.c.setRGB(1, 0.7, 0.2);
-          const x = p.x + (Math.random() - 0.5) * 2.6, y = p.y + (Math.random() - 0.5) * 2, z = p.z + (Math.random() - 0.5) * 2.6;
-          for (let i = 0; i < 10; i++) {
-            this.fx.sparks.spawn(x, y, z, (Math.random() - 0.5) * 10, (Math.random() - 0.2) * 10, (Math.random() - 0.5) * 10, this.c, 0.35, 0.14, 10, 2);
-          }
-          this.c.setRGB(0.15, 0.13, 0.14);
-          this.fx.smoke.spawn(x, y, z, 0, 1.5, 0, this.c, 1.2, 0.6, -0.3, 0.8, 2);
-        }
-        if (u >= 1) this.burst(r, 1);
+        this.bossDeath(r, u, dt);
         break;
       }
       default: // 'blast' bursts on the kill event itself
         if (r.dying >= 0) this.burst(r);
         break;
     }
+  }
+
+  /**
+   * The boss's staged death (BOSS_DEATH_S): the pose sags (bossrigs.ts), plates come
+   * off one by one with small blasts along the hull, the Lamplighter's lantern drops
+   * and smashes into a fire burst, and at the end a capped flash, a ring and the burst.
+   */
+  private bossDeath(r: Rig, u: number, dt: number): void {
+    const b = r.boss!, ba = r.ba!;
+    const P = r.pose;
+    const o = this.deathOut;
+    poseBossDeath(b, ba, u, this.time, o);
+    P.position.set((Math.random() - 0.5) * o.shake * 2, o.y, (Math.random() - 0.5) * o.shake * 2);
+    P.rotation.set(o.pitch, o.yaw, o.roll);
+    const flick = Math.sin(r.dying * 70) > 0;
+    r.body.color.copy(r.baseBody).multiplyScalar(1 - 0.45 * u);
+    r.body.emissive.setRGB(0.25 * u * (flick ? 1 : 0.5), 0.08 * u, 0.02 * u);
+    r.eye.color.copy(u < 0.6 ? (flick ? TINT.white : r.baseEye) : TINT.hurt);
+    r.glow.color.copy(r.baseGlow).lerp(TINT.white, 0.5 * u);
+    if (dt <= 0) return;
+    const prev = Math.max(0, (r.dying - dt) / BOSS_DEATH_S);
+    // Plates, in order.
+    const plates = b.plates;
+    while (r.deathPops < plates.length && u >= deathPlateAt(r.deathPops, plates.length)) {
+      const pl = plates[r.deathPops++]!;
+      if (!pl.popped) this.popPlate(r, pl, 0.8);
+    }
+    // Small blasts across the hull.
+    if (u < 0.92 && Math.random() < dt * (6 + 10 * u)) {
+      const p = r.root.position;
+      const x = p.x + (Math.random() - 0.5) * 2.8, y = p.y + (Math.random() - 0.3) * 2.2, z = p.z + (Math.random() - 0.5) * 2.8;
+      this.c.setRGB(1, 0.7, 0.25);
+      for (let i = 0; i < 8; i++) this.fx.sparks.spawn(x, y, z, (Math.random() - 0.5) * 9, (Math.random() - 0.2) * 9, (Math.random() - 0.5) * 9, this.c, 0.3, 0.12, 10, 2);
+      this.c.setRGB(0.14, 0.12, 0.12);
+      this.fx.smoke.spawn(x, y, z, 0, 1.5, 0, this.c, 1.2, 0.6, -0.3, 0.8, 2);
+      this.bossFx.flash(x, y, z, 0.2, 0.9, 0.18, 0xffb050);
+    }
+    // The Lamplighter lets go of the lantern: it smashes on the floor in a burst of fire.
+    if (b.look === 'lamplighter' && prev < 0.5 && u >= 0.5 && bossAnchor(b, 'lantern', this.v)) {
+      const fy = this.floorY;
+      this.bossFx.patch(this.v.x, this.v.z, 2.4, 1.6, b.base.hot.getHex());
+      this.bossFx.ring(this.v.x, fy + 0.08, this.v.z, 0.4, 4, 0.5, 0xffa040);
+      for (let i = 0; i < 30; i++) {
+        this.c.setRGB(1, 0.4 + Math.random() * 0.4, 0.08);
+        const a = Math.random() * Math.PI * 2, sp = 2 + Math.random() * 5;
+        this.fx.sparks.spawn(this.v.x, fy + 0.3, this.v.z, Math.cos(a) * sp, 3 + Math.random() * 5, Math.sin(a) * sp, this.c, 0.6, 0.14, 8, 1.2, 0.3);
+      }
+      this.c.copy(b.base.accent);
+      for (let i = 0; i < 6; i++) this.fx.chunks.spawn(this.v.x, fy + 0.3, this.v.z, (Math.random() - 0.5) * 6, 3 + Math.random() * 3, (Math.random() - 0.5) * 6, 0.18, 0.18, 0.18, this.c, 1.6);
+    }
+    // The Mind's core swells, then the last flash.
+    if (u >= 1) {
+      const p = r.root.position;
+      const col = b.look === 'foundry-mind' ? 0xbff8ff : b.look === 'lamplighter' ? 0xffc070 : 0xffd0c0;
+      this.bossFx.flash(p.x, p.y + 1, p.z, 1, 5.5, 0.45, col);
+      this.bossFx.ring(p.x, this.floorY + 0.08, p.z, 1.5, 14, 0.9, col);
+      this.burst(r, 1);
+    }
+  }
+
+  /** The splitter's two lobes fly apart sideways from a flash along the seam. */
+  private splitApart(r: Rig): void {
+    const p = r.root.position;
+    const sc = r.root.scale.x;
+    const rx = Math.cos(r.facing), rz = -Math.sin(r.facing);
+    for (const s of [-1, 1]) {
+      const x = p.x + rx * s * 0.27 * sc, z = p.z + rz * s * 0.27 * sc;
+      this.fx.chunks.spawn(x, p.y + 0.05 * sc, z, rx * s * 5, 3.5, rz * s * 5, 0.44 * sc, 0.6 * sc, Math.min(0.9, 1.05 * sc), r.baseBody, 1.4);
+    }
+    this.c.copy(r.baseGlow);
+    for (let i = 0; i < 24; i++) {
+      const u = (i / 23 - 0.5) * 1.1 * sc;
+      const fx = Math.sin(r.facing), fz = Math.cos(r.facing);
+      this.fx.sparks.spawn(p.x + fx * u, p.y + (Math.random() - 0.3) * 0.6 * sc, p.z + fz * u, rx * (Math.random() - 0.5) * 6, 2 + Math.random() * 3, rz * (Math.random() - 0.5) * 6, this.c, 0.35, 0.09, 6, 1.5);
+    }
+    this.bossFx.flash(p.x, p.y + 0.1, p.z, 0.3 * sc, 1.1 * sc, 0.2, r.baseGlow.getHex());
   }
 
   private neckSparks(r: Rig): void {

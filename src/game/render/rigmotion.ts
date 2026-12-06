@@ -148,7 +148,7 @@ export function shoveStrength(damage: number, maxHp: number, crit: boolean): num
 export type DeathStyle = 'collapse' | 'crash' | 'blast' | 'dissolve' | 'headpop' | 'boss';
 
 /** Seconds each death plays before the rig is gone (bursting or dissolved). */
-export const DEATH_STYLE_S: Record<DeathStyle, number> = { collapse: 0.55, crash: 0.5, blast: 0.04, dissolve: 0.6, headpop: 0.35, boss: 2.2 };
+export const DEATH_STYLE_S: Record<DeathStyle, number> = { collapse: 0.55, crash: 0.5, blast: 0.04, dissolve: 0.6, headpop: 0.35, boss: 2.4 };
 
 /** What killed it, as the renderer saw it. */
 export interface KillCause {

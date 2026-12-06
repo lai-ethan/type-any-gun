@@ -211,6 +211,9 @@ export class MarksLayer {
           const k = 1 + Math.min(1, t.leftS) * 1.2; // the ring closes on the blast's edge as the shell falls
           const y = Math.max(0.05, t.pos[1] + 0.05);
           this.disc(t.pos[0], y, t.pos[2], rad, col, 0.22 + 0.18 * pulse);
+          // The landing zone fills from the centre as the shell nears: full when it lands.
+          const fill = 1 - Math.min(1, t.leftS / 1.2);
+          if (fill > 0.02) this.disc(t.pos[0], y + 0.005, t.pos[2], rad * fill, col, 0.25 + 0.35 * fill);
           this.ring(t.pos[0], y + 0.01, t.pos[2], rad, 0xffffff, 0.9);
           this.ring(t.pos[0], y + 0.02, t.pos[2], rad * k, col, 0.95);
           this.ring(t.pos[0], y + 0.02, t.pos[2], 0.35, 0xffffff, pulse);

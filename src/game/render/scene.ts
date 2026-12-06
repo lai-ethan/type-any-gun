@@ -429,6 +429,7 @@ export class GameScene {
   }
 
   setDarkness(on: boolean): void {
+    on = on || !!this.targets?.robots.bossDark; // WIRING (boss art): the Lamplighter's phase 3 dims the room.
     if (on === this.dark) return;
     this.dark = on;
     this.applyDarkness();
