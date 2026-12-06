@@ -18,7 +18,7 @@ Open the localhost URL that Vite prints in a desktop Chromium browser (Chrome, E
 | W A S D | move |
 | Mouse | look |
 | Click | fire (hold for automatic guns; charge guns fire on release) |
-| Space | jump (tap for a short hop, hold for full height) |
+| Space | jump (tap for a short hop, hold for full height; hold while running to climb steps and pull up onto ledges) |
 | C or V | crouch; slide when running |
 | Shift | dash (a moment of invulnerability, then a fast run; 1 s cooldown) |
 | R | reload |

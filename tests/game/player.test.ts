@@ -147,6 +147,84 @@ describe('stepPlayer: collisions and bounds', () => {
   });
 });
 
+describe('stepPlayer: steps and ledges', () => {
+  // Three steps of 0.7 m, 1.4 m deep, climbing along -z, then a 2.8 m-high top.
+  const stairs: AABB[] = [0, 1, 2].map((i) => ({ min: [-2, 0, -2 - (i + 1) * 1.4], max: [2, (i + 1) * 0.7, -2 - i * 1.4] }));
+  stairs.push({ min: [-2, 0, -12], max: [2, 2.8, -6.2] });
+
+  it('with jump held, runs up a stair of 0.7 m steps without stopping or losing speed', () => {
+    const p = player([0, 0, 0]);
+    run(p, { fwd: 1 }, 12, stairs); // up to speed, not yet at the stairs
+    let slowest = Infinity;
+    for (let i = 0; i < 60; i++) {
+      run(p, { fwd: 1, jump: true }, 1, stairs);
+      if (p.pos[2] > -7) slowest = Math.min(slowest, Math.abs(p.vel[2]));
+    }
+    expect(p.pos[1]).toBeCloseTo(2.8, 6);
+    expect(p.pos[2]).toBeLessThan(-8);
+    expect(slowest).toBeGreaterThanOrEqual(PLAYER.speed - 1e-6);
+  });
+
+  it('without jump, a step is bumped into as before (a stop, no climb)', () => {
+    const p = player([0, 0, 0]);
+    run(p, { fwd: 1 }, 60, stairs);
+    expect(p.pos[1]).toBe(0);
+    expect(p.pos[2]).toBeCloseTo(-2 + PLAYER.radius, 6);
+  });
+
+  it('eases the eye up after a step instead of popping', () => {
+    const step: AABB = { min: [-2, 0, -3], max: [2, 0.7, -1] };
+    const p = player([0, 0, 0]);
+    run(p, { jump: true }, 1, [step]); // a hop on the spot; jump stays held
+    untilLanded(p, { jump: true });
+    run(p, { jump: true }, 30, [step]); // the landing dip settles
+    let lowest = 0;
+    for (let i = 0; i < 20; i++) {
+      run(p, { fwd: 1, jump: true }, 1, [step]);
+      lowest = Math.min(lowest, motionOf(p).eyeOffset);
+    }
+    expect(p.pos[1]).toBeCloseTo(0.7, 9);
+    expect(lowest).toBeLessThan(-0.3);
+    run(p, {}, 40, [step]);
+    expect(Math.abs(motionOf(p).eyeOffset)).toBeLessThan(0.01);
+  });
+
+  it('does not step up a low wall (0.9 m) on foot, but climbs it from a jump', () => {
+    const wall: AABB = { min: [-5, 0, -3], max: [5, 0.9, -2] };
+    const p = player([0, 0, 0]);
+    run(p, { fwd: 1 }, 30, [wall]);
+    expect(p.pos[2]).toBeCloseTo(-2 + PLAYER.radius, 6);
+    run(p, { fwd: 1, jump: true }, 1, [wall]);
+    run(p, { fwd: 1 }, 1, [wall]); // a tap: a short hop, not enough
+    run(p, { fwd: 1 }, 40, [wall]);
+    expect(p.pos[1]).toBe(0);
+    expect(p.pos[2]).toBeCloseTo(-2 + PLAYER.radius, 6);
+    run(p, { fwd: 1, jump: true }, 40, [wall]);
+    expect(p.pos[2]).toBeLessThan(-2);
+  });
+
+  it('never steps up into a ceiling', () => {
+    const step: AABB = { min: [-2, 0, -3], max: [2, 0.7, -1] };
+    const ceiling: AABB = { min: [-2, 2.2, -3], max: [2, 2.6, -1] };
+    const p = player([0, 0, 0]);
+    run(p, { fwd: 1 }, 10, [step, ceiling]);
+    run(p, { fwd: 1, jump: true }, 60, [step, ceiling]);
+    expect(p.pos[1]).toBe(0);
+    expect(p.pos[2]).toBeCloseTo(-1 + PLAYER.radius, 6);
+  });
+
+  it('climbs a ledge just missed in the air, but not a tall one', () => {
+    const ledge: AABB = { min: [-5, 0, -14], max: [5, 1.4, -2] };
+    const p = player([0, 0, 0]);
+    run(p, { fwd: 1, jump: true }, 60, [ledge]);
+    expect(p.pos[1]).toBeCloseTo(1.4, 6);
+    const tall: AABB = { min: [-5, 0, -14], max: [5, 2.2, -2] };
+    const q = player([0, 0, 0]);
+    run(q, { fwd: 1, jump: true }, 60, [tall]);
+    expect(q.pos[1]).toBe(0);
+  });
+});
+
 describe('stepPlayer: jumping', () => {
   it('jumps a low, quick arc: apex about 1.05 m, about 0.57 s in the air, and lands', () => {
     const p = player();

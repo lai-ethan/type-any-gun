@@ -2,7 +2,9 @@
 // acceleration and friction, crouch-slide, slide-hop and bunny-hop, air control
 // and air strafing, a low quick jump with coyote time, buffering and a variable
 // height, a dash with a moment of invulnerability) and collision with the
-// arena's solids and bounds. Pure: no three.js, no DOM, no clock. The game calls
+// arena's solids and bounds. Holding jump climbs: low steps (stairs, crates) are
+// run up without losing speed and a ledge just missed in the air is climbed, with
+// the eye easing up after either. Pure: no three.js, no DOM, no clock. The game calls
 // stepPlayer once per fixed sim step, before sim.step.
 //
 // `pos` is the player's feet; the player's body is a box `radius` wide on each side
@@ -85,6 +87,16 @@ export const PLAYER = {
   /** Horizontal speed kept when a dash ends: at least this multiple of `speed`. */
   dashCarry: 1.2,
 
+  /**
+   * With jump held, running into a solid whose top is at most this far above the feet
+   * steps up onto it (stairs, crates, a dais: STEP_H 0.7 in rooms.ts) without stopping, m.
+   */
+  stepUpM: 0.75,
+  /** In the air with jump held, a ledge at most this far above the feet is climbed onto (a jump that just misses), m. */
+  ledgeAssistM: 0.45,
+  /** The eye catches up with a step up at this rate, per second (exponential). */
+  stepSmoothRate: 16,
+
   radius: 0.4,
   eyeHeight: 1.6,
   /** Body height for collisions (eye plus a little head). */
@@ -155,7 +167,9 @@ export interface PlayerMotion {
   bobSide: number;
   /** 0..1 crouch amount (eased). */
   crouch: number;
-  /** Total eye height offset (bob, landing dip, crouch), m; add to eyeHeight. */
+  /** Eye lag behind a step up, m (≤ 0, easing back to 0). */
+  stepSmooth: number;
+  /** Total eye height offset (bob, landing dip, crouch, step lag), m; add to eyeHeight. */
   eyeOffset: number;
 
   /** What happened this step (sounds). Cleared at the start of each step. */
@@ -170,7 +184,7 @@ function newMotion(): PlayerMotion {
     dashLeft: 0, dashCooldown: 0, dashDx: 0, dashDz: 0, dashEntry: 0, dashGraceS: 0,
     sliding: false, slideS: 0, slideBoostCooldown: 0, bobPhase: 0,
     speed01: 0, hSpeed: 0, fovKick: 0, dashT: 0, dashReady01: 1, landImpulse: 0, strafeTilt: 0,
-    bob: 0, bobSide: 0, crouch: 0, eyeOffset: 0, events: [],
+    bob: 0, bobSide: 0, crouch: 0, stepSmooth: 0, eyeOffset: 0, events: [],
   };
 }
 
@@ -213,12 +227,37 @@ function overlaps(p: PlayerState, s: AABB): boolean {
     && z - r < s.max[2] - EPS && z + r > s.min[2] + EPS;
 }
 
-/** Moves along horizontal axis `a` (0 = x, 2 = z) by `d` and pushes the player out of solids and bounds. */
-function moveHorizontal(p: PlayerState, a: 0 | 2, d: number, solids: readonly AABB[], bounds: AABB): void {
+/** Does the player's box overlap any solid, or poke out of the top of `bounds`? */
+function blocked(p: PlayerState, solids: readonly AABB[], bounds: AABB): boolean {
+  if (p.pos[1] + PLAYER.height > bounds.max[1]) return true;
+  for (const s of solids) if (overlaps(p, s)) return true;
+  return false;
+}
+
+/**
+ * Moves along horizontal axis `a` (0 = x, 2 = z) by `d` and pushes the player out of
+ * solids and bounds. Running into a solid (within 60° of head-on) whose top is at most
+ * `stepUp` above the feet lifts the player onto it instead, if there is room there;
+ * returns how far it lifted.
+ */
+function moveHorizontal(p: PlayerState, a: 0 | 2, d: number, solids: readonly AABB[], bounds: AABB, stepUp = 0): number {
   const r = PLAYER.radius;
   p.pos[a] += d;
+  let lifted = 0;
   for (const s of solids) {
     if (!overlaps(p, s)) continue;
+    const rise = s.max[1] - p.pos[1];
+    // Only when heading into it (within 60° of straight on): grazing a crate's corner never pops you up.
+    if (d !== 0 && rise > EPS && rise <= stepUp && Math.abs(p.vel[a]) >= 0.5 * Math.hypot(p.vel[0], p.vel[2])) {
+      const y = p.pos[1];
+      p.pos[1] = s.max[1];
+      if (!blocked(p, solids, bounds)) {
+        lifted += rise;
+        if (p.vel[1] < 0) p.vel[1] = 0;
+        continue;
+      }
+      p.pos[1] = y;
+    }
     const toMin = s.min[a] - r;
     const toMax = s.max[a] + r;
     // Back out against the motion; when not moving along this axis, take the nearer side.
@@ -230,6 +269,7 @@ function moveHorizontal(p: PlayerState, a: 0 | 2, d: number, solids: readonly AA
   const hi = bounds.max[a] - r;
   if (p.pos[a] < lo) { p.pos[a] = lo; p.vel[a] = 0; }
   else if (p.pos[a] > hi) { p.pos[a] = hi; p.vel[a] = 0; }
+  return lifted;
 }
 
 /** Moves vertically by `d`; returns true when the player ends standing on something. */
@@ -432,10 +472,17 @@ export function stepPlayer(p: PlayerState, m: MoveInput, solids: readonly AABB[]
     if (hs > P.maxSpeed) setHSpeed(p, P.maxSpeed);
   }
 
-  // ---- move and collide
+  // ---- move and collide: on the ground a low step is walked up; in the air a ledge just
+  // missed is climbed (a rising jump keeps rising).
   const vyBefore = p.vel[1];
-  moveHorizontal(p, 0, p.vel[0] * dt, solids, bounds);
-  moveHorizontal(p, 2, p.vel[2] * dt, solids, bounds);
+  // Climbing is asked for with the jump key: held while running at stairs, each step is
+  // run up without a stop; held in the air, a ledge just missed is climbed. Without it a
+  // crate or a step is bumped into, as before.
+  const stepUp = !m.jump ? 0 : !wasAirborne ? P.stepUpM : P.ledgeAssistM;
+  const lifted = moveHorizontal(p, 0, p.vel[0] * dt, solids, bounds, stepUp)
+    + moveHorizontal(p, 2, p.vel[2] * dt, solids, bounds, stepUp);
+  // The eye follows a step up smoothly instead of popping.
+  if (lifted > 0) mo.stepSmooth = Math.max(-P.stepUpM, mo.stepSmooth - lifted);
   // Exact for constant gravity, so the jump apex does not depend on dt.
   const dy = p.vel[1] * dt - 0.5 * P.gravity * dt * dt;
   p.vel[1] -= P.gravity * dt;
@@ -473,5 +520,7 @@ export function stepPlayer(p: PlayerState, m: MoveInput, solids: readonly AABB[]
   const bobAmp = onFeet ? P.bobM * mo.speed01 : 0;
   mo.bob = ease(mo.bob, -bobAmp * Math.abs(Math.sin(mo.bobPhase)), 20, dt);
   mo.bobSide = ease(mo.bobSide, bobAmp * 0.6 * Math.cos(mo.bobPhase), 20, dt);
-  mo.eyeOffset = mo.bob - mo.landImpulse * P.landDipM - mo.crouch * P.crouchDropM;
+  mo.stepSmooth *= Math.exp(-P.stepSmoothRate * dt);
+  if (mo.stepSmooth > -1e-4) mo.stepSmooth = 0;
+  mo.eyeOffset = mo.bob - mo.landImpulse * P.landDipM - mo.crouch * P.crouchDropM + mo.stepSmooth;
 }
