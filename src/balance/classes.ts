@@ -50,7 +50,7 @@ export const CLASS_BOUNDS: Readonly<Record<string, ClassBounds>> = {
 export interface SubClass { id: string; match: RegExp; kinds?: readonly Emitter['kind'][]; bounds: ClassBounds }
 export const SUBCLASSES: readonly SubClass[] = [
   { id: 'doublebarrel', match: /\b(double[- ]?barrel(?:l?ed)?|coach ?gun|sawn[- ]?off|sawed[- ]?off|side[- ]?by[- ]?side)\b/i, kinds: ['spread', 'single', 'burst'],
-    bounds: { magazine: [2, 2], reloadS: [2.2, 3], rate: [2.5, 4], spreadDeg: [12, 26], count: [6, 12] } },
+    bounds: { magazine: [2, 2], reloadS: [2.2, 3], rate: [2.5, 4], spreadDeg: [8, 16], count: [6, 10] } },
   { id: 'revolver', match: /\b(revolver|six[- ]?shooter|six[- ]?gun|colt|peacemaker)\b/i, kinds: ['single', 'burst'],
     bounds: { magazine: [6, 6], reloadS: [1.8, 2.6], rate: [1.5, 3], spreadDeg: [0, 2], count: [1, 1] } },
   { id: 'bolt', match: /\bbolt[- ]?(action)?\b|\b(lever[- ]?action|musket|hunting rifle)\b/i, kinds: ['single', 'burst', 'charge'],

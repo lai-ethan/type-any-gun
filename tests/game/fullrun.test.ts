@@ -101,5 +101,6 @@ describe('full runs through the acts (bot)', () => {
     const a = await playRun(DECENT[1]!, 7, { maxSimS: 120 });
     const b = await playRun(DECENT[1]!, 7, { maxSimS: 120 });
     expect(describeResult(a)).toBe(describeResult(b));
-  });
+    // Two 120 s runs take about 5 s alone (rooms now clear sooner, so they reach act II): more under a full parallel run.
+  }, 30_000);
 });

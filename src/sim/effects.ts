@@ -47,14 +47,13 @@ export const DEATH_NEAR_M = 6;
 /** onKillStreak: fires on every Nth kill of a streak (the rule's n, else this); losing a pip ends the streak. */
 export const KILL_STREAK_N = 3;
 
-// Triggers the sim runs before recipe/schema.ts lists them (the interpreter adds them to the
-// Trigger union): keyed by name, so their rules fire here the moment normalize lets them through.
+// Crouch and kill-streak triggers (recipe/schema.ts Trigger).
 /** The crouch key's press edge, at the feet. */
-export const ON_CROUCH = 'onCrouch' as Trigger;
+export const ON_CROUCH: Trigger = 'onCrouch';
 /** Twice a second while crouched on the ground (sliding counts), at the feet. */
-export const WHILE_CROUCHING = 'whileCrouching' as Trigger;
+export const WHILE_CROUCHING: Trigger = 'whileCrouching';
 /** Every Nth kill of a kill streak (see KILL_STREAK_N), at the kill. */
-export const ON_KILL_STREAK = 'onKillStreak' as Trigger;
+export const ON_KILL_STREAK: Trigger = 'onKillStreak';
 /** Rules whose n is a streak length, not a count of dispatches (nth() leaves them alone). */
 const OWN_N = new Set<string>([ON_KILL_STREAK]);
 
@@ -345,10 +344,12 @@ export function afterStep(sim: Sim, events: SimEvent[]): void {
       if (rule.trigger === 'onRoomStart' && SUMMONS.has(rule.effect.kind)) dispatch(sim, r, 'onRoomStart', gunCtx(sim), events, i);
     }
   }
-  // The kill streak runs whatever the gun (a gun changed mid-streak keeps it); a pip lost ends it.
+  // The kill streak runs whatever the gun (a gun changed mid-streak keeps it); being hit ends it (a pip
+  // lost, here or between steps, or a hit a shield or armour took).
   const n = events.length;
   const pips = sim.player.pips;
   if (pips < es.pips) es.streak = 0;
+  for (let i = 0; i < n; i++) if (events[i]!.t === 'playerHurt') { es.streak = 0; break; }
   es.pips = pips;
   if (r.rules.length === 0) {
     for (let i = 0; i < n; i++) { const ev = events[i]!; if (ev.t === 'kill' && isEnemyKill(sim, ev.target)) es.streak++; }
