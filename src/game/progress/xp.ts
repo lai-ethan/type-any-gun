@@ -3,9 +3,11 @@
 // bonus, a feature, a skin or a title) so there is always a next thing to
 // chase. Nothing here ever limits what the player may type.
 //
-// Curve intent: level 2 after the first run, level 5 in about five runs,
-// level 10 around run 15, level 30 is a long-term goal (~100 runs, faster with
-// wins, tiers and challenges).
+// Curve intent: a first run that reaches the middle of act I gains a level;
+// levels 2–6 come one every one or two runs; then each level costs a little
+// more, so level 10 is around run 15 and everything but cosmetics is on the
+// track by level 24 (~50–70 runs); level 30 is a long-term goal (~100 runs,
+// faster with wins, tiers and challenges).
 //
 // Pure.
 
@@ -13,10 +15,10 @@ import type { ActNumber } from './acts';
 
 export const MAX_LEVEL = 30;
 
-/** XP from level L to L+1: 300 + 100(L−1) + 8(L−1)². L1→2 = 300, L10→11 = 1848, L29→30 = 9372. */
+/** XP from level L to L+1: 100 + 140(L−1) + 10(L−1)². L1→2 = 100, L2→3 = 250, L5→6 = 820, L10→11 = 2170, L29→30 = 9180. */
 export function xpToNext(level: number): number {
   const k = Math.max(0, Math.trunc(level) - 1);
-  return 300 + 100 * k + 8 * k * k;
+  return 100 + 140 * k + 10 * k * k;
 }
 
 /** Total XP needed to reach `level` from level 1. */
@@ -63,12 +65,13 @@ export interface XpInput {
 /**
  * XP table. Intent: depth matters most (a node in act 3 is worth 3 in act 1),
  * kills and score add a little so a good run feels rewarded, a win is a big
- * spike. Typical: death at act 1 step 4 ≈ 250–350 XP; reaching act 2 ≈ 700;
- * a win ≈ 2500 before multipliers.
+ * spike. Typical: death at act 1 step 2 ≈ 110 XP (a level, the first time);
+ * death at act 1 step 4 ≈ 300–350; reaching act 2 ≈ 700; a win ≈ 3000 before
+ * multipliers.
  */
 export const XP_TABLE = {
   /** Per node cleared, × the act. */
-  node: 20,
+  node: 30,
   elite: 30,
   /** Per boss, × its act. */
   boss: 150,
@@ -117,8 +120,9 @@ export type Feature = 'hangar' | 'locker' | 'daily' | 'overclock' | 'challenges'
 const u = (kind: UnlockKind, id: string, label: string): Unlock => ({ kind, id, label });
 
 /**
- * Level → what it unlocks. Level 1 is the starting kit. Slots come every 3–6
- * levels (2 base + 7 = 9 at level 28) so chip choices stay tight for a while.
+ * Level → what it unlocks. Level 1 is the starting kit. Slots come every 2–5
+ * levels (2 base + 7 = 9 at level 24) so chip choices stay tight for a while;
+ * past 24 the track is cosmetics and titles.
  */
 export const UNLOCK_TRACK: Readonly<Record<number, readonly Unlock[]>> = {
   1: [u('feature', 'hangar', 'Hangar'), u('feature', 'challenges', 'Challenge list'), u('chip', 'sprinter', 'Chip: Sprinter'),
@@ -144,12 +148,12 @@ export const UNLOCK_TRACK: Readonly<Record<number, readonly Unlock[]>> = {
   20: [u('chip', 'rewind', 'Chip: Rewind'), u('skin', 'gun-obsidian', 'Gun finish: Obsidian')],
   21: [u('skin', 'gun-camo', 'Gun finish: Camo')],
   22: [u('slot', 'slot-8', '8th chip slot'), u('chip', 'editor', 'Chip: Editor')],
-  23: [u('title', 'veteran', 'Title: Veteran')],
-  24: [u('startBonus', 'rare-find', 'Start bonus: Rare Find'), u('skin', 'arm-ember', 'Arm wrap: Ember')],
+  23: [u('chip', 'overclock-core', 'Chip: Overclock Core'), u('title', 'veteran', 'Title: Veteran')],
+  24: [u('slot', 'slot-9', '9th chip slot'), u('startBonus', 'rare-find', 'Start bonus: Rare Find')],
   25: [u('skin', 'arm-frost', 'Arm wrap: Frost')],
-  26: [u('chip', 'overclock-core', 'Chip: Overclock Core')],
+  26: [u('skin', 'arm-ember', 'Arm wrap: Ember')],
   27: [u('title', 'ace', 'Title: Ace')],
-  28: [u('slot', 'slot-9', '9th chip slot'), u('skin', 'gun-prism', 'Gun finish: Prism')],
+  28: [u('skin', 'gun-prism', 'Gun finish: Prism')],
   29: [u('skin', 'gun-aurora', 'Gun finish: Aurora')],
   30: [u('title', 'wordsmith', 'Title: Wordsmith'), u('skin', 'pilot-crown', 'Visor: Crown')],
 };
@@ -175,4 +179,33 @@ export function nextUnlockOf(level: number, kind: UnlockKind): { level: number; 
     if (x) return { level: l, unlock: x };
   }
   return null;
+}
+
+/** The next level that unlocks anything, and what (labels joined), for "next: Gun locker at level 2"; null at the top. */
+export function nextUnlock(level: number): { level: number; name: string } | null {
+  for (let l = Math.max(1, Math.trunc(level)) + 1; l <= MAX_LEVEL; l++) {
+    const us = UNLOCK_TRACK[l] ?? [];
+    if (us.length) return { level: l, name: us.map((x) => x.label).join(', ') };
+  }
+  return null;
+}
+
+/** One line of the end-of-run XP reveal: the bar before and after it, and the levels it crossed. */
+export interface RevealStep { label: string; xp: number; from: LevelInfo; to: LevelInfo; levelUps: number[] }
+
+/**
+ * The level-up reveal: starting at `xpBefore`, each XP line in turn moves the bar (from → to)
+ * and names the levels it crossed, so the screen can fill the bar line by line and stop on
+ * each new level.
+ */
+export function levelUpReveal(xpBefore: number, lines: readonly { label: string; xp: number }[]): RevealStep[] {
+  let xp = Math.max(0, xpBefore);
+  return lines.map((l) => {
+    const from = levelFromXp(xp);
+    xp += l.xp;
+    const to = levelFromXp(xp);
+    const levelUps: number[] = [];
+    for (let lv = from.level + 1; lv <= to.level; lv++) levelUps.push(lv);
+    return { label: l.label, xp: l.xp, from, to, levelUps };
+  });
 }

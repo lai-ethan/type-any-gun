@@ -23,13 +23,14 @@ describe('level curve', () => {
     expect(levelFromXp(1e12)).toEqual({ level: MAX_LEVEL, into: 0, need: 0 });
     expect(levelFromXp(-5).level).toBe(1);
     expect(levelFromXp(NaN).level).toBe(1);
-    expect(levelFromXp(150)).toEqual({ level: 1, into: 150, need: 300 });
+    expect(levelFromXp(60)).toEqual({ level: 1, into: 60, need: 100 });
   });
 
   it('pacing: level 2 after a typical first run, level 30 is a long goal', () => {
     const firstRun = runXp(run({ nodesByAct: [3, 0, 0], kills: 60, score: 9000 })).total;
-    expect(firstRun).toBeGreaterThanOrEqual(xpToNext(1) * 0.6);
-    expect(firstRun).toBeLessThanOrEqual(xpToNext(1) * 1.5);
+    // One level from a decent first run (to act I step 4), not two.
+    expect(firstRun).toBeGreaterThanOrEqual(xpToNext(1));
+    expect(firstRun).toBeLessThan(xpToNext(1) + xpToNext(2));
     const win = runXp(run({ nodesByAct: [5, 5, 5], elites: 4, bosses: [1, 2, 3], objectives: 3, kills: 500, score: 90000, won: true })).total;
     expect(win).toBeGreaterThan(2000);
     // ~100 runs at an even mix of results reach 30.
@@ -44,7 +45,7 @@ describe('level curve', () => {
     expect(kills).toBe(300);
     expect(score).toBe(200);
     expect(b.lines.reduce((s, l) => s + l.xp, 0)).toBe(b.total);
-    expect(b.total).toBe(Math.round((5 * 20 + 2 * 40 + 300 + 200) * 1.5 * 1.2));
+    expect(b.total).toBe(Math.round((5 * 30 + 2 * 60 + 300 + 200) * 1.5 * 1.2));
     expect(runXp(run()).total).toBe(0);
   });
 });

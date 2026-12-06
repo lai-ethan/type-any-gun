@@ -15,7 +15,7 @@ import type { PerkPool } from './perks';
 import type { SaveData } from './save';
 import { START_BONUSES } from './starts';
 import { addRun, depthOf, type RunSummary } from './summary';
-import { levelFromXp, runXp, unlocksBetween, unlocksUpTo, type Feature, type Unlock, type XpBreakdown } from './xp';
+import { levelFromXp, levelUpReveal, runXp, unlocksBetween, unlocksUpTo, type Feature, type RevealStep, type Unlock, type XpBreakdown } from './xp';
 
 /** Everything the save has opened, in the shapes the other modules take. */
 export interface Profile {
@@ -90,6 +90,10 @@ export interface RunReport {
   newTier: number | null;
   /** The gun's locker card set a new best. */
   lockerBest: boolean;
+  /** The record line for that best ("New best for this gun · 12400"), shown apart from the unlocks; null when none. */
+  record: string | null;
+  /** The XP reveal: the run's lines then the challenges', each moving the level bar (levelUpReveal). */
+  reveal: RevealStep[];
   /** Rank on the daily board (1-based) or null. */
   dailyRank: number | null;
 }
@@ -142,6 +146,11 @@ export function applyRun(save: SaveData, run: RunSummary, gun: FinishedGun, xpMu
     challenges,
     newTier: after.maxTier > before.maxTier ? after.maxTier : null,
     lockerBest: isNewBest, dailyRank,
+    record: isNewBest ? `New best for this gun · ${run.score}` : null,
+    reveal: levelUpReveal(save.xp, [
+      ...xp.lines,
+      ...challenges.map((c) => ({ label: `Challenge: ${c.name}`, xp: c.xp })),
+    ]),
   };
 }
 
