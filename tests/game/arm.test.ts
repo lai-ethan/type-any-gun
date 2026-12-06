@@ -3,6 +3,7 @@ import { arm, RANGE_ROOM } from '../../src/game/arm';
 import { budgetForRoom } from '../../src/balance/budget';
 import { measure, targetDps } from '../../src/balance/range';
 import { matchRecipe } from '../../src/interpret/matcher';
+import { STARTER, normalize } from '../../src/recipe/schema';
 
 describe('arm', () => {
   it('calibrates a typed gun for the range (room 1) before it is equipped', async () => {
@@ -22,5 +23,12 @@ describe('arm', () => {
     const typed = await matchRecipe('pistol');
     expect(arm(typed, 8)).toEqual(arm(typed, 8));
     expect(measure(arm(typed, 8)).dps).toBeGreaterThan(measure(arm(typed)).dps);
+  });
+
+  it('calibrates through the given calibrator at the room budget (the run and range inject one in tests)', () => {
+    const seen: number[] = [];
+    const r = normalize(STARTER);
+    expect(arm(r, 3, (x, b) => { seen.push(b); return x; })).toBe(r);
+    expect(seen).toEqual([budgetForRoom(3)]);
   });
 });

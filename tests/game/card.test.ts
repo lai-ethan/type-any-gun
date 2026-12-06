@@ -6,13 +6,13 @@ import { STARTER, normalize } from '../../src/recipe/schema';
 
 function state(over: Partial<RunState> = {}): RunState {
   const recipe = normalize({ ...STARTER, look: { ...STARTER.look, name: 'Shotgun of Shotguns' } });
-  return { phase: 'dead', room: 5, prompts: ['shotgun that fires smaller shotguns', 'it also bounces', 'bigger bullets'], recipe, kills: 42, startedAt: 1_000, seed: 3, ...over };
+  return { phase: 'dead', room: 5, prompts: ['shotgun that fires smaller shotguns', 'it also bounces', 'bigger bullets'], recipe, kills: 42, startedAt: 1_000, fightS: 187, seed: 3, ...over };
 }
 
 group('cardLines', () => {
-  it('has the gun name, every prompt in order, the description, the room, kills and m:ss', () => {
+  it('has the gun name, every prompt in order, the description, the room, kills and m:ss of fight time', () => {
     const s = state();
-    const lines = cardLines(s, 1_000 + 187_000);
+    const lines = cardLines(s);
     expect(lines[0]).toBe('Shotgun of Shotguns');
     const i = lines.indexOf('“shotgun that fires smaller shotguns”');
     expect(i).toBeGreaterThan(0);
@@ -22,30 +22,32 @@ group('cardLines', () => {
     expect(stats).toBeDefined();
     expect(stats).toContain('42 kills');
     expect(stats).toContain('3:07');
+    // Fight time only: the wall-clock start of the run plays no part.
+    expect(cardLines(state({ startedAt: 0, fightS: 59.9 })).find((l) => l.includes('Room 5'))).toContain('0:59');
   });
 
   it('cuts long prompt lists to the first and the last four, with a "+N more" line', () => {
     const prompts = ['first gun', ...Array.from({ length: 9 }, (_, k) => `change ${k + 1}`)];
-    const lines = cardLines(state({ prompts }), 1_000);
+    const lines = cardLines(state({ prompts }));
     const i = lines.indexOf('“first gun”');
     expect(lines.slice(i, i + 6)).toEqual(['“first gun”', '+5 more', '+ change 6', '+ change 7', '+ change 8', '+ change 9']);
     expect(lines.some((l) => l === '+ change 5')).toBe(false);
     // At the limit nothing is cut.
     const five = prompts.slice(0, CARD_MAX_PROMPTS);
-    const all = cardLines(state({ prompts: five }), 1_000);
+    const all = cardLines(state({ prompts: five }));
     expect(all.filter((l) => l.startsWith('+')).length).toBe(CARD_MAX_PROMPTS - 1);
     expect(all.some((l) => l.endsWith('more'))).toBe(false);
     // One over the limit: a "+1 more" line would hide only one, so all six show.
-    const six = cardLines(state({ prompts: prompts.slice(0, CARD_MAX_PROMPTS + 1) }), 1_000);
+    const six = cardLines(state({ prompts: prompts.slice(0, CARD_MAX_PROMPTS + 1) }));
     expect(six.filter((l) => l.startsWith('+ ')).length).toBe(CARD_MAX_PROMPTS);
     expect(six.some((l) => l.endsWith('more'))).toBe(false);
-    const seven = cardLines(state({ prompts: prompts.slice(0, CARD_MAX_PROMPTS + 2) }), 1_000);
+    const seven = cardLines(state({ prompts: prompts.slice(0, CARD_MAX_PROMPTS + 2) }));
     expect(seven).toContain('+2 more');
   });
 
   it('says BOSS for the boss room, 1 kill in the singular, and a run with no prompt yet', () => {
-    expect(cardLines(state({ room: 8, kills: 1 }), 1_000).find((l) => l.includes('Room 8'))).toMatch(/Room 8 \(boss\).*1 kill\b/);
-    const lines = cardLines(state({ prompts: [], room: 1, kills: 0 }), 1_000);
+    expect(cardLines(state({ room: 8, kills: 1 })).find((l) => l.includes('Room 8'))).toMatch(/Room 8 \(boss\).*1 kill\b/);
+    const lines = cardLines(state({ prompts: [], room: 1, kills: 0 }));
     expect(lines[0]).toBe('Shotgun of Shotguns');
     expect(lines.find((l) => l.includes('Room 1'))).toContain('0 kills');
   });
@@ -80,7 +82,7 @@ group('layoutCard', () => {
     const long = (w: string) => Array.from({ length: 60 }, () => w).join(' ').slice(0, 300);
     const prompts = [long('first'), ...Array.from({ length: 9 }, (_, k) => long(`change${k}`))];
     const recipe = normalize({ ...STARTER, look: { ...STARTER.look, name: 'W'.repeat(18) + ' ' + 'W'.repeat(21) } });
-    const p = cardParts(state({ prompts, recipe, room: 88, kills: 99999 }), 10_000_000);
+    const p = cardParts(state({ prompts, recipe, room: 88, kills: 99999, fightS: 9_999 }));
     const boxes = layoutCard({ ...p, description: long('describe').slice(0, 140) }, mono);
     checkLayout(boxes);
     expect(boxes.filter((b) => b.role === 'change')).toHaveLength(8); // four changes, two lines each
@@ -89,20 +91,20 @@ group('layoutCard', () => {
 
   it('a long gun name shrinks onto one line, then two, before it is ever cut', () => {
     const name = 'A Shotgun That Fires Smaller Shotguns';
-    const p = cardParts(state({ recipe: normalize({ ...STARTER, look: { ...STARTER.look, name } }) }), 1_000);
+    const p = cardParts(state({ recipe: normalize({ ...STARTER, look: { ...STARTER.look, name } }) }));
     const names = layoutCard(p, mono).filter((b) => b.role === 'name');
     expect(names.map((b) => b.text).join(' ')).toBe(name);
     expect(names[0]!.size).toBeLessThan(64);
     // A name too wide for one line at the smallest one-line size goes to two lines, whole.
     const wide = 'WWWWWWWWWWWWWWWWWWWW WWWWWWWWWWWWWWWWWWW';
-    const two = layoutCard(cardParts(state({ recipe: normalize({ ...STARTER, look: { ...STARTER.look, name: wide } }) }), 1_000), mono).filter((b) => b.role === 'name');
+    const two = layoutCard(cardParts(state({ recipe: normalize({ ...STARTER, look: { ...STARTER.look, name: wide } }) })), mono).filter((b) => b.role === 'name');
     expect(two).toHaveLength(2);
     expect(two.map((b) => b.text).join(' ')).toBe(wide);
   });
 
   it('typical prompts are shown whole: a change wraps to a second line rather than being cut', () => {
     const change = 'it also bounces off walls and splits into three smaller freezing bullets when it hits anything at all';
-    const p = cardParts(state({ prompts: ['freezing bouncy minigun', change] }), 1_000);
+    const p = cardParts(state({ prompts: ['freezing bouncy minigun', change] }));
     const boxes = layoutCard(p, mono);
     checkLayout(boxes);
     const lines = boxes.filter((b) => b.role === 'change');

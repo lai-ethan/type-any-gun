@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Run, type Phase } from '../../src/game/run';
+import { Run, clipPrompts, gunDescription, promptLines, type Interpreter, type Phase } from '../../src/game/run';
 import { MIN_SPAWN_DIST, OVERTIME_LIVE_CAP, layoutFor, wavesFor, type Layout } from '../../src/game/rooms';
 import { budgetForRoom } from '../../src/balance/budget';
 import { calibrate } from '../../src/balance/range';
@@ -17,7 +17,7 @@ interface Rig {
   sims: { layout: Layout; seed: number }[]; phases: Phase[]; rooms: number[];
 }
 
-function rig(opts: { realInterpret?: boolean; realCalibrate?: boolean } = {}): Rig {
+function rig(opts: { realInterpret?: boolean; realCalibrate?: boolean; interpret?: Interpreter } = {}): Rig {
   const hud = fakeHud();
   const interp = fakeInterpreter();
   const budgets: number[] = [];
@@ -28,7 +28,7 @@ function rig(opts: { realInterpret?: boolean; realCalibrate?: boolean } = {}): R
     hud,
     interpretDeps: {},
     makeSim(layout, seed) { sims.push({ layout, seed }); return makeSim(layout, seed); },
-    interpret: opts.realInterpret ? interpret : interp.fn,
+    interpret: opts.interpret ?? (opts.realInterpret ? interpret : interp.fn),
     calibrate: (r, b) => { budgets.push(b); return opts.realCalibrate ? calibrate(r, b) : r; },
     ask(label) { asks.push(label); },
     on: { onRoom() { rooms.push(run.state.room); } },
@@ -403,3 +403,116 @@ describe('Run: pips and death', () => {
     expect(r.interp.calls.at(-1)).toEqual({ text: 'again', previous: undefined });
   });
 });
+
+/** What the range leaves on the HUD while it has it. */
+const RANGE_HUD = { room: 'RANGE', lines: ['“range gun”'], description: 'range gun: test', enemies: null, banner: null };
+
+describe('Run: while the range has the HUD (inactive)', () => {
+  it('a first gun that finishes building while inactive leaves the HUD alone; reactivating repaints the run', async () => {
+    const r = rig();
+    await r.run.start(SEED, 0);
+    const p = r.run.answer('a pistol');
+    r.run.setActive(false);
+    Object.assign(r.hud, RANGE_HUD);
+    await p;
+    expect(r.run.state.phase).toBe('fighting');
+    expect(r.hud).toMatchObject(RANGE_HUD);
+    const asks = r.asks.length;
+    r.run.setActive(true);
+    expect(r.hud).toMatchObject({ room: 'ROOM 1', lines: ['“a pistol”'], enemies: 5, banner: null });
+    expect(r.hud.description).toBe(gunDescription(r.run.sim.recipe, false));
+    expect(r.asks).toHaveLength(asks); // fighting: nothing to ask
+  });
+
+  it('a change that finishes while inactive loads the next room without touching the HUD', async () => {
+    const r = rig();
+    await reach(r, 1);
+    clearRoom(r.run);
+    const p = r.run.answer('bouncy');
+    r.run.setActive(false);
+    Object.assign(r.hud, RANGE_HUD);
+    await p;
+    expect(r.run.state.room).toBe(2);
+    expect(r.hud).toMatchObject(RANGE_HUD);
+    r.run.setActive(true);
+    expect(r.hud).toMatchObject({ room: 'ROOM 2', lines: ['“a pistol”', '+ bouncy'], banner: null, enemies: r.run.enemiesLeft() });
+    expect(r.hud.enemies).toBe(wavesFor(2).reduce((n, e) => n + e.count, 0));
+  });
+
+  it('a failed build while inactive asks again only once the run is active', async () => {
+    const fail: Interpreter = async () => { throw new Error('no gun'); };
+    const r = rig({ interpret: fail });
+    await r.run.start(SEED, 0);
+    expect(r.asks).toEqual(['Describe your gun']);
+    const p = r.run.answer('a pistol');
+    r.run.setActive(false);
+    Object.assign(r.hud, RANGE_HUD);
+    await expect(p).rejects.toThrow(/no gun/);
+    expect(r.run.state.phase).toBe('typing');
+    expect(r.asks).toEqual(['Describe your gun']);
+    expect(r.hud).toMatchObject(RANGE_HUD);
+    r.run.setActive(true);
+    expect(r.asks).toEqual(['Describe your gun', 'Describe your gun']);
+    expect(r.hud).toMatchObject({ room: 'ROOM 1', lines: [], banner: null, enemies: null });
+  });
+
+  it('reactivating asks the question still owed: the change after a cleared room', async () => {
+    const r = rig();
+    await reach(r, 1);
+    clearRoom(r.run);
+    r.run.setActive(false);
+    Object.assign(r.hud, RANGE_HUD);
+    r.run.setActive(true);
+    expect(r.asks.at(-1)).toBe('Room 1 cleared — type one change');
+    expect(r.hud.banner).toBe('Room 1 cleared — type one change');
+    expect(r.hud.room).toBe('ROOM 1');
+  });
+});
+
+describe('Run: fight time (the death card)', () => {
+  it('counts sim time of fights only, summed over rooms: not typing, building or walking about first', async () => {
+    const r = rig();
+    await r.run.start(SEED, 0);
+    tick(r.run, 600); // ten seconds before the first gun is typed
+    await r.run.answer('a pistol');
+    expect(r.run.state.fightS).toBe(0);
+    r.run.sim.player.invulnS = 1e9;
+    tick(r.run, 120);
+    killAll(r.run);
+    expect(r.run.state.phase).toBe('cleared');
+    expect(r.run.state.fightS).toBeCloseTo(120 * DT, 6);
+    tick(r.run, 300); // walking about in the cleared room
+    await r.run.answer('x');
+    r.run.sim.player.invulnS = 0;
+    tick(r.run, 60);
+    const ev: SimEvent[] = [];
+    r.run.sim.player.invulnS = 0;
+    r.run.sim.hurtPlayer(5, ev);
+    r.run.onSimEvents(ev);
+    expect(r.run.state.phase).toBe('dead');
+    expect(r.run.state.fightS).toBeCloseTo(180 * DT, 6);
+  });
+});
+
+describe('clipPrompts (the HUD corner and the death card)', () => {
+  it('keeps the first line, a "+N more" line and the last four once at least two would be hidden', () => {
+    const all = promptLines(['first gun', ...Array.from({ length: 9 }, (_, k) => `change ${k + 1}`)], []);
+    expect(clipPrompts(all)).toEqual(['“first gun”', '+5 more', '+ change 6', '+ change 7', '+ change 8', '+ change 9']);
+    expect(clipPrompts(all.slice(0, 6))).toEqual(all.slice(0, 6)); // only one would hide: all show
+    expect(clipPrompts(all.slice(0, 7))).toEqual([all[0], '+2 more', ...all.slice(3, 7)]);
+    expect(clipPrompts([])).toEqual([]);
+  });
+
+  it('caps the run HUD corner, a change still building staying in view', async () => {
+    const r = rig();
+    await reach(r, 1);
+    for (let i = 1; i <= 7; i++) { clearRoom(r.run); await r.run.answer(`change ${i}`); }
+    expect(r.hud.lines).toEqual(['“a pistol”', '+3 more', '+ change 4', '+ change 5', '+ change 6', '+ change 7']);
+    clearRoom(r.run);
+    const p = r.run.answer('late one');
+    expect(r.hud.lines.at(-1)).toBe('+ late one…');
+    expect(r.hud.lines).toHaveLength(6);
+    await p;
+  }, 30_000);
+});
+

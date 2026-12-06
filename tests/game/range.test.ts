@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DUMMY_RESPAWN_S, DUMMY_SPOTS, Range, newGunText } from '../../src/game/range';
 import { RANGE_LAYOUT } from '../../src/game/rooms';
+import { gunDescription, type Interpreter } from '../../src/game/run';
 import { budgetForRoom } from '../../src/balance/budget';
 import { STARTER, normalize, type Recipe } from '../../src/recipe/schema';
 import { DT } from '../../src/sim/sim';
@@ -9,12 +10,12 @@ import { fakeHud, fakeInterpreter, makeSim } from './fakes';
 
 const IDLE: FireInput = { held: false, pressed: false, reload: false };
 
-function range() {
+function range(interpret?: Interpreter) {
   const hud = fakeHud();
   const interp = fakeInterpreter();
   const budgets: number[] = [];
   const r = new Range({
-    hud, interpretDeps: {}, makeSim, interpret: interp.fn,
+    hud, interpretDeps: {}, makeSim, interpret: interpret ?? interp.fn,
     calibrate: (x, b) => { budgets.push(b); return x; },
   });
   return { r, hud, interp, budgets };
@@ -27,6 +28,10 @@ describe('newGunText', () => {
     expect(newGunText('new:laser')).toBe('laser');
     expect(newGunText('newt cannon')).toBeNull();
     expect(newGunText('make it new')).toBeNull();
+    // Nothing after it: an empty fresh gun.
+    expect(newGunText('new:')).toBe('');
+    expect(newGunText('new ')).toBe('');
+    expect(newGunText('new')).toBe('');
   });
 });
 
@@ -99,4 +104,65 @@ describe('Range', () => {
     await r.type('new rocket');
     expect(gun.look.name).toBe('run gun');
   });
+
+  it('"new:" or "new" with nothing after it is blank: nothing builds, no empty prompt line', async () => {
+    const { r, hud, interp } = range();
+    const gun = normalize({ ...STARTER, look: { ...STARTER.look, name: 'run gun' } });
+    r.enter(gun, ['a pistol']);
+    for (const t of ['new:', 'new ', ' NEW : ', 'new']) {
+      const res = await r.type(t);
+      expect(res.recipe).toBe(r.sim.recipe);
+    }
+    expect(interp.calls).toHaveLength(0);
+    expect(r.prompts).toEqual(['a pistol']);
+    expect(hud.lines).toEqual(['“a pistol”']);
+    expect(r.building).toBe(false);
+  });
+
+  it('caps the corner: the first prompt, "+N more" and the last four', () => {
+    const { r, hud } = range();
+    r.enter(normalize(STARTER), ['first gun', ...Array.from({ length: 9 }, (_, k) => `change ${k + 1}`)]);
+    expect(hud.lines).toEqual(['“first gun”', '+5 more', '+ change 6', '+ change 7', '+ change 8', '+ change 9']);
+  });
 });
+
+/** What the run leaves on the HUD while it has it. */
+const RUN_HUD = { room: 'ROOM 3', lines: ['“run gun”', '+ faster'], description: 'run gun: test', enemies: 7, banner: 'Room 3 cleared — type one change' };
+
+describe('Range: while the run has the HUD (inactive)', () => {
+  it('a build that finishes while inactive leaves the HUD alone; reactivating repaints the range', async () => {
+    const { r, hud } = range();
+    const p = r.type('heavy');
+    r.setActive(false);
+    Object.assign(hud, RUN_HUD);
+    await p;
+    expect(r.prompts).toEqual(['heavy']);
+    expect(hud).toMatchObject(RUN_HUD);
+    r.setActive(true);
+    expect(hud).toMatchObject({ room: 'RANGE', lines: ['“heavy”'], enemies: null, banner: null });
+    expect(hud.description).toBe(gunDescription(r.sim.recipe, false));
+  });
+
+  it('a failed build while inactive leaves the HUD alone too', async () => {
+    const { r, hud } = range(async () => { throw new Error('no gun'); });
+    const p = r.type('heavy');
+    r.setActive(false);
+    Object.assign(hud, RUN_HUD);
+    await expect(p).rejects.toThrow(/no gun/);
+    expect(r.building).toBe(false);
+    expect(hud).toMatchObject(RUN_HUD);
+    r.setActive(true);
+    expect(hud).toMatchObject({ room: 'RANGE', lines: [], enemies: null, banner: null });
+  });
+
+  it('entering while inactive paints nothing until it is made active', () => {
+    const { r, hud } = range();
+    r.setActive(false);
+    Object.assign(hud, RUN_HUD);
+    r.enter(normalize(STARTER), ['a pistol']);
+    expect(hud).toMatchObject(RUN_HUD);
+    r.setActive(true);
+    expect(hud).toMatchObject({ room: 'RANGE', lines: ['“a pistol”'], enemies: null, banner: null });
+  });
+});
+

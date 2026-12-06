@@ -96,7 +96,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
       onRoom: (sim, layout) => { if (mode === 'run') enterSim(sim, layout, true); },
       onDead: (state) => {
         // The card replaces the plain death notice; the cursor comes back for its Save button.
-        deathCard = cardElement(state, Date.now());
+        deathCard = cardElement(state);
         if (mode === 'run') showDeathCard();
       },
     },
@@ -116,6 +116,8 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
       onGun: (r) => { if (mode === 'range') showGun(r); },
     },
   });
+  // The run has the HUD first; a build finishing in the inactive mode leaves the HUD alone.
+  range.setActive(false);
   const active = (): Run | Range => (mode === 'run' ? run : range);
   const dead = () => mode === 'run' && run.state.phase === 'dead';
 
@@ -180,15 +182,17 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     if (mode === 'run') {
       mode = 'range';
       hud.hideCard();
+      run.setActive(false);
       range.enter(run.state.recipe, run.state.prompts);
       enterSim(range.sim, range.layout, true);
+      range.setActive(true);
     } else {
       mode = 'run';
-      run.showHud();
+      range.setActive(false);
       enterSim(run.sim, run.layout, false);
+      // Repaints the run's HUD and asks what it still owes (first gun, change, or after a failed build).
+      run.setActive(true);
       if (dead()) showDeathCard();
-      const label = run.prompt();
-      if (label) void openBox(label);
     }
   }
 

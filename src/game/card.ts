@@ -1,19 +1,19 @@
 // The death card (Task 15): what a player screenshots when a run ends. The gun's
 // name, the prompts that made it (the first in quotes, each change after a "+",
 // as the HUD corner shows them), its one-line description, the room reached,
-// kills and time. cardLines is the text alone (pure, for tests); renderCard
+// kills and fight time. cardLines is the text alone (pure, for tests); renderCard
 // draws it on a 1200 × 675 canvas in the game's flat style, in the gun's
 // colours; cardElement wraps that canvas with the restart hint and a button
 // that saves it as a PNG on this machine (no network).
 
 import { describe } from '../recipe/describe';
 import { isBossRoom } from './rooms';
-import { promptLines, type RunState } from './run';
+import { KEEP_LAST_PROMPTS, clipPrompts, promptLines, type RunState } from './run';
 
 export const CARD_W = 1200;
 export const CARD_H = 675;
 /** Prompt lists longer than this + 1 show the first, a "+N more" line and the last CARD_MAX_PROMPTS − 1. */
-export const CARD_MAX_PROMPTS = 5;
+export const CARD_MAX_PROMPTS = KEEP_LAST_PROMPTS + 1;
 export const CARD_FOOTER = 'Type Any Gun';
 export const RESTART_HINT = 'Enter — type a new gun';
 
@@ -27,27 +27,23 @@ export function formatTime(ms: number): string {
 
 export interface CardParts { name: string; prompts: string[]; description: string; stats: string; footer: string }
 
-/** The card's text, by part. */
-export function cardParts(s: RunState, now: number): CardParts {
-  const all = promptLines(s.prompts, []);
-  const keep = CARD_MAX_PROMPTS - 1;
-  // Cut only when at least two would be hidden: a "+1 more" line would take the room of the one it hides.
-  const hidden = all.length - 1 - keep;
-  const prompts = hidden >= 2 ? [all[0]!, `+${hidden} more`, ...all.slice(-keep)] : all;
+/** The card's text, by part. The time is fight time (sim seconds in rooms), not wall-clock. */
+export function cardParts(s: RunState): CardParts {
+  const prompts = clipPrompts(promptLines(s.prompts, []), CARD_MAX_PROMPTS - 1);
   const room = isBossRoom(s.room) ? `Room ${s.room} (boss)` : `Room ${s.room}`;
   const kills = `${s.kills} ${s.kills === 1 ? 'kill' : 'kills'}`;
   return {
     name: s.recipe.look.name,
     prompts,
     description: describe(s.recipe),
-    stats: `${room} · ${kills} · ${formatTime(now - s.startedAt)}`,
+    stats: `${room} · ${kills} · ${formatTime(s.fightS * 1000)}`,
     footer: CARD_FOOTER,
   };
 }
 
 /** The card's text, top to bottom: name, prompts, description, room · kills · time, footer. */
-export function cardLines(s: RunState, now: number): string[] {
-  const p = cardParts(s, now);
+export function cardLines(s: RunState): string[] {
+  const p = cardParts(s);
   return [p.name, ...p.prompts, p.description, p.stats, p.footer];
 }
 
@@ -194,8 +190,8 @@ function bodyBoxes(p: CardParts, k: number, top: number, measure: Measure): Card
 }
 
 /** The card drawn on a new 1200 × 675 canvas. */
-export function renderCard(s: RunState, now: number): HTMLCanvasElement {
-  const p = cardParts(s, now);
+export function renderCard(s: RunState): HTMLCanvasElement {
+  const p = cardParts(s);
   const canvas = document.createElement('canvas');
   canvas.width = CARD_W;
   canvas.height = CARD_H;
@@ -232,10 +228,10 @@ export function renderCard(s: RunState, now: number): HTMLCanvasElement {
  * The card as shown on death: the canvas (scaled to fit the window), the restart
  * hint and a "Save card" button that downloads the canvas as a PNG.
  */
-export function cardElement(s: RunState, now: number): HTMLElement {
+export function cardElement(s: RunState): HTMLElement {
   const root = document.createElement('div');
   root.className = 'death-card';
-  const canvas = renderCard(s, now);
+  const canvas = renderCard(s);
   canvas.className = 'death-card-image';
   root.appendChild(canvas);
 

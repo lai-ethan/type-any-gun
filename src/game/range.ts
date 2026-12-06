@@ -5,17 +5,15 @@
 // fresh gun; any other prompt changes the current one. Builds run one at a
 // time in the order typed. Pure: no three.js, no DOM, no clock.
 
-import { budgetForRoom } from '../balance/budget';
-import { calibrate as calibrateGun } from '../balance/range';
 import { interpret as interpretText, type InterpretDeps, type InterpretResult } from '../interpret/index';
 import type { Recipe } from '../recipe/schema';
 import type { Sim } from '../sim/sim';
 import type { SimEvent, Vec3 } from '../sim/types';
-import { RANGE_ROOM } from './arm';
+import { RANGE_ROOM, arm } from './arm';
 import type { Hud } from './hud';
 import { PLAYER } from './player';
 import { RANGE_LAYOUT, type Layout } from './rooms';
-import { gunDescription, promptLines, type Calibrator, type GunListener, type Interpreter } from './run';
+import { clipPrompts, gunDescription, promptLines, type Calibrator, type GunListener, type Interpreter } from './run';
 
 /** Dummies: hp 100, back 3 s after dying. Centres at chest height so a level shot hits. */
 export const DUMMY_HP = 100;
@@ -29,7 +27,7 @@ const EPS = 1e-9;
 
 /** The gun text of a prompt that asks for a fresh gun ("new laser", "new: laser"), else null. */
 export function newGunText(text: string): string | null {
-  const m = /^\s*new(?:\s*:\s*|\s+)(.*)$/i.exec(text);
+  const m = /^\s*new(?:\s*:\s*|\s+|$)(.*)$/i.exec(text);
   return m ? m[1]!.trim() : null;
 }
 
@@ -54,6 +52,8 @@ export class Range {
   private readonly homes = new Map<number, Vec3>();
   private readonly diedAt = new Map<number, number>();
   private queue: Promise<unknown> = Promise.resolve();
+  /** False while the run has the HUD (main.ts switches it): the range then writes nothing to it. */
+  private active = true;
 
   constructor(deps: RangeDeps) {
     this.deps = deps;
@@ -69,6 +69,13 @@ export class Range {
     return this.pending.length > 0;
   }
 
+  /** The range gets (true) or gives up (false) the HUD; becoming active repaints all of it. */
+  setActive(on: boolean): void {
+    if (on === this.active) return;
+    this.active = on;
+    if (on) this.showHud();
+  }
+
   /** Arrives from the run: holds a copy of its gun with its prompts, standing at the start. */
   enter(recipe: Recipe, prompts: readonly string[]): void {
     this.sim.setRecipe(recipe);
@@ -79,10 +86,10 @@ export class Range {
     this.showHud();
   }
 
-  /** Builds a typed gun (or change) and equips it; blank text changes nothing. */
+  /** Builds a typed gun (or change) and equips it; blank text (or "new" with nothing after it) changes nothing. */
   type(text: string): Promise<InterpretResult> {
     const t = text.trim();
-    if (t === '') return Promise.resolve({ recipe: this.sim.recipe, via: 'matcher', ms: 0, coverage: 1, modelMs: null });
+    if (t === '' || newGunText(t) === '') return Promise.resolve({ recipe: this.sim.recipe, via: 'matcher', ms: 0, coverage: 1, modelMs: null });
     this.pending.push(t);
     this.showPrompts();
     const run = this.queue.then(() => this.build(t));
@@ -112,7 +119,9 @@ export class Range {
     }
   }
 
+  /** Puts the range's room, banner and prompts on the HUD (only while active). */
   showHud(): void {
+    if (!this.active) return;
     const { hud } = this.deps;
     hud.setRoom('RANGE');
     hud.setEnemies(null);
@@ -129,8 +138,8 @@ export class Range {
       const previous = fresh === null && this.prompts.length > 0 ? this.sim.recipe : undefined;
       this.deps.on?.onBuild?.(gunText);
       const result = await (this.deps.interpret ?? interpretText)(gunText, previous, this.deps.interpretDeps);
-      // Priced as room 1 (arm()).
-      this.sim.setRecipe((this.deps.calibrate ?? calibrateGun)(result.recipe, budgetForRoom(RANGE_ROOM)));
+      // Priced as room 1.
+      this.sim.setRecipe(arm(result.recipe, RANGE_ROOM, this.deps.calibrate));
       built = true;
       if (fresh !== null) this.prompts = [];
       this.prompts.push(gunText);
@@ -145,8 +154,9 @@ export class Range {
   }
 
   private showPrompts(): void {
+    if (!this.active) return;
     const { hud } = this.deps;
-    hud.setPrompts(promptLines(this.prompts, this.pending));
+    hud.setPrompts(clipPrompts(promptLines(this.prompts, this.pending)));
     hud.setDescription(gunDescription(this.sim.recipe, this.building));
   }
 }

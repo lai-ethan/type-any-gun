@@ -17,22 +17,22 @@
 // at most OVERTIME_LIVE_CAP enemies are alive at once: what is due waits and
 // arrives as others die.
 
-import { budgetForRoom } from '../balance/budget';
-import { calibrate as calibrateGun } from '../balance/range';
 import { interpret as interpretText, type InterpretDeps, type InterpretResult } from '../interpret/index';
 import { STARTER, normalize, type Recipe } from '../recipe/schema';
 import { spawnEnemy, type EnemyKind } from '../sim/enemies';
 import type { Sim } from '../sim/sim';
 import type { SimEvent } from '../sim/types';
+import { arm, type Calibrator } from './arm';
 import type { Hud } from './hud';
 import { PLAYER } from './player';
 import { BOSS_ROOM, OVERTIME_LIVE_CAP, isBossRoom, layoutFor, pickSpawn, roomLabel, spawnCalls, unitsPerSpawn, wavesFor, type Layout, type WaveEntry } from './rooms';
 
 export type Phase = 'typing' | 'building' | 'fighting' | 'cleared' | 'dead';
-export interface RunState { phase: Phase; room: number; prompts: string[]; recipe: Recipe; kills: number; startedAt: number; seed: number }
+/** `fightS`: sim seconds spent fighting, summed over the run's rooms (the death card's time). */
+export interface RunState { phase: Phase; room: number; prompts: string[]; recipe: Recipe; kills: number; startedAt: number; fightS: number; seed: number }
 
 export type Interpreter = (text: string, previous: Recipe | undefined, deps: InterpretDeps) => Promise<InterpretResult>;
-export type Calibrator = (r: Recipe, budget: number) => Recipe;
+export type { Calibrator } from './arm';
 
 /** What the presentation hears about the gun: a build started (the gun comes apart), a gun is in hand. */
 export interface GunListener {
@@ -54,7 +54,7 @@ export interface RunDeps {
   makeSim(layout: Layout, seed: number): Sim;
   /** Defaults to interpret(). */
   interpret?: Interpreter;
-  /** Defaults to calibrate() from balance/range (what arm() does). */
+  /** What arm() calibrates with; defaults to calibrate() from balance/range. */
   calibrate?: Calibrator;
   /** The run wants an answer to `label` (first gun or change): open the text box. */
   ask?(label: string): void;
@@ -70,6 +70,19 @@ export function promptLines(prompts: readonly string[], pending: readonly string
   const line = (p: string, i: number) => (i === 0 ? `“${p}”` : `+ ${p}`);
   const n = prompts.length;
   return [...prompts.map(line), ...pending.map((p, i) => `${line(p, n + i)}…`)];
+}
+
+/** Corner lines past this many changes are cut (the HUD corner and the death card). */
+export const KEEP_LAST_PROMPTS = 4;
+
+/**
+ * A long prompt list cut to the first line, a "+N more" line and the last `keep`.
+ * Cut only when at least two would be hidden: a "+1 more" line would take the room of
+ * the one it hides.
+ */
+export function clipPrompts(lines: readonly string[], keep: number = KEEP_LAST_PROMPTS): string[] {
+  const hidden = lines.length - 1 - keep;
+  return hidden >= 2 ? [lines[0]!, `+${hidden} more`, ...lines.slice(-keep)] : [...lines];
 }
 
 /** The description line under the prompts. */
@@ -102,6 +115,11 @@ export class Run {
   private shownEnemies: number | null | undefined = undefined;
   /** What the build in progress answers. */
   private buildingFrom: 'typing' | 'cleared' = 'typing';
+  /**
+   * False while the range has the HUD (main.ts switches it): the run then writes nothing
+   * to the HUD and asks nothing; setActive(true) repaints and asks what is owed.
+   */
+  private active = true;
 
   constructor(deps: RunDeps) {
     this.deps = deps;
@@ -116,8 +134,22 @@ export class Run {
     this.state = this.fresh(seed, startedAt);
     this.loadRoom(1);
     this.showHud();
-    this.deps.ask?.(FIRST_GUN_LABEL);
+    this.ask(FIRST_GUN_LABEL);
     return Promise.resolve();
+  }
+
+  /**
+   * The run gets (true) or gives up (false) the HUD and the text box. Becoming active
+   * repaints the whole HUD and asks the question still owed, if any (the first gun, the
+   * change after a clear, or either again after a build failed while inactive).
+   */
+  setActive(on: boolean): void {
+    if (on === this.active) return;
+    this.active = on;
+    if (!on) return;
+    this.showHud();
+    const label = this.prompt();
+    if (label) this.ask(label);
   }
 
   /** The question the run is waiting on (the text box label), or null when it is not asking. */
@@ -138,7 +170,7 @@ export class Run {
     const t = text.trim();
     const current = this.state.recipe;
     if (from === 'typing' && t === '') {
-      this.deps.ask?.(FIRST_GUN_LABEL);
+      this.ask(FIRST_GUN_LABEL);
       return { recipe: current, via: 'matcher', ms: 0, coverage: 1, modelMs: null };
     }
     const gen = this.generation;
@@ -153,14 +185,14 @@ export class Run {
     let recipe: Recipe;
     try {
       result = await (this.deps.interpret ?? interpretText)(t, from === 'typing' ? undefined : current, this.deps.interpretDeps);
-      recipe = (this.deps.calibrate ?? calibrateGun)(result.recipe, budgetForRoom(room));
+      recipe = arm(result.recipe, room, this.deps.calibrate);
     } catch (err) {
       if (gen === this.generation && this.state.phase === 'building') {
         this.pending = null;
         this.setPhase(from);
         this.showPrompts();
         this.deps.on?.onGun?.(this.sim.recipe);
-        this.deps.ask?.(this.prompt()!);
+        this.ask(this.prompt()!);
       }
       throw err;
     }
@@ -216,8 +248,9 @@ export class Run {
     return n;
   }
 
-  /** Puts the run's room, enemies, banner and prompts back on the HUD (after the range had it). */
+  /** Puts the run's room, enemies, banner and prompts on the HUD (only while active). */
   showHud(): void {
+    if (!this.active) return;
     const { hud } = this.deps;
     hud.setRoom(roomLabel(this.state.room));
     hud.setBanner(this.banner());
@@ -229,7 +262,7 @@ export class Run {
   // ---------------------------------------------------------------- inside
 
   private fresh(seed: number, startedAt: number): RunState {
-    return { phase: 'typing', room: 1, prompts: [], recipe: normalize(STARTER), kills: 0, startedAt, seed };
+    return { phase: 'typing', room: 1, prompts: [], recipe: normalize(STARTER), kills: 0, startedAt, fightS: 0, seed };
   }
 
   /** A new sim for `room`: its layout, the player at the start, pips and gun carried over from the last sim. */
@@ -283,15 +316,17 @@ export class Run {
       const p = this.sim.player;
       p.pips = Math.min(PLAYER.pips, p.pips + 1);
     }
+    this.state.fightS += this.fightClock();
     this.setPhase('cleared');
-    this.deps.hud.setBanner(this.banner());
-    this.deps.ask?.(clearedLabel(this.state.room));
+    this.showBanner();
+    this.ask(clearedLabel(this.state.room));
   }
 
   private die(): void {
     this.pending = null;
+    this.state.fightS += this.fightClock();
     this.setPhase('dead');
-    this.deps.hud.setBanner(this.banner());
+    this.showBanner();
     this.showPrompts();
     this.deps.on?.onDead?.(this.state);
   }
@@ -315,7 +350,17 @@ export class Run {
     return n;
   }
 
+  /** Opens the text box, unless the range has it (setActive asks again later). */
+  private ask(label: string): void {
+    if (this.active) this.deps.ask?.(label);
+  }
+
+  private showBanner(): void {
+    if (this.active) this.deps.hud.setBanner(this.banner());
+  }
+
   private showEnemies(): void {
+    if (!this.active) return;
     const phase = this.state.phase;
     const n = phase === 'fighting' || phase === 'cleared' ? this.enemiesLeft() : null;
     if (n === this.shownEnemies) return;
@@ -324,8 +369,9 @@ export class Run {
   }
 
   private showPrompts(): void {
+    if (!this.active) return;
     const { hud } = this.deps;
-    hud.setPrompts(promptLines(this.state.prompts, this.pending === null ? [] : [this.pending]));
+    hud.setPrompts(clipPrompts(promptLines(this.state.prompts, this.pending === null ? [] : [this.pending])));
     hud.setDescription(gunDescription(this.sim.recipe, this.state.phase === 'building'));
   }
 }

@@ -19,6 +19,8 @@
     .hud-crosshair { position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px;
       border-radius: 50%; background: #fff; box-shadow: 0 0 2px #000; }
     .hud-corner { position: absolute; left: 16px; bottom: 16px; max-width: 42vw; }
+    /* The run and range send at most six lines (clipPrompts); the height cap keeps long wrapped prompts low too. */
+    .hud-prompts { max-height: 40vh; overflow: hidden; }
     .hud-prompts div:first-child { font-size: 17px; }
     .hud-prompts div + div { color: #9fe3a8; }
     .hud-description { margin-top: 6px; opacity: 0.8; font-size: 13px; }
