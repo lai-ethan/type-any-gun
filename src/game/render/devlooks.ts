@@ -70,6 +70,7 @@ w.__toMap = async (): Promise<string> => {
 };
 /** Hides the pause card (it opens whenever the page has no focus). */
 w.__nopause = (): void => {
-  document.querySelectorAll<HTMLElement>('.scr').forEach((e) => { if (e.querySelector('.scr-p-pause')) e.style.display = 'none'; });
+  // Hide the pause panel only: the .scr host is reused by the next screen.
+  document.querySelectorAll<HTMLElement>('.scr-p-pause').forEach((e) => { e.style.display = 'none'; });
 };
 export {};
