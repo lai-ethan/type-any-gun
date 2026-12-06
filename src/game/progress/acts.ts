@@ -1,0 +1,452 @@
+// Acts: a run is three acts. Each has its biome set, its enemy emphasis, its
+// gun budget and its own boss. composeRoom() replaces the old per-room wave
+// table and its overtime scaling (room 11 sent 144 swarm, room 20 sent 297):
+// a room is now bought with THREAT POINTS from the act's weighted roster, and
+// late difficulty comes from the mix, elites, affixes and boss behaviours —
+// never from head count. Hard caps: at most MAX_ROOM_UNITS enemies a room
+// (splitlings counted) and at most LIVE_CAP alive at once (the run already
+// holds spawns back to honour it).
+//
+// Enemy kinds are plain strings matching sim/enemies.ts SpawnKind (tests check
+// them against ENEMY_KINDS) so this file imports nothing that is being edited.
+//
+// Pure: the rng is injected.
+
+import { pickWeighted, type Rng } from './rng';
+
+export type ActNumber = 1 | 2 | 3;
+export const ACTS: readonly ActNumber[] = [1, 2, 3];
+/** Map steps per act before the boss (runmap.ts). */
+export const STEPS_PER_ACT = 5;
+
+/** The roster kinds composeRoom may pick (boss and splitling arrive by other means). */
+export type RosterKind = 'chaser' | 'shooter' | 'shield' | 'swarm' | 'bomber' | 'sniper' | 'splitter' | 'charger' | 'healer';
+export const ROSTER_KINDS: readonly RosterKind[] = ['chaser', 'shooter', 'shield', 'swarm', 'bomber', 'sniper', 'splitter', 'charger', 'healer'];
+
+// ---------------------------------------------------------------- caps
+
+/** At most this many enemies in one room, all waves together (each splitter counts with its splitlings). */
+export const MAX_ROOM_UNITS = 64;
+/** At most this many alive at once (rooms.ts LIVE_CAP; restated so tests can hold composeRoom to it per wave). */
+export const LIVE_CAP = 40;
+/** Swarm arrive in groups of this many (sim/enemies.ts SWARM_GROUP). */
+export const SWARM_GROUP = 8;
+/** At most this many swarm groups in a room: swarm is texture, not the threat. */
+export const MAX_SWARM_GROUPS = 3;
+/** Splitlings a dying splitter leaves (sim/enemies.ts SPLIT_COUNT). */
+export const SPLIT_COUNT = 2;
+
+/**
+ * Threat points per enemy: roughly how much of a room's danger one adds, from
+ * its hp, speed and how it pressures the player (a sniper or healer is worth
+ * more than its hp says). A swarm unit is cheap; a group of 8 is ~2.8.
+ */
+export const THREAT: Readonly<Record<RosterKind, number>> = {
+  chaser: 1, shooter: 1.4, shield: 2.2, swarm: 0.35, bomber: 2, sniper: 2.4, splitter: 1.8, charger: 2.8, healer: 2.6,
+};
+/** An elite costs this many times its kind (bigger, faster, maybe an affix). */
+export const ELITE_THREAT = 2.5;
+/** A mini-boss costs this many times its kind. */
+export const MINIBOSS_THREAT = 6;
+
+/** Units one enemy takes against MAX_ROOM_UNITS. */
+export const unitsOf = (k: RosterKind): number => (k === 'splitter' ? 1 + SPLIT_COUNT : 1);
+
+// ---------------------------------------------------------------- biomes
+
+export interface Biome {
+  id: string;
+  name: string;
+  act: ActNumber;
+  /** rooms.ts layout names this biome draws from. */
+  layouts: readonly string[];
+  /** rooms.ts RoomModifier this biome rolls more often (the renderer may also retint by biome id). */
+  modifierBias?: string;
+  /** Unlocked on the track (xp.ts) rather than from the start. */
+  unlock?: boolean;
+  /** One line for the map header. */
+  blurb: string;
+}
+
+/** Every existing layout is used by a base biome; the unlockable biomes remix them with a bias. */
+export const BIOMES: readonly Biome[] = [
+  { id: 'yards', name: 'The Yards', act: 1, layouts: ['plaza', 'junction', 'dockyard', 'terraces', 'ring road'], blurb: 'Open lots and stacked containers' },
+  { id: 'works', name: 'The Works', act: 2, layouts: ['colonnade', 'gorge', 'bastion', 'overpass', 'twin spires'], blurb: 'Pillars, trenches and catwalks' },
+  { id: 'core', name: 'The Core', act: 3, layouts: ['caldera', 'thornfield', 'rubble', 'coliseum'], blurb: 'Heat, spikes and broken ground' },
+  { id: 'glasshouse', name: 'Glasshouse', act: 1, layouts: ['plaza', 'colonnade', 'terraces'], modifierBias: 'lowGravity', unlock: true,
+    blurb: 'Thin air under a glass roof' },
+  { id: 'undercroft', name: 'Undercroft', act: 2, layouts: ['gorge', 'rubble', 'bastion'], modifierBias: 'darkness', unlock: true,
+    blurb: 'Low light, close quarters' },
+  { id: 'skyworks', name: 'Skyworks', act: 3, layouts: ['overpass', 'terraces', 'coliseum'], modifierBias: 'swift', unlock: true,
+    blurb: 'High walkways, quick enemies' },
+];
+export const BIOME_BY_ID: ReadonlyMap<string, Biome> = new Map(BIOMES.map((b) => [b.id, b]));
+
+/** The biomes act `act` may use, given unlocked biome ids. */
+export function biomesFor(act: ActNumber, unlocked: ReadonlySet<string> = new Set()): Biome[] {
+  return BIOMES.filter((b) => b.act === act && (!b.unlock || unlocked.has(b.id)));
+}
+
+// ---------------------------------------------------------------- per act
+
+export interface ActSpec {
+  act: ActNumber;
+  name: string;
+  /** Roster weights: what this act emphasises. Act 1 teaches the basics; act 2 adds ranged pressure; act 3 heavies and support. */
+  roster: Readonly<Partial<Record<RosterKind, number>>>;
+  /** Threat points of a Fight at step 0; +threatPerStep each step. */
+  threat0: number;
+  threatPerStep: number;
+  /** Share of non-swarm picks made elite at step 0; +0.01 a step. */
+  eliteShare: number;
+  /** Chance an elite carries an affix. */
+  affixChance: number;
+  /** Mini-boss kinds for Elite nodes and late Fights. */
+  minibosses: readonly RosterKind[];
+  /** Waves a room is split into (more waves = longer, more varied rooms). */
+  waves: number;
+  /** Gun power budget at step 0 (run.ts arm()); +BUDGET_PER_STEP a step. */
+  budget0: number;
+  boss: string;
+}
+
+export const ACT_SPECS: Readonly<Record<ActNumber, ActSpec>> = {
+  1: {
+    act: 1, name: 'Act I', roster: { chaser: 30, shooter: 20, swarm: 18, splitter: 10, charger: 8, bomber: 6, shield: 8 },
+    // 16 threat ≈ 10 chasers and a shooter pair: today's room 1–2 pressure.
+    threat0: 16, threatPerStep: 2.5, eliteShare: 0.05, affixChance: 0, minibosses: ['shield', 'charger'], waves: 3, budget0: 100, boss: 'warden',
+  },
+  2: {
+    act: 2, name: 'Act II', roster: { chaser: 12, shooter: 16, shield: 14, swarm: 12, sniper: 12, bomber: 12, splitter: 12, healer: 8, charger: 8 },
+    // 26 ≈ today's rooms 5–6 in threat, but with half the bodies.
+    threat0: 26, threatPerStep: 3, eliteShare: 0.12, affixChance: 0.3, minibosses: ['bomber', 'shield', 'sniper'], waves: 4, budget0: 200, boss: 'lamplighter',
+  },
+  3: {
+    act: 3, name: 'Act III', roster: { chaser: 8, shooter: 6, shield: 14, swarm: 12, sniper: 14, bomber: 12, splitter: 10, healer: 10, charger: 14 },
+    // 36 at step 0, 48 by step 4: hard because of who comes, under 64 bodies.
+    threat0: 36, threatPerStep: 3, eliteShare: 0.18, affixChance: 0.5, minibosses: ['charger', 'healer', 'sniper'], waves: 5, budget0: 320, boss: 'foundry-mind',
+  },
+};
+
+/** Gun budget gained per map step inside an act (the act jump is the big one). */
+export const BUDGET_PER_STEP = 15;
+
+/**
+ * The power budget for the gun at (act, step) before RunMods.budgetMul; step 5 is
+ * the boss. Act 1: 100 → 175, act 2: 200 → 275, act 3: 320 → 395. The jumps at
+ * act starts (+14%, +16%) are what makes the typed gun visibly stronger.
+ */
+export function actBudget(act: ActNumber, step: number): number {
+  return ACT_SPECS[act].budget0 + BUDGET_PER_STEP * Math.max(0, Math.min(STEPS_PER_ACT, Math.trunc(step)));
+}
+
+/**
+ * The old room number to pass to the sim's per-room scaling (enemy hp
+ * HP_PER_ROOM, fire rate FIRE_PER_ROOM): act 1 steps 0–5 → 1–6, act 2 → 7–12,
+ * act 3 → 13–18. Keeps enemy hp in step with actBudget.
+ */
+export function scalingRoom(act: ActNumber, step: number): number {
+  return (act - 1) * (STEPS_PER_ACT + 1) + Math.max(0, Math.min(STEPS_PER_ACT, Math.trunc(step))) + 1;
+}
+
+// ---------------------------------------------------------------- elite affixes
+
+export type Affix = 'hasted' | 'armored' | 'volatile' | 'regenerating' | 'warding';
+export const AFFIXES: Readonly<Record<Affix, { name: string; behaviour: string; minAct: ActNumber }>> = {
+  hasted: { name: 'Hasted', behaviour: 'moves and winds up 25% faster', minAct: 2 },
+  armored: { name: 'Armored', behaviour: 'takes 30% less from non-weak-point hits; plating glints', minAct: 2 },
+  volatile: { name: 'Volatile', behaviour: 'on death, glows for 0.8 s then bursts (3.5 m, 1 pip)', minAct: 2 },
+  regenerating: { name: 'Regenerating', behaviour: 'heals 2% max hp a second unless hit in the last 2 s', minAct: 3 },
+  warding: { name: 'Warding', behaviour: 'every 8 s gives allies within 6 m a one-hit ward (visible ring)', minAct: 3 },
+};
+export const AFFIX_IDS = Object.keys(AFFIXES) as Affix[];
+
+// ---------------------------------------------------------------- composing a room
+
+export type CombatNode = 'fight' | 'elite' | 'challenge' | 'boss';
+
+/** One spawn call or a batch of the same kind arriving together (like rooms.ts WaveEntry, plus affix). */
+export interface SpawnRow {
+  kind: RosterKind;
+  /** Individual enemies (swarm: a multiple of SWARM_GROUP). */
+  count: number;
+  /** Seconds after the fight starts. */
+  atS: number;
+  rank?: 'elite' | 'miniboss';
+  affix?: Affix;
+}
+
+export interface RoomPlan {
+  rows: SpawnRow[];
+  /** Enemies the room sends, splitlings counted. */
+  units: number;
+  /** Threat points spent. */
+  threat: number;
+  elites: number;
+  minibosses: number;
+}
+
+export interface ComposeOptions {
+  act: ActNumber;
+  /** Map step 0–4 (5 = the boss room's escorts). */
+  step: number;
+  node: CombatNode;
+  /** RunMods.threatMul / eliteChanceAdd / affixChanceAdd (defaults neutral). */
+  threatMul?: number;
+  eliteChanceAdd?: number;
+  affixChanceAdd?: number;
+}
+
+/** Node multipliers on threat. Elite rooms are harder AND pay better (economy.ts). */
+export const NODE_THREAT: Readonly<Record<CombatNode, number>> = { fight: 1, elite: 1.15, challenge: 0.85, boss: 0.35 };
+/** Seconds between waves. */
+export const WAVE_GAP_S = 7;
+
+/** The threat points for a room. */
+export function roomThreat(o: ComposeOptions): number {
+  const a = ACT_SPECS[o.act];
+  const step = Math.max(0, Math.min(STEPS_PER_ACT, Math.trunc(o.step)));
+  return (a.threat0 + a.threatPerStep * step) * NODE_THREAT[o.node] * (o.threatMul ?? 1);
+}
+
+/**
+ * Buys a room with threat points: kinds by the act's roster weight, elites by
+ * the act's share, a mini-boss in Elite rooms (and in step-4 Fights from act 2),
+ * all under MAX_ROOM_UNITS and MAX_SWARM_GROUPS, then split into waves with no
+ * wave over LIVE_CAP. Deterministic for a given rng state.
+ */
+export function composeRoom(rng: Rng, o: ComposeOptions): RoomPlan {
+  const spec = ACT_SPECS[o.act];
+  const step = Math.max(0, Math.min(STEPS_PER_ACT, Math.trunc(o.step)));
+  let budget = roomThreat(o);
+  const eliteShare = Math.min(0.45, spec.eliteShare + 0.01 * step + (o.eliteChanceAdd ?? 0) + (o.node === 'elite' ? 0.1 : 0));
+  const affixChance = Math.min(1, spec.affixChance + (o.affixChanceAdd ?? 0));
+  type Pick = { kind: RosterKind; rank?: 'elite' | 'miniboss'; affix?: Affix };
+  const picks: Pick[] = [];
+  let units = 0;
+  let swarmGroups = 0;
+  let threat = 0;
+
+  const rollAffix = (): Affix | undefined => {
+    if (rng.next() >= affixChance) return undefined;
+    const ok = AFFIX_IDS.filter((a) => AFFIXES[a].minAct <= o.act);
+    return ok.length ? ok[Math.floor(rng.next() * ok.length)] : undefined;
+  };
+
+  const wantsMiniboss = o.node === 'elite' || (o.node === 'fight' && step >= 4 && o.act >= 2 && rng.next() < 0.5);
+  if (wantsMiniboss) {
+    const kind = spec.minibosses[Math.floor(rng.next() * spec.minibosses.length)]!;
+    const cost = THREAT[kind] * MINIBOSS_THREAT;
+    picks.push({ kind, rank: 'miniboss' });
+    units += unitsOf(kind);
+    threat += cost;
+    budget -= cost;
+  }
+
+  const kinds = ROSTER_KINDS.filter((k) => (spec.roster[k] ?? 0) > 0);
+  // A boss calls its own adds: its escorts get one swarm group at most.
+  const maxSwarm = o.node === 'boss' ? 1 : MAX_SWARM_GROUPS;
+  for (let guard = 0; guard < 200 && budget > 0.5; guard++) {
+    const fits = (k: RosterKind) => {
+      if (k === 'swarm') return swarmGroups < maxSwarm && units + SWARM_GROUP <= MAX_ROOM_UNITS && THREAT.swarm * SWARM_GROUP <= budget + 1;
+      return units + unitsOf(k) <= MAX_ROOM_UNITS && THREAT[k] <= budget + 0.5;
+    };
+    const kind = pickWeighted(rng, kinds, (k) => (fits(k) ? spec.roster[k] ?? 0 : 0));
+    if (!kind) break;
+    if (kind === 'swarm') {
+      picks.push({ kind });
+      swarmGroups++;
+      units += SWARM_GROUP;
+      const cost = THREAT.swarm * SWARM_GROUP;
+      threat += cost;
+      budget -= cost;
+      continue;
+    }
+    let rank: 'elite' | undefined;
+    let cost = THREAT[kind];
+    if (rng.next() < eliteShare && cost * ELITE_THREAT <= budget + 0.5) { rank = 'elite'; cost *= ELITE_THREAT; }
+    const affix = rank ? rollAffix() : undefined;
+    picks.push(affix ? { kind, rank: 'elite', affix } : rank ? { kind, rank } : { kind });
+    units += unitsOf(kind);
+    threat += cost;
+    budget -= cost;
+  }
+
+  // Waves: the opening wave is the plain enemies, the mini-boss closes the room.
+  const nWaves = Math.max(1, o.node === 'boss' ? 2 : spec.waves);
+  const mini = picks.filter((p) => p.rank === 'miniboss');
+  const rest = picks.filter((p) => p.rank !== 'miniboss');
+  const waves: Pick[][] = Array.from({ length: nWaves }, () => []);
+  rest.forEach((p, i) => waves[Math.min(nWaves - 1, Math.floor((i * nWaves) / Math.max(1, rest.length)))]!.push(p));
+  for (const m of mini) waves[nWaves - 1]!.push(m);
+
+  const rows: SpawnRow[] = [];
+  waves.forEach((w, wi) => {
+    // A boss room's escorts arrive late (the boss is the opening act).
+    const atS = (o.node === 'boss' ? 20 : 0) + wi * WAVE_GAP_S;
+    for (const p of w) {
+      const n = p.kind === 'swarm' ? SWARM_GROUP : 1;
+      const same = !p.rank && rows.find((r) => r.atS === atS && r.kind === p.kind && !r.rank);
+      if (same) same.count += n;
+      else rows.push({ kind: p.kind, count: n, atS, ...(p.rank ? { rank: p.rank } : {}), ...(p.affix ? { affix: p.affix } : {}) });
+    }
+  });
+  return {
+    rows, units, threat,
+    elites: picks.filter((p) => p.rank === 'elite').length,
+    minibosses: mini.length,
+  };
+}
+
+/** Units arriving in each wave (rows grouped by atS), for the LIVE_CAP check. */
+export function unitsPerWave(plan: RoomPlan): number[] {
+  const by = new Map<number, number>();
+  for (const r of plan.rows) by.set(r.atS, (by.get(r.atS) ?? 0) + r.count * unitsOf(r.kind));
+  return [...by.entries()].sort((a, b) => a[0] - b[0]).map(([, n]) => n);
+}
+
+// ---------------------------------------------------------------- bosses
+
+export type PatternShape = 'ring' | 'fan' | 'spiral' | 'sweep' | 'line' | 'beam' | 'circles' | 'slam' | 'charge' | 'summon' | 'zone' | 'blink';
+
+/**
+ * One telegraphed attack. `tellS` is the base wind-up (× RunMods.telegraphMul,
+ * floored at TELL_MIN_S); the tell is BOTH a visual and a sound so it reads in
+ * a crowd. Damage is in pips. `params` are the sim's tuning numbers.
+ */
+export interface AttackPattern {
+  id: string;
+  name: string;
+  shape: PatternShape;
+  tellS: number;
+  tellVisual: string;
+  tellAudio: string;
+  damagePips: number;
+  cooldownS: number;
+  params: Readonly<Record<string, number>>;
+  /** How a player beats it: the design promise the sim must keep. */
+  counterplay: string;
+}
+
+export interface BossPhase {
+  /** Enters at or below this fraction of max hp (phase 1 is 1). Phases only ever rise. */
+  fromHp: number;
+  /** Pattern ids it cycles, in order, cooldowns respected. */
+  patterns: readonly string[];
+  /** Adds it calls in this phase, if any (still under LIVE_CAP). */
+  adds?: { kind: RosterKind; count: number; everyS: number; maxAlive: number };
+  /** What changes on entry (a roar, a ring, arena change), for the sim and the renderer. */
+  onEnter: string;
+}
+
+export interface BossSpec {
+  id: string;
+  name: string;
+  /** HUD subtitle. */
+  title: string;
+  act: ActNumber;
+  /** × ENEMY_STATS.boss.hp (1500) at the sim's scaling room. */
+  hpMul: number;
+  speed: number;
+  radius: number;
+  /** Which layout the fight uses (a rooms.ts layout name), chosen for the patterns. */
+  arena: string;
+  phases: readonly BossPhase[];
+  patterns: readonly AttackPattern[];
+  /** Weak point (sim HEAD_ZONES style): where crits land. */
+  weakPoint: string;
+  /** Behaviour notes for the sim engineer. */
+  notes: string;
+}
+
+export const BOSSES: readonly BossSpec[] = [
+  {
+    id: 'warden', name: 'The Warden', title: 'Keeper of the Yards', act: 1, hpMul: 1, speed: 2.5, radius: 1.5, arena: 'coliseum',
+    weakPoint: 'the glowing eye on its front face (crit ×1.5)',
+    notes: 'The existing boss (sim/enemies.ts stepBoss), kept as act 1’s teacher. Changes: every pattern gets the tell below '
+      + '(today rings fire with no wind-up), and the phase-2 swarm call respects maxAlive. Hovers, turns to face the player.',
+    phases: [
+      { fromHp: 1, patterns: ['warden-ring', 'warden-fan'], onEnter: 'rises from the floor; arena lights come up' },
+      { fromHp: 2 / 3, patterns: ['warden-spiral', 'warden-ring'], adds: { kind: 'swarm', count: 8, everyS: 12, maxAlive: 16 },
+        onEnter: 'BOSS_PHASE_RING burst after a 1 s pause; eye turns amber' },
+      { fromHp: 1 / 3, patterns: ['warden-sweep', 'warden-gap-ring'], onEnter: 'BOSS_PHASE_RING burst; eye turns red; music up a step' },
+    ],
+    patterns: [
+      { id: 'warden-ring', name: 'Ring', shape: 'ring', tellS: 0.8, tellVisual: 'body flares and the floor ring under it brightens', tellAudio: 'rising hum',
+        damagePips: 1, cooldownS: 2, params: { orbs: 16, speed: 9 }, counterplay: 'stand between two orbs or jump the ring at range' },
+      { id: 'warden-fan', name: 'Aimed Fan', shape: 'fan', tellS: 0.6, tellVisual: 'eye narrows and a thin aim line points at the player', tellAudio: 'click-click',
+        damagePips: 1, cooldownS: 2, params: { orbs: 5, spreadDeg: 30, speed: 12.6 }, counterplay: 'strafe sideways at the click' },
+      { id: 'warden-spiral', name: 'Spiral', shape: 'spiral', tellS: 1, tellVisual: 'it starts spinning; two arms of light trace the spiral’s start', tellAudio: 'turbine spin-up',
+        damagePips: 1, cooldownS: 6, params: { durationS: 4, every: 0.12, step: 0.35 }, counterplay: 'circle with the spiral’s turn, keep shooting' },
+      { id: 'warden-sweep', name: 'Sweep', shape: 'sweep', tellS: 0.9, tellVisual: 'a ground decal arc shows the sweep’s width', tellAudio: 'low drone',
+        damagePips: 1, cooldownS: 5, params: { halfDeg: 50, periodS: 3, every: 0.08 }, counterplay: 'get outside the arc or close in under it' },
+      { id: 'warden-gap-ring', name: 'Gap Ring', shape: 'ring', tellS: 0.8, tellVisual: 'ring flare with a dark gap facing the player', tellAudio: 'rising hum, higher',
+        damagePips: 1, cooldownS: 3, params: { orbs: 22, gapDeg: 40, speed: 9 }, counterplay: 'stay in the gap: it opens toward you' },
+    ],
+  },
+  {
+    id: 'lamplighter', name: 'The Lamplighter', title: 'Tender of the Works', act: 2, hpMul: 1.6, speed: 4, radius: 1.3, arena: 'bastion',
+    weakPoint: 'the lantern it carries (crit ×1.5; hitting it during Lantern Toss staggers it for 1.5 s)',
+    notes: 'A walking boss that controls space with fire. It moves between the arena’s quadrants, leaves burning trails, '
+      + 'and lobs mortars whose landing circles are drawn first. Burning ground uses the existing hazard tiles (lava kind, '
+      + 'short-lived). In phase 3 the lights go down (rooms.ts darkness) and its lantern is the light source.',
+    phases: [
+      { fromHp: 1, patterns: ['lamp-mortar', 'lamp-trail'], onEnter: 'lights its lantern; four wall braziers ignite' },
+      { fromHp: 0.6, patterns: ['lamp-mortar', 'lamp-sweep', 'lamp-trail'], adds: { kind: 'bomber', count: 1, everyS: 18, maxAlive: 2 },
+        onEnter: 'slams the lantern down: a 1-pip shockwave ring (1 s tell, jumpable)' },
+      { fromHp: 0.3, patterns: ['lamp-toss', 'lamp-mortar', 'lamp-sweep'], onEnter: 'blows out the braziers: darkness; only lit trails and its lantern glow' },
+    ],
+    patterns: [
+      { id: 'lamp-mortar', name: 'Mortar Volley', shape: 'circles', tellS: 1.1, tellVisual: 'orange landing circles on the floor, filling as they near impact',
+        tellAudio: 'hollow thunk per shell', damagePips: 1, cooldownS: 4, params: { shells: 5, radius: 2.5, spreadM: 9, burnS: 3 },
+        counterplay: 'leave the circles; the burn patch lingers, so do not retreat into the last volley' },
+      { id: 'lamp-trail', name: 'Ember Trail', shape: 'zone', tellS: 0.6, tellVisual: 'its feet glow before it starts to stride', tellAudio: 'sizzle',
+        damagePips: 1, cooldownS: 8, params: { strideS: 3, speed: 7, burnS: 5, width: 1.6 }, counterplay: 'do not cross the trail; jump it if you must' },
+      { id: 'lamp-sweep', name: 'Flame Sweep', shape: 'beam', tellS: 1.0, tellVisual: 'a faint line traces the flame’s path across the floor',
+        tellAudio: 'gas hiss building', damagePips: 1, cooldownS: 6, params: { arcDeg: 120, durationS: 1.4, range: 14 },
+        counterplay: 'get behind it or beyond 14 m; a dash through is safe in the grace window' },
+      { id: 'lamp-toss', name: 'Lantern Toss', shape: 'charge', tellS: 0.9, tellVisual: 'it winds the lantern back; the lantern flares white',
+        tellAudio: 'chain rattle', damagePips: 1, cooldownS: 7, params: { speed: 16, returnS: 1.2, radius: 1 },
+        counterplay: 'sidestep the throw; shoot the lantern in flight to stagger it' },
+    ],
+  },
+  {
+    id: 'foundry-mind', name: 'The Foundry Mind', title: 'Heart of the Core', act: 3, hpMul: 2.4, speed: 0, radius: 2.2, arena: 'caldera',
+    weakPoint: 'the core, exposed only while an arm is down or during Overload (crit ×1.5; armored otherwise: 50% less damage)',
+    notes: 'A stationary core with two arm turrets (separate targets, 25% of boss hp each). Destroying an arm exposes the core '
+      + 'for 6 s and removes that arm’s patterns until the next phase rebuilds it. Phase 3 shrinks the safe floor: the outer '
+      + 'ring becomes lava (existing hazard) with a 2 s floor-glow tell.',
+    phases: [
+      { fromHp: 1, patterns: ['mind-lattice', 'mind-rivets'], onEnter: 'arms unfold; a scan line passes over the arena' },
+      { fromHp: 0.65, patterns: ['mind-lattice', 'mind-slam', 'mind-rivets'], adds: { kind: 'charger', count: 1, everyS: 20, maxAlive: 1 },
+        onEnter: 'rebuilds any lost arm; summons an elite charger (telegraphed spawn)' },
+      { fromHp: 0.3, patterns: ['mind-overload', 'mind-lattice', 'mind-slam'], adds: { kind: 'healer', count: 1, everyS: 25, maxAlive: 1 },
+        onEnter: 'outer ring turns to lava after a 2 s glow; music drops to the heartbeat layer' },
+    ],
+    patterns: [
+      { id: 'mind-lattice', name: 'Lattice', shape: 'line', tellS: 1.2, tellVisual: 'thin red guide lines cross the floor, then thicken into beams',
+        tellAudio: 'charging whine, pitch rises to the fire', damagePips: 1, cooldownS: 5, params: { lines: 3, rotateDegPerS: 20, durationS: 2.5 },
+        counterplay: 'stand in a gap between guide lines and walk with the rotation' },
+      { id: 'mind-rivets', name: 'Rivet Burst', shape: 'fan', tellS: 0.7, tellVisual: 'the arm’s muzzle glows and recoils back',
+        tellAudio: 'pneumatic hiss', damagePips: 1, cooldownS: 3, params: { orbs: 7, spreadDeg: 50, speed: 14 }, counterplay: 'break line of sight or strafe' },
+      { id: 'mind-slam', name: 'Arm Slam', shape: 'slam', tellS: 1.0, tellVisual: 'an arm rises over the player’s position; its shadow marks the impact',
+        tellAudio: 'hydraulic groan', damagePips: 1, cooldownS: 6, params: { radius: 3.5, shockRing: 1 }, counterplay: 'dash out of the shadow; jump the ring' },
+      { id: 'mind-overload', name: 'Overload', shape: 'ring', tellS: 1.5, tellVisual: 'the core opens and pulses three times, brighter each time',
+        tellAudio: 'three heartbeat thumps', damagePips: 1, cooldownS: 12, params: { rings: 3, orbs: 20, gapDeg: 30, speed: 8 },
+        counterplay: 'the core is exposed during the tell: burst it, then take the gaps' },
+    ],
+  },
+];
+export const BOSS_BY_ID: ReadonlyMap<string, BossSpec> = new Map(BOSSES.map((b) => [b.id, b]));
+
+/** The boss of act `act`. */
+export function bossFor(act: ActNumber): BossSpec {
+  return BOSS_BY_ID.get(ACT_SPECS[act].boss)!;
+}
+
+/** The phase index (0-based) for hp fraction `frac`, never lower than `prev`. */
+export function bossPhaseAt(boss: BossSpec, frac: number, prev = 0): number {
+  let ph = 0;
+  boss.phases.forEach((p, i) => { if (frac <= p.fromHp) ph = i; });
+  return Math.max(prev, ph);
+}

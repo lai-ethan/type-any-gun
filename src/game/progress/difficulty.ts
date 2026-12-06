@@ -1,0 +1,64 @@
+// Difficulty tiers. Tier 0 is the game as designed; each higher tier keeps
+// every twist below it and adds one named twist. Tier n+1 unlocks by winning a
+// run (beating the act 3 boss) on tier n. Higher tiers pay more XP and score.
+// Twists push on mixes, timing and economy, never on head count (rooms stay
+// under the unit caps) and never on what the player may type.
+//
+// Pure data.
+
+import type { ModDelta } from './mods';
+
+export interface Tier {
+  level: number;
+  name: string;
+  /** The twist this tier adds, for the tier picker. */
+  twist: string;
+  /** This tier's own delta (tierMods folds every tier up to the chosen one). */
+  mods: ModDelta;
+}
+
+export const TIERS: readonly Tier[] = [
+  { level: 0, name: 'Standard', twist: 'The run as designed', mods: {} },
+  // Each tier's +15% XP and +10% score is the carrot that makes climbing worth it.
+  { level: 1, name: 'Hardened', twist: 'Enemies have 10% more hp', mods: { enemyHpMul: 1.1, xpMul: 1.15, scoreMul: 1.1 } },
+  { level: 2, name: 'Lean Times', twist: 'Room clears heal half as much; workshop prices +15%',
+    mods: { healOnClear: -1 / 6, priceMul: 1.15, xpMul: 1.15, scoreMul: 1.1 } },
+  { level: 3, name: 'Pack Tactics', twist: 'More elites, and more of them carry affixes',
+    mods: { eliteChanceAdd: 0.08, affixChanceAdd: 0.15, xpMul: 1.15, scoreMul: 1.1 } },
+  // 0.85 × 1.0 s boss tells = 0.85 s: still readable; TELL_MIN_S floors every tell.
+  { level: 4, name: 'Short Fuse', twist: 'Tells are 15% shorter; enemies fire 10% faster',
+    mods: { telegraphMul: 0.85, enemyFireRateMul: 1.1, xpMul: 1.15, scoreMul: 1.1 } },
+  { level: 5, name: 'Quickened', twist: 'Enemies and their shots move 10% faster',
+    mods: { enemySpeedMul: 1.1, orbSpeedMul: 1.1, xpMul: 1.15, scoreMul: 1.1 } },
+  { level: 6, name: 'Glass Pilot', twist: '−1 max pip; bosses have 15% more hp',
+    mods: { maxPips: -1, bossHpMul: 1.15, xpMul: 1.15, scoreMul: 1.1 } },
+];
+
+export const MAX_TIER = TIERS.length - 1;
+
+/** A tier number clamped to [0, MAX_TIER]. */
+export function clampTier(t: number): number {
+  return Number.isFinite(t) ? Math.min(MAX_TIER, Math.max(0, Math.trunc(t))) : 0;
+}
+
+/** Every twist up to and including `tier`, as one delta (multiplicative fields multiplied, others added). */
+export function tierMods(tier: number): ModDelta {
+  const out: Record<string, number> = {};
+  for (let i = 1; i <= clampTier(tier); i++) {
+    for (const [k, v] of Object.entries(TIERS[i]!.mods)) {
+      if (v === undefined) continue;
+      out[k] = k.endsWith('Mul') ? (out[k] ?? 1) * v : (out[k] ?? 0) + v;
+    }
+  }
+  return out as ModDelta;
+}
+
+/** The highest tier the player may pick: one above the highest won (−1 = none won yet). */
+export function maxSelectableTier(highestWon: number): number {
+  return clampTier(highestWon + 1);
+}
+
+/** The twists of every tier up to `tier`, for the run's intro card. */
+export function twistsUpTo(tier: number): string[] {
+  return TIERS.slice(1, clampTier(tier) + 1).map((t) => `${t.name}: ${t.twist}`);
+}
