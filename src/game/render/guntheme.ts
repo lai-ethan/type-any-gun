@@ -18,6 +18,7 @@ import type { Emitter, Look, Recipe } from '../../recipe/schema';
 import { parseModel } from '../../recipe/model';
 import type { GunLayout, PartPaint, PartRole, PartShape, PartSpec } from './gunparts';
 import { playerTyped, type GunFamily } from './gunfamily';
+import { typedObject } from './objectmodels';
 import { MATERIAL_BASE, type PayloadDesc, type PayloadMaterial, type PayloadShape, payloadColours } from './payloadmodel';
 
 export type SigPart = 'eyes' | 'fin' | 'jaw' | 'ears' | 'slots' | 'leaves' | 'drips' | 'spikes' | 'glow' | 'tufts' | 'bubbles' | 'wings'
@@ -41,6 +42,12 @@ export interface GunTheme {
   stretch: [number, number, number];
   /** The signature parts, in order (1 to 3, none for a derived theme of a plain gun). */
   parts: SigPart[];
+  /**
+   * A typed thing (objectmodels.ts): `body` when it is the gun itself (a stapler, a trombone, a lava lamp, a cactus),
+   * else what the gun shoots (an anvil, a sock), sitting on top of a plain gun like a hopper.
+   */
+  object?: string;
+  objectBody?: boolean;
 }
 
 export type ThemeInput = { look: Pick<Look, 'name' | 'primary' | 'secondary'> & Partial<Look>; emitter: Pick<Emitter, 'kind' | 'rate'> & Partial<Emitter> }
@@ -347,6 +354,10 @@ export function gunTheme(input: ThemeInput): GunTheme {
     for (const p of descParts(desc)) if (!parts.includes(p)) parts.push(p);
     parts = parts.slice(0, 3);
   }
+  // A tool typed by name is the body itself (its own colours, no signature parts on it).
+  const obj = typedObject(r.typed, name, r.projectile?.thing);
+  if (obj?.body) return { desc, derived: false, seed, colours, finish, stretch: [1, 1, 1], parts: [], object: obj.id, objectBody: true };
+  if (obj) return { desc, derived, seed, colours, finish, stretch: [1, 1, 1], parts: [], object: obj.id, objectBody: false };
   return { desc, derived, seed, colours, finish, stretch, parts };
 }
 
@@ -586,6 +597,16 @@ function shellParts(shape: PayloadShape, b: Box3, muzzle: readonly [number, numb
   return { parts: out, box: { x0: cx - bw / 2, x1: cx + bw / 2, y0: cy - bh / 2, y1: cy + bh / 2, z0, z1 } };
 }
 
+/** The box a typed tool takes over the gun's upper body `b`: as long as the gun from its back to just past the muzzle. */
+function objectBox(b: Box3, muzzle: readonly [number, number, number]): Box3 {
+  const cx = (b.x0 + b.x1) / 2;
+  const z0 = Math.min(muzzle[2], b.z0) - 0.02, z1 = Math.max(z0 + 0.16, b.z1);
+  const len = Math.min(0.42, z1 - z0);
+  const w = Math.min(0.16, Math.max(0.08, len * 0.4)), h = Math.min(0.2, Math.max(0.1, len * 0.5));
+  const cy = (b.y0 + b.y1) / 2 + 0.01;
+  return { x0: cx - w / 2, x1: cx + w / 2, y0: cy - h / 2, y1: cy + h / 2, z0: z1 - len, z1 };
+}
+
 /**
  * The family's layout themed: recoloured parts (primary → the payload's main colour,
  * secondary → its accent), stretched about the grip by the shape class, the signature
@@ -596,7 +617,7 @@ export function themeLayout(layout: GunLayout, family: GunFamily, grip: readonly
   const body = BODY_FAMILIES.has(family);
   const melee = MELEE_FAMILIES.has(family);
   // Hands and a trap hold the thing itself: never stretched, shelled or dressed.
-  const holds = family === 'hands' || family === 'trap';
+  const holds = family === 'hands' || family === 'trap' || family === 'whistle' || family === 'remote' || family === 'shield';
   const stretch = body || melee || holds ? [1, 1, 1] as const : theme.stretch;
   const [sx, sy, sz] = stretch;
   const g = grip;
@@ -611,7 +632,24 @@ export function themeLayout(layout: GunLayout, family: GunFamily, grip: readonly
   // A payload's theme wraps the gun's upper body in a shell shaped like the payload (a toaster's box,
   // a loaf, a blob, a creature's body): the family keeps the grip, hands and muzzle; the payload is the gun.
   let box = bodyBox(parts);
-  if (!theme.derived && !body && !melee && !holds && family !== 'thrown') {
+  if (theme.object && theme.objectBody && !body && !melee && !holds && family !== 'thrown') {
+    // A typed tool is the gun: one `object` part (GunView draws the thing's own model there) in place of the gun's upper body.
+    const ob = objectBox(bodyBox(parts.filter((p) => p.pos[1] > g[1] + 0.045 * sy)), muzzle);
+    for (let i = parts.length - 1; i >= 0; i--) {
+      const [x, y, z] = parts[i]!.pos;
+      if (y > g[1] + 0.03 && x >= ob.x0 - 0.02 && x <= ob.x1 + 0.02 && z >= ob.z0 - 0.04 && z <= ob.z1 + 0.04) parts.splice(i, 1);
+    }
+    const cx = (ob.x0 + ob.x1) / 2, cy = (ob.y0 + ob.y1) / 2, cz = (ob.z0 + ob.z1) / 2;
+    parts.push(part('box', [ob.x1 - ob.x0, ob.y1 - ob.y0, ob.z1 - ob.z0], [cx, cy, cz], 'main', [0, 0, 0], 'object'));
+    box = ob;
+    muzzle = [cx, cy, ob.z0 - 0.01];
+  } else if (theme.object && !body && !melee && !holds && family !== 'thrown') {
+    // A gun that shoots a typed thing keeps its own shape, one of the things riding on top like a hopper.
+    // On the body proper: unrotated parts near the barrel's line (not a sight post or a strap sticking up).
+    const hb = bodyBox(parts.filter((p) => p.rot.every((v) => Math.abs(v) < 0.3) && Math.abs(p.pos[1] - muzzle[1]) < 0.09));
+    const s = Math.min(0.11, Math.max(0.07, (hb.z1 - hb.z0) * 0.4));
+    parts.push(part('box', [s, s, s], [(hb.x0 + hb.x1) / 2, hb.y1 + s * 0.42, hb.z0 + (hb.z1 - hb.z0) * 0.55], 'main', [0, 0, 0], 'object'));
+  } else if (!theme.derived && !body && !melee && !holds && family !== 'thrown') {
     const upper = bodyBox(parts.filter((p) => p.pos[1] > g[1] + 0.045 * sy));
     const shell = shellParts(theme.desc.shape, upper, muzzle, r);
     // The gun's own upper parts inside the shell go (their corners would poke through it).
@@ -652,5 +690,5 @@ export function viewSignature(family: GunFamily, theme: GunTheme, layout: GunLay
     for (const v of p.rot) mix(v);
   }
   const q = theme.colours.map((c) => c.slice(1)).join('');
-  return `${family}|${theme.desc.shape}.${theme.desc.material}|${q}|${theme.parts.join('+')}|${(h >>> 0).toString(36)}`;
+  return `${family}|${theme.desc.shape}.${theme.desc.material}|${q}|${theme.parts.join('+')}|${theme.object ?? ''}${theme.objectBody ? '+' : ''}|${(h >>> 0).toString(36)}`;
 }

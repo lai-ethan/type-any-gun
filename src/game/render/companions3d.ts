@@ -11,13 +11,14 @@
 import * as THREE from 'three';
 import { ORB_COUNT, ORB_RADIUS_M } from '../../sim/companions';
 import type { Vec3 } from '../../sim/types';
-import { COMPANION_MODELS } from './critters';
+import { COMPANION_MODELS, companionVariant } from './critters';
+import { playerTypedNow, shownCompanionNow } from './gunfamily';
 import { sharedFx, type SharedFx } from './particles';
 
 /** What the layer reads of a companion (sim/companions.ts Companion). */
 export interface CompanionView { id: number; kind: string; pos: Vec3; lifeS: number; angle: number }
 
-interface Live { kind: string; group: THREE.Group; parts: THREE.Group[]; t: number; seen: number; lx: number; lz: number; yaw: number;
+interface Live { kind: string; model: { build: (a: THREE.Color) => THREE.Group; animate: (g: THREE.Group, t: number, dt: number, moving: boolean) => void; flyer: boolean }; group: THREE.Group; parts: THREE.Group[]; t: number; seen: number; lx: number; lz: number; yaw: number;
   marker: THREE.Mesh | null; ring: THREE.Mesh | null; top: number }
 
 /** How much larger than the critter model each companion kind is drawn. */
@@ -53,7 +54,8 @@ export class CompanionLayer {
     this.frame++;
     for (const c of list) {
       let l = this.live.get(c.id);
-      const model = COMPANION_MODELS.get(c.kind);
+      // What the player named follows them: a pet typed as a dog, a golden retriever or a shark is drawn as one.
+      const model = (l ? l.model : COMPANION_MODELS.get(companionVariant(c.kind, playerTypedNow(), shownCompanionNow()))) ?? COMPANION_MODELS.get(c.kind);
       if (!model) continue;
       if (!l) {
         const group = new THREE.Group();
@@ -75,7 +77,7 @@ export class CompanionLayer {
           }
         }
         this.scene.add(group);
-        l = { kind: c.kind, group, parts, t: 0, seen: 0, lx: c.pos[0], lz: c.pos[2], yaw: 0, marker, ring, top };
+        l = { kind: c.kind, model, group, parts, t: 0, seen: 0, lx: c.pos[0], lz: c.pos[2], yaw: 0, marker, ring, top };
         this.live.set(c.id, l);
         this.puff(c.pos, 14);
       }

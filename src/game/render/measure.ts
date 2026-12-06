@@ -22,6 +22,8 @@ export interface FrameMeasure {
   fx: number; fxAny: number;
   /** The most opaque effect pixel. */
   fxMax: number;
+  /** Shares of the central region (CENTRE_BOX: where the enemies the player aims at are) covered by effects above `alpha`, and by the held gun. */
+  fxCentre: number; viewCentre: number;
   /** Share of the screen the held gun covers, and its pixel box (fractions of width, height, area). */
   view: number; viewBoxW: number; viewBoxH: number; viewBox: number;
   /** Share of the screen every enemy covers together. */
@@ -29,7 +31,7 @@ export interface FrameMeasure {
   /** Each living robot: distance (m), on-screen height (CSS px and fraction of the screen height). */
   enemies: EnemyMeasure[];
   /** With opts.blame: the effects with the most strong cover, each measured alone. */
-  blame?: { what: string; cover: number }[];
+  blame?: { what: string; cover: number; centre: number }[];
 }
 
 export interface MeasureInput {
@@ -43,6 +45,9 @@ export interface MeasureInput {
   /** Height of the screen in CSS px (robots' pixel heights). */
   cssHeight: number;
 }
+
+/** The central region the centre covers are read over: this span of the width and of the height (the middle 40% each way). */
+export const CENTRE_BOX: readonly [number, number] = [0.3, 0.7];
 
 const box = new THREE.Box3();
 const c = new THREE.Vector3();
@@ -167,8 +172,13 @@ export function measureFrame(inp: MeasureInput, alpha = 0.35, width = 160, opts:
     const solid = (k: MeasureKind) => k === 'world' || k === 'enemy';
     const fxA = opacity((k) => k === 'fx', solid);
     let fx = 0, fxAny = 0, fxMax = 0;
+    const cx0 = Math.floor(w * CENTRE_BOX[0]), cx1 = Math.ceil(w * CENTRE_BOX[1]), cy0 = Math.floor(h * CENTRE_BOX[0]), cy1 = Math.ceil(h * CENTRE_BOX[1]);
+    const inCentre = (i: number): boolean => { const x = i % w, y = (i / w) | 0; return x >= cx0 && x < cx1 && y >= cy0 && y < cy1; };
+    const nc = Math.max(1, (cx1 - cx0) * (cy1 - cy0));
+    let fxC = 0, viewC = 0;
     for (let i = 0; i < n; i++) {
       const a = fxA[i]!;
+      if (a > alpha && inCentre(i)) fxC++;
       if (a > alpha) fx++;
       if (a > 0.1) fxAny++;
       if (a > fxMax) fxMax = a;
@@ -177,6 +187,7 @@ export function measureFrame(inp: MeasureInput, alpha = 0.35, width = 160, opts:
     const gunA = opacity((k) => k === 'gun', null);
     let view = 0, x0 = w, x1 = -1, y0 = h, y1 = -1;
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      if (gunA[y * w + x]! > 0.5 && x >= cx0 && x < cx1 && y >= cy0 && y < cy1) viewC++;
       if (gunA[y * w + x]! > 0.5) { view++; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
     }
     // Every enemy, over the world's depth (what is behind a wall is not seen).
@@ -208,22 +219,22 @@ export function measureFrame(inp: MeasureInput, alpha = 0.35, width = 160, opts:
       enemies.push({ id: e.id, kind: e.kind, dist: +c.distanceTo(camera.position).toFixed(1), px: Math.round(frac * inp.cssHeight), frac: +frac.toFixed(3) });
     }
     // blame: each visible effect alone (over the world's depth), its strong cover; the largest first.
-    let blame: { what: string; cover: number }[] | undefined;
+    let blame: { what: string; cover: number; centre: number }[] | undefined;
     if (opts.blame) {
       blame = [];
       const fxs = [...kinds].filter(([o, k]) => k === 'fx' && saved.get(o) && visibleUp(o)).map(([o]) => o);
       for (const o of fxs) {
         const oa = opacity(() => false, solid, o);
-        let k = 0;
-        for (let i = 0; i < n; i++) if (oa[i]! > alpha) k++;
-        if (k > 0) blame.push({ what: describe(o), cover: +(k / n).toFixed(3) });
+        let k = 0, kc = 0;
+        for (let i = 0; i < n; i++) if (oa[i]! > alpha) { k++; if (inCentre(i)) kc++; }
+        if (k > 0) blame.push({ what: describe(o), cover: +(k / n).toFixed(3), centre: +(kc / nc).toFixed(3) });
       }
       blame.sort((a, b) => b.cover - a.cover);
       blame.length = Math.min(blame.length, 10);
     }
     return {
       blame,
-      w, h, fx: fx / n, fxAny: fxAny / n, fxMax, view: view / n, viewBoxW: bw, viewBoxH: bh, viewBox: bw * bh,
+      w, h, fx: fx / n, fxAny: fxAny / n, fxMax, fxCentre: fxC / nc, viewCentre: viewC / nc, view: view / n, viewBoxW: bw, viewBoxH: bh, viewBox: bw * bh,
       enemyCover: enemy / n, enemies,
     };
   } finally {

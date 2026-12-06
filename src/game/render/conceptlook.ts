@@ -14,6 +14,7 @@ import type { ImpactKind, Recipe, TrailKind } from '../../recipe/schema';
 import type { Landing } from './matterfx';
 import { registerPayload, type PayloadDesc } from './payloadmodel';
 import { findShotModel, shotModelFor, type ModelMatter, type ShotModel } from './shotmodels';
+import { typedObject } from './objectmodels';
 
 /** How each impact flavour lands (matterfx.ts landings). */
 export const IMPACT_LANDING: Record<ImpactKind, Landing> = {
@@ -92,6 +93,21 @@ export function recipeModel(r: Pick<Recipe, 'projectile'> & { look?: Partial<Pic
 }
 
 const themedShot = new WeakMap<object, { typed: string; m: ShotModel }>();
+const objectShot = new Map<string, ShotModel>();
+
+/** A typed thing's model (objectmodels.ts) with the look's trail and impact flavours on its matter. */
+export function objectShotModel(base: ShotModel, look: Partial<Pick<Recipe['look'], 'trail' | 'impact'>> | undefined, id: string): ShotModel {
+  const trail = look?.trail && FLAVOUR_TRAILS.includes(look.trail) ? look.trail : undefined;
+  const landing = look?.impact ? IMPACT_LANDING[look.impact] : undefined;
+  if (!base.matter || (!trail && !landing)) return base;
+  const key = `${id}|${trail ?? ''}|${landing ?? ''}`;
+  let m = objectShot.get(key);
+  if (!m) {
+    m = { ...base, matter: { ...base.matter, ...(trail ? { flavour: trail } : {}), ...(landing ? { landing } : {}) } };
+    objectShot.set(key, m);
+  }
+  return m;
+}
 
 /**
  * The model a player's shot always flies as (never a letter, never a bare sphere): the recipe's
@@ -105,6 +121,15 @@ export function shotPayloadModel(r: Pick<Recipe, 'projectile' | 'look' | 'emitte
   if (hit && hit.typed === typed) return hit.m;
   let m: ShotModel;
   const p = r.projectile;
+  // A thing typed by name (an anvil, a sock, a stapler's staples) flies as itself, whatever glyph or descriptor the matcher picked.
+  const obj = typedObject(typed, r.look.name, p.thing);
+  // projectile.thing names what the shot is: a hand-made model by that noun beats the glyph and the descriptor.
+  const named = obj ? null : p.thing ? findShotModel(p.thing) : undefined;
+  if (obj || named) {
+    m = obj ? objectShotModel(obj.shot, r.look, `${obj.id}:${obj.body ? 'ammo' : 'self'}`) : objectShotModel(named!, r.look, `thing:${p.thing}`);
+    themedShot.set(r, { typed, m });
+    return m;
+  }
   const glyph = p.shape === 'glyph' && p.glyph && !letterGlyph(p.glyph) ? p.glyph : '';
   const own = parseModel(p.model) || (glyph && findShotModel(glyph)) ? recipeModel(r) : null;
   if (own) m = own;

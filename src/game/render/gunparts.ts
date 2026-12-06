@@ -35,7 +35,9 @@ export type PartRole = 'mag' | 'slide' | 'snap' | 'thrust' | 'payload'
    */
   | 'pop' | 'flap' | 'crawl' | 'bob' | 'loaded'
   /** Body clips (holdfamilies.ts): `bite` is the upper jaw that comes down as the lower `snap` comes up; `butt` is a forehead that rears back and slams forward. */
-  | 'bite' | 'butt';
+  | 'bite' | 'butt'
+  /** A typed tool's own model (objectmodels.ts) standing in for the gun's body, filling the part's box (guntheme.ts). */
+  | 'object';
 
 export interface PartSpec {
   shape: PartShape;

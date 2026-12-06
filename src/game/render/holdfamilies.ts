@@ -168,6 +168,68 @@ function trap(_e: Emitter): GunLayout {
   return { parts, muzzle: [0, 0.03, -0.08], scale: 1 };
 }
 
+/**
+ * Whistle: when the gun is a companion (a pet dog, a shark), the hand holds a dog whistle up to
+ * blow, not a gun: a steel barrel with a round chamber, a mouth plate and a lanyard ring and cord.
+ */
+function whistle(_e: Emitter): GunLayout {
+  return {
+    parts: [
+      part('cyl', [0.016, 0.08, 0.016], [0, 0.065, -0.03], 'metal', [HALF_PI, 0, 0]), // barrel
+      part('ball', [0.026, 0.024, 0.026], [0, 0.057, -0.065], 'metal'), // chamber
+      part('box', [0.026, 0.012, 0.024], [0, 0.079, -0.045], 'dark'), // the sound hole's lip
+      part('box', [0.028, 0.026, 0.008], [0, 0.065, 0.012], 'secondary'), // mouth plate
+      part('ring', [0.012, 0.012, 0.012], [0, 0.085, 0.0], 'glow', [0, HALF_PI, 0]), // lanyard ring
+      part('cyl', [0.004, 0.12, 0.004], [0.01, 0.015, 0.02], 'primary', [0.2, 0, 0.3]), // cord
+      part('cyl', [0.004, 0.1, 0.004], [-0.012, -0.005, 0.03], 'primary', [-0.3, 0, -0.2]),
+    ],
+    muzzle: [0, 0.065, -0.09],
+    scale: 1.3,
+  };
+}
+
+/** Remote: a drone's or turret's controller held out, two sticks, a lit screen and an antenna. */
+function remote(_e: Emitter): GunLayout {
+  return {
+    parts: [
+      part('box', [0.12, 0.024, 0.07], [0, 0.0, -0.03], 'primary'), // body, lying flat
+      part('box', [0.03, 0.03, 0.05], [-0.055, -0.006, -0.0], 'secondary'), // grips
+      part('box', [0.03, 0.03, 0.05], [0.055, -0.006, -0.0], 'secondary'),
+      part('box', [0.05, 0.004, 0.032], [0, 0.014, -0.04], 'glow'), // screen
+      part('cyl', [0.006, 0.018, 0.006], [-0.035, 0.02, -0.012], 'dark'), // sticks
+      part('ball', [0.009, 0.006, 0.009], [-0.035, 0.03, -0.012], 'dark'),
+      part('cyl', [0.006, 0.018, 0.006], [0.035, 0.02, -0.012], 'dark'),
+      part('ball', [0.009, 0.006, 0.009], [0.035, 0.03, -0.012], 'dark'),
+      part('cyl', [0.003, 0.1, 0.003], [0.045, 0.05, -0.06], 'metal', [-0.5, 0, 0]), // antenna
+      part('ball', [0.007, 0.007, 0.007], [0.045, 0.094, -0.085], 'glow'),
+    ],
+    muzzle: [0.045, 0.09, -0.09],
+    scale: 1,
+  };
+}
+
+/**
+ * Shield: a riot shield held up in front by the grip hand, square to the view: a thick slab with a rim,
+ * a view slit and the gun's accent stripe, its top edge low enough that the crosshair stays clear.
+ */
+function shield(_e: Emitter): GunLayout {
+  const tilt: [number, number, number] = [-0.12, 0.25, 0];
+  return {
+    parts: [
+      part('box', [0.17, 0.2, 0.03], [0, 0.02, -0.1], 'primary', tilt), // the slab
+      part('box', [0.18, 0.016, 0.036], [0, 0.12, -0.1], 'metal', tilt), // rim, top and bottom
+      part('box', [0.18, 0.016, 0.036], [0, -0.08, -0.1], 'metal', tilt),
+      part('box', [0.016, 0.2, 0.036], [-0.085, 0.02, -0.08], 'metal', tilt), // rim, sides
+      part('box', [0.016, 0.2, 0.036], [0.085, 0.02, -0.12], 'metal', tilt),
+      part('box', [0.08, 0.014, 0.034], [0, 0.08, -0.105], 'dark', tilt), // view slit
+      part('box', [0.13, 0.02, 0.034], [0, -0.03, -0.105], 'glow', tilt), // accent stripe
+      part('box', [0.03, 0.08, 0.03], [0, -0.03, -0.06], 'dark'), // the handle behind it
+    ],
+    muzzle: [0, 0.02, -0.13],
+    scale: 1,
+  };
+}
+
 /** The hold families and their holds (hands hidden where the model is itself the hand, foot or mouth). */
 export const HOLD_FAMILIES: Record<string, FamilyDef> = {
   spray: { layout: spray, hold: { grip: [0, -0.05, 0.0], off: [-0.04, -0.2, 0.1], offPose: 'flat', offHidden: true }, shows: ['spread', 'beam', 'single', 'burst', 'charge', 'thrown'] },
@@ -176,6 +238,9 @@ export const HOLD_FAMILIES: Record<string, FamilyDef> = {
   mouth: { layout: mouth, hold: { grip: [0, 0, 0], off: [-0.04, -0.2, 0.1], offPose: 'flat', offHidden: true, gripHidden: true }, shows: ['spread', 'beam', 'single', 'burst', 'charge', 'thrown'] },
   foot: { layout: foot, hold: { grip: [0, 0, 0], off: [-0.04, -0.2, 0.1], offPose: 'flat', offHidden: true, gripHidden: true }, shows: ['spread', 'beam', 'single', 'burst', 'charge', 'thrown'] },
   head: { layout: head, hold: { grip: [0, 0, 0], off: [-0.04, -0.2, 0.1], offPose: 'flat', offHidden: true, gripHidden: true }, shows: EMITTER_KINDS },
+  whistle: { layout: whistle, hold: { grip: [0, -0.01, 0.01], off: [-0.04, -0.2, 0.1], offPose: 'flat', offHidden: true }, shows: EMITTER_KINDS },
+  remote: { layout: remote, hold: { grip: [0.04, -0.02, 0.0], off: [-0.05, -0.02, 0.0], offPose: 'fist' }, shows: EMITTER_KINDS },
+  shield: { layout: shield, hold: { grip: [0, -0.05, -0.05], off: [-0.04, -0.2, 0.1], offPose: 'flat', offHidden: true }, shows: EMITTER_KINDS },
   trap: { layout: trap, hold: { grip: [0, -0.02, -0.03], off: [-0.04, -0.2, 0.1], offPose: 'flat', offHidden: true }, shows: ['spread', 'beam', 'single', 'burst', 'charge', 'thrown'] },
 };
 
@@ -193,6 +258,7 @@ export const HOLD_WORDS: Record<string, RegExp> = {
 
 /** The concept engine's holds (interpret/concepts/ontology.ts Hold) and the family each shows. */
 export const HOLD_FAMILY: Record<string, string> = {
+  whistle: 'whistle', remote: 'remote', shield: 'shield',
   sprayer: 'spray', hose: 'hose', hands: 'hands', held: 'hands', teeth: 'mouth', head: 'head', trap: 'trap', glove: 'fist', boot: 'foot', launcher: 'launcher', cannon: 'launcher',
 };
 

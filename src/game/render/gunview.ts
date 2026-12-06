@@ -36,9 +36,11 @@ import type { SimEvent } from '../../sim/types';
 import { armLayout, familyDef, gunLayout, type PartSpec } from './gunparts';
 import { gunTheme, themeLayout, typedOf, viewSignature, type Finish, type GunTheme } from './guntheme';
 import { buildPayloadModel } from './payloadmodel';
-import { gunFamily, type GunFamily } from './gunfamily';
+import { gunFamily, setShownCompanion, type GunFamily } from './gunfamily';
 import { HELD_PAYLOAD } from './holdfamilies';
 import { recipeModel } from './conceptlook';
+import { typedObject } from './objectmodels';
+import { buildTrapModel, trapKindOf } from './traps3d';
 import { modelGeometries } from './shotmesh';
 import type { ShotModel } from './shotmodels';
 import { accentOf, gunMaterialColors } from './gunmats';
@@ -61,6 +63,10 @@ const ANCHOR_SCALE = VIEW_SCALE;
 /** Most of the screen (0..1) the gun's estimated cover may take (estimateCover errs high; measured pixels stay under 0.22). */
 export const VIEW_COVER_CAP = 0.17;
 /** Aiming down sights: the grip's camera-space spot (centred, a touch low) and how fast the pose eases in (1/s). */
+/** The central region the gun is kept out of: ±this in normalised device coordinates (measure.ts CENTRE_BOX, the middle 40%). */
+export const VIEW_CENTRE_NDC = 0.4;
+/** Most of that central region the gun's estimated cover may take (the estimate errs high, by part boxes). */
+export const VIEW_CENTRE_CAP = 0.2;
 const ADS_ANCHOR: readonly [number, number, number] = [0.02, -0.12, -0.36];
 const ADS_RATE = 12;
 
@@ -127,12 +133,12 @@ const FEEL: Record<Look['recoil'], { k: number; c: number; back: number; pitch: 
 };
 
 /** Fly-in: each part's progress springs 0 → 1, a little overshoot. */
-const PART_K = 170;
-const PART_C = 15;
+const PART_K = 260;
+const PART_C = 18.5;
 /** Seconds over which the parts start flying in, first to last. */
-const FLY_IN_STAGGER_S = 0.35;
+const FLY_IN_STAGGER_S = 0.18;
 /** Old parts thrown out by `build` are removed after this long. */
-const THROW_S = 0.6;
+const THROW_S = 0.4;
 
 // Shared geometry: unit shapes, scaled per part. Never disposed.
 const GEO: Record<PartSpec['shape'], THREE.BufferGeometry> = {
@@ -146,7 +152,7 @@ const GEO: Record<PartSpec['shape'], THREE.BufferGeometry> = {
 const DARK = 0x2a2d34;
 
 interface Part {
-  mesh: THREE.Mesh;
+  mesh: THREE.Object3D;
   restPos: THREE.Vector3;
   restQuat: THREE.Quaternion;
   awayPos: THREE.Vector3;
@@ -166,6 +172,9 @@ interface Part {
   baseScale: THREE.Vector3;
 }
 
+/** A trap held in the hand: its world model (about 1 m across) at this scale, here in gun space, tilted to show its top. */
+export const HELD_TRAP_SCALE = 0.13;
+const HELD_TRAP_AT: readonly [number, number, number] = [0, 0.03, -0.07];
 /** The size a held payload is drawn at, m (models fit the unit sphere). */
 export const HELD_SIZE = 0.06;
 const heldGeo = new WeakMap<ShotModel, THREE.BufferGeometry>();
@@ -184,7 +193,34 @@ function heldMesh(m: ShotModel): THREE.Mesh {
   return mesh;
 }
 
-interface Thrown { mesh: THREE.Mesh; vel: THREE.Vector3; axis: THREE.Vector3; rate: number; left: number }
+/** True when a model stands taller than it is long (a lava lamp, a cactus in its pot). */
+function tallModel(m: ShotModel): boolean {
+  let y = 0, z = 0;
+  for (const p of m.parts) { y = Math.max(y, Math.abs(p.y ?? 0) + p.h / 2); z = Math.max(z, Math.abs(p.z ?? 0) + p.d / 2); }
+  return y > z;
+}
+
+/** The lowest point of a model's parts (model units, ≤ 0). */
+export function modelFloor(m: ShotModel): number {
+  let y = 0;
+  for (const p of m.parts) y = Math.min(y, (p.y ?? 0) - p.h / 2);
+  return y;
+}
+
+/** The scale that fits a typed tool's model (radius 1) to its body box: its longest reach to the box's longest side. */
+export function objectScale(m: ShotModel, size: readonly [number, number, number]): number {
+  let x = 0, y = 0, z = 0;
+  for (const p of m.parts) {
+    x = Math.max(x, Math.abs(p.x ?? 0) + p.w / 2);
+    y = Math.max(y, Math.abs(p.y ?? 0) + p.h / 2);
+    z = Math.max(z, Math.abs(p.z ?? 0) + p.d / 2);
+  }
+  // Long things (a stapler, a trombone) span the box's length; tall ones (a lava lamp, a cactus) its height, a little taller.
+  const k = z >= y ? size[2] / 2 / Math.max(0.3, z) : (size[1] * 1.25) / 2 / Math.max(0.3, y);
+  return Math.min(k, (size[2] * 0.75) / Math.max(0.3, x));
+}
+
+interface Thrown { mesh: THREE.Object3D; vel: THREE.Vector3; axis: THREE.Vector3; rate: number; left: number }
 
 const X_AXIS = new THREE.Vector3(1, 0, 0);
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
@@ -312,6 +348,8 @@ export class GunView implements GunDrawer {
   private readonly swayRoll = new Spring(90, 13);
   private readonly bobY = new Spring(160, 18);
   private readonly dip = new Spring(120, 16);
+  /** A held shield's re-arm (sim.shieldRearmS > 0): 1 lowered and dimmed, 0 up and ready. */
+  private readonly rearm = new Spring(60, 14);
   private readonly twist = new Spring(120, 16);
   private readonly shakeX = new Spring(700, 12);
   private readonly shakeY = new Spring(700, 12);
@@ -322,7 +360,7 @@ export class GunView implements GunDrawer {
   private readonly dash = new Spring(140, 18);
   private readonly springs = [this.back, this.pitch, this.roll, this.lift, this.kickYaw, this.swayX, this.swayYaw, this.swayRoll,
     this.bobY, this.dip, this.twist, this.shakeX, this.shakeY, this.slide, this.mag, this.land, this.air, this.dash,
-    this.sprintPose, this.slidePose];
+    this.sprintPose, this.slidePose, this.rearm];
   /** The first RECOIL_SPRINGS of `springs` take the gun's feel. */
   private static readonly RECOIL_SPRINGS = 5;
   private flare = 0;
@@ -364,9 +402,18 @@ export class GunView implements GunDrawer {
   private fit = 1;
   /** The last frame's estimated screen cover (0..1), for checks. */
   viewCover = 0;
+  /** The last frame's estimated cover of the central region (VIEW_CENTRE_NDC), for checks. */
+  viewCentre = 0;
+  private centreEst = 0;
 
   /** Aiming down sights (eased), and whether a scope overlay hides the gun once in. */
   setAds(on: boolean, scope = false): void { this.adsOn = on; this.scopeHide = scope; }
+  /**
+   * The gun's shield re-arming (sim.shieldRearmS seconds left; 0 when ready): a held shield
+   * drops and its glow goes dark until it is back, then snaps up. No effect on other holds.
+   */
+  private rearmDrop(): number { return 0.35 * Math.max(0, Math.min(1, this.rearm.x)); }
+  setShieldRearm(s: number): void { this.rearm.target = this.family === 'shield' && s > 0 ? 1 : 0; }
   /** The ADS weight now (0..1), for the crosshair and the scope overlay. */
   get ads(): number { return this.adsW; }
 
@@ -502,12 +549,17 @@ export class GunView implements GunDrawer {
     this.rig.scale.setScalar(layout.scale * gunViewScale(look.scale));
     this.muzzle.position.set(...layout.muzzle);
     // The payload's own model: held in bare hands, sitting in the muzzle, crawling over the body.
+    // A thing typed by name (objectmodels.ts) is what flies, and a typed tool is what is held.
+    const obj = typedObject(typedOf(full), look.name, recipe?.projectile?.thing);
+    setShownCompanion(look.companion);
     const own = recipe?.projectile ? recipeModel({ projectile: recipe.projectile, look }) : null;
-    const payload = own && !(own.parts.length <= 4 && !own.matter && recipe?.projectile?.shape !== 'glyph') ? own : buildPayloadModel(theme.desc);
-    const throwsIt = this.family === 'thrown' && themed;
-    const held = this.family === 'hands' || throwsIt ? payload : null;
+    const payload = obj ? obj.shot : own && !(own.parts.length <= 4 && !own.matter && recipe?.projectile?.shape !== 'glyph') ? own : buildPayloadModel(theme.desc);
+    const throwsIt = this.family === 'thrown' && (themed || !!obj);
+    const held = this.family === 'hands' || throwsIt ? obj?.body ?? payload : null;
     // Bare hands drop the stand-in; a themed throw holds the thing itself instead of a grenade.
-    const specs = throwsIt ? layout.parts.filter((p) => p.role === 'crawl') : held ? layout.parts.filter((p) => p.role !== 'payload') : layout.parts;
+    // A trap is held as the very trap it lays (a banana peel, a tripwire, a bear trap), small in the hand.
+    const trapKind = this.family === 'trap' ? trapKindOf(`${typedOf(full) ?? ''} ${look.name}`) : null;
+    const specs = trapKind ? [] : throwsIt ? layout.parts.filter((p) => p.role === 'crawl') : held ? layout.parts.filter((p) => p.role !== 'payload') : layout.parts;
     const n = specs.length + (held ? 1 : 0);
     const away = (): [THREE.Vector3, THREE.Quaternion] => [
       new THREE.Vector3(rand(-0.2, 0.9), rand(-1.1, -0.6), rand(0.1, 0.6)),
@@ -515,11 +567,16 @@ export class GunView implements GunDrawer {
     ];
     this.parts = specs.map((spec, i) => {
       const model = spec.role === 'loaded' || spec.role === 'crawl';
-      const mesh = model ? heldMesh(payload) : new THREE.Mesh(GEO[spec.shape], paint(spec.paint));
-      if (model) mesh.scale.setScalar(spec.size[0]);
+      const body = spec.role === 'object' && obj ? obj.body ?? obj.shot : null;
+      const mesh = body ? heldMesh(body) : model ? heldMesh(payload) : new THREE.Mesh(GEO[spec.shape], paint(spec.paint));
+      // A typed tool fills its box: the model (radius 1) as long as the box, facing down the barrel.
+      if (body) mesh.scale.setScalar(objectScale(body, spec.size));
+      else if (model) mesh.scale.setScalar(spec.size[0]);
       else mesh.scale.set(...spec.size);
       const restPos = new THREE.Vector3(...spec.pos);
-      const restQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(...spec.rot));
+      // A tall thing stands on the bottom of its box (a lava lamp on the frame, not floating above it).
+      if (body) restPos.y += -spec.size[1] / 2 - modelFloor(body) * mesh.scale.y - (tallModel(body) ? 0.035 : 0);
+      const restQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(spec.rot[0], spec.rot[1] + (body ? Math.PI : 0), spec.rot[2]));
       // Off-screen: below, to the right and behind the view, tumbled.
       const [awayPos, awayQuat] = away();
       mesh.position.copy(awayPos);
@@ -533,8 +590,11 @@ export class GunView implements GunDrawer {
     });
     if (held) {
       const mesh = heldMesh(held);
-      if (throwsIt) mesh.scale.setScalar(HELD_SIZE * 0.9);
+      // A typed thing in the hand is held big enough to read past the glove (a stapler, an anvil, a sock).
+      if (obj) mesh.scale.setScalar(HELD_SIZE * (obj.body ? 1.7 : 1.9));
+      else if (throwsIt) mesh.scale.setScalar(HELD_SIZE * 0.9);
       const restPos = throwsIt ? new THREE.Vector3(0, 0, -0.02) : new THREE.Vector3(...HELD_PAYLOAD);
+      if (obj) restPos.y += 0.035;
       const restQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.3, -0.6, 0));
       const [awayPos, awayQuat] = away();
       mesh.position.copy(awayPos);
@@ -542,6 +602,19 @@ export class GunView implements GunDrawer {
       this.parts.push({
         mesh, restPos, restQuat, awayPos, awayQuat, p: new Spring(PART_K, PART_C), delay: FLY_IN_STAGGER_S,
         spin: 0.8, spinAngle: 0, spinAxis: Y_AXIS, phase: rand(0, Math.PI * 2), role: 'payload', baseScale: mesh.scale.clone(),
+      });
+    }
+    if (trapKind) {
+      const mesh = buildTrapModel(trapKind, look.primary);
+      mesh.scale.setScalar(HELD_TRAP_SCALE);
+      const restPos = new THREE.Vector3(...HELD_TRAP_AT);
+      const restQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.45, 0.5, 0));
+      const [awayPos, awayQuat] = away();
+      mesh.position.copy(awayPos);
+      this.rig.add(mesh);
+      this.parts.push({
+        mesh, restPos, restQuat, awayPos, awayQuat, p: new Spring(PART_K, PART_C), delay: 0,
+        spin: 0, spinAngle: 0, spinAxis: Y_AXIS, phase: rand(0, Math.PI * 2), role: 'payload', baseScale: mesh.scale.clone(),
       });
     }
     this.mats = [...byPaint.values()];
@@ -758,7 +831,7 @@ export class GunView implements GunDrawer {
     }
     if (this.glow) {
       const pulse = this.assembleS > 0 ? 0.6 + 0.6 * Math.sin(this.time * 12) : 0;
-      this.glow.emissiveIntensity = 0.9 + 3 * c + pulse + 1.5 * this.flare + 2 * shimmer + 2.5 * despPulse;
+      this.glow.emissiveIntensity = (0.9 + 3 * c + pulse + 1.5 * this.flare + 2 * shimmer + 2.5 * despPulse) * (1 - 0.95 * Math.max(0, Math.min(1, this.rearm.x)));
     }
     for (const m of this.mats) if (m !== this.glow) m.emissive.setRGB(0.55 * despPulse, 0.08 * despPulse, 0);
     this.despOrb.visible = dl > 0.01;
@@ -778,7 +851,7 @@ export class GunView implements GunDrawer {
     const clamp = clampAbs;
     const dashK = this.dash.x;
     const ch = this.ch;
-    const lower = Math.min(1, ch('lower'));
+    const lower = Math.min(1, ch('lower')) + this.rearmDrop();
     const sprint = this.sprintPose.x, slideP = this.slidePose.x;
     const humX = hum * Math.sin(this.time * 97), humY = hum * Math.sin(this.time * 131 + 1);
     const charge = c * c;
@@ -840,7 +913,14 @@ export class GunView implements GunDrawer {
       pose();
       cover = this.estimateCover();
     }
+    // The middle of the view is where the enemies are: a gun reaching into it is drawn smaller (it shrinks toward its grip, low right).
+    if (this.centreEst > VIEW_CENTRE_CAP && !(this.scopeHide && w > 0.85)) {
+      this.fit *= Math.max(0.6, Math.sqrt(VIEW_CENTRE_CAP / this.centreEst)) * 0.99;
+      pose();
+      cover = this.estimateCover();
+    }
     this.viewCover = cover;
+    this.viewCentre = this.centreEst;
     // Fully scoped in: the overlay is the sight.
     this.rig.visible = !(this.scopeHide && w > 0.85);
   }
@@ -853,10 +933,12 @@ export class GunView implements GunDrawer {
    */
   private estimateCover(): number {
     const cam = this.camera as THREE.PerspectiveCamera;
+    this.centreEst = 0;
     if (!cam.isPerspectiveCamera) return 0;
     cam.updateMatrixWorld();
     // Camera space → clip: the projection alone (the anchor hangs on the camera).
-    let sum = 0, ux0 = 1, ux1 = -1, uy0 = 1, uy1 = -1;
+    let sum = 0, ux0 = 1, ux1 = -1, uy0 = 1, uy1 = -1, csum = 0;
+    const C = VIEW_CENTRE_NDC;
     this.viewM.copy(cam.matrixWorldInverse);
     this.anchor.traverseVisible((o) => {
       const m = o as THREE.Mesh;
@@ -872,9 +954,16 @@ export class GunView implements GunDrawer {
       }
       const a = hullArea(this.pts);
       sum += a / 4;
-      for (const p of this.pts) { ux0 = Math.min(ux0, p.x); ux1 = Math.max(ux1, p.x); uy0 = Math.min(uy0, p.y); uy1 = Math.max(uy1, p.y); }
+      let mx0 = 1, mx1 = -1, my0 = 1, my1 = -1;
+      for (const p of this.pts) { mx0 = Math.min(mx0, p.x); mx1 = Math.max(mx1, p.x); my0 = Math.min(my0, p.y); my1 = Math.max(my1, p.y); }
+      ux0 = Math.min(ux0, mx0); ux1 = Math.max(ux1, mx1); uy0 = Math.min(uy0, my0); uy1 = Math.max(uy1, my1);
+      // Its share of the central region: the part's hull scaled by how much of its box lies inside it.
+      const ix = Math.min(mx1, C) - Math.max(mx0, -C), iy = Math.min(my1, C) - Math.max(my0, -C);
+      const bx = (mx1 - mx0) * (my1 - my0);
+      if (ix > 0 && iy > 0 && bx > 0) csum += (a * (ix * iy)) / bx;
     });
     const box = ux1 > ux0 && uy1 > uy0 ? ((ux1 - ux0) * (uy1 - uy0)) / 4 : 0;
+    this.centreEst = Math.min(1, csum / (4 * C * C));
     return Math.min(sum, box);
   }
 

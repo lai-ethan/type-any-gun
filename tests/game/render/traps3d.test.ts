@@ -7,7 +7,7 @@ import { biteClip, buttClip, kickClip } from '../../../src/game/render/gunview';
 
 describe('trap models', () => {
   it('every built-in kind and an unknown kind build a visible model', () => {
-    for (const k of ['bear', 'mine', 'spike', 'glue', 'net', 'whatever']) {
+    for (const k of ['bear', 'mine', 'spike', 'glue', 'net', 'peel', 'tripwire', 'whatever']) {
       const o = buildTrapModel(k, '#ff8800');
       const box = new THREE.Box3().setFromObject(o);
       expect(box.isEmpty()).toBe(false);
@@ -58,8 +58,10 @@ describe('laid traps (sim/traps.ts) drawn', () => {
   it('a typed trap picks its kind; anything else is a bear trap', () => {
     expect(trapKindOf('landmine Landmine Layer')).toBe('mine');
     expect(trapKindOf('caltrops')).toBe('spike');
-    expect(trapKindOf('banana peel')).toBe('glue');
-    expect(trapKindOf('tripwire')).toBe('net');
+    expect(trapKindOf('banana peel')).toBe('peel');
+    expect(trapKindOf('tripwire')).toBe('tripwire');
+    expect(trapKindOf('glue trap')).toBe('glue');
+    expect(trapKindOf('snare')).toBe('net');
     expect(trapKindOf('bear trap Bear Launcher')).toBe('bear');
     expect(trapKindOf('')).toBe('bear');
   });

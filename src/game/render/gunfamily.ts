@@ -75,20 +75,63 @@ let player: { name: string; typed: string } | null = null;
 export function setPlayerTyped(name: string, typed: string): void {
   player = typed.trim() ? { name, typed: typed.trim() } : null;
 }
+let shownCompanion = '';
+/** The creature the gun in hand summons (Look.companion; GunView.build sets it): its companions are drawn as it. */
+export function setShownCompanion(c: string | undefined): void {
+  shownCompanion = c ?? '';
+}
+export function shownCompanionNow(): string {
+  return shownCompanion;
+}
+/** Everything typed for the player's gun in hand ('' before any): companions and traps theme from it. */
+export function playerTypedNow(): string {
+  return player?.typed ?? '';
+}
 /** The words typed for the player's gun named `name` (undefined for any other name). */
 export function playerTyped(name: string | undefined): string | undefined {
   return player && name === player.name ? player.typed : undefined;
 }
 
+/** Words that name a companion, and weapon words that keep a gun a gun ("a gun that summons a dog"). */
+const COMPANION_WORDS = /\b(pets?|dogs?|doggos?|pupp(y|ies)|pups?|retrievers?|golden|hounds?|sharks?|drones?|turrets?|sentry|sentries|companions?|summon\w*|minions?|buddy|sidekicks?|ally|allies|decoys?|holograms?)\b/i;
+const WEAPON_WORDS = /\b(gun|guns|rifle|pistol|shotgun|launcher|cannon|blaster|bow|sword|smg|minigun|sniper|revolver|grenades?|bombs?|missiles?|rockets?|lasers?|beam|knife|axe|hammer|shoots?|fires?)\b/i;
+const SUMMONS: Record<string, 'whistle' | 'remote'> = { summonPet: 'whistle', summonDrone: 'remote', summonTurret: 'remote', summonDecoy: 'remote', summonOrbs: 'remote' };
+
+/**
+ * 'whistle' (a pet) or 'remote' (a drone, a turret, a decoy) when the gun IS its companion: its rules
+ * summon one and what was typed names the companion with no weapon word; undefined otherwise.
+ */
+export function companionHold(look: Partial<Pick<Look, 'name'>>, recipe?: Pick<Recipe, 'rules'>): 'whistle' | 'remote' | undefined {
+  if (!recipe?.rules?.length) return undefined;
+  let hold: 'whistle' | 'remote' | undefined;
+  for (const r of recipe.rules) {
+    const h = SUMMONS[r.effect.kind];
+    if (h && (r.trigger === 'onRoomStart' || r.trigger === 'always' || r.trigger === 'onReload')) { hold = h; break; }
+  }
+  if (!hold) return undefined;
+  const typed = playerTyped(look.name);
+  const words = typed ?? (look.name ?? '').replace(/\b(gun|caller)\s*$/i, '');
+  if (!COMPANION_WORDS.test(words) || WEAPON_WORDS.test(words) || /\bhot ?-?dogs?\b/i.test(words)) return undefined;
+  return hold;
+}
+
 const HOLD_FAMILIES = new Map<string, GunFamily>();
+/** Set once holdfamilies.ts registers its trap hold (gunfamily stays usable on its own). */
+const TRAP_FAMILY = new Set<string>();
 /** A concept hold (Look.hold) and the family it is drawn as (holdfamilies.ts registers them). */
 export function registerHoldFamily(hold: string, family: GunFamily): void {
   HOLD_FAMILIES.set(hold, family);
+  if (family === 'trap') TRAP_FAMILY.add('trap');
 }
 
 /** The weapon family for a gun: the concept's hold first, then name words, then what it does, then the look's body. */
-export function gunFamily(look: Pick<Look, 'body'> & Partial<Pick<Look, 'name' | 'hold'>>, e: Pick<Emitter, 'kind' | 'rate' | 'kick' | 'count'>,
+export function gunFamily(look: Pick<Look, 'body'> & Partial<Pick<Look, 'name' | 'hold'>>, e: Pick<Emitter, 'kind' | 'rate' | 'kick' | 'count'> & Partial<Pick<Emitter, 'trap'>>,
   recipe?: Pick<Recipe, 'rules'>): GunFamily {
+  // A gun that lays traps holds the trap it lays (a banana peel too, whatever hold its concept wished for).
+  if (e.trap === 1 && TRAP_FAMILY.has('trap')) return 'trap';
+  // A companion that is the whole gun ("pet dog", "drone", "turret") is called with a whistle or a remote, not shot.
+  const calls = companionHold(look, recipe);
+  if (calls) return calls;
   const held = look.hold ? HOLD_FAMILIES.get(look.hold) : undefined;
   // Bare hands that hit rather than throw are a fist.
   if (held === 'hands' && e.kind === 'melee') return 'fist';

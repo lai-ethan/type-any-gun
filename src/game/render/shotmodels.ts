@@ -65,6 +65,8 @@ export interface ShotModel {
   rate?: number;
   /** Colour of its trail particles ('p' = the shot colour). */
   trail?: string;
+  /** Keeps its own motion whatever the flight (a yo-yo on a boomerang flight still faces its way, string behind). */
+  keep?: boolean;
   /** Set on procedural payload models (payloadmodel.ts): material, surface and colours. */
   matter?: ModelMatter;
 }

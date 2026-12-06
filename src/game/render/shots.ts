@@ -173,6 +173,8 @@ const TRAIL_NEAR_M = 2.5;
 const SLOTS = 2048;
 /** Flight looks tracked per shot (airdrop and phasing cues), at most this many at once. */
 const TRACK_CAP = 256;
+/** Airdrop strikes are drawn this much bigger than their hit radius. */
+export const AIRDROP_DRAW_SCALE = 2.4;
 const FLIGHT_LOOKS = FLIGHT_PHASING | FLIGHT_ACCELERATING | FLIGHT_AIRDROP;
 /** Flights that curl: their shots leave a ribbon along the path they really took. */
 const FLIGHT_CURLS = FLIGHT_HOMING | FLIGHT_ORBITING | FLIGHT_BOOMERANG | FLIGHT_BOUNCING;
@@ -467,7 +469,8 @@ export class ShotLayer implements ShotDrawer {
       this.fromGunNow = fromGun;
       // Right against the eye a shot is drawn smaller, so it never fills the view as it leaves the barrel.
       const eyeDist = this.p.distanceTo(this.eye);
-      const rad = s.radius * nearScale(eyeDist);
+      // A strike falling from the sky is drawn bigger: it is seen from far off and has to read as a meteor, not a spark.
+      const rad = s.radius * nearScale(eyeDist) * ((flight & FLIGHT_AIRDROP) !== 0 ? AIRDROP_DRAW_SCALE : 1);
       const k = this.track(s, speed, flags);
       // A phasing shot inside a solid flickers: its body shows on alternate beats.
       const inside = (flight & FLIGHT_PHASING) !== 0 && insideSolid(this.solids, this.p.x, this.p.y, this.p.z);
@@ -797,7 +800,7 @@ export class ShotLayer implements ShotDrawer {
     const pitch = -Math.asin(Math.max(-1, Math.min(1, this.dir.y)));
     let sx = R, sy = R, sz = R;
     this.p2.copy(this.p);
-    const motion = (flags & FLIGHT_BOOMERANG) !== 0 ? 'spin' : model.motion;
+    const motion = (flags & FLIGHT_BOOMERANG) !== 0 && !model.keep ? 'spin' : model.motion;
     switch (motion) {
       case 'face':
         this.q.setFromUnitVectors(this.fwd, this.dir).multiply(this.q2.setFromAxisAngle(this.fwd, a * rate + s.id));

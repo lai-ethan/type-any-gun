@@ -622,7 +622,7 @@ export const SHOT_MODELS: Readonly<Record<string, { keys: readonly string[]; mod
   frog: { keys: ['frog', 'frogs', 'toad', '🐸'], model: frog },
   sheep: { keys: ['sheep', 'lamb', 'ram', '🐑', '🐏'], model: sheep },
   fish: { keys: ['fish', 'fishes', '🐟', '🐠', '🐡'], model: fish },
-  bee: { keys: ['bee', 'bees', 'wasp', 'hornet', '🐝'], model: bee },
+  bee: { keys: ['bee', 'bees', 'bumblebee', '🐝'], model: bee },
   skull: { keys: ['skull', 'skulls', '💀', '☠️', '☠'], model: skull },
   heart: { keys: ['heart', 'hearts', 'love', '❤️', '❤', '💖', '💗', '💕', '♥️', '♥', '💓', '💘'], model: heart },
   star: { keys: ['star', 'stars', '⭐', '🌟', '✨', '✶', '★', '💫'], model: star },
