@@ -5,7 +5,11 @@
 //     and felt by `look.recoil` (snap 320/22, heavy 140/14 with a roll, float
 //     60/6 drifting up, none: no kick at all);
 //   - sway from the yaw rate, bob from the move speed;
-//   - a reload dip-and-twist over the reload's seconds, with a slap near the end;
+//   - a reload: the gun rolls in and dips, the magazine drops out and slides back
+//     in, then a slap; all over the reload's seconds;
+//   - slide parts snap back on every shot and the glow parts flare;
+//   - a landing dip, an airborne lag, a dash lean and a crouch/slide pose (setMotion,
+//     from the player's motion; the eye's own bob and dip are main.ts's);
 //   - a charge shake and glow that grow while a charge gun is held (setCharge).
 // `assemble(s)` plays while a gun is being built: the current parts burst into
 // an exploded view and drift back together over `s` seconds; `build` then throws
@@ -21,7 +25,11 @@ import { Spring } from './spring';
 export { Spring } from './spring';
 
 /** Where the gun's grip sits in camera space. */
-const ANCHOR = new THREE.Vector3(0.2, -0.16, -0.5);
+const ANCHOR = new THREE.Vector3(0.13, -0.14, -0.43);
+/** The gun's size in view (1 = the parts' metres). */
+const ANCHOR_SCALE = 0.85;
+/** What the gun reads of the player's movement (a subset of player.ts PlayerMotion). */
+export interface GunMotion { landImpulse: number; dashT: number; crouch: number; bobSide: number }
 
 /**
  * Recoil feel: spring stiffness and damping, and the impulse per unit of kick
@@ -46,9 +54,9 @@ const THROW_S = 0.6;
 // Shared geometry: unit shapes, scaled per part. Never disposed.
 const GEO: Record<PartSpec['shape'], THREE.BufferGeometry> = {
   box: new THREE.BoxGeometry(1, 1, 1),
-  cyl: new THREE.CylinderGeometry(1, 1, 1, 14),
-  ring: new THREE.TorusGeometry(1, 0.14, 6, 24),
-  ball: new THREE.IcosahedronGeometry(1, 1),
+  cyl: new THREE.CylinderGeometry(1, 1, 1, 8),
+  ring: new THREE.TorusGeometry(1, 0.16, 4, 12),
+  ball: new THREE.IcosahedronGeometry(1, 0),
 };
 const DARK = 0x2a2d34;
 
@@ -68,6 +76,7 @@ interface Part {
   spinAxis: THREE.Vector3;
   /** Per-part phase for the hover wobble while assembling. */
   phase: number;
+  role: PartSpec['role'];
 }
 
 interface Thrown { mesh: THREE.Mesh; vel: THREE.Vector3; axis: THREE.Vector3; rate: number; left: number }
@@ -109,8 +118,16 @@ export class GunView implements GunDrawer {
   private readonly twist = new Spring(120, 16);
   private readonly shakeX = new Spring(700, 12);
   private readonly shakeY = new Spring(700, 12);
+  private readonly slide = new Spring(900, 30);
+  private readonly mag = new Spring(260, 26);
+  private readonly land = new Spring(180, 14);
+  private readonly air = new Spring(60, 12);
+  private readonly dash = new Spring(140, 18);
   private readonly springs = [this.back, this.pitch, this.roll, this.lift, this.swayX, this.swayYaw, this.swayRoll,
-    this.bobY, this.dip, this.twist, this.shakeX, this.shakeY];
+    this.bobY, this.dip, this.twist, this.shakeX, this.shakeY, this.slide, this.mag, this.land, this.air, this.dash];
+  private flare = 0;
+  private crouch = 0;
+  private bobSide = 0;
 
   private bobPhase = 0;
   private reloadT = 0;
@@ -127,6 +144,7 @@ export class GunView implements GunDrawer {
 
   constructor(camera: THREE.Camera) {
     this.anchor.position.copy(ANCHOR);
+    this.anchor.scale.setScalar(ANCHOR_SCALE);
     this.anchor.add(this.rig);
     this.rig.add(this.muzzle);
     this.chargeOrb = new THREE.Mesh(GEO.ball, this.chargeMat);
@@ -182,7 +200,7 @@ export class GunView implements GunDrawer {
       return {
         mesh, restPos, restQuat, awayPos, awayQuat, p: new Spring(PART_K, PART_C),
         delay: n > 1 ? (FLY_IN_STAGGER_S * i) / (n - 1) : 0, spin: spec.spin, spinAngle: 0,
-        spinAxis: spec.shape === 'ring' ? Z_AXIS : Y_AXIS, phase: rand(0, Math.PI * 2),
+        spinAxis: spec.shape === 'ring' ? Z_AXIS : Y_AXIS, phase: rand(0, Math.PI * 2), role: spec.role,
       };
     });
     for (const part of this.parts) part.p.target = 1;
@@ -207,6 +225,22 @@ export class GunView implements GunDrawer {
     }
   }
 
+  /**
+   * The player's movement this frame (player.ts motionOf, plus airborne and the
+   * vertical speed). The eye already bobs and dips (main.ts adds eyeOffset), so
+   * the gun only adds its own lag on top: a landing dip from `landImpulse`, a lift
+   * while rising and a sag while falling, a lean toward the dash's side while
+   * `dashT` runs, a low tilted slide pose with `crouch`, and a sideways sway
+   * against `bobSide`.
+   */
+  setMotion(m: GunMotion, airborne: boolean, vy: number, sideSpeed: number): void {
+    this.land.target = -Math.max(0, Math.min(1, m.landImpulse || 0)) * 1.6;
+    this.air.target = airborne ? Math.max(-0.03, Math.min(0.03, -vy * 0.004)) : 0;
+    this.dash.target = m.dashT > 0 ? Math.max(-1, Math.min(1, sideSpeed / 12)) : 0;
+    this.crouch = Math.max(0, Math.min(1, m.crouch || 0));
+    this.bobSide = Number.isFinite(m.bobSide) ? m.bobSide : 0;
+  }
+
   /** Charge progress 0..1 for a charge gun being held; 0 otherwise. */
   setCharge(f: number): void {
     this.charge = Math.max(0, Math.min(1, f));
@@ -222,6 +256,8 @@ export class GunView implements GunDrawer {
         this.pitch.kick(f.pitch * k);
         if (f.roll) this.roll.kick(f.roll * k * (Math.random() < 0.5 ? -1 : 1));
         if (f.lift) this.lift.kick(f.lift * k);
+        this.slide.kick(1.6 + 2.5 * this.kickScale);
+        this.flare = 1;
         break;
       }
       case 'reload':
@@ -250,21 +286,25 @@ export class GunView implements GunDrawer {
     this.swayX.target = yr * 0.008;
     this.swayYaw.target = -yr * 0.025;
     this.swayRoll.target = yr * 0.04;
-    const amp = Math.min(1, moveSpeed / 7) * 0.012;
+    // The eye already bobs (player.ts): the gun adds only a small lag of its own.
+    const amp = Math.min(1, moveSpeed / 7) * 0.004;
     this.bobPhase += dt * (4 + moveSpeed * 1.2);
     this.bobY.target = amp * (1 - 2 * Math.abs(Math.sin(this.bobPhase)));
-    const bobX = amp * Math.cos(this.bobPhase);
+    const bobX = amp * Math.cos(this.bobPhase) - this.bobSide * 0.3;
 
-    // Reload: dip and twist over the reload's seconds, a slap when the magazine goes in.
+    // Reload: roll in and dip, the magazine drops out and comes back, a slap when it seats.
     if (this.reloadS > 0) {
       this.reloadT += dt;
       const u = Math.min(1, this.reloadT / this.reloadS);
       const bump = Math.sin(Math.PI * Math.min(1, u * 1.15));
-      this.dip.target = -0.12 * Math.max(0, bump);
-      this.twist.target = 0.8 * Math.max(0, bump);
-      if (!this.slapped && u >= 0.7) { this.slapped = true; this.lift.kick(0.5); this.shakeY.kick(0.2); }
-      if (u >= 1) { this.reloadS = 0; this.dip.target = 0; this.twist.target = 0; }
+      this.dip.target = -0.09 * Math.max(0, bump);
+      this.twist.target = 0.65 * Math.max(0, bump);
+      this.mag.target = u > 0.12 && u < 0.55 ? -0.22 : 0;
+      if (!this.slapped && u >= 0.68) { this.slapped = true; this.lift.kick(0.6); this.shakeY.kick(0.25); this.mag.kick(1.5); this.flare = 0.6; }
+      if (u >= 1) { this.reloadS = 0; this.dip.target = 0; this.twist.target = 0; this.mag.target = 0; }
     }
+    // Idle breathing.
+    const breathe = Math.sin(this.time * 1.6) * 0.003;
 
     // Charge: a shake that grows with the square of the charge, and the glow brightens.
     const c = this.charge;
@@ -273,9 +313,10 @@ export class GunView implements GunDrawer {
       this.shakeX.kick(rand(-s, s));
       this.shakeY.kick(rand(-s, s));
     }
+    this.flare = Math.max(0, this.flare - dt * 8);
     if (this.glow) {
       const pulse = this.assembleS > 0 ? 0.6 + 0.6 * Math.sin(this.time * 12) : 0;
-      this.glow.emissiveIntensity = 0.9 + 3 * c + pulse;
+      this.glow.emissiveIntensity = 0.9 + 3 * c + pulse + 1.5 * this.flare;
     }
     this.chargeOrb.visible = c > 0.01;
     if (this.chargeOrb.visible) {
@@ -287,15 +328,17 @@ export class GunView implements GunDrawer {
 
     // Clamped so a fast gun's stacked kicks never push the gun out of view.
     const clamp = (x: number, a: number) => Math.max(-a, Math.min(a, x));
+    const dashK = this.dash.x;
     this.rig.position.set(
-      this.swayX.x + bobX + this.shakeX.x,
-      this.bobY.x + this.dip.x + clamp(this.lift.x, 0.12) + this.shakeY.x,
-      clamp(this.back.x, 0.2),
+      this.swayX.x + bobX + this.shakeX.x - dashK * 0.03 - this.crouch * 0.02,
+      this.bobY.x + this.dip.x + clamp(this.lift.x, 0.12) + this.shakeY.x + clamp(this.land.x * 0.04, 0.08) + this.air.x + breathe
+        - this.crouch * 0.025,
+      clamp(this.back.x, 0.2) + Math.abs(dashK) * 0.03,
     );
     this.rig.rotation.set(
-      clamp(this.pitch.x, 0.6) + this.twist.x * 0.25,
+      clamp(this.pitch.x, 0.6) + this.twist.x * 0.25 + clamp(this.land.x * 0.08, 0.15),
       this.swayYaw.x,
-      this.swayRoll.x + clamp(this.roll.x, 0.5) + this.twist.x,
+      this.swayRoll.x + clamp(this.roll.x, 0.5) + this.twist.x - dashK * 0.3 + this.crouch * 0.18,
     );
 
     this.updateParts(dt);
@@ -322,6 +365,8 @@ export class GunView implements GunDrawer {
         part.mesh.quaternion.multiply(this.q.setFromEuler(this.e.set(w, w * 0.7, 0)));
         part.mesh.position.y += Math.sin(this.time * 2.3 + part.phase) * 0.01;
       }
+      if (part.role === 'slide') part.mesh.position.z += Math.min(0.045, Math.max(0, this.slide.x * 0.25));
+      else if (part.role === 'mag') part.mesh.position.y += this.mag.x;
       if (part.spin !== 0) {
         part.spinAngle += part.spin * dt * (1 + 4 * this.charge);
         part.mesh.quaternion.multiply(this.q.setFromAxisAngle(part.spinAxis, part.spinAngle));

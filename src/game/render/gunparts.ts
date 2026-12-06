@@ -1,16 +1,22 @@
 // The parts list for the gun in view: which boxes, cylinders, rings and balls make
 // a gun of a given `look.body`, plus extras from the emitter (beam coils, a charge
 // capacitor, burst drum, spread choke, thrown cup, drum or no magazine, cooling
-// fins for fast guns, a muzzle brake for hard kickers). Pure data: no three.js.
+// fins for fast guns, a muzzle brake for hard kickers). Chunky blocky shapes with
+// glowing accent strips. Pure data: no three.js.
 //
 // Gun space: metres, the grip near the origin, the barrel pointing along -z,
-// y up. GunView places this frame in the lower right of the camera's view.
+// y up. GunView places this frame low and near the centre of the camera's view.
 
 import type { Emitter, Look } from '../../recipe/schema';
 
 export type PartShape = 'box' | 'cyl' | 'ring' | 'ball';
 /** primary / secondary: the look's colours; glow: secondary, emissive; dark: gunmetal. */
 export type PartPaint = 'primary' | 'secondary' | 'glow' | 'dark';
+/**
+ * What a part does in the animations: `mag` drops out and back in on reload;
+ * `slide` snaps back on each shot. Others just ride the gun.
+ */
+export type PartRole = 'mag' | 'slide';
 
 export interface PartSpec {
   shape: PartShape;
@@ -25,6 +31,7 @@ export interface PartSpec {
   paint: PartPaint;
   /** Idle spin about the part's own y axis (rings: their axis), rad/s; 0 for none. */
   spin: number;
+  role?: PartRole;
 }
 
 export interface GunLayout {
@@ -38,8 +45,8 @@ export interface GunLayout {
 const HALF_PI = Math.PI / 2;
 
 function part(shape: PartShape, size: [number, number, number], pos: [number, number, number], paint: PartPaint,
-  rot: [number, number, number] = [0, 0, 0], spin = 0): PartSpec {
-  return { shape, size, pos, rot, paint, spin };
+  rot: [number, number, number] = [0, 0, 0], spin = 0, role?: PartRole): PartSpec {
+  return role ? { shape, size, pos, rot, paint, spin, role } : { shape, size, pos, rot, paint, spin };
 }
 /** A cylinder lying along z (a barrel), centred at `pos`. */
 function barrel(r: number, len: number, pos: [number, number, number], paint: PartPaint = 'dark'): PartSpec {
@@ -53,32 +60,36 @@ function coil(r: number, pos: [number, number, number], paint: PartPaint, spin =
 function pistol(e: Emitter): GunLayout {
   return {
     parts: [
-      part('box', [0.05, 0.12, 0.06], [0, -0.07, 0.04], 'primary', [-0.25, 0, 0]),
-      part('box', [0.062, 0.065, 0.24], [0, 0, -0.04], 'primary'),
-      part('box', [0.022, 0.012, 0.2], [0, 0.038, -0.04], 'secondary'),
-      part('box', [0.012, 0.03, 0.05], [0, -0.045, -0.04], 'dark'),
-      barrel(0.016, 0.08, [0, 0.005, -0.2]),
-      ...(e.magazine > 3 ? [part('box', [0.04, 0.02, 0.05], [0, -0.135, 0.055], 'secondary', [-0.25, 0, 0])] : []),
+      part('box', [0.06, 0.13, 0.07], [0, -0.075, 0.045], 'dark', [-0.22, 0, 0]), // grip
+      part('box', [0.07, 0.055, 0.2], [0, -0.012, -0.03], 'primary'), // frame
+      part('box', [0.074, 0.05, 0.25], [0, 0.04, -0.05], 'secondary', [0, 0, 0], 0, 'slide'), // slide
+      part('box', [0.078, 0.012, 0.13], [0, 0.04, -0.06], 'glow', [0, 0, 0], 0, 'slide'), // glow stripe on the slide
+      part('box', [0.016, 0.02, 0.02], [0, 0.072, 0.06], 'dark'), // rear sight
+      part('box', [0.012, 0.04, 0.05], [0, -0.05, -0.04], 'dark'), // trigger guard
+      barrel(0.017, 0.07, [0, 0.035, -0.2]),
+      ...(e.magazine > 3 ? [part('box', [0.046, 0.04, 0.056], [0, -0.155, 0.065], 'secondary', [-0.22, 0, 0], 0, 'mag')] : []),
     ],
-    muzzle: [0, 0.005, -0.245],
+    muzzle: [0, 0.035, -0.24],
     scale: 1,
   };
 }
 
 function long(e: Emitter): GunLayout {
-  const mag = Math.min(0.12, 0.04 + e.magazine * 0.002);
+  const mag = Math.min(0.13, 0.05 + e.magazine * 0.002);
   return {
     parts: [
-      part('box', [0.045, 0.085, 0.2], [0, -0.025, 0.21], 'primary'),
-      part('box', [0.06, 0.08, 0.26], [0, 0, -0.02], 'primary'),
-      part('box', [0.05, 0.05, 0.17], [0, -0.005, -0.23], 'secondary'),
-      barrel(0.013, 0.44, [0, 0.01, -0.38]),
-      part('cyl', [0.022, 0.17, 0.022], [0, 0.072, -0.03], 'dark', [HALF_PI, 0, 0]),
-      part('ring', [0.026, 0.026, 0.026], [0, 0.072, -0.12], 'secondary'),
-      part('box', [0.04, 0.09, 0.05], [0, -0.08, 0.1], 'dark', [-0.3, 0, 0]),
-      ...(e.magazine > 3 ? [part('box', [0.035, mag, 0.05], [0, -0.04 - mag / 2, -0.04], 'secondary', [0.15, 0, 0])] : []),
+      part('box', [0.05, 0.1, 0.2], [0, -0.03, 0.21], 'primary'), // stock
+      part('box', [0.07, 0.09, 0.28], [0, 0, -0.02], 'primary'), // receiver
+      part('box', [0.074, 0.016, 0.22], [0, 0.03, -0.02], 'glow'), // side glow strip
+      part('box', [0.058, 0.058, 0.18], [0, -0.005, -0.24], 'secondary'), // handguard
+      barrel(0.015, 0.42, [0, 0.012, -0.4]),
+      part('box', [0.024, 0.04, 0.17], [0, 0.074, -0.03], 'dark'), // scope body
+      part('ring', [0.028, 0.028, 0.028], [0, 0.074, -0.12], 'secondary'),
+      part('box', [0.045, 0.1, 0.055], [0, -0.085, 0.1], 'dark', [-0.3, 0, 0]), // grip
+      part('box', [0.02, 0.02, 0.06], [0.04, 0.02, 0.04], 'dark', [0, 0, 0], 0, 'slide'), // charging handle
+      ...(e.magazine > 3 ? [part('box', [0.04, mag, 0.055], [0, -0.045 - mag / 2, -0.05], 'secondary', [0.15, 0, 0], 0, 'mag')] : []),
     ],
-    muzzle: [0, 0.01, -0.61],
+    muzzle: [0, 0.012, -0.62],
     scale: 1,
   };
 }
@@ -89,16 +100,17 @@ function wide(e: Emitter): GunLayout {
   const barrels: PartSpec[] = [];
   for (let i = 0; i < n; i++) {
     const x = n === 1 ? 0 : -span / 2 + (span * i) / (n - 1);
-    barrels.push(barrel(0.018, 0.3, [x, 0.015, -0.27]));
+    barrels.push(barrel(0.019, 0.3, [x, 0.015, -0.27]));
   }
   return {
     parts: [
-      part('box', [0.17, 0.09, 0.24], [0, 0, 0], 'primary'),
+      part('box', [0.18, 0.1, 0.25], [0, 0, 0], 'primary'),
       ...barrels,
-      part('box', [0.18, 0.025, 0.03], [0, 0.015, -0.36], 'secondary'),
-      part('box', [0.13, 0.045, 0.1], [0, -0.04, -0.2], 'secondary'),
-      part('box', [0.05, 0.11, 0.06], [0, -0.085, 0.08], 'dark', [-0.25, 0, 0]),
-      part('box', [0.17, 0.02, 0.2], [0, 0.055, 0.0], 'secondary'),
+      part('box', [0.19, 0.03, 0.035], [0, 0.015, -0.36], 'secondary'),
+      part('box', [0.14, 0.05, 0.11], [0, -0.045, -0.2], 'secondary', [0, 0, 0], 0, 'slide'), // pump
+      part('box', [0.055, 0.12, 0.065], [0, -0.09, 0.08], 'dark', [-0.25, 0, 0]),
+      part('box', [0.18, 0.022, 0.21], [0, 0.06, 0.0], 'secondary'),
+      part('box', [0.186, 0.014, 0.12], [0, 0.0, 0.0], 'glow'), // glow band
     ],
     muzzle: [0, 0.015, -0.43],
     scale: 1.05,
@@ -112,13 +124,13 @@ function orb(_e: Emitter): GunLayout {
       part('ball', [0.065, 0.065, 0.065], c, 'glow'),
       part('ring', [0.1, 0.1, 0.1], c, 'secondary', [HALF_PI, 0, 0], 2.2),
       part('ring', [0.085, 0.085, 0.085], c, 'primary', [0, HALF_PI, 0.5], -3.1),
-      part('cyl', [0.02, 0.15, 0.02], [0, -0.07, 0.03], 'primary', [-0.2, 0, 0]),
-      part('box', [0.014, 0.1, 0.022], [0.075, -0.015, -0.08], 'dark', [0, 0, -0.35]),
-      part('box', [0.014, 0.1, 0.022], [-0.075, -0.015, -0.08], 'dark', [0, 0, 0.35]),
-      barrel(0.01, 0.07, [0, 0.03, -0.21], 'primary'),
+      part('cyl', [0.022, 0.15, 0.022], [0, -0.07, 0.03], 'primary', [-0.2, 0, 0]),
+      part('box', [0.016, 0.11, 0.024], [0.078, -0.015, -0.08], 'dark', [0, 0, -0.35]),
+      part('box', [0.016, 0.11, 0.024], [-0.078, -0.015, -0.08], 'dark', [0, 0, 0.35]),
+      barrel(0.011, 0.07, [0, 0.03, -0.21], 'primary'),
     ],
     muzzle: [0, 0.03, -0.25],
-    scale: 0.8,
+    scale: 0.85,
   };
 }
 
@@ -131,7 +143,8 @@ function blocky(_e: Emitter): GunLayout {
       part('box', [0.045, 0.05, 0.06], [0.085, 0.035, 0.02], 'secondary'),
       part('box', [0.045, 0.05, 0.06], [-0.085, 0.035, 0.02], 'secondary'),
       part('box', [0.06, 0.1, 0.07], [0, -0.1, 0.05], 'dark'),
-      part('box', [0.05, 0.04, 0.08], [0, 0.08, -0.02], 'dark'),
+      part('box', [0.05, 0.04, 0.08], [0, 0.08, -0.02], 'dark', [0, 0, 0], 0, 'slide'),
+      part('box', [0.124, 0.02, 0.1], [0, 0.0, 0.0], 'glow'),
     ],
     muzzle: [0, 0.03, -0.33],
     scale: 1.1,
@@ -168,7 +181,7 @@ function extras(e: Emitter, m: [number, number, number]): PartSpec[] {
     case 'single':
       break;
   }
-  if (e.magazine >= 50) out.push(part('cyl', [0.05, 0.04, 0.05], [mx, -0.08, Math.min(0, mz + 0.3)], 'dark', [0, 0, HALF_PI], 1.5));
+  if (e.magazine >= 50) out.push(part('cyl', [0.05, 0.04, 0.05], [mx, -0.08, Math.min(0, mz + 0.3)], 'dark', [0, 0, HALF_PI], 1.5, 'mag'));
   if (e.rate >= 10) {
     for (let i = 0; i < 3; i++) out.push(part('box', [0.07, 0.006, 0.012], [mx, my, mz + 0.07 + i * 0.03], 'dark'));
   }

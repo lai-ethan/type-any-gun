@@ -1,26 +1,28 @@
 // The live shots, drawn from the sim's shot list each frame. Each shot is drawn
-// with its own recipe's projectile (so a child gun's shots look like the child):
-//   sphere: a glowing ball that pulses; cube: a lit tumbling block; shard: a lit
-//   crystal stretched along its velocity; disc: a spinning flat saucer; glyph: the
-//   recipe's characters on a camera-facing card, from a canvas atlas (letters take
-//   the shot colour, emoji keep their own).
-// Every shot also leaves a streak behind it in the secondary colour; a beam
-// gun's streak is a long bright line in the primary colour, so beams read as beams.
+// by its own recipe (so a child gun's shots look like the child), in the style
+// shotstyle.ts reads from it: plasma balls in glow shells, bombs with lit fuses,
+// finned rockets with exhaust, spinning saw blades, glowing crystals, tumbling
+// blocks, and glyph cards (the recipe's characters from a canvas atlas: letters
+// take the shot colour, emoji keep their own). Every moving shot leaves a
+// tapered tracer (a beam gun's is long and in its primary colour), and some
+// leave particles: smoke and fire behind rockets, fuse sparks, flames, frost or
+// sparks by what the shot does on hit (budgeted per frame).
 //
-// One InstancedMesh per shape and one for the streaks (capacity LIMITS.maxLive
-// each); glyphs use one instanced billboard mesh. sync() allocates nothing.
+// One InstancedMesh per piece (capacity LIMITS.maxLive each); glyphs use one
+// instanced billboard mesh. sync() allocates nothing.
 
 import * as THREE from 'three';
-import { LIMITS, type Projectile } from '../../recipe/schema';
+import { LIMITS } from '../../recipe/schema';
 import type { Shot } from '../../sim/types';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { colorOf, type ShotDrawer } from './scene';
+import { sharedFx, type SharedFx } from './particles';
+import { shotLookOf, type ShotLook } from './shotstyle';
 
 const CAP = LIMITS.maxLive;
 const HOSTILE = '#ff3030';
 const HOSTILE_STREAK = '#ff9a30';
 
-type MeshShape = Exclude<Projectile['shape'], 'glyph'>;
-const MESH_SHAPES: readonly MeshShape[] = ['sphere', 'cube', 'shard', 'disc'];
 
 // Glyph atlas: GRID × GRID cells of CELL_PX on one canvas.
 const GRID = 16;
@@ -189,23 +191,109 @@ class GlyphLayer {
   }
 }
 
-function instanced(scene: THREE.Scene, geo: THREE.BufferGeometry, mat: THREE.Material): THREE.InstancedMesh {
+/** One instanced mesh per drawn piece, capacity CAP; hidden while empty. */
+function instanced(scene: THREE.Scene, geo: THREE.BufferGeometry, mat: THREE.Material, order = 0): THREE.InstancedMesh {
   const mesh = new THREE.InstancedMesh(geo, mat, CAP);
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   mesh.setColorAt(0, colorOf('#ffffff')); // creates instanceColor
   mesh.instanceColor!.setUsage(THREE.DynamicDrawUsage);
   mesh.count = 0;
+  mesh.visible = false;
   mesh.frustumCulled = false;
+  mesh.renderOrder = order;
   scene.add(mesh);
   return mesh;
 }
 
+const additive = (opacity: number) => new THREE.MeshBasicMaterial({
+  transparent: true, opacity, blending: THREE.AdditiveBlending, depthWrite: false,
+});
+
+/** A rocket along +z, length 1 from z = -0.5 to 0.5: body, nose cone and four fins. */
+function rocketGeometry(): THREE.BufferGeometry {
+  const body = new THREE.CylinderGeometry(0.22, 0.22, 0.7, 8).rotateX(Math.PI / 2).translate(0, 0, -0.05);
+  const nose = new THREE.ConeGeometry(0.22, 0.3, 8).rotateX(Math.PI / 2).translate(0, 0, 0.45);
+  const parts: THREE.BufferGeometry[] = [body, nose];
+  for (let i = 0; i < 4; i++) {
+    const fin = new THREE.BoxGeometry(0.04, 0.26, 0.22).translate(0, 0.28, -0.32).rotateZ((i * Math.PI) / 2);
+    parts.push(fin);
+  }
+  const g = mergeGeometries(parts.map((p) => p.toNonIndexed()));
+  g.computeVertexNormals();
+  return g;
+}
+
+/** A flat saw blade in the xz plane, radius 1: a toothed disc. */
+function bladeGeometry(): THREE.BufferGeometry {
+  const s = new THREE.Shape();
+  const TEETH = 10;
+  for (let i = 0; i < TEETH * 2; i++) {
+    const a = (i / (TEETH * 2)) * Math.PI * 2;
+    const r = i % 2 === 0 ? 1 : 0.78;
+    const x = Math.cos(a) * r, y = Math.sin(a) * r;
+    if (i === 0) s.moveTo(x, y); else s.lineTo(x, y);
+  }
+  s.closePath();
+  const hole = new THREE.Path();
+  hole.absarc(0, 0, 0.22, 0, Math.PI * 2, true);
+  s.holes.push(hole);
+  const g = new THREE.ExtrudeGeometry(s, { depth: 0.12, bevelEnabled: false, curveSegments: 6 });
+  g.translate(0, 0, -0.06).rotateX(Math.PI / 2);
+  return g;
+}
+
+/** A tracer: a tapered bar from z = 0 (wide, at the shot) to z = 1 (a point, behind it). */
+function tracerGeometry(): THREE.BufferGeometry {
+  const g = new THREE.CylinderGeometry(0, 0.5, 1, 4, 1).rotateX(-Math.PI / 2).translate(0, 0, 0.5);
+  return g;
+}
+
+/** A little quad drone, radius about 1: a body, four arms and rotors. */
+function droneGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [new THREE.BoxGeometry(0.8, 0.35, 0.8)];
+  for (let i = 0; i < 4; i++) {
+    const a = Math.PI / 4 + (i * Math.PI) / 2;
+    parts.push(new THREE.BoxGeometry(0.9, 0.08, 0.12).translate(0.55, 0, 0).rotateY(a));
+    parts.push(new THREE.CylinderGeometry(0.32, 0.32, 0.05, 8).translate(Math.cos(a) * 0.95, 0.12, -Math.sin(a) * 0.95));
+  }
+  const g = mergeGeometries(parts.map((p) => p.toNonIndexed()));
+  g.computeVertexNormals();
+  return g;
+}
+
+/** A funnel, narrow at the bottom (y = -1) and wide at the top (y = 1), open. */
+function funnelGeometry(): THREE.BufferGeometry {
+  return new THREE.CylinderGeometry(1, 0.2, 2, 10, 3, true);
+}
+
+/** Spawns of trail particles allowed per frame across all shots. */
+const TRAIL_BUDGET = 160;
+
 export class ShotLayer implements ShotDrawer {
-  private readonly meshes: Record<MeshShape, THREE.InstancedMesh>;
-  private readonly counts: Record<MeshShape, number> = { sphere: 0, cube: 0, shard: 0, disc: 0 };
-  private readonly streaks: THREE.InstancedMesh;
-  private streakCount = 0;
+  private readonly plasmaCore: THREE.InstancedMesh;
+  private readonly plasmaGlow: THREE.InstancedMesh;
+  private readonly bomb: THREE.InstancedMesh;
+  private readonly fuse: THREE.InstancedMesh;
+  private readonly rocket: THREE.InstancedMesh;
+  private readonly flame: THREE.InstancedMesh;
+  private readonly blade: THREE.InstancedMesh;
+  private readonly bladeGlow: THREE.InstancedMesh;
+  private readonly crystal: THREE.InstancedMesh;
+  private readonly block: THREE.InstancedMesh;
+  private readonly tracerCore: THREE.InstancedMesh;
+  private readonly tracerGlow: THREE.InstancedMesh;
+  private readonly mine: THREE.InstancedMesh;
+  private readonly band: THREE.InstancedMesh;
+  private readonly rock: THREE.InstancedMesh;
+  private readonly funnel: THREE.InstancedMesh;
+  private readonly drone: THREE.InstancedMesh;
+  private readonly bubble: THREE.InstancedMesh;
+  private readonly all: THREE.InstancedMesh[];
+  private readonly n = new Map<THREE.InstancedMesh, number>();
   private readonly glyphs: GlyphLayer;
+  private readonly fx: SharedFx;
+  private frame = 0;
+  private budget = 0;
 
   // Scratch, reused every frame.
   private readonly m = new THREE.Matrix4();
@@ -213,108 +301,316 @@ export class ShotLayer implements ShotDrawer {
   private readonly q2 = new THREE.Quaternion();
   private readonly e = new THREE.Euler();
   private readonly p = new THREE.Vector3();
+  private readonly p2 = new THREE.Vector3();
   private readonly sc = new THREE.Vector3();
   private readonly dir = new THREE.Vector3();
+  private readonly back = new THREE.Vector3();
   private readonly fwd = new THREE.Vector3(0, 0, 1);
+  private readonly c = new THREE.Color();
+  private readonly c2 = new THREE.Color();
+  private readonly white = new THREE.Color(1, 1, 1);
+  private readonly bombDark = new THREE.Color(0x24242c);
+  private readonly smokeC = new THREE.Color(0.55, 0.55, 0.58);
 
   constructor(scene: THREE.Scene) {
-    const lit = () => new THREE.MeshStandardMaterial({ flatShading: true, roughness: 0.35, metalness: 0.1, emissive: 0x222222 });
-    this.meshes = {
-      sphere: instanced(scene, new THREE.IcosahedronGeometry(1, 2), new THREE.MeshBasicMaterial()),
-      cube: instanced(scene, new THREE.BoxGeometry(1.5, 1.5, 1.5), lit()),
-      shard: instanced(scene, new THREE.OctahedronGeometry(1, 0), lit()),
-      disc: instanced(scene, new THREE.CylinderGeometry(1.3, 1.3, 0.28, 18), lit()),
-    };
-    // A unit box from z = 0 to z = 1, stretched behind each shot.
-    const streakGeo = new THREE.BoxGeometry(1, 1, 1).translate(0, 0, 0.5);
-    this.streaks = instanced(scene, streakGeo, new THREE.MeshBasicMaterial({
-      transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false,
-    }));
+    this.fx = sharedFx(scene);
+    const lit = () => new THREE.MeshLambertMaterial({ flatShading: true });
+    this.plasmaCore = instanced(scene, new THREE.IcosahedronGeometry(1, 1), new THREE.MeshBasicMaterial(), 4);
+    this.plasmaGlow = instanced(scene, new THREE.IcosahedronGeometry(1, 1), additive(0.45), 5);
+    this.bomb = instanced(scene, new THREE.IcosahedronGeometry(1, 1), lit());
+    this.fuse = instanced(scene, new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial());
+    this.rocket = instanced(scene, rocketGeometry(), lit());
+    this.flame = instanced(scene, new THREE.ConeGeometry(0.5, 1, 6).rotateX(-Math.PI / 2).translate(0, 0, -0.5), additive(0.9), 5);
+    this.blade = instanced(scene, bladeGeometry(), new THREE.MeshLambertMaterial({ flatShading: true, emissive: 0x202020 }));
+    this.bladeGlow = instanced(scene, new THREE.TorusGeometry(1.02, 0.07, 4, 20).rotateX(Math.PI / 2), additive(0.9), 5);
+    this.crystal = instanced(scene, new THREE.OctahedronGeometry(1, 0), new THREE.MeshLambertMaterial({ flatShading: true, emissive: 0x404040 }));
+    this.block = instanced(scene, new THREE.BoxGeometry(1.5, 1.5, 1.5), lit());
+    this.tracerCore = instanced(scene, tracerGeometry(), additive(0.95), 6);
+    this.tracerGlow = instanced(scene, tracerGeometry(), additive(0.35), 6);
+    this.mine = instanced(scene, new THREE.CylinderGeometry(1, 1.15, 0.45, 8), lit());
+    this.band = instanced(scene, new THREE.TorusGeometry(1.02, 0.12, 4, 16).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial());
+    this.rock = instanced(scene, new THREE.DodecahedronGeometry(1, 0), lit());
+    this.funnel = instanced(scene, funnelGeometry(), new THREE.MeshBasicMaterial({
+      transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, wireframe: true,
+    }), 5);
+    this.drone = instanced(scene, droneGeometry(), lit());
+    this.bubble = instanced(scene, new THREE.IcosahedronGeometry(1, 2), new THREE.MeshLambertMaterial({
+      transparent: true, opacity: 0.35, depthWrite: false, emissive: 0x203040,
+    }), 5);
+    this.all = [this.plasmaCore, this.plasmaGlow, this.bomb, this.fuse, this.rocket, this.flame, this.blade, this.bladeGlow,
+      this.crystal, this.block, this.tracerCore, this.tracerGlow, this.mine, this.band, this.rock, this.funnel, this.drone, this.bubble];
     this.glyphs = new GlyphLayer(scene);
   }
 
+  /** Adds one instance to `mesh` with the current scratch matrix. */
+  private put(mesh: THREE.InstancedMesh, color: THREE.Color): void {
+    const k = this.n.get(mesh) ?? 0;
+    if (k >= CAP) return;
+    mesh.setMatrixAt(k, this.m);
+    mesh.setColorAt(k, color);
+    this.n.set(mesh, k + 1);
+  }
+
   sync(shots: Shot[]): void {
-    const counts = this.counts;
-    counts.sphere = 0; counts.cube = 0; counts.shard = 0; counts.disc = 0;
-    this.streakCount = 0;
+    for (const mesh of this.all) this.n.set(mesh, 0);
     this.glyphs.begin();
+    this.frame++;
+    this.budget = TRAIL_BUDGET;
 
     for (let i = 0; i < shots.length; i++) {
       const s = shots[i]!;
       if (s.dead) continue;
       const r = s.recipe;
-      const shape = r.projectile.shape;
-      const color = colorOf(s.hostile ? HOSTILE : r.look.primary);
+      const look = shotLookOf(r);
+      const color = this.c.copy(colorOf(s.hostile ? HOSTILE : r.look.primary));
+      const second = this.c2.copy(colorOf(s.hostile ? HOSTILE_STREAK : r.look.secondary));
       const vx = s.vel[0], vy = s.vel[1], vz = s.vel[2];
       const speed = Math.sqrt(vx * vx + vy * vy + vz * vz);
       if (speed > 1e-4) this.dir.set(vx / speed, vy / speed, vz / speed);
       else this.dir.set(0, 0, -1);
       const rad = s.radius;
       this.p.set(s.pos[0], s.pos[1], s.pos[2]);
+      const along = () => this.q.setFromUnitVectors(this.fwd, this.dir);
 
-      if (shape === 'glyph') {
-        this.glyphs.add(s, color);
-      } else {
-        const k = counts[shape];
-        if (k < CAP) {
-          switch (shape) {
-            case 'sphere': {
-              this.q.identity();
-              const pulse = rad * (1 + 0.12 * Math.sin(s.age * 30 + s.id));
-              this.sc.set(pulse, pulse, pulse);
-              break;
-            }
-            case 'cube':
-              this.q.setFromEuler(this.e.set(s.age * 7 + s.id, s.age * 5, s.age * 3));
-              this.sc.set(rad, rad, rad);
-              break;
-            case 'shard': {
-              // Points along its flight, rolling slowly.
-              this.q.setFromUnitVectors(this.fwd, this.dir);
-              this.q.multiply(this.q2.setFromAxisAngle(this.fwd, s.age * 4 + s.id));
-              const stretch = 2.2 + Math.min(2, speed * 0.02);
-              this.sc.set(rad * 0.55, rad * 0.55, rad * stretch);
-              break;
-            }
-            case 'disc':
-              // A saucer flat to the world, tilted a little, spinning fast.
-              this.q.setFromEuler(this.e.set(0.25 * Math.sin(s.id), s.age * 22, 0.2 * Math.cos(s.id)));
-              this.sc.set(rad, rad, rad);
-              break;
-          }
+      switch (look.style) {
+        case 'glyph':
+          this.glyphs.add(s, color);
+          break;
+        case 'plasma':
+        case 'beam': {
+          // Core: near-white, a little stretched along the flight; glow: the shot colour, bigger, pulsing.
+          along();
+          const stretch = 1 + Math.min(1.5, speed * 0.012);
+          this.sc.set(rad * 0.75, rad * 0.75, rad * 0.75 * stretch);
           this.m.compose(this.p, this.q, this.sc);
-          const mesh = this.meshes[shape];
-          mesh.setMatrixAt(k, this.m);
-          mesh.setColorAt(k, color);
-          counts[shape] = k + 1;
+          this.put(this.plasmaCore, this.white.setRGB(1, 1, 1).lerp(color, 0.25));
+          const pulse = rad * (1.6 + 0.2 * Math.sin(s.age * 30 + s.id));
+          this.sc.set(pulse, pulse, pulse * stretch);
+          this.m.compose(this.p, this.q, this.sc);
+          this.put(this.plasmaGlow, color);
+          break;
         }
+        case 'mine': {
+          // A puck lying flat; once stuck it blinks red (faster as its life runs out).
+          this.q.setFromEuler(this.e.set(0, s.id, 0));
+          this.sc.set(rad * 1.1, rad * 1.1, rad * 1.1);
+          this.m.compose(this.p, this.q, this.sc);
+          this.put(this.mine, color);
+          const life = r.projectile.lifeS;
+          const rate = s.stuck ? 3 + 9 * Math.min(1, s.age / Math.max(0.1, life)) : 0;
+          const on = !s.stuck || Math.sin(s.age * rate * Math.PI * 2) > 0;
+          const f = on ? rad * (s.stuck ? 0.4 : 0.25) : 0.0001;
+          this.p2.set(this.p.x, this.p.y + rad * 0.32, this.p.z);
+          this.sc.set(f, f * 0.6, f);
+          this.m.compose(this.p2, this.q, this.sc);
+          this.put(this.fuse, this.white.setRGB(1, 0.15, 0.1));
+          if (s.stuck && on) {
+            const g = rad * 1.6;
+            this.sc.set(g, g * 0.5, g);
+            this.m.compose(this.p2, this.q, this.sc);
+            this.put(this.plasmaGlow, this.white.setRGB(1, 0.1, 0.05));
+          }
+          break;
+        }
+        case 'nuke': {
+          // A fat bomb with tail fins' band glowing in the secondary colour, and a fuse.
+          this.q.setFromEuler(this.e.set(s.age * 1.5 + s.id, s.age, 0));
+          this.sc.set(rad * 1.15, rad * 1.3, rad * 1.15);
+          this.m.compose(this.p, this.q, this.sc);
+          this.put(this.bomb, this.white.copy(this.bombDark).lerp(color, 0.5));
+          this.sc.set(rad * 1.2, rad * 1.2, rad * 1.2);
+          this.m.compose(this.p, this.q, this.sc);
+          this.put(this.band, second);
+          const f = rad * (0.25 + 0.1 * Math.random());
+          this.p2.set(this.p.x, this.p.y + rad * 1.35, this.p.z);
+          this.sc.set(f, f, f);
+          this.m.compose(this.p2, this.q.identity(), this.sc);
+          this.put(this.fuse, this.white.setRGB(1, 0.9, 0.4));
+          break;
+        }
+        case 'meteor': {
+          // A tumbling rock inside a fire shell stretched back along its fall.
+          this.q.setFromEuler(this.e.set(s.age * 4 + s.id, s.age * 3, 0));
+          this.sc.set(rad, rad, rad);
+          this.m.compose(this.p, this.q, this.sc);
+          this.put(this.rock, this.white.setRGB(0.35, 0.25, 0.2));
+          along();
+          const g = rad * (1.5 + 0.2 * Math.random());
+          this.sc.set(g, g, g * 1.8);
+          this.p2.copy(this.p).addScaledVector(this.dir, -rad * 0.5);
+          this.m.compose(this.p2, this.q, this.sc);
+          this.put(this.plasmaGlow, this.white.setRGB(1, 0.45, 0.1));
+          break;
+        }
+        case 'vortex': {
+          // A spinning funnel standing upright, wobbling.
+          this.q.setFromEuler(this.e.set(0.15 * Math.sin(s.age * 5 + s.id), s.age * 14, 0.15 * Math.cos(s.age * 4)));
+          this.sc.set(rad * 1.6, rad * 2.2, rad * 1.6);
+          this.m.compose(this.p, this.q, this.sc);
+          this.put(this.funnel, color);
+          this.q.setFromEuler(this.e.set(0, -s.age * 20, 0));
+          this.sc.set(rad * 1.1, rad * 1.6, rad * 1.1);
+          this.m.compose(this.p, this.q, this.sc);
+          this.put(this.funnel, second);
+          break;
+        }
+        case 'bubble': {
+          const w = 1 + 0.08 * Math.sin(s.age * 9 + s.id);
+          this.sc.set(rad * w, rad / w, rad * w);
+          this.m.compose(this.p, this.q.identity(), this.sc);
+          this.put(this.bubble, color);
+          const h = rad * 0.25;
+          this.p2.set(this.p.x - rad * 0.4, this.p.y + rad * 0.45, this.p.z);
+          this.sc.set(h, h, h);
+          this.m.compose(this.p2, this.q, this.sc);
+          this.put(this.plasmaCore, this.white.setRGB(1, 1, 1));
+          break;
+        }
+        case 'drone': {
+          // Level, facing its flight in yaw, banking a little; a glowing eye.
+          const yaw = Math.atan2(this.dir.x, this.dir.z);
+          this.q.setFromEuler(this.e.set(0.25, yaw, 0.2 * Math.sin(s.age * 6 + s.id), 'YXZ'));
+          this.sc.set(rad, rad, rad);
+          this.m.compose(this.p, this.q, this.sc);
+          this.put(this.drone, color);
+          const g = rad * (0.5 + 0.1 * Math.sin(s.age * 20));
+          this.sc.set(g, g, g);
+          this.m.compose(this.p, this.q, this.sc);
+          this.put(this.plasmaGlow, second);
+          break;
+        }
+        case 'bomb': {
+          this.q.setFromEuler(this.e.set(s.age * 3 + s.id, s.age * 2, 0));
+          this.sc.set(rad * 1.15, rad * 1.15, rad * 1.15);
+          this.m.compose(this.p, this.q, this.sc);
+          this.put(this.bomb, this.white.copy(this.bombDark).lerp(color, 0.25));
+          // Fuse spark on top, flickering.
+          const f = rad * (0.28 + 0.12 * Math.random());
+          this.p2.set(this.p.x, this.p.y + rad * 1.2, this.p.z);
+          this.sc.set(f, f, f);
+          this.m.compose(this.p2, this.q.identity(), this.sc);
+          this.put(this.fuse, this.white.setRGB(1, 0.85 + Math.random() * 0.15, 0.4));
+          break;
+        }
+        case 'rocket': {
+          along();
+          this.q.multiply(this.q2.setFromAxisAngle(this.fwd, s.age * 8));
+          const len = Math.max(0.35, rad * 3.2);
+          this.sc.set(len, len, len);
+          this.m.compose(this.p, this.q, this.sc);
+          this.put(this.rocket, color);
+          const fl = len * (0.5 + Math.random() * 0.4);
+          this.p2.copy(this.p).addScaledVector(this.dir, -len * 0.5);
+          this.sc.set(len * 0.32, len * 0.32, fl);
+          this.m.compose(this.p2, this.q, this.sc);
+          this.put(this.flame, this.white.setRGB(1, 0.6, 0.2));
+          break;
+        }
+        case 'blade': {
+          // Flat to the world, a little tilted, spinning fast.
+          this.q.setFromEuler(this.e.set(0.2 * Math.sin(s.id), s.age * 30, 0.15 * Math.cos(s.id)));
+          this.sc.set(rad * 1.1, rad * 1.1, rad * 1.1);
+          this.m.compose(this.p, this.q, this.sc);
+          this.put(this.blade, second);
+          this.put(this.bladeGlow, color);
+          break;
+        }
+        case 'crystal': {
+          along();
+          this.q.multiply(this.q2.setFromAxisAngle(this.fwd, s.age * 5 + s.id));
+          const stretch = 2.4 + Math.min(2, speed * 0.02);
+          this.sc.set(rad * 0.6, rad * 0.6, rad * stretch);
+          this.m.compose(this.p, this.q, this.sc);
+          this.put(this.crystal, color);
+          this.sc.set(rad * 1.1, rad * 1.1, rad * stretch * 1.2);
+          this.m.compose(this.p, this.q, this.sc);
+          this.put(this.plasmaGlow, color);
+          break;
+        }
+        case 'block':
+          this.q.setFromEuler(this.e.set(s.age * 7 + s.id, s.age * 5, s.age * 3));
+          this.sc.set(rad, rad, rad);
+          this.m.compose(this.p, this.q, this.sc);
+          this.put(this.block, color);
+          break;
       }
 
-      // Streak: from the shot back along its path, no longer than the path so far.
-      if (speed > 3 && this.streakCount < CAP) {
-        const beam = r.emitter.kind === 'beam';
+      // Tracer: from the shot back along its path, no longer than the path so far.
+      if (speed > 3) {
+        const beam = look.style === 'beam';
         const travelled = speed * s.age;
-        const len = Math.min(travelled, beam ? 8 : Math.min(2, speed * 0.03) + rad);
-        if (len > 0.02) {
-          const w = beam ? rad * 0.9 : rad * 0.7;
-          this.dir.negate();
-          this.q.setFromUnitVectors(this.fwd, this.dir);
+        const len = Math.min(travelled, beam ? 9 : Math.min(3.5, speed * 0.045) + rad);
+        if (len > 0.03) {
+          this.back.copy(this.dir).negate();
+          this.q.setFromUnitVectors(this.fwd, this.back);
+          const w = beam ? rad * 1.0 : rad * 0.9;
           this.sc.set(w, w, len);
           this.m.compose(this.p, this.q, this.sc);
-          this.streaks.setMatrixAt(this.streakCount, this.m);
-          this.streaks.setColorAt(this.streakCount, colorOf(s.hostile ? HOSTILE_STREAK : beam ? r.look.primary : r.look.secondary));
-          this.streakCount++;
+          this.put(this.tracerCore, this.white.setRGB(1, 1, 1).lerp(beam ? color : second, 0.45));
+          this.sc.set(w * 3, w * 3, len * 1.1);
+          this.m.compose(this.p, this.q, this.sc);
+          this.put(this.tracerGlow, beam ? color : second);
         }
       }
+
+      if (look.trail !== 'none' && this.budget > 0) this.trail(look.trail, s, color);
     }
 
-    for (const shape of MESH_SHAPES) this.finish(this.meshes[shape], counts[shape]);
-    this.finish(this.streaks, this.streakCount);
+    for (const mesh of this.all) this.finish(mesh, this.n.get(mesh) ?? 0);
     this.glyphs.end();
+  }
+
+  /** Trail particles behind one shot, within the frame's budget. */
+  private trail(kind: ShotLook['trail'], s: Shot, color: THREE.Color): void {
+    const sp = this.fx.sparks;
+    const x = s.pos[0], y = s.pos[1], z = s.pos[2];
+    const r = s.radius;
+    const j = () => (Math.random() - 0.5) * r;
+    switch (kind) {
+      case 'smoke':
+        this.fx.smoke.spawn(x - this.dir.x * r * 2, y - this.dir.y * r * 2, z - this.dir.z * r * 2, j(), 0.4, j(), this.smokeC,
+          0.6 + Math.random() * 0.4, 0.25 + r, -0.3, 1.5, 3);
+        this.white.setRGB(1, 0.6 + Math.random() * 0.3, 0.2);
+        sp.spawn(x, y, z, -this.dir.x * 4 + j() * 6, -this.dir.y * 4 + j() * 6, -this.dir.z * 4 + j() * 6, this.white, 0.18, 0.09, 0, 3);
+        this.budget -= 2;
+        break;
+      case 'fuse':
+        this.white.setRGB(1, 0.8, 0.3);
+        sp.spawn(x, y + r * 1.25, z, j() * 8, 2 + Math.random() * 2, j() * 8, this.white, 0.2, 0.05, 9, 1);
+        this.budget--;
+        break;
+      case 'fire':
+        if ((this.frame + s.id) % 2) break;
+        this.white.setRGB(1, 0.35 + Math.random() * 0.4, 0.05);
+        sp.spawn(x + j(), y + j(), z + j(), 0, 1 + Math.random(), 0, this.white, 0.3, 0.12 + r * 0.4, -2, 2, 0.2);
+        this.budget--;
+        break;
+      case 'dust':
+        if ((this.frame + s.id) % 2) break;
+        this.white.copy(color).lerp(this.c2.setRGB(0.8, 0.8, 0.75), 0.6);
+        this.fx.smoke.spawn(x + j() * 2, y - r, z + j() * 2, j() * 6, 1.5, j() * 6, this.white, 0.6, 0.15 + r * 0.4, -0.5, 1, 2);
+        this.budget--;
+        break;
+      case 'frost':
+        if ((this.frame + s.id) % 2) break;
+        this.white.setRGB(0.7, 0.92, 1);
+        sp.spawn(x + j(), y + j(), z + j(), j(), -0.3, j(), this.white, 0.45, 0.07 + r * 0.2, 1.5, 2, 0.5);
+        this.budget--;
+        break;
+      case 'spark':
+        if ((this.frame + s.id) % 3) break;
+        this.white.copy(color).lerp(this.c2.setRGB(1, 1, 1), 0.5);
+        sp.spawn(x, y, z, j() * 14, j() * 14, j() * 14, this.white, 0.12, 0.06, 0, 4);
+        this.budget--;
+        break;
+      default:
+        break;
+    }
   }
 
   private finish(mesh: THREE.InstancedMesh, n: number): void {
     mesh.count = n;
+    mesh.visible = n > 0;
     if (n === 0) return;
     mesh.instanceMatrix.needsUpdate = true;
     mesh.instanceColor!.needsUpdate = true;

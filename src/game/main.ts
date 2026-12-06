@@ -24,6 +24,7 @@ import type { Recipe } from '../recipe/schema';
 import { DT, Sim } from '../sim/sim';
 import { spawnEnemy, type EnemyKind } from '../sim/enemies';
 import type { FireInput, PlayerState, SimEvent } from '../sim/types';
+import { worldOf } from '../sim/world';
 import { cardElement } from './card';
 import { createHud } from './hud';
 import { Input, PITCH_LIMIT } from './input';
@@ -51,7 +52,7 @@ const RANGE_KEYS: ReadonlySet<string> = new Set(['F1', 'Backquote']);
 const ENEMY_KINDS: readonly EnemyKind[] = ['chaser', 'shooter', 'shield', 'swarm', 'boss'];
 
 
-const arenaOf = (layout: Layout): ArenaLayout => ({ bounds: ARENA_BOUNDS, wallHeight: WALL_HEIGHT, solids: layout.solids });
+const arenaOf = (layout: Layout): ArenaLayout => ({ bounds: ARENA_BOUNDS, wallHeight: WALL_HEIGHT, solids: layout.solids, name: layout.name });
 const makeSim = (layout: Layout, seed: number) => new Sim({ seed, bounds: ARENA_BOUNDS, solids: layout.solids });
 const newSeed = () => Date.now() % 2 ** 31;
 
@@ -124,7 +125,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
 
   /** The player, camera and arena move into `sim`'s world (a new room, or switching run ↔ range). */
   function enterSim(sim: Sim, layout: Layout, faceForward: boolean): void {
-    view.setArena(arenaOf(layout));
+    view.setArena({ ...arenaOf(layout), room: mode === 'run' ? run.state.room : 0 });
     const p = sim.player;
     me.pos = [...p.pos];
     me.vel = [...p.vel];
@@ -302,6 +303,8 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     updateHud();
     shots.sync(active().sim.shots);
     gun.setCharge(chargeFraction());
+    // Sideways speed relative to the view (right = (cos yaw, 0, -sin yaw)), for the gun's dash lean.
+    gun.setMotion(motionOf(me), me.airborne, me.vel[1], me.vel[0] * Math.cos(input.yaw) - me.vel[2] * Math.sin(input.yaw));
     gun.update(dt, Math.hypot(me.vel[0], me.vel[2]), dt > 0 ? input.takeYawDelta() / dt : 0);
     fx.update(dt);
     fx.syncZones(active().sim.zones, dt);
@@ -315,7 +318,9 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     const sim = active().sim;
     // eyeOffset: head bob, landing dip and crouch (player.ts); the renderer may read the rest of motionOf(me).
     eye[0] = me.pos[0] + s.x; eye[1] = me.pos[1] + PLAYER.eyeHeight + motionOf(me).eyeOffset + s.y; eye[2] = me.pos[2] + s.z;
-    view.render(eye, input.yaw + fx.shakeYaw, input.pitch + fx.shakePitch, sim.targets, dt, sim.orbs);
+    const mo = motionOf(me);
+    view.setFovKick(mo.fovKick);
+    view.render(eye, input.yaw + fx.shakeYaw, input.pitch + fx.shakePitch, sim.targets, dt, sim.orbs, mo.strafeTilt, worldOf(sim));
   }
 
   let last = performance.now();
