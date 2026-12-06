@@ -136,3 +136,20 @@ describe('bite with my mouth', () => {
     expect(s.shots.every((x) => x.age < 0.5)).toBe(true);
   });
 });
+
+describe('banana peel trap', () => {
+  it('lies on the floor until an enemy walks up, then knocks it over', async () => {
+    const r = (await matchDetailed('banana peel trap')).recipe;
+    expect(r.projectile.flight).toContain('sticky');
+    const s = play(r);
+    s.player.aim = [0, -0.3, -1];
+    run(s, HOLD, 1);
+    run(s, IDLE, 90);
+    const peel = s.shots.find((x) => x.recipe.projectile.flight.includes('sticky'));
+    expect(peel, 'still waiting').toBeDefined();
+    expect(peel!.pos[1], 'on the floor').toBeLessThan(0.5);
+    const foe = add(s, [peel!.pos[0], 0, peel!.pos[2] - 6]);
+    const ev = run(s, IDLE, 180);
+    expect(matterOf(ev, 'knockDown').some((e) => e.target === foe.id), 'slips and goes down').toBe(true);
+  });
+});

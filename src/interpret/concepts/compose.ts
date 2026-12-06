@@ -12,6 +12,9 @@ import {
 } from '../../recipe/schema';
 import type { BodyPart, Delivery, Props } from './ontology';
 
+/** How far a sprung trap reaches (m): past the sim's mine trigger distance, so what set it off is caught. */
+const TRAP_RADIUS = 2.5;
+
 /** A recipe fragment: what the concept says; the matcher's STARTER (or the previous gun) fills the rest. */
 export interface Fragment {
   emitter: Partial<Emitter> & { kind: EmitterKind };
@@ -376,6 +379,12 @@ export function compose(input: ComposeInput): Composed {
       area.radius = Math.max(area.radius ?? 3, 3.5);
       note(`rule:always:${area.kind}`, area.from, 'hangs around you all the time');
     } else addRule({ trigger: 'always', kinds: ['slowEnemies'], power: 0.3, radius: 4, durationS: 1, prio: 8, from: 'delivery:aura', note: 'enemies near you slow down' });
+  }
+
+  // A trap springs when something comes near (the sim expires a stuck shot then): what it does on a hit,
+  // it does to everything around it when it goes off.
+  if (delivery === 'trap') {
+    for (const r of rules) if (r.trigger === 'onHit') { r.trigger = 'onExpire'; r.radius = Math.max(r.radius ?? 0, TRAP_RADIUS); }
   }
 
   // A payload whose properties changed nothing gets one honest behaviour from its strongest fact.
