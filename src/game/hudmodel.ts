@@ -321,7 +321,7 @@ type NoteRecipe = { emitter?: { kind?: unknown }; projectile?: unknown; rules?: 
 
 function sameGun(a: NoteRecipe, b: NoteRecipe): boolean {
   try {
-    const key = (r: NoteRecipe) => JSON.stringify([r.emitter, r.projectile, r.rules, r.look?.name]);
+    const key = (r: NoteRecipe) => JSON.stringify([r.emitter, r.projectile, r.rules, r.look]);
     return key(a) === key(b);
   } catch {
     return false;

@@ -59,7 +59,7 @@ const ANCHOR = new THREE.Vector3(...VIEW_ANCHOR);
 const ANCHOR_TURN = new THREE.Euler(...VIEW_TURN);
 const ANCHOR_SCALE = VIEW_SCALE;
 /** How strongly a glowing gun's (look.glow) parts light themselves. */
-export const GLOW_LOOK_INTENSITY = 0.45;
+export const GLOW_LOOK_INTENSITY = 0.7;
 
 /**
  * How much bigger the gun in view is drawn for look.scale (0.4-3, "make it huge"): the square root, held to
@@ -500,7 +500,8 @@ export class GunView implements GunDrawer {
     if (look.glow === 1) {
       for (const m of this.mats) {
         if (m.emissiveIntensity >= GLOW_LOOK_INTENSITY && m.emissive.getHex() !== 0) continue;
-        m.emissive.copy(m.color);
+        // Its own colour, lifted toward the accent so even a black gun glows.
+        m.emissive.copy(m.color).lerp(pal.accent, 0.55);
         m.emissiveIntensity = Math.max(m.emissiveIntensity, GLOW_LOOK_INTENSITY);
       }
     }

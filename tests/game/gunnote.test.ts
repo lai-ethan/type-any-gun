@@ -7,6 +7,7 @@ describe('the gun card note', () => {
   it('says "no change" when an edit changed nothing', () => {
     expect(gunNote(STARTER, structuredClone(STARTER), true)).toBe('no change');
     expect(gunNote(STARTER, { ...STARTER, emitter: { ...STARTER.emitter, rate: 9 } }, true)).toBe('');
+    expect(gunNote(STARTER, { ...STARTER, look: { ...STARTER.look, glow: 1 } }, true)).toBe('');
     expect(gunNote(STARTER, structuredClone(STARTER), false)).toBe('');
   });
   it('believes the recipe when it says so itself', () => {
