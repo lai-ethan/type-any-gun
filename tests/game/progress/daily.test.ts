@@ -43,11 +43,16 @@ describe('local board', () => {
 
   it('prunes old dates and junk keys', () => {
     const boards: Record<string, BoardEntry[]> = { junk: [E(1)] };
-    for (let d = 1; d <= 20; d++) boards[`2026-11-${String(d).padStart(2, '0')}`] = [E(d)];
+    for (let d = 1; d <= 30; d++) boards[`2026-11-${String(d).padStart(2, '0')}`] = [E(d)];
+    for (let d = 1; d <= 10; d++) boards[`2026-10-${String(d).padStart(2, '0')}`] = [E(d)];
     const p = pruneBoards(boards);
-    expect(Object.keys(p).length).toBe(14);
+    expect(Object.keys(p).length).toBe(30);
     expect(p['junk']).toBeUndefined();
-    expect(p['2026-11-20']).toBeDefined();
-    expect(p['2026-11-01']).toBeUndefined();
+    expect(p['2026-11-30']).toBeDefined();
+    expect(p['2026-11-01']).toBeDefined();
+    expect(p['2026-10-10']).toBeUndefined();
+    // With today: the last 30 calendar days only.
+    const q = pruneBoards(boards, 30, '2026-12-05');
+    expect(Object.keys(q).sort()[0]).toBe('2026-11-06');
   });
 });

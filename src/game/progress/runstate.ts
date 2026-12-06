@@ -27,8 +27,10 @@ import { subRng } from './rng';
 import { choicesAfter, generateActMap, type ActMap, type MapNode } from './runmap';
 import { START_BONUS_BY_ID } from './starts';
 import { dailySpec } from './daily';
+import { CURSES, addCurse, tickCurses, type ActiveCurse } from './curses';
+import { EVENT_BY_ID, eventScrap, optionBlocked, rollEvent, type GameEvent } from './events';
 
-export type ProgressPhase = 'map' | 'room' | 'boss' | 'draft' | 'cache' | 'workshop' | 'rest' | 'won' | 'dead';
+export type ProgressPhase = 'map' | 'room' | 'boss' | 'draft' | 'cache' | 'workshop' | 'rest' | 'event' | 'won' | 'dead';
 
 export interface RunProgress {
   seed: number;
@@ -70,6 +72,14 @@ export interface RunProgress {
   pools: PerkPool[];
   biomes: string[];
   objectives: ObjectiveKind[];
+  /** The open Event node's event id (events.ts), while phase is 'event'. */
+  event: string | null;
+  /** Events met this run (a run does not meet the same one twice while others are left). */
+  eventsSeen: string[];
+  /** What the last event choice did ("You won 38 scrap"), for a toast; cleared at the next node. */
+  eventResult: string | null;
+  /** Curses on the run (curses.ts): folded into `mods` while they last. */
+  curses: ActiveCurse[];
 }
 
 export interface RunStart {
@@ -114,6 +124,7 @@ export function startRun(s: RunStart): RunProgress {
     health: { pips: mods.maxPips, maxPips: mods.maxPips, patches: 0 }, scrap: Math.round(mods.startScrap), pity: 0,
     rerolls: Math.round(mods.draftRerolls), changeTokens: bonus?.changeTokens ?? 0, draft: null, draftDraws: 0, draftFloor: null,
     workshop: null, workshops: 0, cache: null, gun: undefined, pools: [...(s.pools ?? ['base'])],
+    event: null, eventsSeen: [], eventResult: null, curses: [],
   };
   if (bonus?.freePerk) p = openDraft(p, bonus.freePerk, 'start');
   return p;
@@ -137,8 +148,12 @@ export function chooseNode(p: RunProgress, id: string): RunProgress {
   if (p.phase !== 'map') throw new Error(`not on the map (${p.phase})`);
   const node = mapChoices(p).find((n) => n.id === id);
   if (!node) throw new Error(`${id} is not a legal choice`);
-  const q: RunProgress = { ...p, path: [...p.path, id], node };
+  const q: RunProgress = { ...p, path: [...p.path, id], node, eventResult: null };
   switch (node.type) {
+    case 'event': {
+      const ev = rollEvent(p.seed, p.act, node.step, node.lane, p.eventsSeen);
+      return { ...q, phase: 'event', event: ev.id, eventsSeen: [...p.eventsSeen, ev.id] };
+    }
     case 'fight': case 'elite': case 'challenge': return { ...q, phase: 'room' };
     case 'rest': return { ...q, phase: 'rest' };
     case 'workshop': {
@@ -206,7 +221,10 @@ export function clearRoom(p: RunProgress, r: ClearResult): RunProgress {
   let scrap = p.scrap + clearScrap(node, p.act, r.clean, p.mods.scrapMul);
   if (r.objectiveWon) scrap += objectiveScrap(p.act, p.mods.scrapMul);
   const health = boss ? healAfterBoss(p.health, p.mods) : healAfterClear(p.health, p.mods);
-  const q: RunProgress = { ...p, scrap, health };
+  // A combat room done: curses lose a room (the ones that lift stop folding).
+  const curses = tickCurses(p.curses);
+  const cleared: RunProgress = { ...p, scrap, health, curses };
+  const q: RunProgress = p.curses.length === 0 ? cleared : refold(cleared, p.perks);
   return openDraft(q, boss ? 'epic' : node === 'elite' ? 'rare' : null, boss ? 'boss' : 'room');
 }
 
@@ -229,7 +247,9 @@ export function rerollOffer(p: RunProgress): RunProgress {
 
 /** Folds the mods again after perks changed; max pips follow. */
 function refold(p: RunProgress, perks: Record<string, number>): RunProgress {
-  const mods = foldMods({ chips: p.chips, perks, tier: p.tier, startBonus: p.startBonus, overclocked: p.overclocked, twist: p.twist });
+  const mods = foldMods({
+    chips: p.chips, perks, tier: p.tier, startBonus: p.startBonus, overclocked: p.overclocked, twist: p.twist, curses: p.curses.map((c) => c.id),
+  });
   const extraRerolls = Math.max(0, Math.round(mods.draftRerolls - p.mods.draftRerolls));
   // Max pips move by what the mods changed: a pip fortified at a Rest or bought at a workshop stays.
   const health = mods.maxPips === p.mods.maxPips ? p.health : setMaxPips(p.health, p.health.maxPips + mods.maxPips - p.mods.maxPips);
@@ -317,6 +337,63 @@ export function changesAllowed(p: RunProgress): number {
 export function spendChanges(p: RunProgress, n: number): RunProgress {
   const over = Math.max(0, n - Math.round(p.mods.extraChanges));
   return { ...p, changeTokens: Math.max(0, p.changeTokens - over) };
+}
+
+/** The open event (events.ts), or null. */
+export function openEvent(p: RunProgress): GameEvent | null {
+  return p.phase === 'event' && p.event ? EVENT_BY_ID.get(p.event) ?? null : null;
+}
+
+/** Why option `i` of the open event cannot be taken now, or null. */
+export function eventBlocked(p: RunProgress, i: number): string | null {
+  const ev = openEvent(p);
+  const o = ev?.options[i];
+  if (!o) return 'No such option';
+  return optionBlocked(o, p.act, { pips: p.health.pips, scrap: p.scrap });
+}
+
+/**
+ * Takes option `i` of the open event: pays its cost (pips, scrap, a curse), then its gain
+ * (scrap, heal, max pip, a change token, rerolls, a bet decided by the seed, or a perk draft).
+ * Back to the map, or into the draft. Throws when the option is blocked.
+ */
+export function chooseEvent(p: RunProgress, i: number): RunProgress {
+  const ev = openEvent(p);
+  if (!ev) throw new Error('no event open');
+  const why = eventBlocked(p, i);
+  if (why) throw new Error(why);
+  const o = ev.options[i]!;
+  const step = p.node?.step ?? 0;
+  const said: string[] = [];
+  let health = p.health;
+  let scrap = p.scrap;
+  let curses = p.curses;
+  if (o.cost.pips) { health = { ...health, pips: Math.max(1, health.pips - o.cost.pips) }; said.push(`−${o.cost.pips} pip`); }
+  if (o.cost.scrap) { const c = eventScrap(o.cost.scrap, p.act); scrap -= c; said.push(`−${c} scrap`); }
+  if (o.cost.curse) { curses = addCurse(curses, o.cost.curse.id, o.cost.curse.rooms); said.push(`cursed: ${CURSES[o.cost.curse.id].name}`); }
+  const g = o.gain;
+  if (g.scrap) { const n = Math.round(eventScrap(g.scrap, p.act) * p.mods.scrapMul); scrap += n; said.push(`+${n} scrap`); }
+  if (g.gamble) {
+    const stake = Math.floor(scrap * g.gamble.share);
+    const won = subRng(p.seed, 'event-bet', p.act, step).next() < g.gamble.chance;
+    scrap += won ? stake : -stake;
+    said.push(won ? `won ${stake} scrap` : `lost ${stake} scrap`);
+  }
+  if (g.heal) { health = { ...health, pips: Math.min(health.maxPips, health.pips + g.heal) }; said.push(`+${g.heal} pips`); }
+  if (g.healFull) { health = { ...health, pips: health.maxPips }; said.push('mended to full'); }
+  if (g.maxPip) { for (let k = 0; k < g.maxPip; k++) health = rest(health, 'fortify', p.mods); said.push(`+${g.maxPip} max pip`); }
+  if (g.changeTokens) said.push(`+${g.changeTokens} gun change`);
+  if (g.rerolls) said.push(`+${g.rerolls} rerolls`);
+  if (g.draft) said.push(g.draft === 'common' ? 'a perk' : `a ${g.draft}+ perk`);
+  const result = i === ev.options.length - 1 && !o.cost.pips && !o.cost.scrap && !o.cost.curse && Object.keys(g).length === 0
+    ? 'You walk away' : said.join(', ');
+  let q: RunProgress = {
+    ...p, health, scrap: Math.max(0, scrap), curses, event: null, eventResult: `${ev.title}: ${result}`,
+    changeTokens: p.changeTokens + (g.changeTokens ?? 0), rerolls: p.rerolls + (g.rerolls ?? 0),
+  };
+  if (curses !== p.curses) q = refold(q, q.perks);
+  if (g.draft) return openDraft(q, g.draft === 'common' ? null : g.draft, `event-${ev.id}`);
+  return { ...q, phase: 'map', node: null };
 }
 
 export function die(p: RunProgress): RunProgress {

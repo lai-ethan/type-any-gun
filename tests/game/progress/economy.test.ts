@@ -8,7 +8,7 @@ import { BASE_MODS } from '../../../src/game/progress/mods';
 import { makeRng } from '../../../src/game/progress/rng';
 import { ACTS, unitsPerWave, type ActNumber } from '../../../src/game/progress/acts';
 import {
-  bossNext, buy, chooseNode, clearRoom, earn, enterBoss, leaveCache, leaveWorkshop, mapChoices, pickPerk, restAt, roomSetup, startRun,
+  bossNext, buy, chooseEvent, chooseNode, openEvent, clearRoom, earn, enterBoss, leaveCache, leaveWorkshop, mapChoices, pickPerk, restAt, roomSetup, startRun,
   type RunProgress,
 } from '../../../src/game/progress/runstate';
 
@@ -129,6 +129,7 @@ function simulate(seed: number): { incomeByAct: number[]; basketByAct: number[] 
       p = earn(p, live);
       p = clearRoom(p, { clean: rng.next() < 0.4, objectiveWon: setup.objective !== null && rng.next() < 0.5 });
     } else if (p.phase === 'draft') p = pickPerk(p, p.draft!.offers[0]!);
+    else if (p.phase === 'event') p = chooseEvent(p, openEvent(p)!.options.length - 1);
     else if (p.phase === 'cache') p = leaveCache(p);
     else if (p.phase === 'workshop') p = leaveWorkshop(p);
     else if (p.phase === 'rest') p = restAt(p, 'heal');
@@ -161,6 +162,7 @@ describe('economy sanity (simulated average runs)', () => {
       else if (p.phase === 'room' || p.phase === 'boss') { for (const w of unitsPerWave(roomSetup(p).plan)) expect(w).toBeLessThanOrEqual(40); p = clearRoom(p, { clean: true }); }
       else if (p.phase === 'draft') p = pickPerk(p, p.draft!.offers[0]!);
       else if (p.phase === 'cache') p = leaveCache(p);
+      else if (p.phase === 'event') p = chooseEvent(p, openEvent(p)!.options.length - 1);
       else if (p.phase === 'workshop') p = buyWhatYouCan(p);
       else if (p.phase === 'rest') p = restAt(p, 'fortify');
     }

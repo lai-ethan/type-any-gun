@@ -7,7 +7,7 @@ import type { InterpretDeps, InterpretResult } from '../../src/interpret/index';
 import { STARTER, normalize, type Recipe } from '../../src/recipe/schema';
 import { Sim } from '../../src/sim/sim';
 import type { Run } from '../../src/game/run';
-import { mapChoices } from '../../src/game/progress/index';
+import { openEvent, mapChoices } from '../../src/game/progress/index';
 
 export interface FakeHud extends Hud {
   room: string; lines: string[]; description: string; readNotes: string[]; enemies: number | null; banner: string | null; pips: number;
@@ -76,6 +76,7 @@ export function toNextRoom(run: Run, prefer: readonly string[] = ['fight', 'elit
       case 'workshop': run.leaveWorkshop(); break;
       case 'rest': run.rest('heal'); break;
       case 'cache': run.leaveCache(); break;
+      case 'event': run.chooseEvent(openEvent(p)!.options.length - 1); break;
       case 'map': {
         if (run.bossNext()) { run.enterBoss(); break; }
         const c = mapChoices(p);

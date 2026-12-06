@@ -16,8 +16,8 @@
 // or slides. Deterministic for a seed: no clock, no Math.random. Each run stops
 // at a sim-time cap so a test can never hang.
 
-import { Run } from '../../src/game/run';
-import { changesAllowed, mapChoices, priceOf, cannotBuy, PERK_BY_ID, type NodeType } from '../../src/game/progress/index';
+import { PAD_RADIUS, Run } from '../../src/game/run';
+import { changesAllowed, eventBlocked, mapChoices, openEvent, priceOf, cannotBuy, PERK_BY_ID, type NodeType } from '../../src/game/progress/index';
 import { motionOf, refillDash, resetMotion, setBody, stepPlayer, syncToSim, PLAYER, type BodyMods, type MoveInput } from '../../src/game/player';
 import { ARENA_BOUNDS } from '../../src/game/rooms';
 import { DT, EYE_HEIGHT } from '../../src/sim/sim';
@@ -48,6 +48,8 @@ export interface RoomLog {
   act: number;
   step: number;
   kind: string;
+  /** The room's arena modifiers, comma-joined ('' with none). */
+  mods: string;
   /** Pips lost in this room (contact, orbs, self-damage). */
   pipsLost: number;
   /** Sim seconds from the start of the fight to the clear (or death, or the cap). */
@@ -117,7 +119,7 @@ export async function playRun(gun: string, seed: number, opts: BotOptions = {}):
   let fireWasDown = false;
   let yaw = 0;
   let pitch = 0;
-  const memo: Memo = { goal: null, age: 0, dir: 1, anchor: [0, 0, 0], hp: 0, check: STUCK_EVERY };
+  const memo: Memo = { goal: null, age: 0, dir: 1, anchor: [0, 0, 0], hp: 0, check: STUCK_EVERY, lastHp: 0, stall: 0, retreat: 0, padGoal: null, padAge: 0 };
 
   /** The player moves into the room's new sim (main.ts enterSim). */
   const enter = () => {
@@ -127,7 +129,7 @@ export async function playRun(gun: string, seed: number, opts: BotOptions = {}):
     me.airborne = false;
     resetMotion(me);
     yaw = 0; pitch = 0;
-    memo.goal = null; memo.age = 0;
+    memo.goal = null; memo.age = 0; memo.stall = 0; memo.retreat = 0; memo.padGoal = null; memo.padAge = 0;
   };
 
   let body: BodyMods | null = null;
@@ -136,7 +138,7 @@ export async function playRun(gun: string, seed: number, opts: BotOptions = {}):
     await run.start(seed, 0);
     await run.answer(gun);
     enter();
-    const newLog = (): RoomLog => ({ room: run.state.room, act: run.state.act, step: run.state.step, kind: run.state.kind, pipsLost: 0, seconds: 0, cleared: false });
+    const newLog = (): RoomLog => ({ room: run.state.room, act: run.state.act, step: run.state.step, kind: run.state.kind, mods: run.state.modifiers.join(','), pipsLost: 0, seconds: 0, cleared: false });
     let log: RoomLog = newLog();
     res.rooms.push(log);
     let roomUnits = 0;
@@ -177,7 +179,9 @@ export async function playRun(gun: string, seed: number, opts: BotOptions = {}):
       if (st.phase !== 'fighting') throw new Error(`unexpected phase ${st.phase}`);
 
       const sim = run.sim;
-      const { move, fire, aimYaw, aimPitch } = decide(sim.targets, me, sim, run.layout.solids, yaw, fireWasDown, memo);
+      const ob = run.state.objective;
+      const pad = ob && ob.kind === 'holdPad' && ob.status === 'active' ? run.pad : null;
+      const { move, fire, aimYaw, aimPitch } = decide(sim.targets, me, sim, run.layout.solids, yaw, fireWasDown, memo, pad);
       yaw = aimYaw; pitch = aimPitch;
       move.yaw = yaw; move.pitch = pitch;
       fireWasDown = fire.held;
@@ -214,7 +218,7 @@ export async function playRun(gun: string, seed: number, opts: BotOptions = {}):
   }
   if (!res.died && !res.won) {
     res.left = run.sim.targets.filter((t) => t.alive && t.kind !== 'dummy').map((t) => `${kindOf(t)}@${t.pos.map((v) => v.toFixed(1)).join(',')}`);
-    res.left.push(`left ${run.enemiesLeft()} phase ${run.state.phase} me@${me.pos.map((v) => v.toFixed(1)).join(',')} layout ${run.layout.name}`);
+    res.left.push(`mods ${run.state.modifiers.join(',')} left ${run.enemiesLeft()} phase ${run.state.phase} me@${me.pos.map((v) => v.toFixed(1)).join(',')} layout ${run.layout.name}`);
   }
   res.roomReached = run.state.room;
   res.act = run.state.act;
@@ -381,7 +385,18 @@ interface Memo {
   dir: number;
   /** Where it was, and the enemies' total hp, at the last stuck check; steps until the next. */
   anchor: Vec3; hp: number; check: number;
+  /** The enemies' total hp last step; steps since it last fell; steps left of a retreat. */
+  lastHp: number; stall: number; retreat: number;
+  /** The way to an Uplink pad, re-routed every ROUTE_EVERY steps. */
+  padGoal: Vec3 | null; padAge: number;
 }
+/**
+ * No damage done for STALL_S (say, a shield on a crate with its plate to the
+ * bot, which never climbs): it walks away for RETREAT_S so whatever holds the
+ * high ground comes down after it, then fights again.
+ */
+const STALL_S = 15;
+const RETREAT_S = 5;
 /** Every STUCK_EVERY steps: if it moved less than STUCK_M and did no damage, it circles the other way. */
 const STUCK_EVERY = 120;
 const STUCK_M = 1.5;
@@ -395,7 +410,7 @@ const HAZARD_MARGIN = 2;
  * One step's input: aim at the nearest enemy in sight (or walk toward the
  * nearest one round whatever hides it), circle away from it, fire, reload, dash.
  */
-function decide(targets: readonly Target[], me: PlayerState, sim: Run['sim'], solids: readonly AABB[], yaw: number, fireWasDown: boolean, memo: Memo): Decision {
+function decide(targets: readonly Target[], me: PlayerState, sim: Run['sim'], solids: readonly AABB[], yaw: number, fireWasDown: boolean, memo: Memo, pad: Vec3 | null = null): Decision {
   const enemies = living(targets);
   const eye: Vec3 = [me.pos[0], me.pos[1] + EYE_HEIGHT, me.pos[2]];
   let near: Target | null = null;
@@ -433,7 +448,18 @@ function decide(targets: readonly Target[], me: PlayerState, sim: Run['sim'], so
     memo.hp = hp;
     memo.check = STUCK_EVERY;
   }
-  if (seen && near) {
+  let hpNow = 0;
+  for (const t of enemies) hpNow += t.hp;
+  memo.stall = hpNow < memo.lastHp - 1e-9 ? 0 : memo.stall + 1;
+  memo.lastHp = hpNow;
+  if (memo.stall * DT >= STALL_S) { memo.stall = 0; memo.retreat = Math.round(RETREAT_S / DT); }
+  if (memo.retreat > 0 && near) {
+    // Stalled: walk straight away from the nearest enemy (the walls turn it).
+    memo.retreat--;
+    const l = Math.max(1e-9, nearD);
+    wx = (me.pos[0] - near.pos[0]) / l;
+    wz = (me.pos[2] - near.pos[2]) / l;
+  } else if (seen && near) {
     // Circle the nearest enemy (tangent), leaning away when closer than KEEP and in when
     // further; a facing shield is circled close (FLANK), where the bot turns faster than it.
     const flank = seen.kind === 'shield' && shieldFacing(seen, me) && near.kind !== 'swarm';
@@ -468,6 +494,23 @@ function decide(targets: readonly Target[], me: PlayerState, sim: Run['sim'], so
     const goal = memo.goal;
     wx = goal[0] - me.pos[0];
     wz = goal[2] - me.pos[2];
+  }
+  // An Uplink challenge: get onto the pad (round cover) and fight from it.
+  if (pad) {
+    const d = Math.hypot(pad[0] - me.pos[0], pad[2] - me.pos[2]);
+    if (d > PAD_RADIUS * 0.5) {
+      if (memo.padAge <= 0) {
+        memo.padGoal = clear(eye, [pad[0], EYE_HEIGHT, pad[2]], solids) ? pad : routeToward(eye, [pad[0], EYE_HEIGHT, pad[2]], solids, worldOf(sim).hazards) ?? pad;
+        memo.padAge = ROUTE_EVERY;
+      }
+      memo.padAge--;
+      const g = memo.padGoal ?? pad;
+      wx = g[0] - me.pos[0];
+      wz = g[2] - me.pos[2];
+    } else {
+      wx *= 0.3;
+      wz *= 0.3;
+    }
   }
   // Sidestep orbs that would hit within DODGE_S (perpendicular to the orb, away from its line).
   for (const o of sim.orbs) {
@@ -543,7 +586,7 @@ function decide(targets: readonly Target[], me: PlayerState, sim: Run['sim'], so
 
 /** The bot's results as table rows for a report. */
 export function describeResult(r: BotResult): string {
-  const rooms = r.rooms.map((l) => `${l.act}.${l.step}${l.kind[0]}:${l.cleared ? '' : 'x'}-${l.pipsLost}p/${l.seconds.toFixed(0)}s`).join(' ');
+  const rooms = r.rooms.map((l) => `${l.act}.${l.step}${l.kind[0]}${l.mods ? `[${l.mods}]` : ''}:${l.cleared ? '' : 'x'}-${l.pipsLost}p/${l.seconds.toFixed(0)}s`).join(' ');
   return `${r.gun} | seed ${r.seed} | ${r.won ? 'WON' : `act ${r.act} step ${r.step}`} | rooms ${r.roomCleared} | ${r.died ? 'died' : r.won ? 'won' : 'alive'} | kills ${r.kills} | scrap ${r.scrapByAct.join('/')} buys ${r.buysByAct.join('/')} | units ${r.maxRoomUnits} alive ${r.maxAlive} | maxLive ${r.maxLiveShots} | maxOrbs ${r.maxOrbs} | ${r.simSeconds.toFixed(0)} s | ${rooms}${r.error ? ` | ERROR ${String(r.error)}` : ''}`;
 }
 
@@ -552,14 +595,15 @@ function changesAllowedAtClear(run: Run): number {
   return changesAllowed(run.progress);
 }
 
-/** Map preference by a fixed rule: rest when hurt, else fights before the rest of the map. */
-const MAP_ORDER: readonly NodeType[] = ['fight', 'challenge', 'workshop', 'cache', 'elite', 'rest'];
+/** Map preference by a fixed rule: fights before the rest of the map; when hurt, a rest or a safe node first. */
+const MAP_ORDER: readonly NodeType[] = ['fight', 'workshop', 'cache', 'event', 'elite', 'challenge', 'rest'];
+const HURT_ORDER: readonly NodeType[] = ['rest', 'workshop', 'cache', 'event', 'fight', 'challenge', 'elite'];
 
 /**
  * One screen between rooms, by a fixed rule: the first perk offered; on the map the boss when
- * it is next, a Rest when at 2 pips or fewer, else the first node in MAP_ORDER; at a workshop
+ * it is next, two or more pips down the first node in HURT_ORDER (a rest first), else the first in MAP_ORDER; at a workshop
  * a repair when hurt, then the cheapest perk it can afford; a rest heals when hurt, else
- * fortifies; a cache is left. Returns the workshop buys made.
+ * fortifies; a cache is left; an event mends when hurt, buys a perk with scrap when whole, else is walked away from. Returns the workshop buys made.
  */
 function betweenRooms(run: Run): number {
   const p = run.progress;
@@ -568,9 +612,10 @@ function betweenRooms(run: Run): number {
     case 'map': {
       if (run.bossNext()) { run.enterBoss(); return 0; }
       const choices = mapChoices(p);
-      const hurt = p.health.pips <= 2;
-      const rest = choices.find((n) => n.type === 'rest');
-      const pick = hurt && rest ? rest : [...choices].sort((a, b) => MAP_ORDER.indexOf(a.type) - MAP_ORDER.indexOf(b.type))[0]!;
+      // Hurt (two pips or more down): the safest way on the map offers.
+      const hurt = p.health.pips <= p.health.maxPips - 2;
+      const order = hurt ? HURT_ORDER : MAP_ORDER;
+      const pick = [...choices].sort((a, b) => order.indexOf(a.type) - order.indexOf(b.type))[0]!;
       run.chooseNode(pick.id);
       return 0;
     }
@@ -592,6 +637,17 @@ function betweenRooms(run: Run): number {
     }
     case 'rest': run.rest(p.health.pips < p.health.maxPips ? 'heal' : 'fortify'); return 0;
     case 'cache': run.leaveCache(); return 0;
+    // An event: when hurt, a mend it can take (paid in scrap or a curse, never a pip); when whole, a perk
+    // paid in scrap alone; else it walks away (the last option is free).
+    case 'event': {
+      const opts = openEvent(p)!.options;
+      const free = (o: (typeof opts)[number], i: number) => !o.cost.pips && !o.cost.curse && eventBlocked(p, i) === null;
+      const want = p.health.pips < p.health.maxPips
+        ? opts.findIndex((o, i) => (o.gain.heal || o.gain.healFull) && !o.cost.pips && eventBlocked(p, i) === null)
+        : opts.findIndex((o, i) => o.gain.draft !== undefined && free(o, i));
+      run.chooseEvent(want >= 0 ? want : opts.length - 1);
+      return 0;
+    }
     default: throw new Error(`unexpected progress phase ${p.phase}`);
   }
 }

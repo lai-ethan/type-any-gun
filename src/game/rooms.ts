@@ -16,6 +16,7 @@
 
 import { SWARM_GROUP, type SpawnKind } from '../sim/enemies';
 import type { Hazard } from '../sim/world';
+import { ARENA_MODIFIERS, ARENA_MODIFIER_IDS, rollArenaModifiers, type ArenaModifier } from './progress/arena';
 import type { AABB, Affix, EnemyRank, Vec3 } from '../sim/types';
 
 export interface Layout {
@@ -381,17 +382,13 @@ export function pickSpawn(layout: Layout, from: Vec3, k: number): Vec3 {
 
 // ---------------------------------------------------------------- modifiers and elites
 
-export type RoomModifier = 'lowGravity' | 'darkness' | 'double' | 'explosive' | 'swift' | 'elites';
-export const MODIFIERS: readonly RoomModifier[] = ['lowGravity', 'darkness', 'double', 'explosive', 'swift', 'elites'];
+/** A room's modifiers: the progression layer's arena modifiers (progress/arena.ts). Never low gravity or new movement. */
+export type RoomModifier = ArenaModifier;
+export const MODIFIERS: readonly RoomModifier[] = ARENA_MODIFIER_IDS;
 /** HUD names and one-line descriptions. */
-export const MODIFIER_INFO: Record<RoomModifier, { label: string; blurb: string }> = {
-  lowGravity: { label: 'LOW GRAVITY', blurb: 'Jumps float' },
-  darkness: { label: 'BLACKOUT', blurb: 'The lights are down' },
-  double: { label: 'DOUBLE TROUBLE', blurb: 'Twice the enemies' },
-  explosive: { label: 'VOLATILE', blurb: 'Enemies burst when they die' },
-  swift: { label: 'OVERCLOCKED', blurb: 'Enemies move faster' },
-  elites: { label: 'ELITE SQUAD', blurb: 'More elites' },
-};
+export const MODIFIER_INFO: Record<RoomModifier, { label: string; blurb: string }> = Object.fromEntries(
+  ARENA_MODIFIER_IDS.map((id) => [id, { label: ARENA_MODIFIERS[id].label, blurb: ARENA_MODIFIERS[id].blurb }]),
+) as Record<RoomModifier, { label: string; blurb: string }>;
 
 /** A deterministic hash of integers to [0, 1). */
 export function hash01(...xs: number[]): number {
@@ -438,22 +435,12 @@ export function layoutNamed(name: string | null | undefined): Layout | null {
 }
 
 /**
- * The modifiers of a combat room on the act map: none in act 1's first two steps or a boss
- * room; else one about half the time (more often in later acts). The act's biome
- * `bias` modifier is twice as likely as any other. Hashed from the seed, act, step and lane.
+ * The modifiers of a combat room on the act map (progress/arena.ts rollArenaModifiers): none in
+ * act 1's first three steps or a boss room; else usually one, more often in later acts. The act's
+ * biome `bias` modifier is twice as likely as any other. Hashed from the seed, act, step and lane.
  */
 export function actModifiers(seed: number, act: number, step: number, lane: number, boss: boolean, bias?: string): RoomModifier[] {
-  if (boss || (act === 1 && step < 2)) return [];
-  const chance = 0.4 + 0.1 * act;
-  if (hash01(seed, act, step, lane, 21) >= chance) return [];
-  const weights = MODIFIERS.map((m) => (m === bias ? 2 : 1));
-  const total = weights.reduce((a, b) => a + b, 0);
-  let r = hash01(seed, act, step, lane, 22) * total;
-  for (let i = 0; i < MODIFIERS.length; i++) {
-    r -= weights[i]!;
-    if (r < 0) return [MODIFIERS[i]!];
-  }
-  return [MODIFIERS[MODIFIERS.length - 1]!];
+  return rollArenaModifiers(seed, Math.min(3, Math.max(1, Math.trunc(act))) as 1 | 2 | 3, step, lane, boss, bias);
 }
 
 /** Units one wave entry brings (a splitter counts with its two splitlings). */

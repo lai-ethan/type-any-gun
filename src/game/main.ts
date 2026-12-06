@@ -45,6 +45,9 @@ import {
 } from './progress/index';
 import { COMBO_WINDOW_S, FIRST_GUN_LABEL, PAD_RADIUS, Run, comboMultiplier, depthLabel, type RunOptions } from './run';
 import { Screens, type HangarTab } from './screens';
+import { showEvent } from './eventscreen';
+import { eventView } from './eventview';
+import { rangeToggleAllowed } from './rangekey';
 import {
   cacheView, challengesView, dailyView, draftView, hangarView, mapView, perksLine, restView, runEndView, statsLines, tutorialLine, workshopView,
   type RunEndView,
@@ -622,6 +625,11 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
       }
       case 'rest': screens.rest(restView(p), { heal: () => { run.rest('heal'); after(); }, fortify: () => { run.rest('fortify'); after(); } }); return;
       case 'cache': { const v = cacheView(p); if (v) screens.cache(v, { leave: () => { run.leaveCache(); after(); } }); return; }
+      case 'event': {
+        const v = eventView(p);
+        if (v) showEvent(screens, v, (i) => { run.chooseEvent(i); if (run.progress.eventResult) screens.toast(run.progress.eventResult, 4); after(); });
+        return;
+      }
       case 'won': screens.hide(); return; // the run-end sequence follows once the career has it
       case 'pause': {
         const st = run.state;
@@ -848,7 +856,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   window.addEventListener('keydown', (e) => {
     if (e.repeat || hud.asking) return;
     if (e.code === 'KeyM') { audio.toggleMute(); return; }
-    if (RANGE_KEYS.has(e.code)) { e.preventDefault(); toggleRange(); return; }
+    if (RANGE_KEYS.has(e.code)) { e.preventDefault(); if (rangeToggleAllowed({ atHangar, screen: screens.shown, mode })) toggleRange(); return; }
     if (e.key !== 'Enter') return;
     e.preventDefault();
     if (mode === 'range') void openBox(rangeLabel());

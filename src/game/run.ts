@@ -36,7 +36,7 @@ import { bossBrain } from '../sim/bosses';
 import { NEUTRAL_TUNE, PICKUP_KINDS, addDrop, worldOf, type DropKind, type RunTune } from '../sim/world';
 import { armFor, type Calibrator } from './arm';
 import type { Hud } from './hud';
-import { PLAYER, type BodyMods } from './player';
+import type { BodyMods } from './player';
 export type { BodyMods } from './player';
 import {
   ACT_SPECS, BIOME_BY_ID, MAX_ROOM_UNITS, OBJECTIVES, STEPS_PER_ACT, bossFor, changesAllowed, chooseNode as chooseNodeP, clearRoom, comboScrap,
@@ -45,11 +45,13 @@ import {
   startRun, stepObjective, tally, buy as buyP, bossNext, composeRoom, subRng, generateActMap, nodeById, applyDelta, clampMods, grantPerk,
   type ActNumber, type GunTags, type ObjectiveEvent, type ObjectiveKind, type ObjectiveState, type RestChoice, type RoomSetup, type RunMods, type RunProgress,
   type RunStart, type RunSummary, type TallyEvent, type WorkshopBuy, type NodeType, type ModDelta,
+  ARENA_TUNE, AFFIXES, CURSES, objectiveScrap, chooseEvent as chooseEventP, curseLine, hashSeed, lavaTideWidth, withSwarmSurge,
 } from './progress/index';
 import {
-  LIVE_CAP, actModifiers, doubled, entryUnits, hash01, layoutNamed, pickSpawn, spawnCalls, unitsPerSpawn, LAYOUTS,
+  ARENA_BOUNDS, LIVE_CAP, actModifiers, doubled, entryUnits, hash01, layoutNamed, pickSpawn, spawnCalls, unitsPerSpawn, LAYOUTS,
   type Layout, type RoomModifier, type WaveEntry,
 } from './rooms';
+import type { Hazard } from '../sim/world';
 import { HookRunner } from './hooks';
 
 export type Phase = 'typing' | 'building' | 'fighting' | 'cleared' | 'between' | 'dead' | 'won';
@@ -214,6 +216,42 @@ export const bodyOf = (m: RunMods): BodyMods => ({
 });
 
 const EPS = 1e-9;
+
+/** The objective debug.node('challenge') uses when none is passed: one of `kinds`, picked by the run seed and place. */
+export function debugObjective(seed: number, act: number, step: number, kinds: readonly ObjectiveKind[]): ObjectiveKind {
+  const list = kinds.length > 0 ? kinds : (['survive'] as const);
+  return list[hashSeed(seed, 'debug-objective', act, step) % list.length]!;
+}
+
+/** POWDER KEG: barrels between the player's start and the spawn points (55% of the way), clear of solids. */
+export function extraBarrels(layout: Layout, seed: number): Vec3[] {
+  const st = layout.playerStart;
+  const inside = (x: number, z: number) => layout.solids.some((b) => x > b.min[0] - 0.8 && x < b.max[0] + 0.8 && z > b.min[2] - 0.8 && z < b.max[2] + 0.8);
+  const out: Vec3[] = [];
+  const n = layout.spawns.length;
+  const first = n > 0 ? Math.floor(hash01(seed, 31) * n) : 0;
+  for (let i = 0; i < n && out.length < ARENA_TUNE.barrels; i++) {
+    const sp = layout.spawns[(first + i) % n]!;
+    const x = st[0] + (sp[0] - st[0]) * 0.55;
+    const z = st[2] + (sp[2] - st[2]) * 0.55;
+    if (inside(x, z) || Math.hypot(x - st[0], z - st[2]) < 5) continue;
+    if (out.some((b) => Math.hypot(b[0] - x, b[2] - z) < 3)) continue;
+    out.push([x, 0, z]);
+  }
+  return out;
+}
+
+/** LAVA TIDE: four strips `w` metres wide along the arena's walls (none at 0). */
+export function lavaStrips(w: number): Hazard[] {
+  if (w <= 0) return [];
+  const lo = ARENA_BOUNDS.min, hi = ARENA_BOUNDS.max;
+  return [
+    { kind: 'lava', min: [lo[0], lo[2]], max: [lo[0] + w, hi[2]] },
+    { kind: 'lava', min: [hi[0] - w, lo[2]], max: [hi[0], hi[2]] },
+    { kind: 'lava', min: [lo[0] + w, lo[2]], max: [hi[0] - w, lo[2] + w] },
+    { kind: 'lava', min: [lo[0] + w, hi[2] - w], max: [hi[0] - w, hi[2]] },
+  ];
+}
 
 export class Run {
   state: RunState;
@@ -449,6 +487,8 @@ export class Run {
   leaveWorkshop(): void { this.progressStep(() => leaveWorkshopP(this.progress)); }
   rest(choice: RestChoice): void { this.progressStep(() => restAt(this.progress, choice)); }
   leaveCache(): void { this.progressStep(() => leaveCacheP(this.progress)); }
+  /** Takes option `i` of the open event (throws with the reason when it is blocked). */
+  chooseEvent(i: number): void { this.progressStep(() => chooseEventP(this.progress, i)); }
 
   private progressStep(f: () => RunProgress, ev?: TallyEvent): void {
     if (this.state.phase !== 'between' && !(this.state.phase === 'building' && this.buildingFrom === 'cleared')) {
@@ -522,7 +562,7 @@ export class Run {
     const n = this.state.combo;
     if (n >= 2) {
       this.tally({ t: 'combo', n });
-      this.earnScrap(comboScrap(n, this.mods.scrapMul));
+      this.earnScrap(comboScrap(n, this.roomScrapMul()));
     }
     this.state.combo = 0;
   }
@@ -559,7 +599,7 @@ export class Run {
     // A score boost (the score pickup, a scoreMult effect) multiplies kills by 1 + its strength.
     st.score += Math.round(base * comboMultiplier(st.combo) * (1 + power(this.sim, 'score')) * this.mods.scoreMul);
     if (this.state.phase !== 'fighting') return;
-    this.earnScrap(killScrap(kind, t?.rank, this.mods.scrapMul));
+    this.earnScrap(killScrap(kind, t?.rank, this.roomScrapMul()));
     this.tally(t?.rank ? { t: 'kill', kind, rank: t.rank, crit } : { t: 'kill', kind, crit });
     if (t && t.kind === 'boss') {
       this.tally({ t: 'bossKill', act: this.progress.act, emitter: this.sim.recipe.emitter.kind, clean: this.sim.player.pips >= this.pipsAtFight, pips: this.sim.player.pips });
@@ -603,6 +643,7 @@ export class Run {
       }
     }
     st.boss = boss;
+    this.stepArena();
     this.stepObjective();
     if (this.state.phase !== 'fighting') return;
 
@@ -763,8 +804,9 @@ export class Run {
     const budget = w.tune.summonBudget;
     w.tune = tuneFor(this.mods, this.progress.health.maxPips, boss);
     const act = ACT_SPECS[this.progress.act];
-    w.tune.enemyHpMul *= act.enemyHpMul;
+    w.tune.enemyHpMul *= act.enemyHpMul * (this.state.modifiers.includes('plated') ? ARENA_TUNE.platedHpMul : 1);
     w.tune.enemyFireRateMul *= act.enemyFireMul;
+    if (this.state.modifiers.includes('overcharged')) w.tune.dropChanceMul *= ARENA_TUNE.overchargedDropMul;
     w.tune.summonBudget = budget;
     // The act's boss runs from its spec (sim/bosses.ts): every attack telegraphed.
     w.bossProgram = this.setup?.boss ? bossFor(this.progress.act) : null;
@@ -799,7 +841,7 @@ export class Run {
    * Jumps to act `act` and the given node type (a fight-like room starts at once; a cache,
    * workshop or rest opens its screen; 'boss' starts the act's boss). For window.__tag.debug.
    */
-  debugJump(act: ActNumber, type: RoomKind | 'cache' | 'workshop' | 'rest', step = 2, layout?: Layout, mods?: RoomModifier[], objective?: ObjectiveKind): void {
+  debugJump(act: ActNumber, type: RoomKind | 'cache' | 'workshop' | 'rest' | 'event', step = 2, layout?: Layout, mods?: RoomModifier[], objective?: ObjectiveKind): void {
     if (this.state.phase === 'dead' || this.state.phase === 'won') return;
     this.generation++;
     this.pending = null;
@@ -818,7 +860,7 @@ export class Run {
       p = enterBossP(p);
     } else {
       const forced = { ...node, type: type as NodeType };
-      if (type === 'challenge') forced.objective = objective ?? node.objective ?? 'survive';
+      if (type === 'challenge') forced.objective = objective ?? debugObjective(base.seed, act, s, node.objective ? [node.objective] : base.objectives);
       map = { ...map, steps: map.steps.map((row) => row.map((n) => (n.id === forced.id ? forced : n))) };
       p = chooseNodeP({ ...p, map }, forced.id);
     }
@@ -892,15 +934,21 @@ export class Run {
     worldOf(this.sim).tune.summonBudget = Infinity;
     this.syncHealth();
     setupRoom(this.sim, {
-      hazards: this.layout.hazards, barrels: this.layout.barrels,
+      hazards: this.layout.hazards,
+      barrels: mods.includes('barrels') ? [...(this.layout.barrels ?? []), ...extraBarrels(this.layout, this.state.seed + this.state.room)] : this.layout.barrels,
       mods: {
         enemySpeed: mods.includes('swift') ? 1.25 : 1,
         explosive: mods.includes('explosive'),
-        lift: mods.includes('lowGravity') ? PLAYER.gravity * 0.55 : 0,
+        lift: 0,
         harmless: this.state.phase !== 'fighting',
       },
-      pickups: 1 + Math.floor(hash01(this.state.seed, this.state.room, 0, 11) * PLACED_PICKUPS_MAX),
+      pickups: mods.includes('overcharged') ? ARENA_TUNE.overchargedPickups : 1 + Math.floor(hash01(this.state.seed, this.state.room, 0, 11) * PLACED_PICKUPS_MAX),
     });
+    this.spring = mods.includes('spring') ? this.openSpot(1) : null;
+    this.springS = 0;
+    this.lavaW = 0;
+    this.baseHazards = worldOf(this.sim).hazards.map((h) => ({ ...h, min: [h.min[0], h.min[1]], max: [h.max[0], h.max[1]] }));
+    this.warded.clear();
     this.waves = [];
     this.nextWave = 0;
     this.queued = [];
@@ -911,6 +959,7 @@ export class Run {
     this.roomUnits = 0;
     this.loops = 0;
     this.lastObjectiveAt = null;
+    this.lastArenaAt = null;
     if (notify) this.deps.on?.onRoom?.(this.sim, this.layout);
   }
 
@@ -920,7 +969,8 @@ export class Run {
       kind: r.kind as SpawnKind, count: r.count, atS: r.atS, ...(r.rank ? { rank: r.rank } : {}), ...(r.affix ? { affix: r.affix } : {}),
     }));
     if (setup?.boss) rows.unshift({ kind: 'boss', count: 1, atS: 0 });
-    this.waves = this.state.modifiers.includes('double') ? doubled(rows, MAX_ROOM_UNITS, LIVE_CAP) : rows;
+    const surged = this.state.modifiers.includes('swarm') ? withSwarmSurge(rows, (atS) => ({ kind: 'swarm' as SpawnKind, count: 8, atS })) : rows;
+    this.waves = this.state.modifiers.includes('double') ? doubled(surged, MAX_ROOM_UNITS, LIVE_CAP) : surged;
     this.roomUnits = this.waves.reduce((n, e) => n + (e.kind === 'boss' ? 0 : entryUnits(e)), 0);
     // A boss's summons share the room's unit cap.
     worldOf(this.sim).tune.summonBudget = Math.max(0, MAX_ROOM_UNITS - this.roomUnits);
@@ -954,15 +1004,86 @@ export class Run {
 
   /** The holdPad pad: the layout's spawn point nearest the middle at least 8 m from the start. */
   private padSpot(): Vec3 {
+    return this.openSpot(0);
+  }
+
+  /** The `rank`-th (0 = nearest) of the layout's spawn points to the middle, at least 8 m from the start (pad 0, spring 1). */
+  private openSpot(rank: number): Vec3 {
     const st = this.layout.playerStart;
-    let best: Vec3 = [0, 0, 0];
-    let bd = Infinity;
-    for (const s of this.layout.spawns) {
-      if (Math.hypot(s[0] - st[0], s[2] - st[2]) < 8) continue;
-      const d = Math.hypot(s[0], s[2]);
-      if (d < bd) { bd = d; best = [s[0], 0, s[2]]; }
+    const spots = this.layout.spawns.filter((s) => Math.hypot(s[0] - st[0], s[2] - st[2]) >= 8)
+      .sort((a, b) => Math.hypot(a[0], a[2]) - Math.hypot(b[0], b[2]));
+    const s = spots[Math.min(rank, spots.length - 1)];
+    return s ? [s[0], 0, s[2]] : [0, 0, 0];
+  }
+
+  // ------------------------------------------------------------ arena modifiers
+
+  /** MENDING SPRING: where it is (null in other rooms). The renderer marks it with a beacon. */
+  spring: Vec3 | null = null;
+  /** Seconds stood in the spring toward the next pip. */
+  springS = 0;
+  private lavaW = 0;
+  private baseHazards: Hazard[] = [];
+  private readonly warded = new Set<number>();
+
+  /** Scrap multiplier in this room: SALVAGE RUSH doubles it. */
+  private roomScrapMul(): number {
+    return this.mods.scrapMul * (this.state.modifiers.includes('salvage') ? ARENA_TUNE.salvageScrapMul : 1);
+  }
+
+  /** Each fighting step: the spring mends, the lava creeps, new enemies get their wards. */
+  private stepArena(): void {
+    const mods = this.state.modifiers;
+    if (mods.length === 0) return;
+    if (this.spring) {
+      const p = this.sim.player.pos;
+      const on = Math.hypot(p[0] - this.spring[0], p[2] - this.spring[2]) <= ARENA_TUNE.springRadiusM && p[1] < this.spring[1] + 2;
+      if (on && this.sim.player.pips < this.progress.health.maxPips) {
+        this.springS += this.sim.time - (this.lastArenaAt ?? this.sim.time);
+        if (this.springS >= ARENA_TUNE.springEveryS) {
+          this.springS = 0;
+          this.sim.player.pips = Math.min(this.progress.health.maxPips, this.sim.player.pips + 1);
+          this.progress = setPips(this.progress, this.sim.player.pips);
+          worldOf(this.sim).feed.push({ t: 'heal', pos: [this.spring[0], 1, this.spring[2]], kind: 'pip' });
+        }
+      } else if (!on) this.springS = Math.max(0, this.springS - (this.sim.time - (this.lastArenaAt ?? this.sim.time)));
     }
-    return best;
+    this.lastArenaAt = this.sim.time;
+    if (mods.includes('lavaTide')) {
+      const w = lavaTideWidth(this.fightSeconds());
+      if (w !== this.lavaW) {
+        this.lavaW = w;
+        worldOf(this.sim).hazards = [...this.baseHazards, ...lavaStrips(w)];
+      }
+    }
+    if (mods.includes('warded')) {
+      for (const t of this.sim.targets) {
+        if (!t.alive || t.kind === 'dummy' || t.kind === 'boss' || this.warded.has(t.id)) continue;
+        this.warded.add(t.id);
+        t.ward = true;
+      }
+    }
+  }
+  private lastArenaAt: number | null = null;
+
+  /** The scrap the room's challenge pays when won (what clearRoom adds), for the HUD's objective and win lines; null with no challenge. */
+  objectiveReward(): number | null {
+    return this.state.objective ? objectiveScrap(this.progress.act, this.progress.mods.scrapMul) : null;
+  }
+
+  /** The room's elite mutators by name ("Splitting charger"), for the HUD; empty when none. */
+  mutators(): string[] {
+    return (this.setup?.plan.rows ?? []).filter((r) => r.affix).map((r) => `${AFFIXES[r.affix!].name} ${r.rank === 'miniboss' ? 'mini-boss' : r.kind}`);
+  }
+
+  /** The curses on the run for the HUD ("Dull Rounds (2 rooms)"), or ''. */
+  curseText(): string {
+    return curseLine(this.progress.curses);
+  }
+
+  /** The curses on the run with what each does, for a tooltip or the pause panel. */
+  curseList(): { name: string; blurb: string; rooms: number }[] {
+    return this.progress.curses.map((c) => ({ name: CURSES[c.id].name, blurb: CURSES[c.id].blurb, rooms: c.rooms }));
   }
 
   /** The carrier: a hasted elite that runs from the player and never fires, far from the start. */
@@ -1034,6 +1155,10 @@ export class Run {
     this.progress = setPips(this.progress, this.sim.player.pips);
     const scrapBefore = this.progress.scrap;
     this.progress = clearRoom(this.progress, objectiveWon === undefined ? { clean } : { clean, objectiveWon });
+    // SALVAGE RUSH pays the clear again.
+    if (this.state.modifiers.includes('salvage') && this.progress.scrap > scrapBefore) {
+      this.progress = earn(this.progress, (this.progress.scrap - scrapBefore) * (ARENA_TUNE.salvageScrapMul - 1));
+    }
     if (this.progress.scrap > scrapBefore) this.tally({ t: 'scrap', delta: this.progress.scrap - scrapBefore, held: this.progress.scrap });
     this.syncHealth();
     this.tally({ t: 'nodeDone', act: this.state.act });

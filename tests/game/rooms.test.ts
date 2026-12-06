@@ -289,7 +289,7 @@ describe('modifiers and elites', () => {
         expect(new Set(m).size).toBe(m.length);
         prev = m;
       }
-      expect(prev.length).toBe(MODIFIERS.length);
+      expect(prev.length).toBe(Math.min(MODIFIERS.length, 8));
     }
     for (const m of MODIFIERS) expect(MODIFIER_INFO[m].label.length).toBeGreaterThan(0);
   });

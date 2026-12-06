@@ -11,7 +11,7 @@ import {
 
 export const ROMAN = ['', 'I', 'II', 'III'] as const;
 export const RARITY_COLOR: Readonly<Record<Rarity, string>> = { common: '#c8d0dc', rare: '#4aa8ff', epic: '#c46aff', legendary: '#ffb02a' };
-export const NODE_GLYPH: Readonly<Record<NodeType, string>> = { fight: '⚔', elite: '☠', challenge: '◎', cache: '▣', workshop: '⚙', rest: '✚' };
+export const NODE_GLYPH: Readonly<Record<NodeType, string>> = { fight: '⚔', elite: '☠', challenge: '◎', cache: '▣', workshop: '⚙', rest: '✚', event: '?' };
 
 /** "Act II · step 3" from a depth (act × 10 + step); step 5 is the boss. */
 export function depthText(depth: number): string {

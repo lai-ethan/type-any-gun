@@ -60,7 +60,7 @@ export interface Biome {
   act: ActNumber;
   /** rooms.ts layout names this biome draws from. */
   layouts: readonly string[];
-  /** rooms.ts RoomModifier this biome rolls more often (the renderer may also retint by biome id). */
+  /** arena.ts ArenaModifier this biome rolls more often (the renderer may also retint by biome id). */
   modifierBias?: string;
   /** Unlocked on the track (xp.ts) rather than from the start. */
   unlock?: boolean;
@@ -73,8 +73,8 @@ export const BIOMES: readonly Biome[] = [
   { id: 'yards', name: 'The Yards', act: 1, layouts: ['plaza', 'junction', 'dockyard', 'terraces', 'ring road'], blurb: 'Open lots and stacked containers' },
   { id: 'works', name: 'The Works', act: 2, layouts: ['colonnade', 'gorge', 'bastion', 'overpass', 'twin spires'], blurb: 'Pillars, trenches and catwalks' },
   { id: 'core', name: 'The Core', act: 3, layouts: ['caldera', 'thornfield', 'rubble', 'coliseum'], blurb: 'Heat, spikes and broken ground' },
-  { id: 'glasshouse', name: 'Glasshouse', act: 1, layouts: ['plaza', 'colonnade', 'terraces'], modifierBias: 'lowGravity', unlock: true,
-    blurb: 'Thin air under a glass roof' },
+  { id: 'glasshouse', name: 'Glasshouse', act: 1, layouts: ['plaza', 'colonnade', 'terraces'], modifierBias: 'overcharged', unlock: true,
+    blurb: 'Sunlit glass; the ledges hum with charge' },
   { id: 'undercroft', name: 'Undercroft', act: 2, layouts: ['gorge', 'rubble', 'bastion'], modifierBias: 'darkness', unlock: true,
     blurb: 'Low light, close quarters' },
   { id: 'skyworks', name: 'Skyworks', act: 3, layouts: ['overpass', 'terraces', 'coliseum'], modifierBias: 'swift', unlock: true,
@@ -164,15 +164,25 @@ export function scalingRoom(act: ActNumber, step: number): number {
 
 // ---------------------------------------------------------------- elite affixes
 
-export type Affix = 'hasted' | 'armored' | 'volatile' | 'regenerating' | 'warding';
+export type Affix = 'hasted' | 'armored' | 'volatile' | 'regenerating' | 'warding' | 'splitting' | 'shielded';
 export const AFFIXES: Readonly<Record<Affix, { name: string; behaviour: string; minAct: ActNumber }>> = {
   hasted: { name: 'Hasted', behaviour: 'moves and winds up 25% faster', minAct: 2 },
   armored: { name: 'Armored', behaviour: 'takes 30% less from non-weak-point hits; plating glints', minAct: 2 },
   volatile: { name: 'Volatile', behaviour: 'on death, glows for 0.8 s then bursts (3.5 m, 1 pip)', minAct: 2 },
   regenerating: { name: 'Regenerating', behaviour: 'heals 2% max hp a second unless hit in the last 2 s', minAct: 3 },
   warding: { name: 'Warding', behaviour: 'every 8 s gives allies within 6 m a one-hit ward (visible ring)', minAct: 3 },
+  splitting: { name: 'Splitting', behaviour: 'on death, breaks into two splitlings', minAct: 2 },
+  shielded: { name: 'Shielded', behaviour: 'a one-hit ward that comes back 5 s after it breaks', minAct: 3 },
 };
 export const AFFIX_IDS = Object.keys(AFFIXES) as Affix[];
+
+/**
+ * Elite mutators: every Elite node's mini-boss carries one, from act I on, so an Elite
+ * room is a different fight each time (plain elites roll AFFIXES by act as before).
+ */
+export const MUTATORS: readonly Affix[] = ['volatile', 'hasted', 'regenerating', 'splitting', 'shielded'];
+/** Extra units an affix adds to its room (splitting leaves SPLIT_COUNT splitlings). */
+export const affixUnits = (a: Affix | undefined): number => (a === 'splitting' ? SPLIT_COUNT : 0);
 
 // ---------------------------------------------------------------- composing a room
 
@@ -219,9 +229,13 @@ export const WAVE_GAP_S = 7;
 export function roomThreat(o: ComposeOptions): number {
   const a = ACT_SPECS[o.act];
   const step = Math.max(0, Math.min(STEPS_PER_ACT, Math.trunc(o.step)));
-  const t = (a.threat0 + a.threatPerStep * step) * NODE_THREAT[o.node] * (o.threatMul ?? 1);
+  const base = o.act === 1 && step === 1 ? Math.min(SECOND_ROOM_THREAT, a.threat0 + a.threatPerStep) : a.threat0 + a.threatPerStep * step;
+  const t = base * NODE_THREAT[o.node] * (o.threatMul ?? 1);
   return isOpener(o) ? Math.min(OPENER_THREAT, t) : t;
 }
+
+/** Act I's second step is a step up from the opener, not a wall: its base threat (15 by the act's slope) is held to this; node and run multipliers still apply. */
+export const SECOND_ROOM_THREAT = 12;
 
 /** The run's first room (act 1, step 0): at most this many threat points (12 → about 7 enemies). */
 export const OPENER_THREAT = 9;
@@ -263,8 +277,10 @@ export function composeRoom(rng: Rng, o: ComposeOptions): RoomPlan {
     const pool = fit.length > 0 ? fit : spec.minibosses;
     const kind = pool[Math.floor(rng.next() * pool.length)]!;
     const cost = THREAT[kind] * MINIBOSS_THREAT;
-    picks.push({ kind, rank: 'miniboss' });
-    units += unitsOf(kind);
+    // An Elite node's mini-boss carries a mutator.
+    const mutator = o.node === 'elite' ? MUTATORS[Math.floor(rng.next() * MUTATORS.length)]! : undefined;
+    picks.push(mutator ? { kind, rank: 'miniboss', affix: mutator } : { kind, rank: 'miniboss' });
+    units += unitsOf(kind) + affixUnits(mutator);
     threat += cost;
     budget -= cost;
   }
@@ -291,9 +307,10 @@ export function composeRoom(rng: Rng, o: ComposeOptions): RoomPlan {
     let rank: 'elite' | undefined;
     let cost = THREAT[kind];
     if (rng.next() < eliteShare && cost * ELITE_THREAT <= budget + 0.5) { rank = 'elite'; cost *= ELITE_THREAT; }
-    const affix = rank ? rollAffix() : undefined;
+    const rolled = rank ? rollAffix() : undefined;
+    const affix = rolled && units + unitsOf(kind) + affixUnits(rolled) > MAX_ROOM_UNITS ? undefined : rolled;
     picks.push(affix ? { kind, rank: 'elite', affix } : rank ? { kind, rank } : { kind });
-    units += unitsOf(kind);
+    units += unitsOf(kind) + affixUnits(affix);
     threat += cost;
     budget -= cost;
   }
@@ -327,7 +344,7 @@ export function composeRoom(rng: Rng, o: ComposeOptions): RoomPlan {
 /** Units arriving in each wave (rows grouped by atS), for the LIVE_CAP check. */
 export function unitsPerWave(plan: RoomPlan): number[] {
   const by = new Map<number, number>();
-  for (const r of plan.rows) by.set(r.atS, (by.get(r.atS) ?? 0) + r.count * unitsOf(r.kind));
+  for (const r of plan.rows) by.set(r.atS, (by.get(r.atS) ?? 0) + r.count * (unitsOf(r.kind) + affixUnits(r.affix)));
   return [...by.entries()].sort((a, b) => a[0] - b[0]).map(([, n]) => n);
 }
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  bossNext, buy, changesAllowed, chooseNode, clearRoom, die, earn, enterBoss, leaveCache, leaveWorkshop, mapChoices, pickPerk, rerollOffer, restAt,
+  bossNext, buy, changesAllowed, chooseEvent, chooseNode, openEvent, clearRoom, die, earn, enterBoss, leaveCache, leaveWorkshop, mapChoices, pickPerk, rerollOffer, restAt,
   roomSetup, setGun, setPips, skipDraft, spendChanges, startRun, type RunProgress,
 } from '../../../src/game/progress/runstate';
 import { STEPS_PER_ACT, actBudget, scalingRoom } from '../../../src/game/progress/acts';
@@ -37,6 +37,7 @@ function play(seed: number, choiceSeed: number, opts: Parameters<typeof startRun
       }
       case 'draft': log.push(`offer ${p.draft!.offers.join(',')}`); p = pickPerk(p, p.draft!.offers[0]!); break;
       case 'cache': log.push(`cache ${p.cache!.scrap}`); p = leaveCache(p); break;
+      case 'event': log.push(`event ${p.event}`); p = chooseEvent(p, openEvent(p)!.options.length - 1); break;
       case 'workshop': {
         log.push(`shelf ${p.workshop!.shelf.join(',')}`);
         try { p = buy(p, { t: 'heal' }); } catch { /* full or poor */ }

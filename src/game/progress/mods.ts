@@ -12,6 +12,7 @@
 //
 // Pure: no DOM, no clock, no randomness.
 
+import { CURSES, type CurseId } from './curses';
 import { CHIP_BY_ID } from './chips';
 import { DAILY_TWISTS } from './daily';
 import { tierMods } from './difficulty';
@@ -328,6 +329,8 @@ export interface ModInputs {
   overclocked?: boolean;
   /** The daily run's headline twist id (daily.ts DAILY_TWISTS). */
   twist?: string | null;
+  /** Curses on the run (curses.ts), each folded once while it lasts. */
+  curses?: readonly string[];
 }
 
 /** The pip cost of running over the slot limit (chips.ts OVERCLOCK). */
@@ -355,6 +358,10 @@ export function foldMods(input: ModInputs): RunMods {
   if (input.twist) {
     const t = DAILY_TWISTS.find((d) => d.id === input.twist);
     if (t) sources.push({ id: `daily:${t.id}`, mods: t.mods });
+  }
+  for (const id of input.curses ?? []) {
+    const c = CURSES[id as CurseId];
+    if (c) sources.push({ id: `curse:${c.id}`, mods: c.mods });
   }
   sources.push({ id: `tier${input.tier ?? 0}`, mods: tierMods(input.tier ?? 0) });
   if (input.overclocked) sources.push({ id: 'overclock', mods: OVERCLOCK_PENALTY });

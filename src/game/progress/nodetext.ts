@@ -36,5 +36,6 @@ export function nodeRisk(node: Pick<MapNode, 'type' | 'objective'>, act: ActNumb
     case 'cache': return `Cache: no fight · ${round(30 * income(act) * mods.scrapMul)}–${round(45 * income(act) * mods.scrapMul)} scrap, maybe a perk`;
     case 'workshop': return 'Workshop: no fight · spend scrap on repairs, perks or a gun change';
     case 'rest': return `Rest: no fight · heal ${Math.round(mods.restHeal)} pips or +1 max pip`;
+    case 'event': return 'Event: no fight · a stranger’s offer: pips, scrap or a curse for a prize';
   }
 }

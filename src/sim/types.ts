@@ -36,7 +36,7 @@ export interface Target {
 }
 
 /** Elite affixes (the progression layer's acts.ts AFFIXES describe them). */
-export type Affix = 'hasted' | 'armored' | 'volatile' | 'regenerating' | 'warding';
+export type Affix = 'hasted' | 'armored' | 'volatile' | 'regenerating' | 'warding' | 'splitting' | 'shielded';
 
 /**
  * True for what a gun's seeking effects may pick as a target: real enemies and

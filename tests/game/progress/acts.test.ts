@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  bossHp, ACTS, ACT_SPECS, AFFIXES, BIOMES, BOSSES, LIVE_CAP, MAX_ROOM_UNITS, MAX_SWARM_GROUPS, ROSTER_KINDS, SPLIT_COUNT, STEPS_PER_ACT, SWARM_GROUP,
+  MUTATORS, affixUnits, bossHp, ACTS, ACT_SPECS, AFFIXES, BIOMES, BOSSES, LIVE_CAP, MAX_ROOM_UNITS, MAX_SWARM_GROUPS, ROSTER_KINDS, SPLIT_COUNT, STEPS_PER_ACT, SWARM_GROUP,
   actBudget, bossFor, bossPhaseAt, composeRoom, roomThreat, scalingRoom, unitsOf, unitsPerWave, type CombatNode, type RoomPlan,
 } from '../../../src/game/progress/acts';
 import { CLAMPS, TELL_MIN_S } from '../../../src/game/progress/mods';
@@ -48,7 +48,7 @@ describe('composeRoom', () => {
     for (const { act, step, node, plan } of all) {
       const tag = `act ${act} step ${step} ${node}`;
       check(plan.units <= MAX_ROOM_UNITS, `${tag}: ${plan.units} units`);
-      check(plan.rows.reduce((s, r) => s + r.count * unitsOf(r.kind), 0) === plan.units, `${tag}: unit count`);
+      check(plan.rows.reduce((s, r) => s + r.count * (unitsOf(r.kind) + affixUnits(r.affix)), 0) === plan.units, `${tag}: unit count`);
       for (const w of unitsPerWave(plan)) check(w <= LIVE_CAP, `${tag}: wave of ${w}`);
       const swarm = plan.rows.filter((r) => r.kind === 'swarm');
       for (const r of swarm) check(r.count % SWARM_GROUP === 0, `${tag}: swarm ${r.count}`);
@@ -58,7 +58,11 @@ describe('composeRoom', () => {
         check((ACT_SPECS[act].roster[r.kind] ?? 0) > 0, `${tag}: ${r.kind} not in roster`);
         if (r.rank) check(r.count === 1, `${tag}: ranked row of ${r.count}`);
         if (r.kind === 'swarm') check(r.rank === undefined, `${tag}: ranked swarm`);
-        if (r.affix) check(r.rank === 'elite' && AFFIXES[r.affix].minAct <= act, `${tag}: affix ${r.affix}`);
+        // Plain elites roll affixes by act; an Elite node's mini-boss always carries a mutator.
+        if (r.affix) {
+          check((r.rank === 'elite' && AFFIXES[r.affix].minAct <= act) || (r.rank === 'miniboss' && node === 'elite' && MUTATORS.includes(r.affix)),
+            `${tag}: affix ${r.affix}`);
+        }
       }
     }
     expect(bad).toEqual([]);
@@ -96,14 +100,15 @@ describe('composeRoom', () => {
     expect(second.reduce((a, b) => a + b, 0) / second.length).toBeGreaterThanOrEqual(8);
   });
 
-  it('elite rooms always have a mini-boss, closing the room; act 1 has no affixes', () => {
+  it('elite rooms always have a mini-boss (with a mutator), closing the room; act 1 plain elites have no affixes', () => {
     for (const { act, node, plan } of all) {
       if (node === 'elite') {
         expect(plan.minibosses).toBe(1);
         const last = Math.max(...plan.rows.map((r) => r.atS));
         expect(plan.rows.find((r) => r.rank === 'miniboss')!.atS).toBe(last);
       }
-      if (act === 1) expect(plan.rows.some((r) => r.affix)).toBe(false);
+      if (act === 1) expect(plan.rows.some((r) => r.affix && r.rank !== 'miniboss')).toBe(false);
+      if (node === 'elite') expect(MUTATORS).toContain(plan.rows.find((r) => r.rank === 'miniboss')!.affix);
     }
   });
 

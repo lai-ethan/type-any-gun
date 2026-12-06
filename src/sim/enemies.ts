@@ -1400,6 +1400,8 @@ export const REGEN_QUIET_S = 2;
 /** warding: every WARD_EVERY_S gives allies within WARD_RADIUS a one-hit ward. */
 export const WARD_EVERY_S = 8;
 export const WARD_RADIUS = 6;
+/** shielded: its own one-hit ward comes back this long after it breaks. */
+export const SHIELD_BACK_S = 5;
 
 /** Gives target `id` its affix (an elite from a room plan). */
 export function applyAffix(sim: Sim, id: number, affix: Affix): void {
@@ -1408,9 +1410,20 @@ export function applyAffix(sim: Sim, id: number, affix: Affix): void {
   t.affix = affix;
   if (affix === 'hasted') { t.ai.speedMul = (t.ai.speedMul ?? 1) * HASTED_MUL; t.ai.fireMul = (t.ai.fireMul ?? 1) * HASTED_MUL; }
   if (affix === 'warding') t.ai.wardS = WARD_EVERY_S / 2;
+  if (affix === 'shielded') { t.ward = true; t.ai.wardS = SHIELD_BACK_S; }
 }
 
 function stepAffix(sim: Sim, w: World, t: Target, dt: number): void {
+  if (t.affix === 'shielded' && t.ai) {
+    if (t.ward) { t.ai.wardS = SHIELD_BACK_S; return; }
+    t.ai.wardS = (t.ai.wardS ?? SHIELD_BACK_S) - dt;
+    if (t.ai.wardS <= 0) {
+      t.ward = true;
+      t.ai.wardS = SHIELD_BACK_S;
+      w.feed.push({ t: 'heal', pos: [t.pos[0], t.pos[1], t.pos[2]], kind: 'ward' });
+    }
+    return;
+  }
   if (t.affix === 'regenerating' && sim.time - (t.hurtAt ?? -Infinity) >= REGEN_QUIET_S) {
     t.hp = Math.min(t.maxHp, t.hp + t.maxHp * REGEN_PER_S * dt);
   } else if (t.affix === 'warding' && t.ai) {
@@ -1437,10 +1450,10 @@ function onDeath(sim: Sim, w: World, t: Target, living: number, events: SimEvent
   const kind = kindOf(t);
   const pos = t.pos;
   let added = 0;
-  if (kind === 'splitter') {
+  if (kind === 'splitter' || t.affix === 'splitting') {
     const n = Math.max(0, Math.min(SPLIT_COUNT, MAX_ENEMIES - living));
     added = n;
-    const floor = pos[1] - (t.ai?.hover ?? ENEMY_STATS.splitter.height);
+    const floor = pos[1] - (t.ai?.hover ?? ENEMY_STATS[kind === 'splitter' ? 'splitter' : kind].height);
     for (let i = 0; i < n; i++) {
       const s = i === 0 ? 1 : -1;
       const id = spawnOne(sim, 'splitling', pos[0] - t.facing[2] * 0.7 * s, floor, pos[2] + t.facing[0] * 0.7 * s, t.ai?.room ?? 1);

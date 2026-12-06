@@ -442,8 +442,10 @@ describe('RunMods: enemies (sim RunTune, composeRoom)', () => {
   });
   field('threatMul', 'rooms bring more threat (under the caps)', async () => {
     const run = await fighting();
-    const plain = roomSetup(run.progress).plan.threat;
-    const more = roomSetup({ ...run.progress, mods: { ...run.progress.mods, threatMul: 1.5 } }).plan.threat;
+    // Past the first room (the opener's threat is capped whatever the bonus).
+    const at = { ...run.progress, node: { ...run.progress.map.steps[1]![0]!, type: 'fight' as const } };
+    const plain = roomSetup(at).plan.threat;
+    const more = roomSetup({ ...at, mods: { ...at.mods, threatMul: 1.5 } }).plan.threat;
     expect(more).toBeGreaterThan(plain);
   });
   field('eliteChanceAdd', 'more elites in a room', async () => {

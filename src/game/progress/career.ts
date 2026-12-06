@@ -7,7 +7,7 @@
 import { BIOMES } from './acts';
 import { CHALLENGE_BY_ID, newlyCompleted, type Challenge } from './challenges';
 import { BASE_SLOTS, CHIPS, repairLoadout, validateLoadout } from './chips';
-import { insertScore, pruneBoards } from './daily';
+import { DAILY_KEEP_DAYS, insertScore, pruneBoards } from './daily';
 import { MAX_TIER, maxSelectableTier } from './difficulty';
 import { recordGun } from './locker';
 import { BASE_OBJECTIVES, type ObjectiveKind } from './objectives';
@@ -131,7 +131,7 @@ export function applyRun(save: SaveData, run: RunSummary, gun: FinishedGun, xpMu
     const r = insertScore(save.daily[run.daily] ?? [], {
       score: run.score, depth: depthOf(run), fightS: run.fightS, gun: gun.name, order: stats.runs,
     });
-    daily = pruneBoards({ ...save.daily, [run.daily]: r.board });
+    daily = pruneBoards({ ...save.daily, [run.daily]: r.board }, DAILY_KEEP_DAYS, run.daily);
     dailyRank = r.rank;
   }
 

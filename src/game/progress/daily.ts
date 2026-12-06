@@ -71,10 +71,96 @@ export function insertScore(board: readonly BoardEntry[], e: BoardEntry): { boar
   return { board: next, rank: i < 0 ? null : i + 1 };
 }
 
-/** Keep only the most recent `keep` dates (string order is date order for YYYY-MM-DD). */
-export function pruneBoards(boards: Readonly<Record<string, BoardEntry[]>>, keep = 14): Record<string, BoardEntry[]> {
-  const dates = Object.keys(boards).filter(isDateString).sort().slice(-keep);
+/** Days of daily results the save keeps. */
+export const DAILY_KEEP_DAYS = 30;
+
+/**
+ * Keep only the most recent `keep` dates (string order is date order for YYYY-MM-DD); with
+ * `today`, also drop dates more than `keep` days before it (and any after it).
+ */
+export function pruneBoards(boards: Readonly<Record<string, BoardEntry[]>>, keep = DAILY_KEEP_DAYS, today?: string): Record<string, BoardEntry[]> {
+  const now = today && isDateString(today) ? dayNumber(today) : null;
+  const dates = Object.keys(boards).filter(isDateString)
+    .filter((d) => now === null || (dayNumber(d) <= now && now - dayNumber(d) < keep)).sort().slice(-keep);
   const out: Record<string, BoardEntry[]> = {};
   for (const d of dates) out[d] = [...boards[d]!];
   return out;
+}
+
+/** Days since 1970-01-01 for a YYYY-MM-DD date (proleptic Gregorian; no clock involved). */
+export function dayNumber(date: string): number {
+  const [y0, m, d] = date.split('-').map(Number) as [number, number, number];
+  const y = m <= 2 ? y0 - 1 : y0;
+  const era = Math.floor(y / 400);
+  const yoe = y - era * 400;
+  const doy = Math.floor((153 * (m + (m > 2 ? -3 : 9)) + 2) / 5) + d - 1;
+  const doe = yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy;
+  return era * 146097 + doe - 719468;
+}
+
+/** The date before `date` (YYYY-MM-DD). */
+export function prevDate(date: string): string {
+  if (!isDateString(date)) throw new Error(`not a date: ${date}`);
+  let [y, m, d] = date.split('-').map(Number) as [number, number, number];
+  d--;
+  if (d < 1) {
+    m--;
+    if (m < 1) { m = 12; y--; }
+    d = [31, (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0 ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][m - 1]!;
+  }
+  return `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+}
+
+/** One line of the Daily tab's board. */
+export interface DailyLine {
+  rank: number; score: number;
+  /** "4:05" of fighting. */
+  time: string;
+  /** Act reached (1–3) and the depth (act × 10 + step, summary.depthOf). */
+  act: number; depth: number;
+  gun: string;
+}
+export interface DailyBest extends DailyLine { date: string }
+
+/** The Daily tab's data: today's attempts ranked, the personal best of the kept days, and yesterday's best as targets. */
+export interface DailyBoardView {
+  date: string;
+  today: DailyLine[];
+  /** Best result over the kept days (today included), or null. */
+  personalBest: DailyBest | null;
+  /** Yesterday's best, or null. */
+  yesterdayBest: DailyBest | null;
+  /** Days with a result in the kept window. */
+  daysPlayed: number;
+  /** The next score to beat today: yesterday's best or the personal best above today's best, or null when today leads both. */
+  target: { label: string; score: number } | null;
+}
+
+const clock = (s: number) => `${Math.floor(Math.max(0, s) / 60)}:${String(Math.floor(Math.max(0, s) % 60)).padStart(2, '0')}`;
+const line = (e: BoardEntry, rank: number): DailyLine => ({
+  rank, score: e.score, time: clock(e.fightS), act: Math.max(1, Math.floor(e.depth / 10)), depth: e.depth, gun: e.gun,
+});
+
+export function dailyBoard(boards: Readonly<Record<string, BoardEntry[]>>, today: string): DailyBoardView {
+  const kept = pruneBoards(boards, DAILY_KEEP_DAYS, today);
+  const todays = [...(kept[today] ?? [])].sort(compareEntries);
+  const bestOf = (date: string): DailyBest | null => {
+    const e = [...(kept[date] ?? [])].sort(compareEntries)[0];
+    return e ? { ...line(e, 1), date } : null;
+  };
+  let personalBest: DailyBest | null = null;
+  for (const d of Object.keys(kept)) {
+    const b = bestOf(d);
+    if (b && (!personalBest || b.score > personalBest.score)) personalBest = b;
+  }
+  const yesterdayBest = bestOf(prevDate(today));
+  const mine = todays[0]?.score ?? 0;
+  const targets = [
+    ...(yesterdayBest ? [{ label: 'Yesterday\'s best', score: yesterdayBest.score }] : []),
+    ...(personalBest && personalBest.date !== today ? [{ label: 'Personal best', score: personalBest.score }] : []),
+  ].filter((t) => t.score > mine).sort((a, b) => a.score - b.score);
+  return {
+    date: today, today: todays.map((e, i) => line(e, i + 1)), personalBest, yesterdayBest,
+    daysPlayed: Object.values(kept).filter((l) => l.length > 0).length, target: targets[0] ?? null,
+  };
 }

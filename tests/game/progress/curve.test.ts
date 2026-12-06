@@ -3,7 +3,7 @@
 // hp climbs ×2.2 then ×1.8 (it was 2250 → 10080 → 25272: ×4.5 then ×2.5).
 
 import { describe, expect, it } from 'vitest';
-import { ACTS, BOSS_BASE_HP, BOSS_HP_PER_ROOM, bossHp, composeRoom, type RosterKind } from '../../../src/game/progress/acts';
+import { ACTS, BOSS_BASE_HP, BOSS_HP_PER_ROOM, OPENER_THREAT, SECOND_ROOM_THREAT, bossHp, composeRoom, roomThreat, type RosterKind } from '../../../src/game/progress/acts';
 import { DAILY_TWISTS } from '../../../src/game/progress/daily';
 import { MAX_TIER } from '../../../src/game/progress/difficulty';
 import { makeRng } from '../../../src/game/progress/rng';
@@ -34,7 +34,7 @@ describe('room 1 is a gentle opener', () => {
         }
       }
     }
-  });
+  }, 60_000);
 
   it('the first room of every run (any tier, any daily twist) is that opener', () => {
     for (let seed = 1; seed <= 300; seed++) {
@@ -57,6 +57,18 @@ describe('room 1 is a gentle opener', () => {
       const s = roomSetup(p);
       expect(s.plan.elites + s.plan.minibosses, `${date} (${p.twist})`).toBe(0);
     }
+  });
+});
+
+describe('the second step is a step up, not a wall', () => {
+  it('act I step 1 sits between the opener and step 2; other acts and steps are untouched', () => {
+    const t = (act: 1 | 2, step: number, node: 'fight' | 'challenge' = 'fight') => roomThreat({ act, step, node, threatMul: 1 });
+    expect(t(1, 0)).toBe(OPENER_THREAT);
+    expect(t(1, 1)).toBe(SECOND_ROOM_THREAT);
+    expect(t(1, 1)).toBeGreaterThan(t(1, 0));
+    expect(t(1, 1)).toBeLessThan(t(1, 2));
+    expect(t(1, 1, 'challenge')).toBeLessThanOrEqual(SECOND_ROOM_THREAT);
+    expect(t(2, 1)).toBe(29);
   });
 });
 

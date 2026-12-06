@@ -1,0 +1,128 @@
+// Arena modifiers: a twist on a combat room, rolled per room from act I's
+// third step on, so two runs through the same map do not play alike. Each is a
+// change to the room or its enemies, never to how the player moves (no low
+// gravity, no new movement). The run (run.ts) applies them; the HUD names them
+// from ARENA_MODIFIERS (rooms.ts MODIFIER_INFO is built from this table).
+//
+// Pure.
+
+import { LIVE_CAP, MAX_ROOM_UNITS, SWARM_GROUP, unitsOf, type ActNumber, type RosterKind } from './acts';
+import { hashSeed, makeRng, pickWeighted } from './rng';
+
+export type ArenaModifier =
+  | 'darkness' | 'double' | 'explosive' | 'swift' | 'elites'
+  | 'barrels' | 'overcharged' | 'salvage' | 'plated' | 'swarm' | 'spring' | 'lavaTide' | 'warded';
+
+export interface ArenaModifierSpec {
+  id: ArenaModifier;
+  /** HUD name (upper case) and one line. */
+  label: string;
+  blurb: string;
+  /** The first act it rolls in. */
+  minAct: ActNumber;
+  /** Relative roll weight. */
+  weight: number;
+  /** Which way it pushes: a room may help as well as hurt. */
+  leans: 'harder' | 'easier' | 'mixed';
+}
+
+const m = (id: ArenaModifier, label: string, blurb: string, minAct: ActNumber, weight: number, leans: ArenaModifierSpec['leans']): ArenaModifierSpec =>
+  ({ id, label, blurb, minAct, weight, leans });
+
+export const ARENA_MODIFIERS: Readonly<Record<ArenaModifier, ArenaModifierSpec>> = {
+  darkness: m('darkness', 'BLACKOUT', 'The lights are down', 1, 8, 'harder'),
+  double: m('double', 'DOUBLE TROUBLE', 'Twice the enemies', 2, 6, 'harder'),
+  explosive: m('explosive', 'VOLATILE', 'Enemies burst when they die', 1, 8, 'mixed'),
+  swift: m('swift', 'OVERCLOCKED', 'Enemies move faster', 1, 8, 'harder'),
+  elites: m('elites', 'ELITE SQUAD', 'More elites', 2, 6, 'harder'),
+  barrels: m('barrels', 'POWDER KEG', 'Extra explosive barrels on the floor', 1, 9, 'mixed'),
+  overcharged: m('overcharged', 'OVERCHARGED', 'Every ledge stocked; enemies drop twice the pickups', 1, 8, 'easier'),
+  salvage: m('salvage', 'SALVAGE RUSH', 'Double scrap in this room', 1, 8, 'easier'),
+  plated: m('plated', 'PLATED', 'Enemies have 30% more hp', 1, 7, 'harder'),
+  swarm: m('swarm', 'SWARM SURGE', 'An extra swarm pack with every wave', 1, 7, 'harder'),
+  spring: m('spring', 'MENDING SPRING', 'Stand in the spring to mend a pip every few seconds', 1, 7, 'easier'),
+  lavaTide: m('lavaTide', 'LAVA TIDE', 'Lava creeps in from the walls', 2, 6, 'harder'),
+  warded: m('warded', 'WARDED', 'Every enemy arrives with a one-hit ward', 2, 6, 'harder'),
+};
+export const ARENA_MODIFIER_IDS = Object.keys(ARENA_MODIFIERS) as ArenaModifier[];
+
+/** The numbers the run applies. */
+export const ARENA_TUNE = {
+  /** plated: enemy hp ×. */
+  platedHpMul: 1.3,
+  /** salvage: scrap × in the room. */
+  salvageScrapMul: 2,
+  /** overcharged: enemy drop chance ×, and the room places this many pickups (the sim's most). */
+  overchargedDropMul: 2,
+  overchargedPickups: 3,
+  /** barrels: extra barrels. */
+  barrels: 5,
+  /** spring: mends a pip after this many seconds stood within springRadiusM. */
+  springEveryS: 5,
+  springRadiusM: 2.5,
+  /** lavaTide: strips along every wall grow to lavaMaxM wide over lavaFullS seconds, in lavaStepM steps. */
+  lavaMaxM: 4.5,
+  lavaFullS: 50,
+  lavaStepM: 0.5,
+} as const;
+
+/** The act-I steps with no modifier: modifiers roll from act I step 3 (the first three steps teach the game). */
+export const QUIET_STEPS_ACT1 = 3;
+/** Chance a combat room rolls a modifier, by act. */
+export const MODIFIER_CHANCE: Readonly<Record<ActNumber, number>> = { 1: 0.65, 2: 0.85, 3: 0.95 };
+/** Chance of a second modifier in act III's last two steps. */
+export const SECOND_MODIFIER_CHANCE = 0.4;
+
+/**
+ * The modifiers of a combat room on the act map: none in a boss room or act I's first three
+ * steps; else one with MODIFIER_CHANCE[act] (two, sometimes, late in act III). The biome's
+ * `bias` modifier is twice as likely. Deterministic in (seed, act, step, lane).
+ */
+export function rollArenaModifiers(seed: number, act: ActNumber, step: number, lane: number, boss: boolean, bias?: string): ArenaModifier[] {
+  if (boss || (act === 1 && step < QUIET_STEPS_ACT1)) return [];
+  const rng = makeRng(hashSeed(seed, 'arena', act, step, lane));
+  if (rng.next() >= MODIFIER_CHANCE[act]) return [];
+  const pool = ARENA_MODIFIER_IDS.filter((id) => ARENA_MODIFIERS[id].minAct <= act);
+  const weight = (id: ArenaModifier) => ARENA_MODIFIERS[id].weight * (id === bias ? 2 : 1);
+  const first = pickWeighted(rng, pool, weight)!;
+  const out: ArenaModifier[] = [first];
+  if (act === 3 && step >= 3 && rng.next() < SECOND_MODIFIER_CHANCE) {
+    const second = pickWeighted(rng, pool.filter((id) => id !== first && !clashes(first, id)), weight);
+    if (second) out.push(second);
+  }
+  return out;
+}
+
+/** Pairs that make no sense together (both more bodies; both pickup economy). */
+function clashes(a: ArenaModifier, b: ArenaModifier): boolean {
+  const pair = (x: ArenaModifier, y: ArenaModifier) => (a === x && b === y) || (a === y && b === x);
+  return pair('double', 'swarm') || pair('salvage', 'overcharged') || pair('spring', 'lavaTide');
+}
+
+/** A wave entry as the run holds it (rooms.ts WaveEntry's shape). */
+export interface SurgeRow { kind: string; count: number; atS: number }
+
+/**
+ * SWARM SURGE: one swarm pack joins each wave (by arrival time) while the room stays within
+ * MAX_ROOM_UNITS and the wave within LIVE_CAP.
+ */
+export function withSwarmSurge<T extends SurgeRow>(rows: readonly T[], make: (atS: number) => T): T[] {
+  const units = (r: SurgeRow) => r.count * (r.kind === 'splitter' ? unitsOf('splitter' as RosterKind) : 1);
+  let total = rows.reduce((n, r) => n + (r.kind === 'boss' ? 0 : units(r)), 0);
+  const out = [...rows];
+  const times = [...new Set(rows.filter((r) => r.kind !== 'boss').map((r) => r.atS))].sort((a, b) => a - b);
+  for (const t of times) {
+    const wave = out.filter((r) => r.atS === t && r.kind !== 'boss').reduce((n, r) => n + units(r), 0);
+    if (total + SWARM_GROUP > MAX_ROOM_UNITS || wave + SWARM_GROUP > LIVE_CAP) continue;
+    out.push(make(t));
+    total += SWARM_GROUP;
+  }
+  return out.sort((a, b) => a.atS - b.atS);
+}
+
+/** LAVA TIDE: the strip width after `s` seconds of fighting (0 → lavaMaxM, in lavaStepM steps). */
+export function lavaTideWidth(s: number): number {
+  const t = ARENA_TUNE;
+  const w = Math.min(t.lavaMaxM, (t.lavaMaxM * Math.max(0, s)) / t.lavaFullS);
+  return Math.floor(w / t.lavaStepM) * t.lavaStepM;
+}

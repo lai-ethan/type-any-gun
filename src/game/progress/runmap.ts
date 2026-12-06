@@ -20,8 +20,8 @@ import { STEPS_PER_ACT, biomesFor, type ActNumber, type Biome } from './acts';
 import { BASE_OBJECTIVES, type ObjectiveKind } from './objectives';
 import { hashSeed, intIn, makeRng, pickWeighted, shuffled, type Rng } from './rng';
 
-export type NodeType = 'fight' | 'elite' | 'cache' | 'workshop' | 'rest' | 'challenge';
-export const NODE_TYPES: readonly NodeType[] = ['fight', 'elite', 'cache', 'workshop', 'rest', 'challenge'];
+export type NodeType = 'fight' | 'elite' | 'cache' | 'workshop' | 'rest' | 'challenge' | 'event';
+export const NODE_TYPES: readonly NodeType[] = ['fight', 'elite', 'cache', 'workshop', 'rest', 'challenge', 'event'];
 
 /** Map labels and one-line explanations (the map screen's legend). */
 export const NODE_INFO: Readonly<Record<NodeType, { label: string; blurb: string }>> = {
@@ -31,6 +31,7 @@ export const NODE_INFO: Readonly<Record<NodeType, { label: string; blurb: string
   workshop: { label: 'Workshop', blurb: 'Spend scrap: heal, reroll, buy a perk or an extra gun change.' },
   rest: { label: 'Rest', blurb: 'Heal 2 pips, or +1 max pip.' },
   challenge: { label: 'Challenge', blurb: 'A room with an objective. Complete it for a bonus.' },
+  event: { label: 'Event', blurb: 'A stranger with an offer: trade pips, scrap or a curse for a prize, or walk away.' },
 };
 
 /**
@@ -39,11 +40,11 @@ export const NODE_INFO: Readonly<Record<NodeType, { label: string; blurb: string
  * between risk (reward) and recovery.
  */
 export const STEP_WEIGHTS: readonly Readonly<Record<NodeType, number>>[] = [
-  { fight: 60, elite: 0, cache: 10, workshop: 5, rest: 0, challenge: 25 },
-  { fight: 40, elite: 15, cache: 10, workshop: 15, rest: 5, challenge: 15 },
-  { fight: 30, elite: 18, cache: 8, workshop: 18, rest: 14, challenge: 12 },
-  { fight: 30, elite: 20, cache: 6, workshop: 14, rest: 16, challenge: 14 },
-  { fight: 25, elite: 20, cache: 5, workshop: 15, rest: 25, challenge: 10 },
+  { fight: 60, elite: 0, cache: 10, workshop: 5, rest: 0, challenge: 25, event: 0 },
+  { fight: 40, elite: 15, cache: 8, workshop: 15, rest: 5, challenge: 15, event: 10 },
+  { fight: 30, elite: 18, cache: 6, workshop: 18, rest: 14, challenge: 12, event: 10 },
+  { fight: 30, elite: 20, cache: 5, workshop: 14, rest: 16, challenge: 14, event: 10 },
+  { fight: 25, elite: 20, cache: 5, workshop: 15, rest: 25, challenge: 10, event: 6 },
 ];
 
 export interface MapNode {
