@@ -64,7 +64,7 @@ const AGENT: Record<string, string> = {
 };
 /** A noun for the gun when the text names none. */
 const KIND_NOUN: Record<EmitterKind, string> = {
-  single: 'Gun', burst: 'Gun', spread: 'Scattergun', beam: 'Ray', charge: 'Cannon', thrown: 'Launcher',
+  single: 'Gun', burst: 'Gun', spread: 'Scattergun', beam: 'Ray', charge: 'Cannon', thrown: 'Launcher', melee: 'Blade',
 };
 /** Written in capitals. */
 const ACRONYMS = new Set(['smg', 'lmg', 'rpg', 'ak', 'ak47', 'm16', 'emp', 'tnt', 'c4', 'aoe', 'cqc', 'ufo', 'cd', 'op', 'uzi']);
@@ -109,7 +109,14 @@ function title(w: string): string {
 }
 
 /** "spikes" → "spike", "flies" → "fly"; leaves "glass" and short words alone. */
+/** Plurals in -ves whose singular ends in -f or -fe. */
+const VES: Readonly<Record<string, string>> = {
+  leaves: 'leaf', knives: 'knife', wolves: 'wolf', lives: 'life', halves: 'half', elves: 'elf', shelves: 'shelf', thieves: 'thief',
+  loaves: 'loaf', calves: 'calf', scarves: 'scarf', wives: 'wife', hooves: 'hoof',
+};
+
 export function singular(w: string): string {
+  if (Object.hasOwn(VES, w)) return VES[w]!;
   if (w.length > 4 && w.endsWith('ies')) return `${w.slice(0, -3)}y`;
   if (w.length > 4 && /(?:sh|ch|x|ss)es$/.test(w)) return w.slice(0, -2);
   if (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') && !w.endsWith('us')) return w.slice(0, -1);

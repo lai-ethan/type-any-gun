@@ -8,6 +8,7 @@ import { describe } from '../recipe/describe';
 import { EFFECTS, FLIGHTS, TRIGGERS } from '../recipe/parts';
 import { AKIMBO_RATE, LIMITS, normalize, type Emitter, type Recipe, type Rule } from '../recipe/schema';
 import { BURST_GAP_S } from '../sim/sim';
+import { SHOCK_CHAINS, SHOCK_CHAINS_MAX } from '../sim/effect-handlers';
 
 /** Fraction of the budget below which a gun is raised. */
 const FLOOR = 0.6;
@@ -166,6 +167,8 @@ function ruleCost(r: Recipe, rule: Rule, depth: number, perS: number): number {
   let perFiring = (part?.cost ?? 0) + (part?.shotShare ?? 0) * damagePoints(r);
   if (part?.area) perFiring *= areaFactor(fx.radius);
   if (fx.kind === 'zone') perFiring *= atLeast(fx.durationS, 0) / ZONE_REF_S;
+  // Chain lightning past the usual three hops hits more enemies.
+  if (fx.kind === 'shock') perFiring *= Math.min(SHOCK_CHAINS_MAX, Math.max(SHOCK_CHAINS, Math.round(atLeast(fx.count, 1)))) / SHOCK_CHAINS;
   let total = perFiring * atLeast(fx.power, 0) * Math.min(perS, part?.maxPerS ?? Infinity);
   if (fx.kind === 'spawn') {
     const child = fx.child ?? halfCopy(r);

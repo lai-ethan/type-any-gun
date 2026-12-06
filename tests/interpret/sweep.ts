@@ -309,8 +309,12 @@ function hitsAt25(r: Recipe): number {
 /** `shortRange`: the gun cannot be expected to hit at 25 m (its shots stop short, or its cone is too wide). */
 export interface DamageCheck { at10: number; at25: number; shortRange: boolean }
 
+/** Where a melee gun is held to land its swing (it reaches MELEE_REACH_M, by design). */
+export const MELEE_TEST_M = 2;
+
 export function damageCheck(r: Recipe, budget = 100): DamageCheck {
   const fitted = fitToBudget(r, budget);
+  if (fitted.emitter.kind === 'melee') return { at10: damageAt(fitted, MELEE_TEST_M), at25: 0, shortRange: true };
   return { at10: damageAt(fitted, 10), at25: damageAt(fitted, 25), shortRange: reach(fitted) < 25 || hitsAt25(fitted) < 2 };
 }
 
@@ -329,7 +333,7 @@ const SAYS: Partial<Record<string, RegExp>> = {
   ricochet: /ricochet/, leech: /heal|steal/, mark: /mark/, gravityFlip: /float/, confetti: /confetti/, spawn: /spawn|release|fires|big shot|calls down|adds|drops/,
   homing: /homing/, bouncing: /bounc/, orbiting: /orbit|circle/, boomerang: /boomerang|come back|return/, piercing: /pierc/,
   sticky: /stick|sit|mine/, phasing: /wall/, accelerating: /speed|accelerat/, airdrop: /sky|above|airstrike|strike/,
-  burst: /burst/, spread: /spread/, beam: /beam/, charge: /charg/, thrown: /throw|lob/, desperation: /health/,
+  burst: /burst/, spread: /spread/, melee: /swing/, beam: /beam/, charge: /charg/, thrown: /throw|lob/, desperation: /health/,
 };
 
 /** The gun's mechanics the description does not name. */
@@ -337,7 +341,8 @@ export function unsaid(r: Recipe): string[] {
   const d = r.description.toLowerCase();
   const parts = new Set<string>([
     ...r.rules.map((x) => x.effect.kind),
-    ...r.projectile.flight.filter((f) => f !== 'straight'),
+    // A melee swing always cuts through: its piercing goes unsaid.
+    ...r.projectile.flight.filter((f) => f !== 'straight' && !(f === 'piercing' && r.emitter.kind === 'melee')),
     ...(r.emitter.kind === 'single' ? [] : [r.emitter.kind]),
     ...((r.emitter.desperation ?? 0) > 0 ? ['desperation'] : []),
   ]);

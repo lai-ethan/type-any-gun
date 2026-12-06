@@ -131,6 +131,8 @@ const REWRITES: readonly [RegExp, string][] = [
   [/\bturns?\s+(?:enemies|them|targets|people)\s+into\s+(?:a\s+|an\s+)?(?:frogs?|sheep|chickens?|toads?|critters?|ducks?|bunn(?:y|ies)|rabbits?|pigs?|cats?)\b/gi, 'polymorph'],
   [/\b(?:makes?|make)\s+(?:enemies|them|targets|everyone)\s+(?:dance|boogie|groove)\b/gi, 'makes enemies dance'],
   [/\b(?:makes?|make)\s+(?:enemies|them|targets)\s+(?:run\s+away|flee|scared|afraid)\b/gi, 'fear'],
+  [/\bgo(?:es)?\s+b+r{2,}\b|\bb+r{3,}\b/gi, 'rapid fire'],
+  [/^\s*(?:new|new\s+gun|change|edit|update)\s*:\s*/i, ''],
   [/\b(?:shoots?|fires?)\s+(?:backwards?|behind\s+(?:me|you)|both\s+ways|forwards?\s+and\s+backwards?)(?:\s+too|\s+as\s+well)?\b/gi, 'shoots backwards'],
 ];
 
@@ -191,7 +193,7 @@ const STOPWORDS = words(`
   one ones thing things stuff something anything everything someone everyone enemy enemies bullet bullets shot shots projectile
   projectiles round rounds ammo shoots shoot shooting firing fires launches spits throws uses use using kind sort type lot lots bit
   way ways time times basically literally actually kinda sorta super extremely insanely ultra hyper again even still always never
-  hit hits hitting whatever whoever whenever them add adds added call calls calling summon summoning behind put puts putting`);
+  hit hits hitting whatever whoever whenever them add adds added call calls calling summon summoning behind put puts putting once away`);
 
 // ── Conditions ───────────────────────────────────────────────────────────────
 
@@ -221,7 +223,7 @@ export const CONDITIONS: readonly Condition[] = [
   { trigger: 'onDash', example: 'drops mines behind me when I dash',
     re: /\b(?:(?:when|whenever|while|as|after|if|every\s+time|each\s+time)\s+(?:i|you)\s+(?:dash|dashes|dashing|dodge|dodges|dodging|roll|rolls|rolling)|on\s+(?:a\s+|each\s+|every\s+)?(?:dash|dodge)|(?:each|every|per|after\s+a|after\s+each)\s+(?:dash|dodge))\b/ },
   { trigger: 'onLand', example: 'shockwave when I land',
-    re: /\b(?:(?:when|whenever|as|after|if|every\s+time|each\s+time|once)\s+(?:i|you)\s+(?:land|lands|landing|hit\s+the\s+ground|touch\s+down|touches\s+down)|on\s+(?:my\s+)?(?:touchdown|touch\s+down)|(?:each|every|on)\s+landing\s+(?:from|after)\s+a\s+jump|ground\s+slam)\b/ },
+    re: /\b(?:(?:when|whenever|as|after|if|every\s+time|each\s+time|once)\s+(?:i|you)\s+(?:land|lands|landing|hit\s+the\s+ground|touch\s+down|touches\s+down)|on\s+(?:my\s+)?(?:touchdown|touch\s+down)|(?:each|every|on)\s+landing\s+(?:from|after)\s+a\s+jump)\b/ },
   { trigger: 'onJump', example: 'heals me every time I jump',
     re: /\b(?:(?:every|each)\s+time\s+(?:i|you)\s+(?:jump|jumps|hop|hops)|(?:on|each|every|per|with\s+each|with\s+every)\s+(?:jump|hop)|(?:when|whenever|as)\s+(?:i|you)\s+(?:start\s+a\s+jump|hop|hops|leave\s+the\s+ground))\b/ },
   { trigger: 'whileSliding', example: 'burns enemies while I slide',
@@ -445,6 +447,14 @@ const SHOTLESS: ReadonlySet<Trigger> = new Set<Trigger>(['onDash', 'onJump', 'on
   'whileSliding', 'onMultiKill', 'onRoomStart', 'onPickup', 'onEnemyDeathNear', 'whenFullHealth', 'onShieldBreak', 'onDamaged',
   'onReload', 'onEmpty', 'onTimer', 'whenLowHealth', 'whenAirborne', 'onKill', 'onHeadshot', 'everyNthShot', 'onLastShot',
   'onFirstShot', 'onMiss']);
+/** Names for a gun read from its shot count alone ("shoots 3 at once" → "Triple Gun"). */
+const COUNT_NAMES: Record<number, string> = { 2: 'Twin', 3: 'Triple', 4: 'Quad', 5: 'Penta', 6: 'Hexa' };
+/** Names for a gun whose only part is "shoots while I …". */
+const TRIGGER_NAMES: Partial<Record<Trigger, string>> = {
+  onDash: 'Dashing', onJump: 'Jumping', onLand: 'Landing', onSlide: 'Sliding', whileSliding: 'Sliding', onKill: 'Vengeful',
+  onReload: 'Reloading', onDamaged: 'Retaliating', whileMoving: 'Running', whileStill: 'Sentry', whenAirborne: 'Aerial',
+  onRoomStart: 'Opening', onTimer: 'Ticking', whenLowHealth: 'Desperate',
+};
 /** Shots a "shoots while I dash" clause (a shoot verb and a condition, nothing else) releases. */
 const VERB_SHOTS = 3;
 
@@ -865,8 +875,10 @@ async function matchAt(fullText: string, depth: number, previous: Recipe | undef
   // How the gun fires: a firing mode ("charged", "burst fire") always; otherwise, with no weapon noun, what
   // the gun shoots ("a sword that shoots beams") before any other word.
   const inObject = (h: Hit): boolean => shotObject?.toks.some((t) => t.i === h.at) ?? false;
+  // A melee weapon named as what is shot ("shoots swords") is a shot, not a swing.
+  const swingsAsShot = (h: Hit): boolean => h.entry.apply.emitter?.kind === 'melee' && inObject(h);
   const kindHit = live.find((h) => kinded(h) && h.entry.mode)
-    ?? (archetype ? undefined : live.find((h) => kinded(h) && inObject(h)) ?? live.find(kinded));
+    ?? (archetype ? undefined : live.find((h) => kinded(h) && inObject(h) && !swingsAsShot(h)) ?? live.find((h) => kinded(h) && !swingsAsShot(h)));
   let base: Recipe = previous ? normalize(previous) : normalize(STARTER);
   // In an edit a weapon noun used as a likeness or a part ("bullets look like shotgun shells") changes nothing.
   if (archetype && (!previous || (!isWeapon(previous, archetype.entry) && namesTheGun(archetype, raw)))) {
@@ -922,9 +934,14 @@ async function matchAt(fullText: string, depth: number, previous: Recipe | undef
   /** Airstrike rules: where each shot hits or lands, strikes fall; their child is filled in below. */
   const strikes: Rule[] = [];
 
+  /** Entries already applied: "boxing glove that punches" is one glove, not two. */
+  const applied = new Set<LexiconEntry>();
   for (const hit of hits) {
     if (hit.archetype) continue;
     const a = hit.entry.apply;
+    if (!hit.negated && a.addRules === undefined && applied.has(hit.entry)) continue;
+    if (!hit.negated && applied.has(hit.entry) && hit.entry.apply.emitter?.kind === 'melee') continue;
+    if (!hit.negated) applied.add(hit.entry);
     if (hit.negated) {
       // In an edit, "no more freezing" takes the part off; in a fresh gun it is just skipped.
       if (!previous) continue;
@@ -962,6 +979,7 @@ async function matchAt(fullText: string, depth: number, previous: Recipe | undef
       }
       emitter[k] = mergeStat(emitter[k], v, STARTER.emitter[k], EMITTER_LIMITS[k], k === 'count', hit.intensity);
     }
+    if (hit.entry.trade !== undefined && !seg.trigger) emitter.rate = Math.max(LIMITS.rate[0], emitter.rate * Math.pow(hit.entry.trade, hit.intensity));
     // "full auto sniper": automatic whatever the noun (a condition makes it a boost instead, above).
     if (hit.entry.atLeast?.rate !== undefined && !seg.trigger) emitter.rate = Math.max(emitter.rate, hit.entry.atLeast.rate);
     for (const [key, value] of Object.entries(a.projectile ?? {}) as [keyof Projectile, Projectile[keyof Projectile]][]) {
@@ -999,6 +1017,8 @@ async function matchAt(fullText: string, depth: number, previous: Recipe | undef
     }
     madeIn.set(hit.seg, (madeIn.get(hit.seg) ?? 0) + rules.length - before);
   }
+  /** Names for a gun read only from a shot count or a shoot verb under a condition (no part of its own to name it). */
+  let verbHit: Hit | undefined;
   // "Shoots while I dash": a clause with a condition and a shoot verb but no part of its own releases a few of the gun's shots then.
   segments.forEach((seg, s) => {
     if (!seg.trigger || (madeIn.get(s) ?? 0) > 0 || !seg.toks.some((t) => SHOOT_VERBS.has(t.t) || t.t === 'fires')) return;
@@ -1008,7 +1028,13 @@ async function matchAt(fullText: string, depth: number, previous: Recipe | undef
     if (seg.n !== undefined) r.n = seg.n;
     rules.push(r);
     bigShots.push({ rule: r, size: STARTER.projectile.size, intensity: 1 });
+    verbHit ??= { entry: { phrases: [], apply: {}, name: TRIGGER_NAMES[seg.trigger] ?? 'Reactive' }, archetype: false, seg: s,
+      at: seg.toks[0]!.i, len: 1, typed: [(TRIGGER_NAMES[seg.trigger] ?? 'Reactive').toLowerCase()], negated: false, intensity: 1 };
   });
+  const countHit: Hit | undefined = shotCount !== undefined && shotCount > 1 && live.length === 0
+    ? { entry: { phrases: [], apply: {}, name: COUNT_NAMES[shotCount] ?? 'Multi' }, archetype: false, seg: -1, at: Math.max(0, verbAt),
+      len: 1, typed: [String(shotCount)], negated: false, intensity: 1 }
+    : undefined;
   if (shotCount !== undefined) emitter.count = shotCount;
   if (desperation > 0) emitter.desperation = Math.max(emitter.desperation ?? 0, desperation);
   if (rules.some((r) => r.trigger === 'onBounce')) flights.add('bouncing');
@@ -1129,9 +1155,12 @@ async function matchAt(fullText: string, depth: number, previous: Recipe | undef
   if (rename) {
     out = applyEdit(out, { look: { name: rename } });
   } else if (!previous) {
-    const extra = [desperate, walled].filter((h): h is Hit => h !== undefined && !h.negated);
-    const parts = extra.length > 0 ? [...live, ...extra].sort((a, b) => a.at - b.at) : live;
-    const name = shortName(nameParts(raw, archetype, childNoun, shotObject, parts, emitter.kind, themed)) || emojiName(text);
+    const extra = [desperate, walled, countHit, verbHit].filter((h): h is Hit => h !== undefined && !h.negated);
+    // A melee weapon with no weapon noun is the noun itself: "Katana", "Boxing Glove".
+    const nounHit = archetype ?? (emitter.kind === 'melee' && kindHit && !kindHit.archetype ? kindHit : undefined);
+    const pool = live.filter((h) => h !== nounHit && (!nounHit || nounHit.archetype || h.entry !== nounHit.entry));
+    const parts = extra.length > 0 ? [...pool, ...extra].sort((a, b) => a.at - b.at) : pool;
+    const name = shortName(nameParts(raw, nounHit, childNoun, shotObject, parts, emitter.kind, themed)) || emojiName(text);
     if (name) out = applyEdit(out, { look: { name } });
   }
   const readParts = live.length > 0 || spawns.length > 0 || shotCount !== undefined || desperate !== undefined || walled !== undefined

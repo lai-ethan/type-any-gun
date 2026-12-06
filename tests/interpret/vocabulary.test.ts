@@ -172,3 +172,96 @@ describe('a backwards twin (emitter.rear)', () => {
     void DT;
   });
 });
+
+describe('review findings, each as its own prompt', () => {
+  it.each([
+    ['a sword', 'Sword', 'blade'], ['katana', 'Katana', 'blade'], ['hammer that smashes the ground', 'Hammer', 'hammer'],
+    ['chainsaw', 'Chainsaw', 'saw'], ['boxing glove that punches enemies away', 'Boxing Glove', 'fist'],
+    ['lightsaber that deflects shots', 'Lightsaber', 'blade'], ['nunchucks', 'Nunchucks', 'hammer'],
+  ])('%s swings (melee emitter), named %s, %s body', async (text, name, body) => {
+    const r = await matchRecipe(text);
+    expect(r.emitter.kind).toBe('melee');
+    expect(r.look.name).toContain(name);
+    expect(r.look.body).toBe(body);
+    expect(r.description).toMatch(/^Swings up close/);
+  });
+
+  it('a hammer that smashes the ground also blasts; a boxing glove punches enemies away', async () => {
+    expect(kinds(await matchRecipe('hammer that smashes the ground'))).toContain('explode');
+    expect(kinds(await matchRecipe('boxing glove that punches enemies away'))).toContain('push');
+  });
+
+  it('"shoots swords" throws swords; it does not swing', async () => {
+    expect((await matchRecipe('shoots swords')).emitter.kind).not.toBe('melee');
+  });
+
+  it('a melee swing knocks enemy shots in front out of the air, not those behind', () => {
+    const sim = new Sim({ seed: 1, bounds: { min: [-30, 0, -30], max: [30, 10, 30] }, solids: [] });
+    sim.setRecipe(normalize({ ...STARTER, emitter: { ...STARTER.emitter, kind: 'melee', count: 3, spreadDeg: 40 } }));
+    sim.orbs.push({ id: 1, pos: [0, 1.5, -2], vel: [0, 0, 5], radius: 0.3, age: 0 });
+    sim.orbs.push({ id: 2, pos: [0, 1.5, 2], vel: [0, 0, -5], radius: 0.3, age: 0 });
+    const ev = sim.step({ held: true, pressed: true, reload: false });
+    expect(sim.orbs.map((o) => o.id)).toEqual([2]);
+    expect(ev.some((e) => e.t === 'blocked')).toBe(true);
+  });
+
+  it.each([
+    ['angry chickens', 'homing'], ['a cat', 'homing'], ['spaghetti', 'sticky'], ['magic mirror', 'bouncing'], ['banana that yells', 'boomerang'],
+  ])('%s has a behaviour of its own (%s)', async (text, flight) => {
+    const r = await matchRecipe(text);
+    expect(r.projectile.flight).toContain(flight);
+    expect(r.rules.length).toBeGreaterThan(0);
+  });
+
+  it('concept nouns: rainbow splits, the banana that yells scares, spaghetti slows', async () => {
+    expect(kinds(await matchRecipe('rainbow'))).toContain('split');
+    expect(kinds(await matchRecipe('banana that yells'))).toContain('fear');
+    expect(kinds(await matchRecipe('spaghetti'))).toContain('slowEnemies');
+  });
+
+  it('chain lightning chains through 5 enemies, and the sim hops that far', async () => {
+    const r = await matchRecipe('chain lightning');
+    const shock = r.rules.find((x) => x.effect.kind === 'shock')!;
+    expect(shock.effect.count).toBe(5);
+    expect(r.description).toMatch(/chains lightning through 5/);
+    const sim = new Sim({ seed: 1, bounds: { min: [-30, 0, -30], max: [30, 10, 30] }, solids: [] });
+    sim.setRecipe(normalize({ ...STARTER, rules: [shock] }));
+    for (let i = 0; i < 6; i++) sim.addTarget({ kind: 'dummy', pos: [0, 1.3, -6 - i * 2], hp: 1000, radius: 0.5 });
+    for (let i = 0; i < 40; i++) sim.step({ held: i === 0, pressed: i === 0, reload: false });
+    expect(sim.targets.filter((t) => t.hp < t.maxHp).length).toBeGreaterThanOrEqual(6);
+  });
+
+  it('"spins up" fires faster while held; "add a second barrel" doubles the shots; "shoots 3 at once" fires 3', async () => {
+    expect(rulesOf(await matchRecipe('minigun that spins up'))).toContain('whileHeld:rateBoost');
+    expect((await matchRecipe('add a second barrel', { previous: normalize(STARTER) })).emitter.count).toBe(2);
+    const triple = await matchRecipe('shoots 3 at once');
+    expect(triple.emitter.count).toBe(3);
+    expect(triple.look.name).toBe('Triple Gun');
+  });
+
+  it('"make it way stronger" hits much harder per shot even after the budget fit', async () => {
+    const { fitToBudget } = await import('../../src/balance/budget');
+    const before = fitToBudget(normalize(STARTER), 100);
+    const after = fitToBudget(await matchRecipe('make it way stronger', { previous: before }), 100);
+    expect(after.projectile.damage).toBeGreaterThan(before.projectile.damage * 1.8);
+  });
+
+  it('"one-shots" is the godly charge shot; "goes brrr" fires fast', async () => {
+    expect((await matchRecipe('one-shots')).projectile.damage).toBe(100);
+    expect((await matchRecipe('goes brrr')).emitter.rate).toBeGreaterThanOrEqual(8);
+  });
+
+  it('a mine layer at my feet drops its mines at the player\'s feet', async () => {
+    const r = await matchRecipe('mine layer at my feet');
+    expect(r.projectile.flight).toContain('sticky');
+    expect(r.projectile.speed).toBeLessThan(5);
+  });
+
+  it('names: a child named for what it is, a "new:" prefix dropped, leaves are leaves', async () => {
+    const r = await matchRecipe('gun that shoots smaller bazookas');
+    expect(r.rules.find((x) => x.effect.kind === 'spawn')!.effect.child!.look.name).toMatch(/Bazooka/);
+    expect((await matchRecipe('new: exploding leaves')).look.name).not.toMatch(/New|Leave\b/);
+    expect((await matchRecipe('new: exploding leaves')).look.name).toMatch(/Leaf/);
+    expect((await matchRecipe('makes enemies dance')).look.name).toBe('Dance Gun');
+  });
+});

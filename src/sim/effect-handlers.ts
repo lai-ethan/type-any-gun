@@ -31,6 +31,8 @@ export const BURN_DPS = 5;
 export const BURN_S = 3;
 export const SHOCK_RANGE = 6;
 export const SHOCK_CHAINS = 3;
+/** A shock's count past SHOCK_CHAINS chains to more enemies ("chain lightning"), at most this many. */
+export const SHOCK_CHAINS_MAX = 8;
 export const SHOCK_DAMAGE_FRACTION = 0.5;
 /** pull / push impulse at power 1, m/s. */
 export const PUSH_SPEED = 12;
@@ -95,7 +97,7 @@ export function runEffect(sim: Sim, recipe: Recipe, e: Effect, ctx: TriggerCtx, 
     case 'spawn': emit(events, e.kind, ctx.pos, 0); spawn(sim, recipe, e, ctx, events); return;
     case 'split': emit(events, e.kind, ctx.pos, 0); split(sim, recipe, e, ctx, events); return;
     case 'explode': emit(events, e.kind, ctx.pos, e.radius); explode(sim, recipe, p, e.radius, ctx, events); return;
-    case 'shock': emit(events, e.kind, ctx.pos, SHOCK_RANGE); shock(sim, recipe, ctx, events); return;
+    case 'shock': emit(events, e.kind, ctx.pos, SHOCK_RANGE); shock(sim, recipe, ctx, events, e.count); return;
     case 'pull': emit(events, e.kind, ctx.pos, e.radius); impulse(sim, ctx.pos, e.radius, -PUSH_SPEED * p); return;
     case 'push': emit(events, e.kind, ctx.pos, e.radius); impulse(sim, ctx.pos, e.radius, PUSH_SPEED * p); return;
     case 'freeze': case 'burn': case 'shrink': case 'charm': case 'mark':
@@ -311,19 +313,20 @@ function explode(sim: Sim, recipe: Recipe, p: number, radius: number, ctx: Trigg
  * target or one already struck. Each takes half the hit's damage (ctx.damage,
  * else the shot's or the projectile's damage).
  */
-function shock(sim: Sim, recipe: Recipe, ctx: TriggerCtx, events: SimEvent[]): void {
+const shockSkip: number[] = [];
+function shock(sim: Sim, recipe: Recipe, ctx: TriggerCtx, events: SimEvent[], count = 1): void {
   const dmg = SHOCK_DAMAGE_FRACTION * (ctx.damage ?? ctx.shot?.damage ?? recipe.projectile.damage);
-  const skip0 = ctx.target ? ctx.target.id : -1;
-  let skip1 = -1;
-  let skip2 = -1;
+  const hops = Math.min(SHOCK_CHAINS_MAX, Math.max(SHOCK_CHAINS, Math.round(count)));
+  shockSkip.length = 0;
+  if (ctx.target) shockSkip.push(ctx.target.id);
   let x = ctx.pos[0];
   let y = ctx.pos[1];
   let z = ctx.pos[2];
-  for (let hop = 0; hop < SHOCK_CHAINS; hop++) {
+  for (let hop = 0; hop < hops; hop++) {
     let best: Target | null = null;
     let bestD2 = SHOCK_RANGE * SHOCK_RANGE;
     for (const tg of sim.targets) {
-      if (!tg.alive || !isEnemyTarget(tg) || tg.id === skip0 || tg.id === skip1 || tg.id === skip2) continue;
+      if (!tg.alive || !isEnemyTarget(tg) || shockSkip.includes(tg.id)) continue;
       const dx = tg.pos[0] - x;
       const dy = tg.pos[1] - y;
       const dz = tg.pos[2] - z;
@@ -331,7 +334,7 @@ function shock(sim: Sim, recipe: Recipe, ctx: TriggerCtx, events: SimEvent[]): v
       if (d2 <= bestD2) { bestD2 = d2; best = tg; }
     }
     if (!best) return;
-    if (hop === 0) skip1 = best.id; else if (hop === 1) skip2 = best.id;
+    shockSkip.push(best.id);
     x = best.pos[0]; y = best.pos[1]; z = best.pos[2];
     dealDamage(sim, best, dmg, events, true, recipe, ctx);
   }

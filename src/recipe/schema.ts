@@ -2,7 +2,8 @@
 // passes through, whether it came from the matcher, the model, or an edit.
 // Pure data code: no three.js, no DOM, no randomness, no clock.
 
-export type EmitterKind = 'single' | 'burst' | 'spread' | 'beam' | 'charge' | 'thrown';
+/** melee: a close swing (sim MELEE_REACH_M) that cuts through what it reaches and knocks enemy shots out of the air. */
+export type EmitterKind = 'single' | 'burst' | 'spread' | 'beam' | 'charge' | 'thrown' | 'melee';
 export type Flight = 'straight' | 'homing' | 'bouncing' | 'orbiting' | 'boomerang' | 'piercing' | 'sticky'
   | 'phasing' | 'accelerating' | 'airdrop';
 export type Trigger = 'onFire' | 'onHit' | 'onBounce' | 'onKill' | 'onExpire' | 'onTimer' | 'whileHeld'
@@ -66,7 +67,8 @@ export interface Rule { trigger: Trigger; effect: Effect; everyS: number; n?: nu
 export interface Look {
   name: string; primary: string; secondary: string;
   sound: 'thump' | 'zap' | 'pew' | 'boom' | 'whir' | 'chime'; recoil: 'snap' | 'heavy' | 'float' | 'none';
-  body: 'pistol' | 'long' | 'wide' | 'orb' | 'blocky';
+  /** blade, hammer, fist and saw are melee bodies (a sword, a hammer, a glove, a chainsaw). */
+  body: 'pistol' | 'long' | 'wide' | 'orb' | 'blocky' | 'blade' | 'hammer' | 'fist' | 'saw';
 }
 export interface Recipe {
   v: 1; emitter: Emitter; projectile: Projectile; rules: Rule[];
@@ -109,7 +111,7 @@ const NAME_MAX = 40;
 const GLYPH_MAX = 2;
 
 // Runtime allow-lists, one entry per member of each union.
-export const EMITTER_KINDS: readonly EmitterKind[] = ['single', 'burst', 'spread', 'beam', 'charge', 'thrown'];
+export const EMITTER_KINDS: readonly EmitterKind[] = ['single', 'burst', 'spread', 'beam', 'charge', 'thrown', 'melee'];
 export const FLIGHT_KINDS: readonly Flight[] = ['straight', 'homing', 'bouncing', 'orbiting', 'boomerang', 'piercing', 'sticky',
   'phasing', 'accelerating', 'airdrop'];
 export const TRIGGER_KINDS: readonly Trigger[] = ['onFire', 'onHit', 'onBounce', 'onKill', 'onExpire', 'onTimer', 'whileHeld',
@@ -131,7 +133,7 @@ export const SUMMON_KINDS: readonly EffectKind[] = ['summonDrone', 'summonPet', 
 export const SHAPE_KINDS: readonly Projectile['shape'][] = ['sphere', 'cube', 'shard', 'disc', 'glyph'];
 export const SOUND_KINDS: readonly Look['sound'][] = ['thump', 'zap', 'pew', 'boom', 'whir', 'chime'];
 export const RECOIL_KINDS: readonly Look['recoil'][] = ['snap', 'heavy', 'float', 'none'];
-export const BODY_KINDS: readonly Look['body'][] = ['pistol', 'long', 'wide', 'orb', 'blocky'];
+export const BODY_KINDS: readonly Look['body'][] = ['pistol', 'long', 'wide', 'orb', 'blocky', 'blade', 'hammer', 'fist', 'saw'];
 
 
 const HEX_COLOUR = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;

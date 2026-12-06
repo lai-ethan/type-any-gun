@@ -314,7 +314,7 @@ describe('matchRecipe: review round 1 regressions', () => {
   });
 
   it('the verb "fires" is not the element "fire"', async () => {
-    expect((await matchRecipe('a gun that fires cats')).rules).toEqual([]);
+    expect(kinds(await matchRecipe('a gun that fires cats'))).not.toContain('burn');
     const r = await matchRecipe('a pistol that fires lightning');
     expect(kinds(r)).toContain('shock');
     expect(kinds(r)).not.toContain('burn');

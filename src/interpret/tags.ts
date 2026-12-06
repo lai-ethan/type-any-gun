@@ -91,7 +91,7 @@ export const COLOR_HEX: Record<ColorName, string> = {
 const SHORT: Record<string, string> = {
   // Emitters have no catalogue meanings.
   single: 'one shot at a time', burst: 'quick bursts', spread: 'fan of pellets', beam: 'steady stream',
-  charge: 'charge up, one big shot', thrown: 'lobbed in an arc', none: 'no way of firing named',
+  charge: 'charge up, one big shot', thrown: 'lobbed in an arc', melee: 'close swing', none: 'no way of firing named',
   homing: 'seeks enemies', bouncing: 'bounces off walls', orbiting: 'circles you', boomerang: 'flies back',
   piercing: 'through enemies', sticky: 'lands, waits', phasing: 'through walls', accelerating: 'speeds up',
   onFire: 'each shot', onHit: 'shot hits an enemy', onBounce: 'shot bounces', onKill: 'shot kills',

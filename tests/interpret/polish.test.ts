@@ -77,7 +77,8 @@ group('A: the matcher reads these prompts', () => {
   });
 
   group('A7 thematic prompts', () => {
-    const THEMES = ['regret', 'a monday morning', 'unread emails', 'my cat knocking things off the table'];
+    // Nouns with a behaviour of their own ("emails", "cat") are no longer themes: see vocabulary.test.ts.
+    const THEMES = ['regret', 'a monday morning', 'my unpaid taxes', 'deadlines'];
     const SAFE = ['push', 'freeze', 'burn', 'mark', 'ricochet', 'split', 'leech', 'gravityFlip'];
     const starterLook = ({ body, recoil, sound }: Recipe['look']): string => `${body}/${recoil}/${sound}`;
 
@@ -102,6 +103,7 @@ group('A: the matcher reads these prompts', () => {
     it('emoji-able nouns become the glyph', async () => {
       expect((await matchRecipe('unread emails')).projectile.glyph).toBe('✉️');
       expect((await matchRecipe('my cat knocking things off the table')).projectile.glyph).toBe('🐱');
+      expect((await matchRecipe('deadlines')).projectile.glyph).toBe('⏰');
       expect((await matchRecipe('a monday morning')).projectile.glyph).toBe('☕');
       expect((await matchRecipe('regret')).projectile.glyph).toBe('😔');
     });

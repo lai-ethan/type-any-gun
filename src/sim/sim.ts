@@ -88,8 +88,13 @@ type Contact = typeof CONTACT_NONE | typeof CONTACT_WALL | typeof CONTACT_TARGET
 
 /** Seconds a shot of this recipe lives. */
 export function shotLife(r: Recipe): number {
+  if (r.emitter.kind === 'melee') return Math.min(r.projectile.lifeS, MELEE_REACH_M / Math.max(1, r.projectile.speed));
   return r.emitter.kind === 'beam' ? Math.min(r.projectile.lifeS, BEAM_LIFE_S) : r.projectile.lifeS;
 }
+
+/** How far a melee swing reaches (its cuts live this far), and the cone in front where it knocks enemy shots away. */
+export const MELEE_REACH_M = 3.2;
+export const MELEE_PARRY_DEG = 70;
 
 /** Downward acceleration of a shot of this recipe, m/s². */
 export function shotGravity(r: Recipe): number {
@@ -630,6 +635,7 @@ export class Sim {
       muzzle[2] += (a[0] / l) * side;
       this.hand = 1 - this.hand;
     }
+    if (e.kind === 'melee') this.parry(muzzle, aim, events);
     const first = this.pullStarts;
     this.pullStarts = false;
     let lead: Shot | undefined;
@@ -653,6 +659,21 @@ export class Sim {
       if (this.ammo === e.magazine - 1) this.trigger(r, 'onFirstShot', at, aim, 1, events, undefined, lead);
       if (this.ammo === 0) this.trigger(r, 'onLastShot', at, aim, 1, events, undefined, lead);
     }
+  }
+
+  /** A melee swing knocks enemy shots inside its reach and cone out of the air. */
+  private parry(from: Vec3, aim: Vec3, events: SimEvent[]): void {
+    const cos = Math.cos((MELEE_PARRY_DEG * Math.PI) / 180);
+    const reach = MELEE_REACH_M + 0.5;
+    let k = 0;
+    for (const o of this.orbs) {
+      const dx = o.pos[0] - from[0]; const dy = o.pos[1] - from[1]; const dz = o.pos[2] - from[2];
+      const d = Math.hypot(dx, dy, dz);
+      const hit = d <= reach + o.radius && (d < 1e-6 || (dx * aim[0] + dy * aim[1] + dz * aim[2]) / d >= cos);
+      if (hit) events.push({ t: 'blocked', target: -1, pos: [o.pos[0], o.pos[1], o.pos[2]] });
+      else this.orbs[k++] = o;
+    }
+    this.orbs.length = k;
   }
 
   /** The player's own damage multiplier from run perks (rampDamage) and growSelf. */

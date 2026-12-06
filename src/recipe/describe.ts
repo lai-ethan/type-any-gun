@@ -33,7 +33,7 @@ function pickupName(count: number): string {
 /** Singular and plural names for a spawned child gun, by its emitter. */
 const CHILD_GUN: Record<EmitterKind, [string, string]> = {
   single: ['pistol', 'pistols'], burst: ['burst gun', 'burst guns'], spread: ['shotgun', 'shotguns'],
-  beam: ['beam gun', 'beam guns'], charge: ['cannon', 'cannons'], thrown: ['grenade', 'grenades'],
+  beam: ['beam gun', 'beam guns'], charge: ['cannon', 'cannons'], thrown: ['grenade', 'grenades'], melee: ['blade', 'blades'],
 };
 
 /** Numbers at most one decimal place, without a trailing ".0". */
@@ -78,7 +78,7 @@ function doing(e: Effect, parent: Recipe): string {
     case 'explode': return 'explodes';
     case 'freeze': return 'freezes';
     case 'burn': return 'burns';
-    case 'shock': return 'shocks nearby enemies';
+    case 'shock': return e.count > 3 ? `chains lightning through ${Math.min(8, Math.round(e.count))} enemies` : 'shocks nearby enemies';
     case 'pull': return 'pulls enemies in';
     case 'push': return 'pushes enemies away';
     case 'swap': return 'swaps places with it';
@@ -178,6 +178,11 @@ function fireClause(r: Recipe): string {
     // The price says it charges ("Takes 1.5 s to charge").
     case 'charge': return count > 1 ? `Fires ${counted} at a time` : flights.length > 0 ? `Fires ${shots}` : 'Fires single shots';
     case 'thrown': return count > 1 ? `Throws ${counted}` : `Throws ${shots}`;
+    // A swing always cuts through (piercing goes unsaid); other flights are said.
+    case 'melee': {
+      const rest = flights.filter((f) => !/pierc/.test(f));
+      return rest.length > 0 ? `Swings up close (${rest.join(', ')}), knocking shots away` : 'Swings up close, cutting through and knocking shots away';
+    }
   }
 }
 
@@ -248,6 +253,7 @@ function shortFireClause(r: Recipe): string {
     case 'spread': return `spread of ${count} ${shots || 'shots'}`;
     case 'beam': return flights.length > 0 ? `${flights.join(', ')} beam` : 'beam';
     case 'thrown': return `throws ${shots || 'shots'}`;
+    case 'melee': return 'swings up close';
   }
 }
 

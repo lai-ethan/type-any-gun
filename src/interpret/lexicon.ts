@@ -44,6 +44,12 @@ export interface LexiconEntry {
   mode?: boolean;
   /** A count word ("double", "triple"): on a gun that already fires several shots at once it multiplies the count. */
   multiply?: boolean;
+  /**
+   * Fire-rate factor (relative, raised to the hit's intensity) a damage word trades for its damage when
+   * no condition holds it: "way stronger" hits much harder per shot and fires a little slower, so that
+   * after the budget fit each shot still lands far harder (fitting cuts damage first).
+   */
+  trade?: number;
   /** Emitter values the gun ends with at least ("full auto" fires at least 8 a second, whatever the noun). */
   atLeast?: { rate?: number };
   /**
@@ -377,9 +383,6 @@ export const LEXICON: LexiconEntry[] = [
     { addRules: [fx('push', 'onHit', { power: 0.6, radius: 6 })] }),
   on(['rock', 'stone', 'boulder', 'pebble', 'rocky', 'brick'], 'push', 'onHit', { power: 0.4, radius: 1.5 },
     { projectile: { shape: 'cube', size: 0.25, gravity: 0.3 }, look: colours('#8a7f72', '#4d453c') }),
-  on(['hammer', 'hammers', 'mallet', 'sledgehammer', 'sledge hammer', 'warhammer', 'war hammer', 'gavel', 'mace', 'flail'],
-    'push', 'onHit', { power: 0.6, radius: 2 }, { projectile: { size: 0.35, damage: 20 },
-      addRules: [fx('freeze', 'onHit', { power: 0.3, durationS: 1 })], look: { sound: 'thump', recoil: 'heavy' } }),
   on(['bowling ball', 'wrecking ball', 'bowling pin'], 'push', 'onHit', { power: 0.7, radius: 2 },
     { emitter: { kind: 'thrown' }, projectile: { shape: 'sphere', size: 0.5, gravity: 1, speed: 25, flight: ['bouncing'] }, look: { sound: 'thump' } }),
 
@@ -522,7 +525,14 @@ export const LEXICON: LexiconEntry[] = [
     'empowering', 'killstreak', 'kill streak', 'bloodlust', 'hungry', 'hunger', 'level up', 'levels up', 'evolve', 'evolves',
     'evolving', 'learns', 'adapts', 'scaling'], 'damageBoost', 'onKill', {}, { look: colours('#ff3b3b', '#ffb03b') }),
   on(['frenzy', 'adrenaline', 'hype', 'hyped', 'caffeine', 'coffee', 'espresso', 'energy drink', 'sugar rush', 'overdrive', 'overclock',
-    'overclocked', 'spin up', 'spins up', 'haste', 'hasted', 'turbo boost', 'gets faster'], 'rateBoost', 'onKill'),
+    'overclocked', 'haste', 'hasted', 'turbo boost', 'gets faster'], 'rateBoost', 'onKill'),
+  // A minigun spins up: the longer the trigger is held, the faster it fires.
+  { ...on(['spin up', 'spins up', 'spinning up', 'spool up', 'spools up', 'revs up', 'rev up', 'warms up', 'heats up', 'winds up faster',
+    'gets faster the longer i hold', 'faster the longer i hold'], 'rateBoost', 'whileHeld', { power: 0.6 }), name: 'Spinning' },
+  { ...emitter(['second barrel', 'extra barrel', 'another barrel', 'two barrels', 'more barrels', 'third barrel', 'extra muzzle'],
+    { count: 2, spreadDeg: 6 }), multiply: true, name: 'Twin' },
+  projectile(['at my feet', 'under me', 'beneath me', 'where i stand', 'at my position', 'drops at my feet', 'behind me as i go'],
+    { speed: 4, gravity: 1 }),
   on(['party', 'confetti', 'celebrate', 'celebration', 'celebratory', 'birthday', 'festive', 'clown', 'circus', 'silly', 'goofy',
     'funny', 'joke', 'jokes', 'prank', 'gag', 'glitter', 'sparkles', 'sparkly', 'disco', 'fun', 'happy', 'joy', 'tada', 'surprise'],
   'confetti', 'onHit', {}, { look: { primary: '#ff5ad1', secondary: '#5ad1ff', sound: 'chime' } }),
@@ -556,16 +566,11 @@ export const LEXICON: LexiconEntry[] = [
     'rocket boost', 'afterburner', 'afterburners'], { flight: ['accelerating'] }), name: 'Accelerating' },
   projectile(['straight', 'straight line', 'direct', 'linear', 'laser straight', 'no drop', 'no bullet drop'], { flight: ['straight'], gravity: 0 }),
   // Saw blades cut through enemies, bounce off walls and leave enemies bleeding (bleeding is a burn).
-  on(['saw', 'saw blade', 'sawblade', 'buzzsaw', 'buzz saw', 'circular saw', 'blade', 'blades', 'razor', 'razors', 'chainsaw',
+  on(['saw', 'saw blade', 'sawblade', 'buzzsaw', 'buzz saw', 'circular saw', 'blade', 'blades', 'razor', 'razors',
     'ripper', 'shredder', 'razor disc'], 'burn', 'onHit', { power: 0.3 },
   { projectile: { shape: 'disc', size: 0.3, flight: ['piercing', 'bouncing'] }, look: { ...STEEL, sound: 'whir' } }),
   on(['chakram', 'glaive'], 'burn', 'onHit', { power: 0.3 }, { projectile: { shape: 'disc', size: 0.3, flight: ['piercing', 'boomerang'] },
     look: { ...STEEL, sound: 'whir' } }),
-  // Swords: a wide, short sweep of blades that cut through everything in front.
-  on(['sword', 'swords', 'katana', 'sabre', 'saber', 'broadsword', 'longsword', 'greatsword', 'rapier', 'machete', 'scythe', 'cleaver',
-    'halberd', 'slash', 'slashes', 'slashing', 'sword slash', 'lightsaber', 'light saber', 'excalibur'], 'burn', 'onHit', { power: 0.3 },
-  { emitter: { kind: 'spread', count: 5, spreadDeg: 40 }, projectile: { shape: 'shard', size: 0.35, speed: 48, lifeS: 0.27, damage: 20,
-    flight: ['piercing'] }, look: { ...STEEL, sound: 'whir', recoil: 'heavy' } }),
   // Whips: a quick narrow lash that cuts through what it reaches (about 13 m).
   on(['whip', 'whips', 'lash', 'lashes', 'bullwhip', 'chain whip', 'flail whip'], 'burn', 'onHit', { power: 0.3 },
     { emitter: { kind: 'spread', count: 3, spreadDeg: 12 }, projectile: { shape: 'shard', size: 0.2, speed: 48, lifeS: 0.27, damage: 14,
@@ -651,10 +656,10 @@ export const LEXICON: LexiconEntry[] = [
     apply: { emitter: { kick: 0.1, rate: 6 }, look: { recoil: 'float' } } },
 
   // ── Damage ─────────────────────────────────────────────────────────────────
-  named('Mighty', projectile(['strong', 'stronger', 'strongest', 'powerful', 'more powerful', 'power', 'mighty', 'potent', 'deadly', 'lethal', 'brutal',
+  { ...named('Mighty', projectile(['strong', 'stronger', 'strongest', 'powerful', 'more powerful', 'power', 'mighty', 'potent', 'deadly', 'lethal', 'brutal',
     'devastating', 'destructive', 'savage', 'fierce', 'high damage', 'more damage', 'big damage', 'extra damage', 'double damage',
     'hard hitting', 'heavy hitting', 'hits hard', 'painful', 'vicious', 'nasty', 'badass', 'beast', 'beastly', 'epic', 'legendary',
-    'mythic', 'killer', 'deadlier', 'damage'], { damage: 24 })),
+    'mythic', 'killer', 'deadlier', 'damage', 'harder hitting', 'hits harder', 'buff it', 'buffed'], { damage: 24 })), trade: 0.6 },
   { phrases: ['overpowered', 'op', 'broken', 'kills everything', 'kill everything', 'kills everyone', 'kill everyone', 'kills all',
     'instakill', 'insta kill', 'instant kill', 'instantly kills', 'kills instantly', 'kills in one shot', 'one shot', 'one shots',
     'one hit', 'one hit kill', 'one shot kill', 'infinite damage', 'unlimited damage', 'max damage', 'maximum damage', 'god', 'godly',
@@ -867,6 +872,108 @@ export const LEXICON: LexiconEntry[] = [
   named('Assisted', emitter(['auto aim', 'autoaim', 'aimbot', 'aim bot', 'aim assist', 'aim assisted', 'sticky aim', 'soft lock',
     'never misses', 'cant miss', 'perfect aim assist', 'aim lock', 'snaps to heads', 'auto target', 'auto targeting'], { aimAssist: 1 })),
 
+  // ── Melee ──────────────────────────────────────────────────────────────────
+  // A melee weapon swings (emitter 'melee'): cuts that reach MELEE_REACH_M through everything in
+  // front and knock enemy shots away. Said as a thing that is shot ("shoots swords") it is not a swing:
+  // the matcher keeps it a shot.
+  { phrases: ['sword', 'swords', 'katana', 'sabre', 'saber', 'broadsword', 'longsword', 'greatsword', 'rapier', 'machete', 'scythe',
+    'cleaver', 'halberd', 'slash', 'slashes', 'slashing', 'sword slash', 'excalibur', 'claymore sword', 'zweihander', 'cutlass',
+    'scimitar', 'glaive sword'],
+  apply: { emitter: { kind: 'melee', count: 5, spreadDeg: 60, rate: 2.5, kick: 0.3 },
+    projectile: { shape: 'shard', size: 0.35, speed: 40, lifeS: 0.3, damage: 22, flight: ['piercing'] },
+    addRules: [fx('burn', 'onHit', { power: 0.3 })], look: { ...STEEL, sound: 'whir', recoil: 'heavy', body: 'blade' } }, name: 'Blade' },
+  { phrases: ['lightsaber', 'light saber', 'laser sword', 'beam sword', 'energy sword', 'plasma sword', 'deflects shots', 'deflects bullets',
+    'deflect shots', 'deflect bullets', 'parry', 'parries', 'parrying', 'blocks shots', 'blocks bullets', 'reflects shots', 'reflects bullets'],
+  apply: { emitter: { kind: 'melee', count: 5, spreadDeg: 60, rate: 3, kick: 0.1 },
+    projectile: { shape: 'shard', size: 0.35, speed: 40, lifeS: 0.3, damage: 24, flight: ['piercing'] },
+    addRules: [fx('burn', 'onHit', { power: 0.4 })], look: { primary: '#3df2ff', secondary: '#ffffff', sound: 'zap', recoil: 'float', body: 'blade' } },
+  name: 'Saber' },
+  { phrases: ['chainsaw', 'chain saw', 'chainsaws', 'buzzing saw', 'ripsaw'],
+    apply: { emitter: { kind: 'melee', count: 2, spreadDeg: 20, rate: 10, magazine: 100, kick: 0.05 },
+      projectile: { shape: 'disc', size: 0.3, speed: 40, lifeS: 0.3, damage: 6, flight: ['piercing', 'bouncing'] },
+      addRules: [fx('burn', 'onHit', { power: 0.4 })], look: { ...STEEL, sound: 'whir', recoil: 'snap', body: 'saw' } }, name: 'Chainsaw' },
+  { phrases: ['boxing glove', 'boxing gloves', 'fist', 'fists', 'punch', 'punches', 'punching', 'brass knuckles', 'knuckles', 'knuckle',
+    'gauntlet', 'gauntlets', 'power fist', 'falcon punch', 'one punch', 'haymaker', 'jab', 'jabs'],
+  apply: { emitter: { kind: 'melee', count: 1, spreadDeg: 20, rate: 3, kick: 0.4 },
+    projectile: { shape: 'sphere', size: 0.4, speed: 40, lifeS: 0.3, damage: 25, flight: ['piercing'] },
+    addRules: [fx('push', 'onHit', { power: 0.8, radius: 2 })], look: { primary: '#e0262b', secondary: '#ffffff', sound: 'thump', recoil: 'heavy', body: 'fist' } },
+  name: 'Punching' },
+  { phrases: ['nunchucks', 'nunchuck', 'nunchaku', 'nunchucku', 'bo staff', 'club', 'clubs', 'crowbar', 'pipe wrench', 'wrench',
+    'frying pan', 'golf club', 'cricket bat', 'baseball bat', 'bat swing', 'cane', 'stick', 'sticks', 'tonfa', 'baton'],
+  apply: { emitter: { kind: 'melee', count: 3, spreadDeg: 45, rate: 3.5, kick: 0.3 },
+    projectile: { shape: 'cube', size: 0.3, speed: 40, lifeS: 0.3, damage: 16, flight: ['piercing'] },
+    addRules: [fx('push', 'onHit', { power: 0.4, radius: 1.5 })], look: { sound: 'thump', recoil: 'snap', body: 'hammer' } }, name: 'Bashing' },
+  { phrases: ['hammer', 'hammers', 'mallet', 'sledgehammer', 'sledge hammer', 'warhammer', 'war hammer', 'gavel', 'mace', 'flail',
+    'morning star', 'maul'],
+  apply: { emitter: { kind: 'melee', count: 3, spreadDeg: 40, rate: 1.2, kick: 0.8 },
+    projectile: { shape: 'cube', size: 0.4, speed: 40, lifeS: 0.3, damage: 35, flight: ['piercing'] },
+    addRules: [fx('push', 'onHit', { power: 0.6, radius: 2 }), fx('freeze', 'onHit', { power: 0.3, durationS: 1 })],
+    look: { sound: 'thump', recoil: 'heavy', body: 'hammer' } }, name: 'Hammer' },
+  on(['smashes the ground', 'smash the ground', 'slams the ground', 'slam the ground', 'ground smash', 'smash', 'smashes', 'smashing',
+    'slam', 'slams', 'slamming', 'crush', 'crushes', 'crushing', 'stomp', 'stomps'], 'explode', 'onHit', { power: 0.4, radius: 4 },
+  { addRules: [fx('push', 'onHit', { power: 0.6, radius: 4 })], look: { sound: 'boom', recoil: 'heavy' } }),
+
+  // ── Things a gun is or shoots ──────────────────────────────────────────────
+  // A noun the player names gets a behaviour of its own (its emoji is the shot: GLYPHS).
+  on(['chicken', 'chickens', 'hen', 'hens', 'rooster', 'roosters', 'angry chickens', 'angry birds', 'duck', 'ducks', 'goose', 'geese',
+    'turkey', 'peck', 'pecks', 'pecking'], 'push', 'onHit', { power: 0.3, radius: 1 },
+  { projectile: { flight: ['homing'] }, addRules: [fx('burn', 'onHit', { power: 0.2, durationS: 1 })] }),
+  // Cats pounce: they hunt the nearest enemy and leave it marked.
+  on(['cat', 'cats', 'kitten', 'kittens', 'kitty', 'tiger', 'tigers', 'lion', 'lions', 'scratch', 'scratches', 'claw', 'claws', 'meow',
+    'pounce', 'pounces'], 'mark', 'onHit', { power: 0.4 }, { projectile: { flight: ['homing'], speed: 70 } }),
+  on(['dog', 'dogs', 'puppy', 'puppies', 'pupper', 'woof', 'bark', 'barks'], 'burn', 'onHit', { power: 0.3 },
+    { projectile: { flight: ['homing'] }, addRules: [fx('fear', 'onHit', { power: 0.3 })] }),
+  on(['spaghetti', 'noodle', 'noodles', 'pasta', 'ramen', 'linguine', 'udon', 'tangle', 'tangles', 'tangled'], 'slowEnemies', 'onHit', {},
+    { projectile: { flight: ['sticky'] }, look: colours('#ffd88a', '#d1452a') }),
+  on(['mirror', 'mirrors', 'magic mirror', 'reflection', 'reflective', 'reflect', 'reflects', 'looking glass', 'mirrored'], 'ricochet', 'onHit',
+    {}, { projectile: { flight: ['bouncing'] }, addRules: [fx('split', 'onHit', { count: 2 })], look: colours('#e6f7ff', '#9ad7ff') }),
+  on(['yell', 'yells', 'yelling', 'scream', 'screams', 'screaming', 'shout', 'shouts', 'shouting', 'roar', 'roars', 'roaring', 'howl',
+    'howls', 'shriek', 'shrieks', 'screech', 'loud noises', 'war cry', 'battle cry'], 'fear', 'onHit', {},
+  { addRules: [fx('push', 'onHit', { power: 0.3, radius: 2 })], look: { sound: 'boom' } }),
+  on(['rainbow', 'rainbows', 'prismatic', 'spectrum', 'refract', 'refracts'], 'split', 'onHit', { count: 3 },
+    { look: { primary: '#ff4d4d', secondary: '#4dd2ff', sound: 'chime' } }),
+  projectile(['banana', 'bananas', 'banana peel', 'banana peels', 'boomerang banana'], { flight: ['boomerang'] },
+    { look: colours('#ffe14d', '#8a6d00'), addRules: [fx('freeze', 'onHit', { power: 0.2, durationS: 0.5 })] }),
+  on(['pizza', 'pizzas', 'cookie', 'cookies', 'donut', 'donuts', 'doughnut', 'burger', 'burgers', 'taco', 'tacos', 'cake', 'cakes',
+    'cheese', 'sandwich', 'sandwiches', 'candy', 'snack', 'snacks', 'food', 'fruit', 'apple', 'apples', 'carrot', 'carrots', 'potato',
+    'potatoes', 'hotdog', 'hot dog', 'fries', 'sushi', 'pie', 'pies', 'bread', 'bagel', 'muffin', 'cupcake', 'cupcakes'], 'heal', 'onKill',
+  { power: 0.3 }),
+  on(['email', 'emails', 'mail', 'letter', 'letters', 'envelope', 'envelopes', 'package', 'packages', 'parcel', 'delivery', 'spam'],
+    'mark', 'onHit', { power: 0.3 }, { projectile: { flight: ['homing'] } }),
+  on(['fish', 'fishes', 'trout', 'salmon', 'tuna', 'cod', 'herring', 'slap', 'slaps'], 'push', 'onHit', { power: 0.4, radius: 1.5 },
+    { look: WATER }),
+  on(['money', 'cash', 'dollar', 'dollars', 'bills', 'make it rain', 'bling bling', 'payday', 'rich man'], 'dropPickup', 'onKill', { count: 10 },
+    { look: colours('#2fbf4a', '#e8ffe8') }),
+  on(['flower', 'flowers', 'petal', 'petals', 'rose', 'roses', 'bouquet', 'daisy', 'tulip', 'flower power'], 'charm', 'onHit', { power: 0.3 },
+    { look: colours('#ff8fd1', '#7dff9a') }),
+  on(['poop', 'poo', 'dung', 'manure', 'stink', 'stinky', 'smelly', 'stench'], 'zone', 'onHit', { power: 0.2, radius: 2.5, durationS: 3 },
+    { addRules: [fx('slowEnemies', 'onHit', { power: 0.4 })], look: colours('#7a4a1e', '#b07a3c') }),
+  on(['book', 'books', 'dictionary', 'encyclopedia', 'textbook', 'novel', 'tome'], 'push', 'onHit', { power: 0.4, radius: 1.5 }),
+  on(['shoe', 'shoes', 'boot', 'boots', 'sock', 'socks', 'sneaker', 'sneakers', 'slipper', 'slippers', 'sandal'], 'push',
+    'onHit', { power: 0.5, radius: 1.5 }),
+  on(['unicorn', 'unicorns', 'horn', 'horns', 'narwhal'], 'confetti', 'onHit', {}, { projectile: { flight: ['piercing'] },
+    look: { primary: '#ffb3f0', secondary: '#b3e5ff', sound: 'chime' } }),
+  on(['robot', 'robots', 'robotic', 'mech', 'mecha', 'android', 'cyborg', 'terminator'], 'shock', 'onHit', { power: 0.3 },
+    { look: { primary: '#9ca3af', secondary: '#00f0ff', sound: 'zap' } }),
+  on(['alien', 'aliens', 'ufo beam', 'abduct', 'abducts', 'abduction', 'extraterrestrial', 'martian'], 'launchEnemy', 'onHit', {},
+    { look: colours('#7dff6b', '#1a1a1a') }),
+  on(['tooth', 'teeth', 'fang', 'fangs', 'jaw'], 'leech', 'onHit', { power: 0.3 }),
+  on(['eye', 'eyes', 'eyeball', 'eyeballs', 'all seeing', 'third eye', 'gaze', 'stare'], 'mark', 'onHit', { power: 0.4 },
+    { addRules: [fx('reveal', 'onHit')] }),
+  on(['snowflake', 'snowflakes', 'flurry of snow', 'snowstorm'], 'freeze', 'onHit', { power: 0.4 }, { look: ICE }),
+  on(['dinosaur', 'dinosaurs', 'dino', 'dinos', 't rex', 'trex', 'raptor', 'raptors', 'godzilla', 'kaiju'], 'push', 'onHit',
+    { power: 0.6, radius: 2 }, { projectile: { damage: 18 }, look: { sound: 'boom', recoil: 'heavy' } }),
+  on(['mouse', 'mice', 'rat', 'rats', 'rodent', 'rodents', 'hamster', 'hamsters', 'squirrel', 'squirrels'], 'burn', 'onHit',
+    { power: 0.2 }, { projectile: { flight: ['homing'], speed: 70 }, emitter: { count: 3, spreadDeg: 20 } }),
+  on(['cow', 'cows', 'moo', 'bull', 'bulls', 'ox', 'buffalo', 'rhino', 'rhinos', 'charge at', 'stampede'], 'push', 'onHit',
+    { power: 0.7, radius: 2 }, { look: { sound: 'thump', recoil: 'heavy' } }),
+  on(['pig', 'pigs', 'mud', 'muddy', 'hog', 'hogs', 'boar'], 'slowEnemies', 'onHit', { power: 0.4 }, { look: colours('#ffb3c6', '#7a4a1e') }),
+  on(['bear', 'bears', 'grizzly', 'panda', 'pandas', 'gorilla', 'gorillas'], 'push', 'onHit', { power: 0.6, radius: 2 },
+    { projectile: { damage: 18 } }),
+  on(['monkey', 'monkeys', 'ape', 'apes', 'chimp', 'baboon'], 'ricochet', 'onHit', {}, { projectile: { flight: ['bouncing'] } }),
+  on(['penguin', 'penguins', 'seal', 'seals', 'walrus'], 'freeze', 'onHit', { power: 0.3 }, { projectile: { flight: ['bouncing'] }, look: ICE }),
+  on(['angry', 'mad', 'grumpy', 'furious angry', 'rabid', 'feral', 'wild'], 'damageBoost', 'onKill', { power: 0.4 }),
+
   // ── Look only ──────────────────────────────────────────────────────────────
   look(['quiet', 'quieter', 'silent', 'silenced', 'suppressed', 'suppressor', 'silencer', 'stealth', 'stealthy', 'ninja', 'assassin', 'sneaky',
     'covert'], { sound: 'pew', recoil: 'none', primary: '#2b2b2b', secondary: '#5a5a5a' }),
@@ -889,7 +996,7 @@ export const LEXICON: LexiconEntry[] = [
   look(['cosmic', 'galaxy', 'galactic', 'nebula', 'astral', 'celestial', 'starry', 'universe'], { primary: '#2a0a5c', secondary: '#ff7af5' }),
   look(['nature', 'natural', 'forest', 'leaf', 'leaves', 'plant', 'plants', 'jungle', 'druid'], { primary: '#3d8b37',
     secondary: '#a5d66f' }),
-  look(['rainbow', 'colorful', 'colourful', 'pride', 'prismatic', 'psychedelic', 'trippy'], { primary: '#ff4d4d', secondary: '#4dd2ff' }),
+  look(['colorful', 'colourful', 'pride', 'psychedelic', 'trippy'], { primary: '#ff4d4d', secondary: '#4dd2ff' }),
   look(['red', 'crimson', 'scarlet'], { primary: '#e0262b' }),
   look(['blue', 'azure', 'navy', 'cobalt'], { primary: '#2f6bff' }),
   look(['green', 'emerald', 'lime'], { primary: '#2fbf4a' }),
