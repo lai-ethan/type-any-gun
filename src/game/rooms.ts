@@ -192,7 +192,7 @@ export const LAYOUTS: readonly Layout[] = [
     ...sym2([container(8, -14, false), container(8, 0, false), container(8, 14, false), container(20, -7, false), container(20, 7, false)]),
     ...sym2([...stairs(13.4, 0, -1, 0, 3, 2), ...stairs(25.4, -7, -1, 0, 3, 2), crate(14, 9), crate(14, -9, 2 * STEP_H)]),
     block(0, 22, 2.4, 2.4, 2.6),
-  ], [0, 0, 25]),
+  ], [0, 0, 19]), // in front of the cover block at z 22, not behind it
 
   // A big central keep with a lane looping round it; corner posts and low walls.
   layout('ring road', [
@@ -226,7 +226,7 @@ export const LAYOUTS: readonly Layout[] = [
   layout('thornfield', [
     ...sym2([box(6, -20, 7, 20, 0.9), box(18, -12, 19, 12, 0.9)]),
     block(0, -22, 4, 1, 3), block(0, 22, 4, 1, 3),
-  ], [0, 0, 25], {
+  ], [3, 0, 25], { // to the side of the wall at z 22, so the view down -z is open
     hazards: [spikes(-5, -14, 5, -10), spikes(-5, 10, 5, 14), spikes(9, -3, 16, 3), spikes(-16, -3, -9, 3)],
     barrels: [[0, 0, -4], [0, 0, 4], [12, 0, -16], [-12, 0, 16]],
   }),
@@ -265,7 +265,7 @@ export const LAYOUTS: readonly Layout[] = [
     ...spin4([box(-9, 12, 9, 13, 0.9), box(13, 9, 14, 12, 0.9)]),
     ...spin4([block(0, 22, 4, 4, 3)]),
     block(0, 0, 3, 3, 4),
-  ], [0, 0, 7], {
+  ], [4, 0, 8], { // beside the centre pillar's line, so the view down -z is open
     hazards: [spikes(-3, 16, 3, 18), spikes(-3, -18, 3, -16), spikes(16, -3, 18, 3), spikes(-18, -3, -16, 3)],
   }),
 ];

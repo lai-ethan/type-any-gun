@@ -4,7 +4,7 @@ import {
   eliteChance, isBossRoom, layoutFor, layoutIndex, modifiersFor, pickSpawn, roomLabel, spawnCalls, unitsPerSpawn, wavesFor, type WaveEntry,
 } from '../../src/game/rooms';
 import { PLAYER } from '../../src/game/player';
-import { ENEMY_KINDS, SWARM_GROUP } from '../../src/sim/enemies';
+import { BARREL_RADIUS, ENEMY_KINDS, SWARM_GROUP } from '../../src/sim/enemies';
 import { buildGrid, cellOf, refreshField } from '../../src/sim/nav';
 import type { AABB, Vec3 } from '../../src/sim/types';
 
@@ -73,6 +73,25 @@ describe('layouts', () => {
       expect(s[0] + PLAYER.radius).toBeLessThan(ARENA_BOUNDS.max[0]);
       expect(s[2] - PLAYER.radius).toBeGreaterThan(ARENA_BOUNDS.min[2]);
       expect(s[2] + PLAYER.radius).toBeLessThan(ARENA_BOUNDS.max[2]);
+    });
+  }
+
+  /** The start faces -z (yaw 0); this much of the view straight ahead must be open. */
+  const CLEAR_AHEAD = 8;
+  for (const layout of [...LAYOUTS, RANGE_LAYOUT]) {
+    it(`${layout.name}: nothing solid within ${CLEAR_AHEAD} m straight ahead of the start (along -z, a body wide, up to head height)`, () => {
+      const s = layout.playerStart;
+      const half = PLAYER.radius + 0.1;
+      for (const b of layout.solids) {
+        const inLane = b.min[0] < s[0] + half && b.max[0] > s[0] - half && b.min[1] < 2 && b.max[1] > 0;
+        const ahead = b.min[2] < s[2] && b.max[2] > s[2] - CLEAR_AHEAD;
+        expect(inLane && ahead, `${layout.name}: solid ${JSON.stringify(b)} blocks the start`).toBe(false);
+      }
+      for (const p of layout.barrels ?? []) {
+        const inLane = Math.abs(p[0] - s[0]) < half + BARREL_RADIUS;
+        const ahead = p[2] < s[2] && p[2] + BARREL_RADIUS > s[2] - CLEAR_AHEAD;
+        expect(inLane && ahead, `${layout.name}: barrel ${JSON.stringify(p)} blocks the start`).toBe(false);
+      }
     });
   }
 
