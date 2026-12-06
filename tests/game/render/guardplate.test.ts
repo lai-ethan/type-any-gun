@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { R, UP } from '../../../src/game/render/guardplate';
+import { GuardPlate, R, UP, plateLook } from '../../../src/game/render/guardplate';
 import { FOV } from '../../../src/game/render/scene';
 
 describe('held guard plate placement', () => {
@@ -21,5 +21,29 @@ describe('held guard plate placement', () => {
       expect((right + 1) / 2).toBeLessThan(0.42); // clear of the crosshair
       expect((left + 1) / 2).toBeGreaterThan(0.1);
     }
+  });
+});
+
+describe('guard 2 (reflect) is a mirror', () => {
+  it('looks mirrored and shiny, unlike guard 1', () => {
+    const a = plateLook(false), b = plateLook(true);
+    expect(b.mirror).toBe(true);
+    expect(a.mirror).toBe(false);
+    expect(b.sheenRate).toBeGreaterThan(0);
+    expect(b.face).not.toBe(a.face);
+    expect(b.faceOpacity).toBeGreaterThan(a.faceOpacity);
+  });
+
+  it('the plate builds both ways without a DOM and puts a moving sheen on the mirror', () => {
+    const p = new GuardPlate();
+    p.setEnabled(true, '#ff0000', true);
+    p.setState(true, 3, false);
+    p.update(0.5);
+    const face = p.node.children[0] as THREE.Mesh;
+    const mat = face.material as THREE.MeshBasicMaterial;
+    expect(mat.map).not.toBeNull();
+    expect(mat.map!.offset.x).toBeGreaterThan(0);
+    p.setEnabled(true, '#ff0000', false);
+    expect(mat.map).toBeNull();
   });
 });
