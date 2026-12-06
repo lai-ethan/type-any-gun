@@ -354,13 +354,18 @@ const PROJECTILE_LIMITS: Record<ProjectileNum, readonly [number, number]> = {
  * How a lexicon number changes the gun's current value (see the note in lexicon.ts):
  * a value on a LIMITS bound is set outright; count and fields STARTER leaves at 0 only
  * go up; everything else is scaled by (value / STARTER value), to the power `intensity`.
+ * A value the gun already exceeds (a charge shot past 100 damage, which only
+ * calibration gives) is never cut by a word asking for more: the top bound is
+ * then the current value.
  */
 function mergeStat(current: number, value: number, starter: number, [lo, hi]: readonly [number, number], countLike: boolean, intensity: number): number {
+  const top = Math.max(hi, current);
   let out: number;
-  if (value === lo || value === hi) out = value;
+  if (value === hi) out = Math.max(current, value);
+  else if (value === lo) out = value;
   else if (countLike || starter === 0) out = Math.max(current, value);
   else out = current * Math.pow(value / starter, intensity);
-  return Math.min(hi, Math.max(lo, out));
+  return Math.min(top, Math.max(lo, out));
 }
 
 /** True when a lexicon number asks for more than STARTER has. */

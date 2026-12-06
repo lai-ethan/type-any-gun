@@ -5,8 +5,8 @@
 //   measure   10 simulated seconds; a bot holds fire at a ring of 12 dummies
 //             (hp effectively infinite) 6-14 m away and reports the damage.
 //   calibrate fitToBudget, then up to 3 rounds scaling damage and damaging
-//             rule power (then prices, then rate) until measured dps is within
-//             ±25% of targetDps; the range runs at most MAX_MEASURES times and
+//             rule power (then prices, then rate, then a charge's wind-up) until
+//             measured dps is within ±25% of rangeTargetDps; the range runs at most MAX_MEASURES times and
 //             the best measured candidate is returned.
 //
 // Deterministic: the only randomness is the Sim's seeded RNG. `Measure.ms` is
@@ -14,10 +14,11 @@
 // high-resolution timer if it has one) and nothing else reads it.
 
 import { describe } from '../recipe/describe';
-import { LIMITS, normalize, type Effect, type Emitter, type Recipe } from '../recipe/schema';
+import { FLIGHTS } from '../recipe/parts';
+import { CHARGE_MIN_S, LIMITS, damageLimits, normalize, type Effect, type Emitter, type Recipe } from '../recipe/schema';
 import { DT, EYE_HEIGHT, GRAVITY, Sim, THROWN_MIN_GRAVITY, THROW_UP_SPEED } from '../sim/sim';
 import type { FireInput, Vec3 } from '../sim/types';
-import { fitToBudget, pullRate } from './budget';
+import { DESPERATION_SHARE, fitToBudget, pullRate } from './budget';
 
 export interface Measure { dps: number; coverage: number; selfPips: number; maxLive: number; ms: number }
 
@@ -68,6 +69,26 @@ const BOUNDS = { min: [-20, 0, -20] as Vec3, max: [20, 8, 20] as Vec3 };
  */
 export function targetDps(budget: number): number {
   return budget * 0.7;
+}
+
+/**
+ * Calibration never pays a charge back below this (or below the gun's own
+ * charge, if that is shorter): a charged gun keeps a wind-up the player feels.
+ */
+export const CHARGE_KEEP_S = 0.8;
+
+/**
+ * The dps calibrate aims `r` at on the range: targetDps(budget) divided by what
+ * cost() charges for power the range cannot see. The range is fired at full
+ * health (desperation does nothing there; cost() charges (1 + 0.3 d)²) at a ring
+ * with no walls (phasing does nothing; cost() charges its flight mult). Without
+ * this, both would come for free in the game.
+ */
+export function rangeTargetDps(r: Recipe, budget: number): number {
+  const d = Math.min(1, Math.max(0, r.emitter.desperation ?? 0));
+  const hurt = 1 + DESPERATION_SHARE * d;
+  const walls = r.projectile.flight.includes('phasing') ? FLIGHTS.phasing.mult : 1;
+  return targetDps(budget) / (hurt * hurt * walls);
 }
 
 /** No clock: the balance code never reads one. Callers that want Measure.ms pass their own. */
@@ -188,8 +209,10 @@ const clamp = (x: number, [lo, hi]: readonly [number, number]): number => Math.m
 
 /**
  * Projectile damage times f, at every depth, and the power of every damaging
- * effect (explode, burn, zone) times f; everything else unchanged. `exact` is
- * false when a limit clipped any number, so measured dps will not scale by f.
+ * effect (explode, burn, zone) times f; everything else unchanged. Each shot's
+ * damage stays within its own emitter kind's limits (damageLimits: a charge shot
+ * up to CHARGE_DAMAGE_MAX). `exact` is false when a limit clipped any number, so
+ * measured dps will not scale by f.
  */
 function scaleDamage(r: Recipe, f: number): { recipe: Recipe; exact: boolean } {
   let exact = true;
@@ -200,7 +223,7 @@ function scaleDamage(r: Recipe, f: number): { recipe: Recipe; exact: boolean } {
   };
   const walk = (x: Recipe): Recipe => ({
     ...x,
-    projectile: { ...x.projectile, damage: scale(x.projectile.damage, LIMITS.damage) },
+    projectile: { ...x.projectile, damage: scale(x.projectile.damage, damageLimits(x.emitter.kind)) },
     rules: x.rules.map((rule) => {
       const e = rule.effect;
       const effect: Effect = { ...e };
@@ -223,13 +246,12 @@ const PRICE_STEPS = 40;
 
 /**
  * Pays back prices so the gun pulls the trigger `factor` times as often, by
- * pullRate: chargeS toward 0 (charge emitter only), then reloadS toward its
- * minimum, then a bigger magazine, each only as far as needed and within LIMITS.
- * When all of those are paid and it is still short, emitter.rate rises, as far as
- * needed and no higher than `rateCap`.
+ * pullRate: reloadS toward its minimum, then a bigger magazine, then a faster
+ * emitter.rate (no higher than `rateCap`), and only then chargeS (charge emitter
+ * only) toward `chargeKeep`; each only as far as needed and within LIMITS.
  * Used when damage is at its cap and more dps is wanted.
  */
-function cheaperPrices(r: Recipe, factor: number, rateCap: number): Recipe {
+function cheaperPrices(r: Recipe, factor: number, rateCap: number, chargeKeep: number): Recipe {
   const want = pullRate(r.emitter) * factor;
   let e: Emitter = { ...r.emitter };
   const enough = (x: Emitter) => pullRate(x) >= want;
@@ -252,7 +274,6 @@ function cheaperPrices(r: Recipe, factor: number, rateCap: number): Recipe {
     }
     e = at(hi);
   };
-  if (e.kind === 'charge') toward('chargeS', LIMITS.chargeS[0]);
   toward('reloadS', LIMITS.reloadS[0]);
   if (!enough(e) && e.magazine < LIMITS.magazine[1]) {
     // Smallest magazine that is enough, else the largest allowed.
@@ -266,19 +287,22 @@ function cheaperPrices(r: Recipe, factor: number, rateCap: number): Recipe {
     }
     e = { ...e, magazine: hi };
   }
-  // Every price paid back and still short: a faster trigger.
+  // Reload and magazine paid back and still short: a faster trigger.
   toward('rate', Math.min(LIMITS.rate[1], rateCap));
+  // Last, a shorter wind-up: a charged gun stays a charged gun.
+  if (e.kind === 'charge') toward('chargeS', chargeKeep);
   return { ...r, emitter: e };
 }
 
 /**
  * The gun the player gets for `budget`: fitToBudget, then up to 3 rounds of
  * measure-and-scale (projectile damage at every depth and damaging rule power
- * by target / measured) until measured dps is within ±25% of targetDps(budget).
- * When more dps is wanted than the damage cap allows, the rest comes from
- * cheaper prices (cheaperPrices: charge, then reload, then magazine) and, once
- * those are fully paid, a higher emitter.rate (at most ×3 the recipe's rate,
- * within LIMITS).
+ * by target / measured) until measured dps is within ±25% of
+ * rangeTargetDps(r, budget). Damage scales within its kind's limits (a charge
+ * shot up to CHARGE_DAMAGE_MAX). When more dps is wanted than that allows, the
+ * rest comes from cheaper prices (cheaperPrices: reload, then magazine, then a
+ * higher emitter.rate, at most ×3 the recipe's rate, within LIMITS) and only
+ * then a shorter charge, never below min(the recipe's charge, CHARGE_KEEP_S).
  * Dummies never die, so dps is exactly proportional to that scale: after a round
  * that no limit clipped, the new dps is known without firing again. Every other
  * round is measured; the range runs at most MAX_MEASURES (3) times, and a round
@@ -290,9 +314,11 @@ function cheaperPrices(r: Recipe, factor: number, rateCap: number): Recipe {
  * with a fresh description. `now` is only passed on to measure (for its `ms`).
  */
 export function calibrate(r: Recipe, budget: number, now: () => number = noClock): Recipe {
-  const target = targetDps(budget);
+  const target = rangeTargetDps(normalize(r), budget);
   const off = (x: number): number => Math.abs(x - target);
   const rateCap = MAX_RATE_GAIN * normalize(r).emitter.rate;
+  const charge0 = normalize(r).emitter.chargeS;
+  const chargeKeep = Math.max(CHARGE_MIN_S, Math.min(charge0, CHARGE_KEEP_S));
   let out = fitToBudget(r, budget);
   let dps = measure(out, DEFAULT_SEED, now).dps;
   let runs = 1;
@@ -314,7 +340,7 @@ export function calibrate(r: Recipe, budget: number, now: () => number = noClock
       // Damage hit its cap: buy the rest of the dps with cheaper prices, then rate.
       const reached = d0 > 0 ? next.projectile.damage / d0 : 1;
       if (f > 1 && reached < f) {
-        next = cheaperPrices(next, f / reached, rateCap);
+        next = cheaperPrices(next, f / reached, rateCap, chargeKeep);
         exact = false;
       }
     }

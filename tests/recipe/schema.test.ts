@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CHARGE_MIN_S, LIMITS, STARTER, normalize, type Recipe } from '../../src/recipe/schema';
+import { CHARGE_DAMAGE_MAX, CHARGE_MIN_S, LIMITS, STARTER, damageLimits, normalize, type Recipe } from '../../src/recipe/schema';
 
 /** Nesting depth of a recipe: 1 for a recipe with no spawn children. */
 function depth(r: Recipe): number {
@@ -202,6 +202,25 @@ describe('charge time and desperation', () => {
     for (const chargeS of [0, -3, 0.1, Number.NaN, undefined]) expect(emitter({ kind: 'charge', chargeS }).chargeS).toBe(CHARGE_MIN_S);
     expect(emitter({ kind: 'charge', chargeS: 2 }).chargeS).toBe(2);
     expect(emitter({ kind: 'charge', chargeS: 99 }).chargeS).toBe(LIMITS.chargeS[1]);
+  });
+
+  it('a charge is a real wind-up: at least 0.6 s', () => {
+    expect(CHARGE_MIN_S).toBeGreaterThanOrEqual(0.6);
+    for (const chargeS of [0.2, 0.5]) expect(emitter({ kind: 'charge', chargeS }).chargeS).toBe(CHARGE_MIN_S);
+  });
+
+  it('a charge emitter\'s shot may hit up to CHARGE_DAMAGE_MAX; every other emitter\'s up to LIMITS.damage', () => {
+    const shot = (kind: string, damage: number) => normalize({ ...STARTER, emitter: { ...STARTER.emitter, kind }, projectile: { ...STARTER.projectile, damage } }).projectile.damage;
+    expect(CHARGE_DAMAGE_MAX).toBeGreaterThan(LIMITS.damage[1]);
+    expect(shot('charge', 250)).toBe(250);
+    expect(shot('charge', 9999)).toBe(CHARGE_DAMAGE_MAX);
+    for (const kind of ['single', 'burst', 'spread', 'beam', 'thrown']) expect(shot(kind, 250)).toBe(LIMITS.damage[1]);
+    expect(damageLimits('charge')[1]).toBe(CHARGE_DAMAGE_MAX);
+    expect(damageLimits('single')).toEqual(LIMITS.damage);
+    // A child keeps its own kind's limit.
+    const child = normalize({ ...STARTER, emitter: { ...STARTER.emitter, kind: 'charge' }, rules: [{ trigger: 'onHit', everyS: 1,
+      effect: { kind: 'spawn', power: 1, radius: 1, durationS: 1, count: 1, child: { ...STARTER, projectile: { ...STARTER.projectile, damage: 250 } } } }] });
+    expect(child.rules[0]!.effect.child!.projectile.damage).toBe(LIMITS.damage[1]);
   });
 
   it('other emitters keep a charge time of 0 (the sim ignores it)', () => {

@@ -41,11 +41,17 @@ export interface Recipe {
 }
 
 /**
- * A charge emitter always takes at least this long to charge, so it charges for real
- * (the HUD shows a charge bar only for a charge time above 0). It is LIMITS.chargeS's
- * floor; other emitters ignore chargeS and keep it anywhere from 0.
+ * A charge emitter always takes at least this long to charge, so it is a wind-up the
+ * player feels, not a single shot with a flicker of a bar. It is LIMITS.chargeS's floor;
+ * other emitters ignore chargeS and keep it anywhere from 0.
  */
-export const CHARGE_MIN_S = 0.2;
+export const CHARGE_MIN_S = 0.6;
+/**
+ * A charge emitter's shot may hit this hard (LIMITS.damage caps every other gun's): a
+ * charged shot that must keep its wind-up buys its damage per second with harder shots
+ * (see balance/range.ts, calibrate).
+ */
+export const CHARGE_DAMAGE_MAX = 300;
 
 export const LIMITS = {
   rate: [0.2, 20], count: [1, 24], spreadDeg: [0, 60], magazine: [1, 200],
@@ -134,7 +140,12 @@ function normalizeEmitter(input: unknown): Emitter {
   };
 }
 
-function normalizeProjectile(input: unknown): Projectile {
+/** The damage range of a shot fired by an emitter of `kind`: a charge emitter's goes to CHARGE_DAMAGE_MAX. */
+export function damageLimits(kind: EmitterKind): readonly [number, number] {
+  return kind === 'charge' ? [LIMITS.damage[0], CHARGE_DAMAGE_MAX] : LIMITS.damage;
+}
+
+function normalizeProjectile(input: unknown, kind: EmitterKind): Projectile {
   const p = asObj(input);
   const d = STARTER.projectile;
   const flight: Flight[] = [];
@@ -150,7 +161,7 @@ function normalizeProjectile(input: unknown): Projectile {
     size: num(p.size, d.size, LIMITS.size),
     gravity: num(p.gravity, d.gravity, LIMITS.gravity),
     lifeS: num(p.lifeS, d.lifeS, LIMITS.lifeS),
-    damage: num(p.damage, d.damage, LIMITS.damage),
+    damage: num(p.damage, d.damage, damageLimits(kind)),
     flight: flight.length > 0 ? flight : [...d.flight],
   };
 }
@@ -202,10 +213,11 @@ function normalizeRecipe(input: unknown, depth: number): Recipe {
       if (rule) rules.push(rule);
     }
   }
+  const emitter = normalizeEmitter(r.emitter);
   return {
     v: 1,
-    emitter: normalizeEmitter(r.emitter),
-    projectile: normalizeProjectile(r.projectile),
+    emitter,
+    projectile: normalizeProjectile(r.projectile, emitter.kind),
     rules,
     look: normalizeLook(r.look),
     description: typeof r.description === 'string' ? r.description : STARTER.description,
@@ -214,7 +226,8 @@ function normalizeRecipe(input: unknown, depth: number): Recipe {
 
 /**
  * Turns anything into a valid Recipe: missing or invalid fields come from STARTER,
- * numbers are clamped to LIMITS (a charge emitter's chargeS to at least CHARGE_MIN_S), unknown rules are dropped, nesting stops at
+ * numbers are clamped to LIMITS (a charge emitter's chargeS to at least CHARGE_MIN_S and its
+ * shot's damage to CHARGE_DAMAGE_MAX), unknown rules are dropped, nesting stops at
  * LIMITS.maxDepth. Never throws; always returns a fresh object.
  */
 export function normalize(input: unknown): Recipe {

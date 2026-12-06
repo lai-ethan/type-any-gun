@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { budgetForRoom, fitToBudget } from '../../src/balance/budget';
-import { DUMMIES, MAX_MEASURES, RANGE_S, calibrate, measure, targetDps } from '../../src/balance/range';
+import { CHARGE_KEEP_S, DUMMIES, MAX_MEASURES, RANGE_S, calibrate, measure, rangeTargetDps, targetDps } from '../../src/balance/range';
 import { describe as describeRecipe } from '../../src/recipe/describe';
-import { CHARGE_MIN_S, LIMITS, STARTER, normalize, type Effect, type Recipe, type Rule } from '../../src/recipe/schema';
+import { CHARGE_DAMAGE_MAX, CHARGE_MIN_S, LIMITS, STARTER, normalize, type Effect, type Recipe, type Rule } from '../../src/recipe/schema';
 
 const withEmitter = (e: Partial<Recipe['emitter']>, r: Recipe = STARTER): Recipe => ({ ...r, emitter: { ...r.emitter, ...e } });
 const withProjectile = (p: Partial<Recipe['projectile']>, r: Recipe = STARTER): Recipe =>
@@ -163,21 +163,47 @@ describe('calibrate', () => {
     expect(targetDps(budgetForRoom(8))).toBeCloseTo(192.5, 12);
   });
 
-  it('a damage-capped cannon buys its dps with a shorter charge and stays a slow heavy shot', () => {
+  it('a charged cannon buys its dps with a heavier shot first, and pays its charge back last', () => {
     // What the matcher makes of "kills everything instantly": 100 damage, 3 s charge.
     const cannon = withProjectile({ damage: 100 }, withEmitter({ kind: 'charge', chargeS: 3 }));
     expect(measure(fitToBudget(cannon, 100)).dps).toBeLessThan(0.75 * targetDps(100));
     const room1 = calibrate(cannon, budgetForRoom(1));
     within(measure(room1).dps, targetDps(budgetForRoom(1)), 0.25);
     expect(room1.emitter.kind).toBe('charge');
-    expect(room1.projectile.damage).toBe(100);
-    expect(room1.emitter.chargeS).toBeGreaterThan(0.5); // still a wind-up
-    expect(room1.emitter.chargeS).toBeLessThan(3);
-    // Room 8 asks far more: the charge shortens further, within LIMITS.
+    // Past 100 (a charge shot may hit up to CHARGE_DAMAGE_MAX), the full 3 s wind-up kept.
+    expect(room1.projectile.damage).toBeGreaterThan(100);
+    expect(room1.projectile.damage).toBeLessThanOrEqual(CHARGE_DAMAGE_MAX);
+    expect(room1.emitter.chargeS).toBe(3);
+    // Room 8 asks far more: the most damage, the other prices, then a shorter charge, never under CHARGE_KEEP_S.
     const room8 = calibrate(cannon, budgetForRoom(8));
+    expect(room8.projectile.damage).toBe(CHARGE_DAMAGE_MAX);
+    expect(room8.emitter.reloadS).toBe(LIMITS.reloadS[0]);
     expect(room8.emitter.chargeS).toBeLessThan(room1.emitter.chargeS);
-    expect(room8.emitter.chargeS).toBeGreaterThanOrEqual(LIMITS.chargeS[0]);
+    expect(room8.emitter.chargeS).toBeGreaterThanOrEqual(CHARGE_KEEP_S);
     within(measure(room8).dps, targetDps(budgetForRoom(8)), 0.25);
+  });
+
+  it('never pays a charge back below the gun\'s own charge or CHARGE_KEEP_S (0.8 s), whichever is shorter', () => {
+    expect(CHARGE_KEEP_S).toBe(0.8);
+    const needle = withProjectile({ damage: 100 }, withEmitter({ kind: 'charge', chargeS: 0.7, rate: 0.5, magazine: 1, reloadS: 4 }));
+    const r = calibrate(needle, budgetForRoom(8));
+    expect(r.emitter.chargeS).toBe(0.7);
+    const crawl = withProjectile({ damage: 100 }, withEmitter({ kind: 'charge', chargeS: 6, rate: 0.2, magazine: 1, reloadS: 8 }));
+    expect(calibrate(crawl, budgetForRoom(30)).emitter.chargeS).toBeGreaterThanOrEqual(CHARGE_KEEP_S);
+  });
+
+  it('aims at the dps a gun shows on the range: desperation and wall phasing are paid for, not free', () => {
+    // The range is fired at full health with no walls, where neither does anything.
+    expect(rangeTargetDps(STARTER, 100)).toBeCloseTo(targetDps(100), 12);
+    const desperate = withEmitter({ desperation: 1 });
+    expect(rangeTargetDps(desperate, 100)).toBeCloseTo(targetDps(100) / 1.3 ** 2, 9);
+    const phasing = withProjectile({ flight: ['phasing'] });
+    expect(rangeTargetDps(phasing, 100)).toBeCloseTo(targetDps(100) / 1.1, 9);
+    for (const g of [desperate, phasing]) {
+      const r = calibrate(g, 175);
+      within(measure(r).dps, rangeTargetDps(g, 175), 0.25);
+      expect(measure(r).dps).toBeLessThan(measure(calibrate(STARTER, 175)).dps);
+    }
   });
 
   it('a capped gun with no charge pays back reload, then magazine, within LIMITS', () => {
@@ -202,12 +228,14 @@ describe('calibrate', () => {
     expect(r.emitter.magazine).toBe(LIMITS.magazine[1]);
     expect(r.emitter.rate).toBeGreaterThan(0.8);
     expect(r.emitter.rate).toBeLessThanOrEqual(3 * 0.8);
-    // A charge cannon: charge first (down to CHARGE_MIN_S, never 0), then reload and magazine, then rate.
+    // A charge cannon: damage up to CHARGE_DAMAGE_MAX, then reload, magazine and rate, the charge last.
     const cannon = withProjectile({ damage: 100 }, withEmitter({ kind: 'charge', chargeS: 3, rate: 0.7, magazine: 1, reloadS: 3 }));
     const c = calibrate(cannon, budgetForRoom(8));
     within(measure(c).dps, targetDps(budgetForRoom(8)), 0.25);
     expect(c.emitter.kind).toBe('charge');
-    expect(c.emitter.chargeS).toBeGreaterThanOrEqual(CHARGE_MIN_S);
+    expect(c.projectile.damage).toBe(CHARGE_DAMAGE_MAX);
+    expect(c.emitter.chargeS).toBeGreaterThanOrEqual(CHARGE_KEEP_S);
+    expect(CHARGE_KEEP_S).toBeGreaterThan(CHARGE_MIN_S);
     expect(c.emitter.rate).toBeLessThanOrEqual(3 * 0.7);
   });
 
@@ -219,8 +247,8 @@ describe('calibrate', () => {
     expect(measure(r).dps).toBeLessThan(0.75 * targetDps(budgetForRoom(8)));
     const fast = withProjectile({ damage: 100 }, withEmitter({ rate: 12, magazine: 1, reloadS: 8 }));
     expect(calibrate(fast, budgetForRoom(30)).emitter.rate).toBeLessThanOrEqual(LIMITS.rate[1]);
-    // An overpowered gun never has its rate touched.
-    expect(calibrate(killsEverything, 100).emitter.rate).toBe(killsEverything.emitter.rate);
+    // An overpowered gun's rate is only ever lowered (fitToBudget's second lever), never raised.
+    expect(calibrate(killsEverything, 100).emitter.rate).toBeLessThan(killsEverything.emitter.rate);
   });
 
   it('returns the measured candidate closest to target, never a later round that came out worse', () => {

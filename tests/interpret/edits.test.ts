@@ -4,6 +4,8 @@
 // into one, the tagger adds nothing the matcher already read, and the name stays.
 // Also the wall words ("pierces walls" is phasing) and the names the matcher gives.
 import { describe, expect, it } from 'vitest';
+import { budgetForRoom } from '../../src/balance/budget';
+import { calibrate, measure, rangeTargetDps } from '../../src/balance/range';
 import { interpret } from '../../src/interpret/index';
 import { matchDetailed, matchRecipe } from '../../src/interpret/matcher';
 import type { GunModel } from '../../src/interpret/model';
@@ -222,5 +224,32 @@ describe(`${EDITS.length} edits on ${BASES.length} guns gain only what the edit 
       }
     }
     expect(bad).toEqual([]);
+  });
+});
+
+describe('a charged railgun that pierces walls, on the range', () => {
+  it('keeps a real charge (0.8-1.5 s), both flights and its name at rooms 1 and 8', async () => {
+    const r0 = (await interpret('charged railgun that pierces walls', undefined, {})).recipe;
+    for (const budget of [budgetForRoom(1), budgetForRoom(8)]) {
+      const r = calibrate(r0, budget);
+      expect(r.emitter.kind).toBe('charge');
+      expect(r.emitter.chargeS).toBeGreaterThanOrEqual(0.8);
+      expect(r.emitter.chargeS).toBeLessThanOrEqual(1.5);
+      expect(r.projectile.flight).toEqual(expect.arrayContaining(['piercing', 'phasing']));
+      expect(r.look.name).toBe('Phase Railgun');
+      const dps = measure(r).dps;
+      const target = rangeTargetDps(r0, budget);
+      expect(dps).toBeGreaterThanOrEqual(0.75 * target);
+      expect(dps).toBeLessThanOrEqual(1.25 * target);
+    }
+  });
+
+  it('"more damage" never cuts a charge shot that already hits past 100', async () => {
+    const r0 = calibrate((await interpret('charged railgun that pierces walls', undefined, {})).recipe, budgetForRoom(1));
+    expect(r0.projectile.damage).toBeGreaterThan(100);
+    for (const edit of ['more damage', 'hits harder', 'deadly']) {
+      const r = (await interpret(edit, r0, {})).recipe;
+      expect(r.projectile.damage).toBeGreaterThanOrEqual(r0.projectile.damage);
+    }
   });
 });

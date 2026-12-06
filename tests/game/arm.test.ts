@@ -12,10 +12,10 @@ describe('arm', () => {
     const armed = arm(typed);
     const target = targetDps(budgetForRoom(1));
     expect(Math.abs(measure(armed).dps - target)).toBeLessThanOrEqual(0.25 * target);
-    // Still the slow heavy one-shot, and the description names the price it paid.
+    // Still the slow heavy one-shot: a charge shot buys its dps with damage (past 100) before its wind-up.
     expect(armed.emitter.kind).toBe('charge');
-    expect(armed.projectile.damage).toBe(typed.projectile.damage);
-    expect(armed.description).not.toBe(typed.description);
+    expect(armed.projectile.damage).toBeGreaterThanOrEqual(typed.projectile.damage);
+    expect(armed.emitter.chargeS).toBeGreaterThanOrEqual(0.8);
     expect(armed.description).toMatch(/charge/);
   });
 
