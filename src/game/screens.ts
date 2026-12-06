@@ -10,8 +10,10 @@
 // choice does is the caller's (main.ts) handler.
 
 import type { ChallengeView, DraftView, HangarView, MapNodeView, MapView, PerkCard, RunEndView, ShopItem, WorkshopView } from './screenmodel';
-import { depthText } from './screenmodel';
+import { cacheReveal, countUp, depthText } from './screenmodel';
 import type { EventView } from './eventview';
+import type { BudgetPanel } from './hudmodel';
+import { budgetNodes } from './hud';
 import { lockReason, tierDetails, type DailyBoardView } from './progress/index';
 
 const ROMAN_ACT = ['', 'I', 'II', 'III'] as const;
@@ -53,6 +55,11 @@ export function mapLinks(v: Pick<MapView, 'steps' | 'boss'>): MapLink[] {
     }
   });
   return out;
+}
+
+/** A challenge card's objective from its risk line ("Challenge: Intercept the carrier · +9 scrap if done" → "Intercept the carrier"). */
+export function challengeBrief(blurb: string): string {
+  return blurb.replace(/^Challenge:\s*/, '').split(' · ')[0]!.trim();
 }
 
 /** Draws `links` into `svg` between the map's node buttons (by data-node), in the grid's own coordinates. */
@@ -246,9 +253,19 @@ export class Screens {
         } else b.disabled = true;
         b.append(el('div', 'scr-node-glyph', node.glyph), el('div', 'scr-node-label', node.label));
         b.title = [node.blurb, ...node.mods].join(' · ');
-        if (node.state === 'choice') b.appendChild(el('div', 'scr-node-blurb', node.blurb));
+        // The face: its risk and key numbers (short lines that fit the card at any width), on every stop still ahead.
+        const live = node.state === 'choice' || node.state === 'open';
+        if (node.face && live) {
+          b.appendChild(el('div', `scr-node-risk ${node.face.risk}`, node.face.riskText));
+          const face = el('div', 'scr-node-face');
+          for (const l of node.face.lines) face.appendChild(el('div', '', l));
+          b.appendChild(face);
+        }
+        // A challenge's objective (the one thing the numbers do not say), on a pickable card.
+        if (node.state === 'choice' && node.type === 'challenge') b.appendChild(el('div', 'scr-node-blurb', challengeBrief(node.blurb)));
+        else if (node.state === 'choice' && !node.face) b.appendChild(el('div', 'scr-node-blurb', node.blurb));
         // The room's modifiers, on the card (choices and the open road ahead).
-        if (node.mods.length && (node.state === 'choice' || node.state === 'open')) b.appendChild(el('div', 'scr-node-mods', node.mods.join(' · ')));
+        if (node.mods.length && live) b.appendChild(el('div', 'scr-node-mods', node.mods.join(' · ')));
         col.appendChild(b);
       }
       grid.appendChild(col);
@@ -297,24 +314,38 @@ export class Screens {
     panel.appendChild(row);
   }
 
-  draft(v: DraftView, h: { pick(id: string): void; reroll(): void; skip(): void }, building: boolean, tip: string | null): void {
+  /**
+   * The perk draft. `readback` (the gun's budget panel, hud.lastBudget) shows what the game read from the words
+   * typed, what each idea cost and what an edit changed, next to the cards: null while a change still builds.
+   */
+  draft(v: DraftView, h: { pick(id: string): void; reroll(): void; skip(): void }, building: boolean, tip: string | null, readback: BudgetPanel | null = null): void {
     const panel = this.open_('draft', true);
-    this.head(panel, v.header, building ? 'Your change is building…' : 'It lasts the whole run.');
-    const row = el('div', 'scr-cards');
+    this.head(panel, v.header, 'It lasts the whole run.');
+    if (building || readback) {
+      const rb = el('div', 'scr-readback');
+      rb.appendChild(el('div', 'scr-box-title', building ? 'Your change is building…' : 'Your gun, as the game read it'));
+      if (readback && !building) {
+        const body = el('div', 'hud-budget open');
+        body.append(...budgetNodes(readback, 4));
+        rb.appendChild(body);
+      } else rb.appendChild(el('div', 'scr-hint', 'Pick a perk meanwhile: the readback shows here when it is built.'));
+      panel.appendChild(rb);
+    }
+    const row = el('div', 'scr-cards scr-cards-3');
     v.cards.forEach((c, i) => row.appendChild(this.card(c, `${i + 1}`, () => { this.sound.perk(); h.pick(c.id); })));
     panel.appendChild(row);
-    const btns = el('div', 'scr-row');
+    if (tip) panel.appendChild(el('div', 'scr-tip', tip));
+    const btns = el('div', 'scr-row scr-actions');
     btns.appendChild(this.button(`Reroll (${v.rerolls} free)`, h.reroll, { key: 'r', disabled: v.rerolls > 0 ? null : 'No free rerolls' }));
     btns.appendChild(this.button(`Skip (+${v.skipScrap} scrap)`, h.skip, { key: 's', back: true }));
     panel.appendChild(btns);
-    if (tip) panel.appendChild(el('div', 'scr-tip', tip));
   }
 
   workshop(v: WorkshopView, h: { buy(i: ShopItem): void; leave(): void }, tip: string | null): void {
     const panel = this.open_('workshop', true);
     this.head(panel, 'Workshop', 'Spend scrap. Prices rise each act.');
     this.stats(panel, v.pips, v.maxPips, v.scrap);
-    const shelf = el('div', 'scr-cards');
+    const shelf = el('div', v.items.filter((it) => it.card).length === 3 ? 'scr-cards scr-cards-3' : 'scr-cards');
     let n = 0;
     for (const it of v.items) if (it.card) shelf.appendChild(this.card(it.card, `${++n}`, () => h.buy(it), `${it.price} scrap`, it.why));
     panel.appendChild(shelf);
@@ -324,11 +355,12 @@ export class Screens {
       svc.appendChild(this.button(`${it.label} · ${it.price}`, () => h.buy(it), { key: `${++n}`, disabled: it.why, cls: 'svc' }));
     }
     panel.appendChild(svc);
-    const out = el('div', 'scr-row');
-    out.appendChild(this.button('Leave', h.leave, { key: 'Escape', back: true }));
+    // The tip above the way out: the Leave row is the panel's last child, so it stays in view (sticky) on a short window.
+    if (tip) panel.appendChild(el('div', 'scr-tip', tip));
+    const out = el('div', 'scr-row scr-actions');
+    out.appendChild(this.button('Leave', h.leave, { key: 'Escape', back: true, cls: 'go' }));
     this.keys.Enter = this.keys.Escape!;
     panel.appendChild(out);
-    if (tip) panel.appendChild(el('div', 'scr-tip', tip));
   }
 
   rest(v: { heal: number; pips: number; maxPips: number; scrap: number }, h: { heal(): void; fortify(): void }): void {
@@ -341,13 +373,44 @@ export class Screens {
     panel.appendChild(row);
   }
 
+  /** The cache: the crate opens, its scrap counts up, then the perk inside shows (screenmodel.cacheReveal); the button goes on to the pick. */
   cache(v: { scrap: number; perk: string | null }, h: { leave(): void }): void {
+    const r = cacheReveal(v);
     const panel = this.open_('cache');
-    this.head(panel, 'Cache', v.perk ? `+${v.scrap} scrap, and a ${v.perk}-or-better perk` : `+${v.scrap} scrap`);
+    this.head(panel, 'Cache', 'A locked crate, no guards.');
+    const box = el('div', 'scr-loot');
+    const crate = el('div', 'scr-loot-crate', '▣');
+    const scrap = el('div', 'scr-loot-scrap', '+0');
+    scrap.appendChild(el('span', '', ' scrap'));
+    const perk = el('div', 'scr-loot-perk', r.perk ? r.perk.label : '');
+    if (r.perk) perk.style.setProperty('--rarity', r.perk.color);
+    perk.hidden = true;
+    box.append(crate, scrap, perk);
+    panel.appendChild(box);
+    const note = el('div', 'scr-hint', r.note);
+    note.style.opacity = '0';
+    panel.appendChild(note);
     const row = el('div', 'scr-row');
-    row.appendChild(this.button(v.perk ? 'Open the perk' : 'Back to the map', h.leave, { key: 'Enter' }));
+    row.appendChild(this.button(r.button, h.leave, { key: 'Enter', cls: r.perk ? 'go' : '' }));
     this.keys['1'] = this.keys.Enter!;
     panel.appendChild(row);
+    // The reveal: the crate pops open, the scrap counts up, the perk lands.
+    crate.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.25) rotate(-6deg)', offset: 0.5 }, { transform: 'scale(1)' }], { duration: 380, easing: 'ease-out' });
+    const t0 = performance.now();
+    const COUNT_MS = 650;
+    const tick = () => {
+      if (!scrap.isConnected) return;
+      const u = (performance.now() - t0 - 200) / COUNT_MS;
+      scrap.firstChild!.textContent = `+${countUp(r.scrap, u)}`;
+      if (u < 1) { requestAnimationFrame(tick); return; }
+      crate.classList.add('open');
+      note.style.opacity = '1';
+      if (r.perk) {
+        perk.hidden = false;
+        perk.animate([{ transform: 'translateY(8px) scale(0.9)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 260, easing: 'ease-out' });
+      }
+    };
+    requestAnimationFrame(tick);
   }
 
   // ---------------------------------------------------------------- pause

@@ -368,9 +368,9 @@ export interface BudgetPanel {
   /** One bar segment per line item, in order; `w` is its share of the bar (0-1, summing to 1). */
   segments: { kind: BudgetKind; w: number; words: string; refund: boolean }[];
   /** "big magazine  +18" rows; a guessed word says what it was guessed as. */
-  items: { words: string; cost: string; kind: BudgetKind; became: string; base: boolean; guess?: boolean }[];
+  items: { words: string; cost: string; /** |cost| as a share of the whole budget, 0-1. */ share: number; kind: BudgetKind; became: string; base: boolean; guess?: boolean }[];
   /** The typed sentence in pieces: spans with their status, and the text between them (status null). */
-  sentence: { text: string; status: ReadStatus | null; became: string }[];
+  sentence: { text: string; status: ReadStatus | null; became: string; /** What these words cost ("+78"), when a line item is theirs. */ cost?: string }[];
   /** Content words nothing read ("not understood: sings opera"). */
   unknown: string[];
   /** Before → after (edits only), from the guns as equipped: damage, rate, mag, reload, charge, effect power. */
@@ -428,26 +428,34 @@ export function budgetPanel(result: { readback?: readonly ReadSpan[]; budget?: B
     return `${head}: no change on the gun as fitted (capped)`;
   };
   const spans = result.readback.map((s) => ({ ...s, became: truth(s) }));
-  const sentence: BudgetPanel['sentence'] = [];
-  let at = 0;
-  for (const s of spans) {
-    if (s.start > at) sentence.push({ text: text.slice(at, s.start), status: null, became: '' });
-    sentence.push({ text: text.slice(s.start, s.end), status: s.status, became: s.became });
-    at = s.end;
-  }
-  if (at < text.length) sentence.push({ text: text.slice(at), status: null, became: '' });
   const diff = statLines.map((d) => ({ ...d, arrow: d.dir === 'up' ? '▲' as const : '▼' as const }));
   // A word whose ask the fitted gun does not show (a capped stat) gets nothing: its points stay with the base gun.
   const capped = new Set(spans.filter((x) => /no change on the gun as fitted/.test(x.became)).map((x) => x.text));
   const freed = items.filter((it) => !it.base && capped.has(it.words)).reduce((a, it) => a + it.cost, 0);
+  const costOf = (it: BudgetItem): number => (it.base ? it.cost + freed : capped.has(it.words) ? 0 : it.cost);
+  // Each typed idea carries what it cost, right in the sentence ("bees +78"): the row of the same words.
+  const sentence: BudgetPanel['sentence'] = [];
+  const priced = new Set<BudgetItem>();
+  let at = 0;
+  for (const s of spans) {
+    if (s.start > at) sentence.push({ text: text.slice(at, s.start), status: null, became: '' });
+    const words = text.slice(s.start, s.end);
+    const it = s.status === 'applied' || s.status === 'guess' || s.status === 'merged'
+      ? items.find((x) => !priced.has(x) && x.words.toLowerCase() === words.toLowerCase()) : undefined;
+    if (it) priced.add(it);
+    sentence.push({ text: words, status: s.status, became: s.became, ...(it ? { cost: signed(costOf(it)) } : {}) });
+    at = s.end;
+  }
+  if (at < text.length) sentence.push({ text: text.slice(at), status: null, became: '' });
   const rows = items.map((it) => {
     const sp = spans.find((x) => x.text === it.words && (x.status === 'guess' || x.status === 'applied'));
     const guess = sp?.status === 'guess' || it.guess === true;
     const became = sp && !it.base ? sp.became : it.became;
-    const c = it.base ? it.cost + freed : capped.has(it.words) ? 0 : it.cost;
+    const c = costOf(it);
     return {
       words: it.base ? `${it.words} (base)` : guess ? `${it.words} → ${became.replace(/ \(guess\)$/, '')} (guess)` : capped.has(it.words) ? `${it.words} (capped)` : it.words,
-      cost: signed(c), kind: it.base ? 'damage' as BudgetKind : it.kind, became, base: it.base === true, ...(guess ? { guess: true } : {}),
+      cost: signed(c), share: b.total > 0 ? Math.min(1, Math.abs(c) / b.total) : 0,
+      kind: it.base ? 'damage' as BudgetKind : it.kind, became, base: it.base === true, ...(guess ? { guess: true } : {}),
     };
   });
   return {
@@ -535,6 +543,117 @@ export function pickExamples(rand: () => number, n = PROMPT_CHIPS_SHOWN, from: r
 
 // ---------------------------------------------------------------- callouts and the spread ring (round-3 feel)
 
+
+// ---------------------------------------------------------------- HUD scale and the top-centre stack
+
+/** The viewport the HUD's pixel sizes were drawn for: at this size the scale is 1. */
+export const HUD_BASE_W = 1280;
+export const HUD_BASE_H = 720;
+export const HUD_SCALE_MIN = 0.8;
+export const HUD_SCALE_MAX = 1.6;
+
+/**
+ * The HUD's scale for a `w` × `h` viewport: the smaller of the width and height ratios to 1280 × 720, so a
+ * 16:9 window of any size shows the same HUD in proportion (1600 × 900 → 1.25, 1920 × 1080 → 1.5), and a wide
+ * or tall one is held to its short side. Clamped to [0.8, 1.6], to two decimals.
+ */
+export function hudScale(w: number, h: number): number {
+  if (!(w > 0) || !(h > 0)) return 1;
+  const k = Math.min(w / HUD_BASE_W, h / HUD_BASE_H);
+  return Math.round(Math.max(HUD_SCALE_MIN, Math.min(HUD_SCALE_MAX, k)) * 100) / 100;
+}
+
+/** Base sizes (px at scale 1) the top-centre stack is laid out with (index.html draws them at these sizes × the scale). */
+export const HUD_TL_W = 400;
+export const HUD_TL_H = 96;
+export const HUD_BOSS_W = 420;
+export const HUD_BOSS_H = 56;
+export const HUD_OBJ_H = 30;
+const EDGE = 12;
+const GAP = 10;
+
+/** Where the top-centre stack goes, px from the top of the window: the boss bar, the objective chip, the modifier banner, the banner line. */
+export interface HudLayout {
+  k: number;
+  /** The centre column starts below the top-left block (a narrow window) instead of beside it. */
+  below: boolean;
+  bossTop: number;
+  objTop: number;
+  modsTop: number;
+  bannerTop: number;
+}
+
+/**
+ * The top-centre stack for a `w` × `h` window: the boss bar (when `bossOn`), then the objective chip, then the
+ * modifier banner and the banner line, each below the one before (never over it), all at the HUD's scale. The
+ * column sits beside the top-left block when both fit side by side, else below it.
+ */
+export function hudLayout(w: number, h: number, bossOn: boolean): HudLayout {
+  const k = hudScale(w, h);
+  const tlRight = EDGE + HUD_TL_W * k;
+  const below = w / 2 - (HUD_BOSS_W * k) / 2 < tlRight + 16;
+  const top = below ? Math.round(EDGE + HUD_TL_H * k + 8) : Math.round(EDGE * k);
+  const bossTop = top;
+  const objTop = bossOn ? Math.round(bossTop + HUD_BOSS_H * k + GAP * k) : top;
+  const objBottom = objTop + HUD_OBJ_H * k;
+  const modsTop = Math.round(Math.max(below ? 0 : 0.13 * h, objBottom + GAP * k));
+  return { k, below, bossTop, objTop, modsTop, bannerTop: Math.round(objBottom + GAP * k) };
+}
+
+// ---------------------------------------------------------------- the modifier banner queue
+
+/** One card of the room's banner: the boss's intro, an arena modifier or an elite mutator. */
+export interface BannerItem { label: string; blurb: string; boss?: boolean }
+
+/** How long each banner card holds: the boss's intro longer, the rest shorter the more there are. */
+export function bannerHoldS(item: BannerItem, count: number): number {
+  if (item.boss) return 2.4;
+  return Math.max(1.1, 1.7 - 0.15 * Math.max(0, count - 1));
+}
+
+/**
+ * The room's banner cards, one on screen at a time: `set` queues a room's cards (replacing any left), `step`
+ * moves through them, `current` is the one showing (null when done). `version` changes whenever `current` does.
+ */
+export class BannerQueue {
+  private queue: BannerItem[] = [];
+  private left = 0;
+  private count = 0;
+  current: BannerItem | null = null;
+  version = 0;
+
+  set(items: readonly BannerItem[]): void {
+    this.queue = items.slice(1);
+    this.count = items.length;
+    this.show(items[0] ?? null);
+  }
+
+  step(dt: number): void {
+    if (!this.current) return;
+    this.left -= dt;
+    if (this.left <= 0) this.show(this.queue.shift() ?? null);
+  }
+
+  clear(): void {
+    this.queue = [];
+    this.show(null);
+  }
+
+  /** Cards still to come after the one showing. */
+  get waiting(): number { return this.queue.length; }
+
+  private show(item: BannerItem | null): void {
+    if (item === this.current && item === null) return;
+    this.current = item;
+    this.left = item ? bannerHoldS(item, this.count) : 0;
+    this.version++;
+  }
+}
+
+/** The small line that keeps a room's modifiers on screen after their banners: "OVERCLOCKED · PLATED" (the boss's intro left out). */
+export function roomModsLine(items: readonly BannerItem[]): string {
+  return items.filter((i) => !i.boss).map((i) => i.label).join(' · ');
+}
 
 /** A callout on screen: its text (with a ×n count), its priority and when it was put up (seconds). */
 export interface ShownCallout { text: string; base: string; count: number; prio: number; at: number }

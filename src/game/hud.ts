@@ -21,7 +21,10 @@
 // Every write happens only when the shown value changes (rounded to what can be seen).
 
 import { desperationPulse } from './render/flightfx';
-import { BUDGET_OPEN_S, CALLOUT_HOLD_S, FEED_LIFE_S, KillFeed, calloutAction, calloutPriority, feedText, pickExamples, type BudgetPanel, type ShownCallout, type CrossShape, type FeedTone, type ScreenPoint, type ToastTone } from './hudmodel';
+import {
+  BUDGET_OPEN_S, BannerQueue, CALLOUT_HOLD_S, FEED_LIFE_S, KillFeed, calloutAction, calloutPriority, feedText, hudLayout, pickExamples, roomModsLine,
+  type BudgetPanel, type ShownCallout, type CrossShape, type FeedTone, type ScreenPoint, type ToastTone,
+} from './hudmodel';
 
 export interface Hud {
   /** Opens the text box with `label` and resolves with what was typed, trimmed ('' for an empty Enter; null when cancelled with Escape). */
@@ -135,8 +138,12 @@ export interface ArenaHud {
   hurt(angle: number): void;
   /** Arrows for the first `n` of `points` (off-screen ones only); screen size in px. */
   arrows(points: readonly ScreenPoint[], n: number, w: number, h: number, boss?: boolean): void;
-  /** The room's modifiers across the middle for a few seconds (nothing for none). */
-  modifiers(items: readonly { label: string; blurb: string }[]): void;
+  /**
+   * The room's banner cards (the boss's intro, its modifiers, elite mutators) one at a time, each for a moment
+   * (hudmodel.BannerQueue), under the boss bar; the modifiers then stay as a small line in the top-left block.
+   * Nothing for none.
+   */
+  modifiers(items: readonly { label: string; blurb: string; boss?: boolean }[]): void;
   /** Clears the feed, toasts, arrows and wedges (a new room, switching modes). */
   reset(): void;
 }
@@ -149,12 +156,13 @@ export interface GameHud extends Hud {
   setGunNote(s: string): void;
   /** The boss died: a big BOSS DEFEATED banner that punches in and fades (Fx.onBossDown; presentation only). */
   bossDefeated(): void;
+  /** The budget panel last set (null when none): the perk draft shows it as the gun's readback. */
+  readonly lastBudget: BudgetPanel | null;
 }
 
 const MAX_PIPS = 5;
 const ARROWS = 4;
 const WEDGES = 4;
-const MODIFIER_S = 3.2;
 
 /** The spread ring dims this long after the last shot. */
 const RING_IDLE_S = 0.8;
@@ -183,6 +191,62 @@ export function bossStateLine(phase: number, hp01: number): string {
   return hp <= 0 ? 'BOSS DOWN' : `BOSS · PHASE ${p}/3 · ${hp}%`;
 }
 
+/**
+ * The budget panel's contents (hudmodel.budgetPanel), for the HUD's corner and the perk draft's readback:
+ * the POWER bar, the typed sentence with each idea's cost after its words, the line items with a bar for
+ * their share of the budget, what was not understood, and an edit's before → after.
+ */
+export function budgetNodes(p: BudgetPanel, maxRows = 6): HTMLElement[] {
+  const el = (tag: string, cls: string, txt?: string): HTMLElement => {
+    const e = document.createElement(tag);
+    e.className = cls;
+    if (txt !== undefined) e.textContent = txt;
+    return e;
+  };
+  const head = el('div', 'hud-budget-head');
+  head.append(el('span', 'hud-budget-title', 'POWER'), el('span', 'hud-budget-sum', `${p.spent}/${p.total} pts${p.tuning > 0 ? ` · +${p.tuning} tuning` : ''}`));
+  const bar = el('div', 'hud-budget-bar');
+  for (const sg of p.segments) {
+    const seg = el('div', `hud-seg k-${sg.kind}${sg.refund ? ' refund' : ''}`);
+    seg.style.flexGrow = String(Math.max(0.02, sg.w));
+    seg.title = sg.words;
+    bar.appendChild(seg);
+  }
+  head.appendChild(bar);
+  const said = el('div', 'hud-budget-said');
+  for (const part of p.sentence) {
+    if (part.status === null) { said.appendChild(document.createTextNode(part.text)); continue; }
+    const sp = el('span', `rb rb-${part.status}`, part.text);
+    if (part.became) sp.title = part.became;
+    said.appendChild(sp);
+    // What the words cost, right after them.
+    if (part.cost) said.appendChild(el('span', 'rb-cost', part.cost));
+  }
+  const list = el('div', 'hud-budget-items');
+  for (const it of p.items.slice(0, maxRows)) {
+    const row = el('div', `hud-budget-row k-${it.kind}${it.guess ? ' guess' : ''}`);
+    row.title = it.became;
+    // Its share of the whole budget, as a bar in its colour.
+    const share = el('span', 's');
+    const fill = el('i', '');
+    fill.style.width = `${Math.round(it.share * 100)}%`;
+    share.appendChild(fill);
+    row.append(el('span', 'w', it.words), share, el('span', 'c', it.cost));
+    list.appendChild(row);
+  }
+  if (p.items.length > maxRows) list.appendChild(el('div', 'hud-budget-row more', `+${p.items.length - maxRows} more`));
+  const parts: HTMLElement[] = [head, said];
+  if (p.unknown.length > 0) parts.push(el('div', 'hud-budget-unknown', `not understood: ${p.unknown.join(', ')}`));
+  parts.push(list);
+  if (p.diff.length > 0) {
+    const diff = el('div', 'hud-budget-diff');
+    for (const d of p.diff.slice(0, 6)) diff.appendChild(el('span', `d ${d.better ? 'good' : 'bad'}`, `${d.label} ${d.from}→${d.to} ${d.arrow}`));
+    parts.push(diff);
+  }
+  if (p.trade) parts.push(el('div', 'hud-budget-trade', p.trade));
+  return parts;
+}
+
 export function createHud(root: HTMLElement): GameHud {
   root.classList.add('hud');
   const vignette = div(root, 'hud-vignette');
@@ -196,9 +260,29 @@ export function createHud(root: HTMLElement): GameHud {
   const wave = div(topLeft, 'hud-wave');
   const model = div(topLeft, 'hud-model');
   const buffs = div(topLeft, 'hud-buffs');
+  const roomMods = div(topLeft, 'hud-roommods');
   const curses = div(topLeft, 'hud-curses');
   curses.hidden = true;
   buffs.hidden = true;
+  roomMods.hidden = true;
+
+  // The HUD's scale and the top-centre stack (hudmodel.hudLayout), as CSS variables index.html sizes by.
+  let bossOnNow = false;
+  let layoutKey = '';
+  function relayout(): void {
+    const L = hudLayout(window.innerWidth, window.innerHeight, bossOnNow);
+    const key = `${L.k}|${L.bossTop}|${L.objTop}|${L.modsTop}|${L.bannerTop}|${L.below}`;
+    if (key === layoutKey) return;
+    layoutKey = key;
+    root.style.setProperty('--k', String(L.k));
+    root.style.setProperty('--boss-top', `${L.bossTop}px`);
+    root.style.setProperty('--obj-top', `${L.objTop}px`);
+    root.style.setProperty('--mods-top', `${L.modsTop}px`);
+    root.style.setProperty('--banner-top', `${L.bannerTop}px`);
+    root.classList.toggle('hud-narrow', L.below);
+  }
+  relayout();
+  window.addEventListener('resize', relayout);
 
   // Top centre.
   const banner = div(root, 'hud-banner');
@@ -283,50 +367,7 @@ export function createHud(root: HTMLElement): GameHud {
     budgetEl.classList.toggle('open', open);
   }
   function drawBudget(p: BudgetPanel): void {
-    const el = (tag: string, cls: string, txt?: string): HTMLElement => {
-      const e = document.createElement(tag);
-      e.className = cls;
-      if (txt !== undefined) e.textContent = txt;
-      return e;
-    };
-    const head = el('div', 'hud-budget-head');
-    head.append(el('span', 'hud-budget-title', 'POWER'), el('span', 'hud-budget-sum', `${p.spent}/${p.total}${p.tuning > 0 ? ` · +${p.tuning} tuning` : ''}`));
-    const bar = el('div', 'hud-budget-bar');
-    for (const sg of p.segments) {
-      const seg = el('div', `hud-seg k-${sg.kind}${sg.refund ? ' refund' : ''}`);
-      seg.style.flexGrow = String(Math.max(0.02, sg.w));
-      seg.title = sg.words;
-      bar.appendChild(seg);
-    }
-    head.appendChild(bar);
-    const said = el('div', 'hud-budget-said');
-    for (const part of p.sentence) {
-      if (part.status === null) { said.appendChild(document.createTextNode(part.text)); continue; }
-      const sp = el('span', `rb rb-${part.status}`, part.text);
-      if (part.became) sp.title = part.became;
-      said.appendChild(sp);
-    }
-    const list = el('div', 'hud-budget-items');
-    const MAX_ROWS = 6;
-    for (const it of p.items.slice(0, MAX_ROWS)) {
-      const row = el('div', `hud-budget-row k-${it.kind}${it.guess ? ' guess' : ''}`);
-      row.title = it.became;
-      row.append(el('span', 'w', it.words), el('span', 'c', it.cost));
-      list.appendChild(row);
-    }
-    if (p.items.length > MAX_ROWS) list.appendChild(el('div', 'hud-budget-row more', `+${p.items.length - MAX_ROWS} more`));
-    const parts: HTMLElement[] = [head, said];
-    if (p.unknown.length > 0) parts.push(el('div', 'hud-budget-unknown', `not understood: ${p.unknown.join(', ')}`));
-    parts.push(list);
-    if (p.diff.length > 0) {
-      const diff = el('div', 'hud-budget-diff');
-      for (const d of p.diff.slice(0, 6)) {
-        diff.appendChild(el('span', `d ${d.better ? 'good' : 'bad'}`, `${d.label} ${d.from}→${d.to} ${d.arrow}`));
-      }
-      parts.push(diff);
-    }
-    if (p.trade) parts.push(el('div', 'hud-budget-trade', p.trade));
-    budgetEl.replaceChildren(...parts);
+    budgetEl.replaceChildren(...budgetNodes(p));
   }
   const health = div(root, 'hud-health');
   const pipEls = Array.from({ length: MAX_PIPS }, () => div(health, 'hud-pip'));
@@ -454,7 +495,26 @@ export function createHud(root: HTMLElement): GameHud {
     shield: null as boolean | null, boost: null as boolean | null,
     shape: '' as string, ring: NaN, land: NaN, chargeFill: NaN, chargeFull: null as boolean | null,
   };
-  let modsLeft = 0;
+  const banners = new BannerQueue();
+  let bannerVersion = banners.version;
+  /** Draws the banner card showing now (or hides the banner when the queue is done). */
+  function showBannerCard(): void {
+    const m = banners.current;
+    if (!m) { mods.hidden = true; return; }
+    const el = document.createElement('div');
+    el.className = `hud-mod${m.boss ? ' boss' : ''}`;
+    const l = document.createElement('div');
+    l.className = 'hud-mod-label';
+    l.textContent = m.label;
+    const b = document.createElement('div');
+    b.className = 'hud-mod-blurb';
+    b.textContent = m.blurb;
+    el.append(l, b);
+    mods.replaceChildren(el);
+    mods.hidden = false;
+    // In from just above (a translate only: the HUD's scale property stays the box's own).
+    mods.animate([{ transform: 'translate(-50%, -8px)', opacity: 0 }, { transform: 'translate(-50%, 0)', opacity: 1 }], { duration: 200, easing: 'ease-out' });
+  }
 
   const arena: ArenaHud = {
     frame(f, dt) {
@@ -496,6 +556,8 @@ export function createHud(root: HTMLElement): GameHud {
       if (showBoss !== shown.boss) {
         shown.boss = showBoss; boss.hidden = !showBoss; shown.bossPhase = -1;
         root.classList.toggle('hud-boss-on', showBoss);
+        bossOnNow = showBoss;
+        relayout();
         if (!showBoss) text(enemies, enemiesText);
       }
       if (showBoss) {
@@ -626,9 +688,11 @@ export function createHud(root: HTMLElement): GameHud {
         if (left < 0.6) (feedEl.lastElementChild as HTMLElement | null)?.style.setProperty('opacity', (left / 0.6).toFixed(2));
       }
 
-      if (modsLeft > 0) {
-        modsLeft -= dt;
-        if (modsLeft <= 0) mods.hidden = true;
+      // The room's banner cards, one at a time.
+      banners.step(dt);
+      if (banners.version !== bannerVersion) {
+        bannerVersion = banners.version;
+        showBannerCard();
       }
     },
     kill(t, tone) { feed.push(t, tone); },
@@ -708,36 +772,27 @@ export function createHud(root: HTMLElement): GameHud {
       }
     },
     modifiers(items) {
-      if (items.length === 0) { mods.hidden = true; modsLeft = 0; return; }
-      mods.replaceChildren(...items.map((m) => {
-        const el = document.createElement('div');
-        el.className = 'hud-mod';
-        const l = document.createElement('div');
-        l.className = 'hud-mod-label';
-        l.textContent = m.label;
-        const b = document.createElement('div');
-        b.className = 'hud-mod-blurb';
-        b.textContent = m.blurb;
-        el.append(l, b);
-        return el;
-      }));
-      mods.hidden = false;
-      modsLeft = MODIFIER_S;
-      mods.animate([{ transform: 'translate(-50%, 0) scale(1.4)', opacity: 0 }, { transform: 'translate(-50%, 0) scale(1)', opacity: 1 }], { duration: 260, easing: 'ease-out' });
+      banners.set(items);
+      const line = roomModsLine(items);
+      text(roomMods, line);
+      roomMods.hidden = line === '';
     },
     reset() {
       feed.clear();
       toasts.replaceChildren();
       calloutAnim?.cancel();
       calloutEl.hidden = true;
-      mods.hidden = true;
-      modsLeft = 0;
+      banners.clear();
+      text(roomMods, '');
+      roomMods.hidden = true;
       for (let i = 0; i < ARROWS; i++) { arrowEls[i]!.hidden = true; arrowShown[i]!.on = false; }
       for (const w of wedges) w.getAnimations().forEach((a) => a.cancel());
     },
   };
 
+  let lastBudget: BudgetPanel | null = null;
   const hud: GameHud = {
+    get lastBudget() { return lastBudget; },
     bossDefeated() {
       // The banner holds the centre: combo callouts under it wait their turn (dropped while it shows).
       calloutShown = { text: 'BOSS DEFEATED', base: 'BOSS DEFEATED', count: 1, prio: calloutPriority('BOSS DEFEATED', 3), at: hudClock + 1.7 };
@@ -812,6 +867,7 @@ export function createHud(root: HTMLElement): GameHud {
     },
     setBudget(p, mode = 'fresh') {
       budgetHeld = mode === 'hold' && p !== null;
+      lastBudget = p;
       if (!p) { clearTimeout(budgetTimer); budgetEl.hidden = true; budgetFresh = false; syncBudget(); return; }
       drawBudget(p);
       budgetEl.hidden = false;

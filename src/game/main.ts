@@ -58,7 +58,7 @@ import { Fx } from './render/fx';
 import { MultiKill, hitMarkerScale, multiKillName } from './render/feel';
 import { GunView, viewKey } from './render/gunview';
 import { setPlayerTyped } from './render/guntheme';
-import { bossLabel, gunNote } from './hudmodel';
+import { bossLabel, gunNote, type BannerItem } from './hudmodel';
 import { GameScene, type ArenaLayout } from './render/scene';
 import { ShotLayer } from './render/shots';
 import { desperationLook } from './render/flightfx';
@@ -601,8 +601,8 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
       shownCombo = st.combo;
       if (fighting && bannerRoom !== st.room) {
         bannerRoom = st.room;
-        const items = st.modifiers.map((k) => MODIFIER_INFO[k]);
-        if (st.kind === 'boss') { const b = bossFor(st.act); items.unshift({ label: b.name.toUpperCase(), blurb: b.title }); }
+        const items: BannerItem[] = st.modifiers.map((k) => MODIFIER_INFO[k]);
+        if (st.kind === 'boss') { const b = bossFor(st.act); items.unshift({ label: b.name.toUpperCase(), blurb: b.title, boss: true }); }
         // The room's elite mutators ("Splitting charger") join the arena's modifiers.
         for (const m of run.mutators()) items.push({ label: m.toUpperCase(), blurb: 'Elite mutator' });
         hud.arena.modifiers(items);
@@ -661,7 +661,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
           pick: (id) => { run.pickPerk(id); learn('perkTaken'); after(); },
           reroll: () => { run.reroll(); after(); },
           skip: () => { run.skipPerk(); after(); },
-        }, run.state.phase === 'building', tip('draft'));
+        }, run.state.phase === 'building', tip('draft'), hud.lastBudget);
         return;
       }
       case 'map': screens.map(mapView(p), {

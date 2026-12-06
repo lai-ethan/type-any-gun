@@ -8,11 +8,21 @@
   <style>
     html, body { margin: 0; height: 100%; overflow: hidden; background: #1d2230; }
     #game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
-    .hud { position: fixed; inset: 0; pointer-events: none; color: #f2f2f2;
+    /* --k is the HUD's scale (hud.ts from hudmodel.hudLayout: 1 at 1280 × 720, 1.25 at 1600 × 900, 1.5 at 1920 × 1080).
+       The corner blocks and the centre lines are drawn at their 1280 × 720 sizes and scaled by it (the `scale` property,
+       which leaves their own transforms and animations alone); --boss-top, --obj-top, --mods-top and --banner-top
+       stack the top-centre column so nothing there ever overlaps. */
+    .hud { --k: 1; position: fixed; inset: 0; pointer-events: none; color: #f2f2f2;
       font: 15px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace; text-shadow: 0 1px 2px #000; }
+    .hud-tl, .hud-boss, .hud-banner, .hud-mods, .hud-toasts, .hud-paused, .hud-box, .hud-move, .scr-objective, .scr-tutorial, .scr-toast { scale: var(--k); transform-origin: 0 0; }
+    .hud-tr { scale: var(--k); transform-origin: 100% 0; }
+    .hud-health, .hud-corner { scale: var(--k); transform-origin: 0 100%; }
+    .hud-move { transform-origin: 0 100%; }
+    .hud-ammo { scale: var(--k); transform-origin: 100% 100%; }
     /* Top left: room, enemies, wave, model. */
-    .hud-tl { position: absolute; top: 10px; left: 12px; display: flex; flex-direction: column; gap: 2px; max-width: calc(100vw - 120px);
-      padding: 5px 10px 6px; border-radius: 6px; background: linear-gradient(90deg, rgba(8, 10, 18, 0.42), rgba(8, 10, 18, 0.16)); }
+    .hud-tl { position: absolute; top: 10px; left: 12px; display: flex; flex-direction: column; gap: 2px; max-width: min(400px, calc((100vw - 120px) / var(--k)));
+      box-sizing: border-box; padding: 5px 10px 6px; border-radius: 6px; background: linear-gradient(90deg, rgba(8, 10, 18, 0.42), rgba(8, 10, 18, 0.16)); }
+    .hud-roommods { font-size: 10px; font-weight: 800; letter-spacing: 0.06em; color: #ffb04a; margin-top: 2px; }
     .hud-room { font-weight: 800; font-size: 20px; letter-spacing: 0.12em; }
     .hud-enemies { font-weight: bold; color: #ffd36a; }
     .hud-wave { font-size: 12px; opacity: 0.8; letter-spacing: 0.08em; }
@@ -20,9 +30,9 @@
     .hud-curses { font-size: 11px; color: #ff9a8a; margin-top: 3px; }
     .hud-buffs { font-size: 11px; opacity: 0.7; margin-top: 4px; }
     /* Top centre: banner, boss bar. */
-    .hud-banner { position: absolute; left: 50%; top: 84px; transform: translateX(-50%); padding: 6px 14px;
+    .hud-banner { position: absolute; left: 50%; top: var(--banner-top, 52px); transform: translateX(-50%); padding: 6px 14px;
       background: rgba(0, 0, 0, 0.55); border-radius: 6px; font-weight: bold; white-space: nowrap; }
-    .hud-boss { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); width: min(560px, 60vw); text-align: center; }
+    .hud-boss { position: absolute; left: 50%; top: var(--boss-top, 12px); transform: translateX(-50%); width: min(420px, calc(92vw / var(--k))); text-align: center; }
     .hud-boss-name { font-weight: 800; letter-spacing: 0.3em; font-size: 14px; color: #ff8aa8; }
     .hud-boss-bar { height: 14px; margin-top: 4px; background: rgba(0, 0, 0, 0.6); border: 2px solid #1a0a10; box-shadow: 0 0 0 1px #ff4a7a; }
     .hud-boss-fill { height: 100%; transform-origin: left; background: linear-gradient(#ff5a7a, #c0103a); }
@@ -35,12 +45,6 @@
     .hud-defeated-title { font-weight: 900; font-size: clamp(26px, 6vw, 64px); letter-spacing: 0.14em; color: #ffd23f;
       text-shadow: 0 2px 0 #7a4a00, 0 0 18px rgba(255, 180, 40, 0.55), 0 2px 6px #000; }
     .hud-defeated-name { margin-top: 4px; font-size: clamp(12px, 1.8vw, 18px); letter-spacing: 0.4em; color: #ffe9a8; opacity: 0.85; }
-    /* Narrower than the top-left block and the bar side by side: the bar drops below the block (never over it). */
-    @media (max-width: 1320px) {
-      .hud-boss { top: 104px; width: min(560px, 84vw); }
-      .hud-boss-on .hud-banner { top: 170px; }
-    }
-    @media (max-width: 1320px) and (max-height: 640px) { .hud-boss { top: 96px; } .hud-boss-name { font-size: 12px; } .hud-boss-bar { height: 10px; } }
     /* Top right: score, combo, kill feed. */
     .hud-tr { position: absolute; top: 12px; right: 16px; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
     .hud-score { font-size: 28px; font-weight: 800; letter-spacing: 0.04em; transform-origin: right; }
@@ -116,12 +120,12 @@
     .hud-hit.kill .hud-hit-2 { transform: rotate(225deg) translateX(9px); }
     .hud-hit.kill .hud-hit-3 { transform: rotate(315deg) translateX(9px); }
     /* Multi-kill and combo callouts, big and short, above the crosshair. */
-    .hud-callout { position: absolute; left: 50%; top: 31%; transform: translate(-50%, 0); font-weight: 900; font-size: 30px; letter-spacing: 0.1em;
+    .hud-callout { position: absolute; left: 50%; top: 31%; transform: translate(-50%, 0); font-weight: 900; font-size: calc(30px * var(--k)); letter-spacing: 0.1em;
       white-space: nowrap; font-style: italic; color: #fff; text-shadow: 0 2px 0 #000, 0 0 10px rgba(0, 0, 0, 0.6); pointer-events: none; }
-    .hud-callout.tier-2 { color: #ffd23f; font-size: 34px; text-shadow: 0 2px 0 #000, 0 0 14px #ff9a00; }
-    .hud-callout.tier-3 { color: #ff6a2a; font-size: 40px; text-shadow: 0 2px 0 #000, 0 0 18px #ff2a00; }
-    .hud-callout.head { color: #ffd23f; font-size: 32px; letter-spacing: 0.18em; text-shadow: 0 2px 0 #000, 0 0 12px #ff7a00; }
-    @media (max-height: 720px) { .hud-callout { font-size: 24px; top: 29%; } .hud-callout.tier-2 { font-size: 27px; } .hud-callout.tier-3 { font-size: 31px; } }
+    .hud-callout.tier-2 { color: #ffd23f; font-size: calc(34px * var(--k)); text-shadow: 0 2px 0 #000, 0 0 14px #ff9a00; }
+    .hud-callout.tier-3 { color: #ff6a2a; font-size: calc(40px * var(--k)); text-shadow: 0 2px 0 #000, 0 0 18px #ff2a00; }
+    .hud-callout.head { color: #ffd23f; font-size: calc(32px * var(--k)); letter-spacing: 0.18em; text-shadow: 0 2px 0 #000, 0 0 12px #ff7a00; }
+    @media (max-height: 720px) { .hud-callout { font-size: calc(24px * var(--k)); top: 29%; } .hud-callout.tier-2 { font-size: calc(27px * var(--k)); } .hud-callout.tier-3 { font-size: calc(31px * var(--k)); } }
     /* Damage direction: wedges on a ring round the crosshair, rotated to where the hit came from. */
     .hud-wedges { position: absolute; left: 50%; top: 50%; width: 0; height: 0; }
     .hud-wedge { position: absolute; left: -45px; top: -150px; width: 90px; height: 150px; opacity: 0; transform-origin: 45px 150px; }
@@ -143,13 +147,13 @@
     .hud-toast.hazard { color: #ff6a2a; }
     .hud-toast.phase { color: #ff8aa8; font-size: 24px; background: rgba(30, 0, 10, 0.8); border: 1px solid #ff4a7a; text-shadow: 0 0 8px #ff1a5a, 0 1px 2px #000; }
     .hud-toast.info { color: #ffd23f; font-size: 22px; }
-    .hud-mods { position: absolute; left: 50%; top: 13%; transform: translateX(-50%); display: flex; gap: 18px; }
+    /* The room's banner: one card at a time (hudmodel.BannerQueue), under the boss bar and the objective chip. */
+    .hud-mods { position: absolute; left: 50%; top: var(--mods-top, 13%); transform: translateX(-50%); display: flex; max-width: calc(92vw / var(--k)); }
     .hud-mod { text-align: center; padding: 8px 18px; background: rgba(10, 8, 20, 0.7); border-top: 3px solid #ff5a3c; border-bottom: 3px solid #ff5a3c; }
-    .hud-mod-label { font-size: 30px; font-weight: 900; letter-spacing: 0.14em; color: #ffcf4a; }
+    .hud-mod.boss { border-color: #ff4a7a; background: rgba(30, 4, 14, 0.78); }
+    .hud-mod-label { font-size: 30px; font-weight: 900; letter-spacing: 0.14em; color: #ffcf4a; white-space: nowrap; }
     .hud-mod-blurb { font-size: 14px; opacity: 0.85; }
-    /* A small window: the modifier banner sits lower and smaller, clear of the top-left HUD. */
-    @media (max-width: 760px) { .hud-mods { top: 20%; gap: 8px; flex-wrap: wrap; justify-content: center; width: 92vw; }
-      .hud-mod { padding: 4px 10px; } .hud-mod-label { font-size: 18px; } .hud-mod-blurb { font-size: 11px; } }
+    @media (max-width: 760px) { .hud-mod { padding: 4px 10px; } .hud-mod-label { font-size: 18px; } .hud-mod-blurb { font-size: 11px; } }
     /* Low health: the screen edge reddens; at one pip it pulses. */
     .hud-vignette { position: absolute; inset: 0; opacity: 0; transition: opacity 0.3s;
       background: radial-gradient(ellipse at center, rgba(160, 0, 0, 0) 55%, rgba(200, 0, 0, 0.55) 100%); }
@@ -164,9 +168,9 @@
     .hud-chip { margin-left: 8px; font-size: 11px; font-weight: bold; padding: 1px 6px; border-radius: 3px; }
     .hud-chip-shield { background: #2a8cff; }
     .hud-chip-boost { background: #e0a000; color: #1a1000; text-shadow: none; }
-    .hud-corner { position: absolute; left: 16px; bottom: 48px; max-width: 42vw; }
+    .hud-corner { position: absolute; left: 16px; bottom: calc(16px + 32px * var(--k)); max-width: calc(42vw / var(--k)); }
     /* The run and range send at most six lines (clipPrompts); the height cap keeps long wrapped prompts low too. */
-    .hud-prompts { max-height: 38vh; overflow: hidden; }
+    .hud-prompts { max-height: calc(30vh / var(--k)); overflow: hidden; }
     .hud-prompts div:first-child { font-size: 17px; }
     .hud-prompts div + div { color: #9fe3a8; }
     .hud-description { margin-top: 6px; opacity: 0.8; font-size: 13px; }
@@ -174,16 +178,16 @@
     .hud-gunnote.same { color: #ffb86a; }
     /* The budget panel: the typed sentence underlined by what each span became, the power bar, its items and an edit's diff.
        Folded to the one-line bar in a fight; open for a few seconds after a build or edit, and while paused or typing. */
-    .hud-budget { margin-top: 5px; width: min(340px, 52vw); font-size: 11px; line-height: 1.35; }
-    .hud-budget:not(.open) { width: min(240px, 36vw); }
+    .hud-budget { margin-top: 5px; width: min(360px, calc(52vw / var(--k))); font-size: 11px; line-height: 1.35; }
+    .hud-budget:not(.open) { width: min(240px, calc(36vw / var(--k))); }
     .hud-budget-head { display: flex; align-items: center; gap: 6px; }
     .hud-budget-title { font-weight: bold; letter-spacing: 0.12em; font-size: 9px; opacity: 0.7; }
     .hud-budget-sum { font-size: 9px; opacity: 0.6; order: 3; }
     .hud-budget-bar { flex: 1; display: flex; height: 7px; gap: 1px; background: rgba(0, 0, 0, 0.45); border-radius: 2px; overflow: hidden; }
     .hud-seg { min-width: 2px; }
     .hud-seg.refund { background-image: repeating-linear-gradient(45deg, rgba(0,0,0,0.55) 0 2px, transparent 2px 4px) !important; }
-    .k-damage { --k: #ff8a5c; } .k-handling { --k: #6cc6ff; } .k-effect { --k: #c48bff; } .k-utility { --k: #7be38f; } .k-drawback { --k: #b9b9b9; } .k-look { --k: #6a7080; }
-    .hud-seg { background: var(--k); }
+    .k-damage { --kc: #ff8a5c; } .k-handling { --kc: #6cc6ff; } .k-effect { --kc: #c48bff; } .k-utility { --kc: #7be38f; } .k-drawback { --kc: #b9b9b9; } .k-look { --kc: #6a7080; }
+    .hud-seg { background: var(--kc); }
     .hud-budget-said, .hud-budget-unknown, .hud-budget-items, .hud-budget-diff, .hud-budget-trade { display: none; }
     .hud-budget.open .hud-budget-said, .hud-budget.open .hud-budget-unknown, .hud-budget.open .hud-budget-diff, .hud-budget.open .hud-budget-trade { display: block; }
     .hud-budget.open .hud-budget-items { display: grid; }
@@ -197,10 +201,14 @@
     .rb-filler { text-decoration: none; opacity: 0.55; }
     .rb-unknown { text-decoration-color: #ff6b6b; text-decoration-style: wavy; color: #ffb0a8; }
     .hud-budget-unknown { color: #ff9a90; font-weight: bold; }
-    .hud-budget-items { grid-template-columns: 1fr auto; column-gap: 10px; margin-top: 3px; }
+    .hud-budget-items { grid-template-columns: 1fr 56px auto; column-gap: 8px; row-gap: 1px; margin-top: 3px; align-items: center; }
     .hud-budget-row { display: contents; }
-    .hud-budget-row .w { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; border-left: 3px solid var(--k); padding-left: 5px; }
-    .hud-budget-row .c { text-align: right; font-variant-numeric: tabular-nums; font-weight: bold; color: var(--k); }
+    .hud-budget-row .w { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; border-left: 3px solid var(--kc); padding-left: 5px; }
+    .hud-budget-row .s { height: 5px; background: rgba(255, 255, 255, 0.08); border-radius: 2px; overflow: hidden; }
+    .hud-budget-row .s i { display: block; height: 100%; background: var(--kc); }
+    .hud-budget-row .c { text-align: right; font-variant-numeric: tabular-nums; font-weight: bold; color: var(--kc); min-width: 3.2em; }
+    /* Each typed idea's cost, right after its words in the sentence. */
+    .rb-cost { margin: 0 4px 0 2px; font-size: 0.82em; font-weight: bold; color: #ffd36a; vertical-align: 0.25em; }
     .hud-budget-row.guess .w { font-style: italic; }
     .hud-budget-row.more { display: block; grid-column: 1 / -1; opacity: 0.6; }
     .hud-budget-diff { margin-top: 4px; }
@@ -239,7 +247,7 @@
     .hud-paused { position: absolute; left: 50%; top: 38%; transform: translateX(-50%); padding: 10px 16px;
       background: rgba(0, 0, 0, 0.55); border-radius: 6px; }
     /* The text box sits above the crosshair, clear of the weapon and the lower-left prompts, gun name and health. */
-    .hud-box { position: absolute; left: 50%; top: max(118px, 24%); transform: translateX(-50%); width: min(600px, 88vw); box-sizing: border-box;
+    .hud-box { position: absolute; left: 50%; top: max(118px, 24%); transform: translateX(-50%); width: min(600px, calc(88vw / var(--k))); box-sizing: border-box;
       pointer-events: auto; background: rgba(10, 12, 18, 0.9); border: 1px solid #4a5262; border-radius: 8px; padding: 14px 16px; }
     .hud-box label span { display: block; margin-bottom: 8px; font-weight: bold; }
     .hud-box input { width: 100%; box-sizing: border-box; font: inherit; font-size: 18px; color: #fff;
@@ -320,10 +328,50 @@
     .scr-hero-keys { margin-top: 14px; }
     /* Long screens: the action row stays in view at the bottom (sticky) and the rest scrolls, with a visible bar. */
     .scr-panel { scrollbar-width: thin; scrollbar-color: #6b7488 transparent; }
+    /* An opaque footer with a rule above it: what scrolls under it is hidden cleanly (never half-covered text), and the scrollbar says there is more. */
     .scr-panel > .scr-row:last-child, .scr-panel > .scr-actions { position: sticky; bottom: -18px; z-index: 3; margin-bottom: -18px; padding: 10px 0 14px;
-      background: linear-gradient(180deg, rgba(10, 12, 18, 0), rgba(10, 12, 18, 0.97) 30%); }
+      background: rgb(10, 12, 18); box-shadow: 0 -1px 0 #2e3546, 0 -10px 12px -4px rgba(10, 12, 18, 0.9); }
+    .scr-panel > .scr-actions:not(:last-child) { position: static; margin-bottom: 0; box-shadow: none; background: none; }
+    /* The run end: the card shrinks on a short window so the XP and unlocks fit above the footer. */
+    /* On a wide window the run end puts the card beside the XP and unlocks (not above them), so everything fits above the footer. */
+    @media (min-width: 900px) {
+      .scr-p-victory, .scr-p-runend { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); column-gap: 18px; align-items: start; }
+      .scr-p-victory > *, .scr-p-runend > * { grid-column: 1 / -1; }
+      .scr-p-victory > .scr-cardimg, .scr-p-runend > .scr-cardimg { grid-column: 1; grid-row: span 2; }
+      .scr-p-victory > .scr-record, .scr-p-runend > .scr-record { grid-column: 2; justify-self: start; margin-top: 10px; }
+      .scr-p-victory > .scr-cols, .scr-p-runend > .scr-cols { grid-column: 2; flex-direction: column; flex-wrap: nowrap; }
+      .scr-p-victory > .scr-cols > *, .scr-p-runend > .scr-cols > * { flex: 0 0 auto; }
+      .scr-cardimg .death-card-image { max-height: none; }
+    }
+    @media (max-height: 820px) { .scr-p-victory .scr-title { font-size: 30px; } }
     .scr-p-hangar .scr-hangar-top { position: sticky; top: -18px; z-index: 3; margin-top: -18px; padding: 14px 0 10px; background: rgba(10, 12, 18, 0.98); }
     .scr-cards { display: grid !important; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+    /* Three cards, always one row of three (never two and an orphan): narrow windows shrink the cards instead. */
+    .scr-cards.scr-cards-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    @media (max-width: 760px) {
+      .scr-cards.scr-cards-3 { gap: 6px; }
+      .scr-cards-3 .scr-card { padding: 22px 7px 8px; min-height: 0; }
+      .scr-cards-3 .scr-card-name { font-size: 13px; overflow-wrap: anywhere; }
+      .scr-cards-3 .scr-card-blurb { font-size: 11px; }
+      .scr-cards-3 .scr-card-rarity { font-size: 9px; letter-spacing: 0.06em; }
+      .scr-cards-3 .scr-card .scr-key { top: 4px; right: 4px; }
+    }
+    /* The draft's readback: what the game read from the words, what each idea cost (the HUD's budget panel, opened). */
+    .scr-readback { margin-top: 10px; }
+    .scr-readback .scr-box-title { font-size: 12px; margin-bottom: 4px; }
+    .scr-readback .hud-budget { width: auto; max-width: 620px; margin-top: 0; font-size: 12px; }
+    /* Card text starts at the top, whatever its length (a button centres its content by default). */
+    .scr-card { display: flex; flex-direction: column; justify-content: flex-start; }
+    .scr-readback .hud-budget-said { font-size: 13px; }
+    /* The cache's reveal. */
+    .scr-loot { display: flex; align-items: center; gap: 14px; margin-top: 14px; flex-wrap: wrap; }
+    .scr-loot-crate { font-size: 46px; line-height: 1; color: #ffb06a; text-shadow: 0 0 14px rgba(255, 176, 106, 0.5); }
+    .scr-loot-crate.open { color: #ffd36a; }
+    .scr-loot-scrap { font-size: 30px; font-weight: 900; color: #ffd36a; font-variant-numeric: tabular-nums; }
+    .scr-loot-scrap span { font-size: 15px; font-weight: bold; opacity: 0.8; }
+    .scr-loot-perk { --rarity: #c8d0dc; padding: 6px 12px; border: 2px solid var(--rarity); border-radius: 6px; color: var(--rarity); font-weight: 900;
+      letter-spacing: 0.1em; box-shadow: 0 0 14px var(--rarity); background: rgba(0, 0, 0, 0.35); }
+    .scr-p-cache .scr-hint { transition: opacity 0.3s; }
     .scr-node.boss .scr-node-label { white-space: normal; }
     @media (max-height: 760px) {
       .scr-panel { padding-top: 14px; padding-bottom: 14px; max-height: 96vh; }
@@ -334,12 +382,8 @@
     }
     /* Narrow windows: the map tightens (no blurbs; the node's title says it) and scrolls sideways before it ever clips. */
     @media (max-width: 760px) {
-      .scr-map { gap: 8px; overflow-x: auto; padding-bottom: 4px; }
-      .scr-map-col { min-width: 62px; }
-      .scr-node { padding: 6px 2px; }
-      .scr-node-label { font-size: 9px; letter-spacing: -0.02em; white-space: nowrap; }
-      .scr-node-blurb { display: none; }
-      .scr-node-glyph { font-size: 18px; }
+      .scr-map { gap: 6px; overflow-x: auto; padding-bottom: 4px; }
+      .scr-map-col { min-width: 0; }
       .scr-panel { padding: 14px 14px; }
       .scr-title { font-size: 19px; }
     }
@@ -354,6 +398,12 @@
     .scr-node-glyph { font-size: 22px; line-height: 1.1; }
     .scr-node-label { font-weight: bold; font-size: 13px; }
     .scr-node-blurb { font-size: 11px; opacity: 0.7; margin-top: 3px; }
+    /* The card's face (screenmodel.nodeFace): a risk tag and two or three short numbers, readable at any map width. */
+    .scr-node-risk { display: inline-block; margin-top: 4px; padding: 0 5px; border-radius: 3px; font-size: 10px; font-weight: 800; letter-spacing: 0.06em;
+      color: #10141c; text-shadow: none; white-space: nowrap; }
+    .scr-node-risk.safe { background: #6aff8a; } .scr-node-risk.low { background: #bfe86a; } .scr-node-risk.med { background: #ffcf4a; } .scr-node-risk.high { background: #ff6a5a; }
+    .scr-node-face { margin-top: 3px; font-size: 11px; line-height: 1.3; color: #dfe6f5; white-space: nowrap; }
+    .scr-node-face div:first-child { font-weight: bold; }
     .scr-node.choice { border: 2px solid #ffd23f; background: #262414; animation: scr-glow 1.2s infinite alternate; }
     .scr-node.choice:hover { background: #3a3618; }
     .scr-node.done { border-color: #4ad86a; opacity: 0.8; }
@@ -362,6 +412,17 @@
     .scr-node.elite .scr-node-glyph { color: #ff7af0; } .scr-node.challenge .scr-node-glyph { color: #4ad8ff; }
     .scr-node.rest .scr-node-glyph { color: #6aff8a; } .scr-node.workshop .scr-node-glyph { color: #ffd23f; } .scr-node.cache .scr-node-glyph { color: #ffb06a; }
     .scr-node.boss { border-color: #ff4a7a; } .scr-node.boss .scr-node-glyph { color: #ff4a7a; }
+    /* Narrow windows: the map's cards tighten to their face (after the card rules above, so these win). */
+    @media (max-width: 760px) {
+      .scr-node { padding: 16px 1px 5px; min-width: 0; overflow: hidden; }
+      .scr-node .scr-key { top: 2px; left: 2px; font-size: 9px; padding: 0 3px; }
+      .scr-node-label { font-size: 10px; letter-spacing: -0.03em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .scr-node-blurb { display: none; }
+      .scr-node-glyph { font-size: 16px; }
+      .scr-node-risk { font-size: 8px; padding: 0 3px; letter-spacing: 0; }
+      .scr-node-face { font-size: 9px; letter-spacing: -0.03em; }
+      .scr-node-mods { font-size: 8px; letter-spacing: 0; overflow-wrap: anywhere; }
+    }
     @keyframes scr-glow { from { box-shadow: 0 0 4px rgba(255, 210, 63, 0.3); } to { box-shadow: 0 0 14px rgba(255, 210, 63, 0.7); } }
     .scr-cols { display: flex; gap: 14px; margin-top: 12px; flex-wrap: wrap; }
     .scr-cols > * { flex: 1 1 240px; }
@@ -418,12 +479,15 @@
     .scr-slider { display: grid; grid-template-columns: 70px 1fr; align-items: center; gap: 10px; font-size: 13px; }
     .scr-slider input { width: 100%; accent-color: #ffd23f; }
     .scr-p-victory .scr-title { font-size: 40px; color: #7aff8a; text-shadow: 0 0 18px rgba(122, 255, 138, 0.6); }
-    .scr-objective { position: absolute; left: 50%; top: 52px; transform: translateX(-50%); padding: 4px 14px; font-weight: 800; letter-spacing: 0.06em;
-      background: rgba(0, 30, 40, 0.7); border: 1px solid #4ad8ff; border-radius: 5px; color: #bff2ff; white-space: nowrap; }
+    /* The challenge's objective: a small chip at the top of the centre column for the whole room (hudmodel.hudLayout's objTop). */
+    .scr-objective { position: absolute; left: 50%; top: var(--obj-top, 12px); transform: translateX(-50%); padding: 3px 12px 3px 10px; font-size: 13px; font-weight: 800; letter-spacing: 0.04em;
+      background: rgba(0, 30, 40, 0.78); border: 1px solid #4ad8ff; border-radius: 13px; color: #bff2ff; white-space: nowrap;
+      max-width: calc(92vw / var(--k)); overflow: hidden; text-overflow: ellipsis; box-sizing: border-box; }
+    .scr-objective::before { content: '◎ '; color: #4ad8ff; }
     .scr-objective.won { border-color: #7aff8a; color: #7aff8a; }
     .scr-objective.failed { border-color: #ff6a5a; color: #ff8a7a; opacity: 0.8; }
     .scr-tutorial { position: absolute; left: 50%; top: 58%; transform: translateX(-50%); padding: 5px 14px; font-size: 14px; color: #bff2ff;
-      background: rgba(0, 0, 0, 0.5); border-left: 3px solid #4ad8ff; white-space: nowrap; }
+      background: rgba(0, 0, 0, 0.5); border-left: 3px solid #4ad8ff; width: max-content; max-width: calc(88vw / var(--k)); box-sizing: border-box; }
     .scr-toast { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); padding: 6px 14px; background: rgba(60, 20, 10, 0.9); border: 1px solid #ff8a5a; border-radius: 5px; }
     [hidden] { display: none !important; }
   </style>

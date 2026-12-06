@@ -5,7 +5,7 @@
 
 import {
   ACT_SPECS, ARENA_MODIFIERS, BIOME_BY_ID, CHALLENGES, CHIPS, EMPTY_DRAFT_SCRAP, NODE_INFO, OBJECTIVES, PERK_BY_ID, START_BONUSES, STEPS_PER_ACT, TIERS, UNLOCK_TRACK,
-  bossFor, bossNext, cannotBuy, rollArenaModifiers, dailyBoard, nextUnlock, nodeRisk, currentPrompt, dailySpec, mapChoices, nextUnlockOf, priceOf, profileOf, twistsUpTo, validateLoadout,
+  bossFor, bossNext, cannotBuy, rollArenaModifiers, roomSetup, dailyBoard, nextUnlock, nodeRisk, currentPrompt, dailySpec, mapChoices, nextUnlockOf, priceOf, profileOf, twistsUpTo, validateLoadout,
   type MapNode, type NodeType, type Rarity, type RevealStep, type DailyBoardView, type RunProgress, type RunReport, type RunSummary, type SaveData, type TutorialContext, type WorkshopBuy,
 } from './progress/index';
 
@@ -30,6 +30,59 @@ export interface MapNodeView {
   next: string[];
   /** Combat rooms: the modifiers the room will have (the run rolls the same: rooms.ts actModifiers), by name. */
   mods: string[];
+  /** What the card's face says at any width: its risk and two or three short numbers (nodeFace). */
+  face?: NodeFace;
+}
+
+// ------------------------------------------------------------------ map card faces
+
+export type NodeRiskLevel = 'safe' | 'low' | 'med' | 'high';
+/** The map card's face: a risk tag and short lines (each at most NODE_FACE_CHARS), so the card never needs its blurb to be read. */
+export interface NodeFace { risk: NodeRiskLevel; riskText: string; lines: string[] }
+/** The longest face line: a 569 px wide map still fits it on its card at 10 px. */
+export const NODE_FACE_CHARS = 11;
+export const RISK_TEXT: Readonly<Record<NodeRiskLevel, string>> = { safe: 'NO FIGHT', low: 'LOW RISK', med: 'MED RISK', high: 'HIGH RISK' };
+
+/** `s` cut to `max` characters (an ellipsis takes the last), never longer. */
+export function fitLine(s: string, max = NODE_FACE_CHARS): string {
+  const t = s.trim().replace(/\s+/g, ' ');
+  return t.length <= max ? t : `${t.slice(0, Math.max(1, max - 1)).trimEnd()}…`;
+}
+
+/**
+ * A map card's face from its type, its risk/reward line (`blurb`, nodetext.nodeRisk: the numbers are read from
+ * it, so they stay the economy's), how many enemies its room sends (`foes`, null when not a fight or unknown) and
+ * which way its modifiers lean. Fights: Elite is high risk, a Fight or Challenge medium (low on the act's first
+ * step); a modifier that makes it harder raises it one, rooms whose modifiers only help lower it one.
+ */
+export function nodeFace(type: NodeType, step: number, blurb: string, foes: number | null, leans: readonly ('harder' | 'easier' | 'mixed')[] = []): NodeFace {
+  const scrap = /(~?\d+(?:[–-]\d+)?) scrap/.exec(blurb)?.[1];
+  const lines: string[] = [];
+  let risk: NodeRiskLevel = 'safe';
+  if (type === 'fight' || type === 'elite' || type === 'challenge') {
+    const order: NodeRiskLevel[] = ['low', 'med', 'high'];
+    let r = type === 'elite' ? 2 : step <= 0 ? 0 : 1;
+    if (leans.includes('harder')) r++;
+    else if (leans.length > 0 && leans.every((l) => l === 'easier')) r--;
+    risk = order[Math.max(0, Math.min(2, r))]!;
+    if (foes !== null && foes > 0) lines.push(`~${foes} foes`);
+    if (type === 'challenge') { if (scrap) lines.push(`+${scrap.replace(/^[+~]/, '')} if won`); }
+    else {
+      lines.push(/rare\+/.test(blurb) ? 'rare+ perk' : 'perk');
+      if (scrap) lines.push(`${scrap} scrap`);
+    }
+  } else if (type === 'cache') {
+    if (scrap) lines.push(`${scrap} scrap`);
+    lines.push(/perk/.test(blurb) ? 'maybe perk' : 'loot');
+  } else if (type === 'rest') {
+    const heal = /heal (\d+)/.exec(blurb)?.[1];
+    lines.push(heal ? `+${heal} pips` : 'heal', 'or +1 max');
+  } else if (type === 'workshop') {
+    lines.push('buy perks', 'and repairs');
+  } else {
+    lines.push('an offer', 'risk/prize');
+  }
+  return { risk, riskText: RISK_TEXT[risk], lines: lines.map((l) => fitLine(l)) };
 }
 export interface MapView {
   act: number; title: string; biome: string; biomeBlurb: string;
@@ -59,8 +112,15 @@ export function mapView(p: RunProgress): MapView {
     try { blurb = nodeRisk(n, p.act, p.mods); } catch { blurb = n.type === 'challenge' && n.objective ? OBJECTIVES[n.objective].brief(OBJECTIVES[n.objective].goal(p.act)) : info.blurb; }
     const state = path.has(n.id) ? 'done' : choices.has(n.id) ? 'choice' : !last || reach.has(n.id) ? 'open' : 'closed';
     const combat = n.type === 'fight' || n.type === 'elite' || n.type === 'challenge';
-    const mods = combat ? rollArenaModifiers(p.seed, p.act, n.step, n.lane, false, bias).map((m) => ARENA_MODIFIERS[m]?.label ?? m) : [];
-    return { id: n.id, step: n.step, lane: n.lane, type: n.type, label: info.label, glyph: NODE_GLYPH[n.type], blurb, state, next: [...n.next], mods };
+    const rolled = combat ? rollArenaModifiers(p.seed, p.act, n.step, n.lane, false, bias) : [];
+    const mods = rolled.map((m) => ARENA_MODIFIERS[m]?.label ?? m);
+    // How many the room sends: the run's own room plan for this node (its "double" modifier doubles it).
+    let foes: number | null = null;
+    if (combat) {
+      try { foes = roomSetup({ ...p, phase: 'room', node: n }).plan.units * (rolled.includes('double') ? 2 : 1); } catch { foes = null; }
+    }
+    const face = nodeFace(n.type, n.step, blurb, foes, rolled.map((m) => ARENA_MODIFIERS[m]?.leans ?? 'mixed'));
+    return { id: n.id, step: n.step, lane: n.lane, type: n.type, label: info.label, glyph: NODE_GLYPH[n.type], blurb, state, next: [...n.next], mods, face };
   };
   const biome = BIOME_BY_ID.get(p.map.biome);
   const b = bossFor(p.act);
@@ -139,6 +199,33 @@ export function restView(p: RunProgress): { heal: number; pips: number; maxPips:
 
 export function cacheView(p: RunProgress): { scrap: number; perk: string | null } | null {
   return p.cache ? { scrap: p.cache.scrap, perk: p.cache.perkFloor } : null;
+}
+
+/**
+ * The cache's reveal (screens.ts cache): the crate opens, the scrap counts up to what it held, then the perk
+ * inside shows in its rarity's colour, and the button says what comes next: a pick of three perks at that
+ * rarity or better (the draft that follows), or back to the map.
+ */
+export interface CacheReveal {
+  scrap: number;
+  perk: { rarity: string; label: string; color: string } | null;
+  button: string;
+  note: string;
+}
+export function cacheReveal(v: { scrap: number; perk: string | null }): CacheReveal {
+  const r = v.perk && v.perk in RARITY_COLOR ? (v.perk as Rarity) : null;
+  return {
+    scrap: Math.max(0, Math.round(v.scrap)),
+    perk: r ? { rarity: r, label: r === 'legendary' ? 'A LEGENDARY PERK' : `A ${r.toUpperCase()}+ PERK`, color: RARITY_COLOR[r] } : null,
+    button: r ? 'Choose your perk' : 'Back to the map',
+    note: r ? `Pick one of three, ${r === 'legendary' ? 'all legendary' : `${r} or better`}.` : 'Nothing else inside.',
+  };
+}
+
+/** The scrap counter `t01` (0-1) of the way through its count-up to `n`: eased out, whole numbers, `n` at the end. */
+export function countUp(n: number, t01: number): number {
+  const t = Math.max(0, Math.min(1, t01));
+  return Math.round(n * (1 - (1 - t) ** 3));
 }
 
 // ------------------------------------------------------------------ hangar
