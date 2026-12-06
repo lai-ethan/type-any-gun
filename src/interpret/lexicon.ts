@@ -562,7 +562,7 @@ export const LEXICON: LexiconEntry[] = [
 
   // ── Flight ─────────────────────────────────────────────────────────────────
   projectile(['homing', 'home in', 'homes in', 'seek', 'seeks', 'seeking', 'seeker', 'chase', 'chases', 'chasing', 'track', 'tracks',
-    'tracking', 'tracker', 'follow', 'follows', 'following', 'guided', 'heat seeking', 'heatseeking', 'lock on', 'locks on',
+    'tracking', 'tracker', 'follow', 'follows', 'following', 'guided', 'guidance', 'guiding', 'guide', 'guiidance', 'guidence', 'homming', 'heat seeking', 'heatseeking', 'lock on', 'locks on',
     'smart', 'hunt', 'hunts', 'hunting', 'hunter', 'stalker', 'stalks', 'magic missile',
     'bloodhound', 'sniffs'], { flight: ['homing'] }),
   // Bees sting (a mild poison) and come as a swarm of small homing shots, named for the bees.

@@ -235,7 +235,9 @@ export function signedCost(r: Recipe): number {
   // A swing lands every blade it sweeps on what is in reach, however wide its arc: priced as all landing,
   // times MELEE_PRICE for having to walk up to swing.
   const melee = e.kind === 'melee';
-  let total = shotsCost(r, 1, pulls * atLeast(e.count, 0), melee ? 0 : e.spreadDeg) * (melee ? MELEE_PRICE : 1);
+  // A ring lands about one of its shots on what is aimed at: priced as a spread whose cone holds 1/count of them.
+  const ring = (e.ring ?? 0) > 0 && e.count > 1 ? 2 * SPREAD_REF_DEG * Math.sqrt(e.count) : 0;
+  let total = shotsCost(r, 1, pulls * atLeast(e.count, 0), melee ? 0 : ring > 0 ? ring : e.spreadDeg) * (melee ? MELEE_PRICE : 1);
   for (const rule of r.rules) {
     const t = TRIGGERS[rule.trigger];
     if (!t || t.per === 'shot') continue;

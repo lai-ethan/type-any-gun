@@ -284,7 +284,7 @@ export const CONDITIONS: readonly Condition[] = [
   { trigger: 'onDash', example: 'drops mines behind me when I dash',
     re: /\b(?:(?:when|whenever|while|as|after|if|every\s+time|each\s+time)\s+(?:i|you)\s+(?:dash|dashes|dashing|dodge|dodges|dodging|roll|rolls|rolling)|on\s+(?:a\s+|each\s+|every\s+)?(?:dash|dodge)|(?:each|every|per|after\s+a|after\s+each)\s+(?:dash|dodge))\b/ },
   { trigger: 'onLand', example: 'shockwave when I land',
-    re: /\b(?:(?:when|whenever|as|after|if|every\s+time|each\s+time|once)\s+(?:i|you)\s+(?:land|lands|landing|hit\s+the\s+ground|touch\s+down|touches\s+down)|on\s+(?:my\s+)?(?:touchdown|touch\s+down)|(?:each|every|on)\s+landing\s+(?:from|after)\s+a\s+jump)\b/ },
+    re: /\b(?:(?:when|whenever|as|after|if|every\s+time|each\s+time|once)\s+(?:i|you)\s+(?:(?:land|lands|landing)(?!\s+(?:a|an|the|my)?\s*(?:kills?|hits?|headshots?|shots?|blows?|punch\w*|crits?)\b)|hit\s+the\s+ground|touch\s+down|touches\s+down)|on\s+(?:my\s+)?(?:touchdown|touch\s+down)|(?:each|every|on)\s+landing\s+(?:from|after)\s+a\s+jump)\b/ },
   // A jump in the air (the sim's doubleJump event): before the plain jump, which would read its "jump".
   { trigger: 'onDoubleJump', example: 'explodes when I double jump',
     re: /\b(?:(?:when|whenever|as|after|if|every\s+time|each\s+time)\s+(?:i|you)\s+double\s+jump|(?:on|each|every|per|with\s+each|with\s+every)\s+(?:double|air|mid[- ]?air)\s+jump)\b/ },
@@ -326,7 +326,7 @@ export const CONDITIONS: readonly Condition[] = [
   { trigger: 'whenAirborne', example: 'shoots fire when I jump',
     re: /\b(?:(?:when|while|if|whenever|as|every\s+time|each\s+time)\s+(?:i\s+am\s+|im\s+|i\s+)?(?:jump|jumps|jumping|fly|flying|fall|falling|airborne|in\s+(?:the\s+)?(?:air|midair)|mid\s*air)|in\s+(?:the\s+)?(?:air|midair)|mid\s+air|midair|airborne|aerial)\b/ },
   { trigger: 'onKill', example: 'explodes on kill',
-    re: /\b(?:(?:on|after|per|upon|for|with)\s+(?:a\s+|each\s+|every\s+)?kills?|(?:each|every)\s+kill|(?:when|whenever|if|after|once)\s+(?:it|i|you|they|the\s+\w+|a\s+\w+)\s+(?:kills?|killed|gets\s+a\s+kill)|when\s+(?:an\s+)?enem(?:y|ies)\s+dies?|when\s+(?:something|someone)\s+dies|on\s+death|killing\s+blow|kills?(?=\s+(?:give|gives|grant|grants|refill|refills|restore|restores|make|makes|reset|resets|heal|heals|charge|charges|spawn|spawns|drop|drops|summon|summons)\b))\b/ },
+    re: /\b(?:(?:when|whenever|if|after|once|every\s+time|each\s+time)\s+(?:i|you)\s+(?:land|get|score|make|secure)\s+(?:a|the)\s+kill|(?:on|after|per|upon|for|with)\s+(?:a\s+|each\s+|every\s+)?kills?|(?:each|every)\s+kill|(?:when|whenever|if|after|once)\s+(?:it|i|you|they|the\s+\w+|a\s+\w+)\s+(?:kills?|killed|gets\s+a\s+kill)|when\s+(?:an\s+)?enem(?:y|ies)\s+dies?|when\s+(?:something|someone)\s+dies|on\s+death|killing\s+blow|kills?(?=\s+(?:give|gives|grant|grants|refill|refills|restore|restores|make|makes|reset|resets|heal|heals|charge|charges|spawn|spawns|drop|drops|summon|summons)\b))\b/ },
   { trigger: 'onTimer', example: 'heals me every 3 seconds',
     re: /\b(?:(?:every|each|once\s+(?:a|per|every))\s+(\d+(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|few|couple(?:\s+of)?|a)?\s*(?:seconds?|secs?|s)|periodically|regularly)\b/,
     everyS: (m) => {
@@ -347,7 +347,7 @@ export const CONDITIONS: readonly Condition[] = [
   { trigger: 'onHit', example: 'a pistol, on hit it pulls enemies in',
     re: /\b(?:on\s+(?:hit|impact|contact|touch)|upon\s+(?:hit|impact)|(?:when|whenever|if|once)\s+(?:it|they|the\s+\w+|a\s+\w+|bullets?|shots?)\s+(?:hits?|connects?|touch\w*|strikes?|lands\s+on)|(?:when|whenever|if|once|every\s+time|each\s+time)\s+(?:i|you)\s+hit\s+(?:someone|something|anyone|anything|an?\s+\w+|enem\w+|them|it))\b/ },
   { trigger: 'onFire', example: 'launches me back every shot',
-    re: /\b(?:(?:when|whenever|every\s+time|each\s+time|as)\s+(?:i|you)\s+(?:shoot|fire|fires|pull\s+the\s+trigger|attack)|(?:each|every|per|with\s+each|with\s+every|on\s+each|on\s+every)\s+shot|when\s+fired|on\s+shoot|on\s+firing)\b/ },
+    re: /\b(?:(?:every|each|per|with\s+each|with\s+every|on\s+each|on\s+every)\s+(?:trigger\s+)?pulls?(?:\s+of\s+the\s+trigger)?|(?:when|whenever|every\s+time|each\s+time|as)\s+(?:i|you)\s+(?:shoot|fire|fires|pull\s+the\s+trigger|attack)|(?:each|every|per|with\s+each|with\s+every|on\s+each|on\s+every)\s+shot|when\s+fired|on\s+shoot|on\s+firing)\b/ },
   { trigger: 'whileHeld', example: 'heals me while held',
     re: /\b(?:while\s+(?:held|holding|i\s+hold\w*|you\s+hold\w*|the\s+trigger\s+is\s+held|firing|shooting)|(?:hold|holding)\s+(?:down\s+)?(?:the\s+)?(?:trigger|button|mouse)|when\s+held|the\s+longer\s+(?:i|you)\s+hold(?:\s+(?:it|down))?(?:\s+(?:the\s+)?(?:trigger|button|mouse|fire))?|as\s+long\s+as\s+(?:i|you)\s+hold(?:\s+it)?)\b/ },
 ];

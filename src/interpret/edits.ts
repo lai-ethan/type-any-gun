@@ -71,6 +71,8 @@ const STACK_RE = /\b(?:add|adds|also|plus|with|and|too|as\s+well|extra|another|m
 interface Ops {
   scale?: number; colour?: [string, string]; glow?: boolean; silent?: boolean; noSpread?: boolean; count?: number;
   companions: EffectKind[]; remove: string[]; less: string[]; undo?: boolean;
+  /** "more pellets" (× pellets), "make the explosion bigger" (× blast radius), "add a laser" (a laser sight). */
+  pellets?: number; blast?: number; sight?: boolean;
 }
 
 /** Reads the ops out of the clauses; returns what is left for the matcher. */
@@ -83,6 +85,9 @@ function readOps(text: string): { ops: Ops; rest: string[] } {
     if (UNDO_RE.test(c)) { ops.undo = true; continue; }
     const made = c.replace(MAKE, '').trim();
     const ws = words(made);
+    const blast = /^(?:make\s+)?(?:the\s+|its\s+)?(?:explosions?|blasts?|booms?|blast\s+radius|explosion\s+radius|splash)\s+(?:(?:much|way|a\s+lot)\s+)?(bigger|larger|huge|wider|massive|smaller|tinier)$/.exec(made)
+      ?? /^(?:make\s+)?(?:(?:much|way)\s+)?(bigger|larger|huge|wider|massive|smaller)\s+(?:explosions?|blasts?|booms?|blast\s+radius|splash)$/.exec(made);
+    if (blast) { ops.blast = /smaller|tinier/.test(blast[1]!) ? 0.7 : 1.5; continue; }
     // Size: "make it huge", "much bigger shots".
     const sizeWords = ws.filter((w) => !MORE.test(w) && !/^(?:shots?|bullets?|projectiles?|ammo|explosions?|blasts?|guns?|size|and|in\s+size)$/.test(w));
     if (sizeWords.length === 1 && (SIZE_UP.has(sizeWords[0]!) || SIZE_DOWN.has(sizeWords[0]!)) && (made !== c || ws.length <= 3)) {
@@ -96,6 +101,9 @@ function readOps(text: string): { ops: Ops; rest: string[] } {
       ops.colour = COLOURS[colour[0]!];
       continue;
     }
+    const pel = /^(?:(more|extra|additional|fewer|less)|(double|twice|triple|half))\s+(?:the\s+|as\s+many\s+)?(?:pellets?|buckshot)$/.exec(made);
+    if (pel) { ops.pellets = pel[1] ? (/fewer|less/.test(pel[1]) ? 0.6 : 1.5) : pel[2] === 'triple' ? 3 : pel[2] === 'half' ? 0.5 : 2; continue; }
+    if (/^(?:add|attach|put|mount|give\s+it)\s+(?:on\s+)?(?:a\s+|an\s+)?(?:laser(?:\s+(?:sight|pointer))?|red\s+dot(?:\s+sight)?|reflex\s+sight)(?:\s+on(?:\s+it)?)?$/.test(c)) { ops.sight = true; continue; }
     if (GLOW_RE.test(made)) { ops.glow = true; continue; }
     if (SILENT_RE.test(made) || SILENT_RE.test(c)) { ops.silent = true; continue; }
     if (/^(?:single|one)\s+(?:shot|bullet)(?:\s+at\s+a\s+time)?$|^(?:accurate|precise|more\s+accurate|pinpoint)$/.test(made)) { ops.noSpread = true; continue; }
@@ -247,7 +255,7 @@ function keptMods(mods: string[], out: Recipe): string[] {
 /** The thing a "make it a <thing>" clause names: its last content words, singular. */
 function thingWords(clause: string): string[] {
   const ws = words(clause.replace(MAKE, '').replace(/^(?:into|a|an|the|some|out\s+of|of|shoot|shoots|fire|fires|launch|launches|throw|throws)\s+/g, ''))
-    .filter((w) => !/^(?:a|an|the|some|of|instead|now|into|made|out|it|its|that|which|shoot|shoots|fires?|launch\w*|throws?|swarm|bunch|pile|flock|lots?|stream|continuous|instead|add|adds|give|put|attach|with|magazines?|mags?|clips?|ammo|rounds?)$/.test(w));
+    .filter((w) => !/^(?:a|an|the|some|of|instead|now|into|made|out|it|its|that|which|shoot|shoots|fires?|launch\w*|throws?|swarm|bunch|pile|flock|lots?|stream|continuous|instead|add|adds|give|put|attach|with|magazines?|mags?|clips?|ammo|rounds?|every|each|per|trigger|pulls?|time|times|at|once|\d+|two|three|four|five|six|several|many|multiple)$/.test(w));
   return ws.slice(-2).map((w, i, all) => (i === all.length - 1 ? singular(w) : w));
 }
 
@@ -285,6 +293,23 @@ export async function readEdit(text: string, opts: MatchOptions, read: Read): Pr
     const n = ops.count;
     r = normalize({ ...r, emitter: { ...r.emitter, count: n, spreadDeg: n > 1 ? Math.max(r.emitter.spreadDeg, 4 + 2 * n) : r.emitter.spreadDeg,
       kind: r.emitter.kind === 'beam' || r.emitter.kind === 'stream' ? 'single' : r.emitter.kind } });
+  }
+  if (ops.pellets !== undefined && r.emitter.kind !== 'beam' && r.emitter.kind !== 'stream') {
+    const n = Math.max(1, Math.min(LIMITS.count[1], Math.round(r.emitter.count * ops.pellets)));
+    if (n === r.emitter.count && ops.pellets > 1) notes.push('pellets already at the most a gun can fire');
+    r = normalize({ ...r, emitter: { ...r.emitter, count: n, kind: n > 1 && r.emitter.kind === 'single' ? 'spread' : r.emitter.kind,
+      spreadDeg: n > 1 ? Math.max(r.emitter.spreadDeg, 4 + 2 * Math.min(n, 8)) : r.emitter.spreadDeg } });
+    changed.push('pellets');
+  }
+  if (ops.blast !== undefined) {
+    const f = ops.blast;
+    if (!r.rules.some((x) => SIZED_AREAS.has(x.effect.kind))) notes.push('no explosion to make bigger');
+    r = normalize({ ...r, rules: r.rules.map((x) => (SIZED_AREAS.has(x.effect.kind) ? { ...x, effect: { ...x.effect, radius: Math.min(LIMITS.radius[1], x.effect.radius * f) } } : x)) });
+  }
+  if (ops.sight) {
+    // "add a laser" adds a laser sight to the gun in hand; it never swaps the gun for a laser.
+    r = normalize({ ...r, emitter: { ...r.emitter, aimAssist: Math.min(LIMITS.aimAssist[1], (r.emitter.aimAssist ?? 0) + 0.3) } });
+    notes.push('a laser sight: shots pull toward what you aim at');
   }
   for (const k of ops.companions) {
     if (r.rules.some((x) => x.effect.kind === k)) continue;
@@ -377,13 +402,31 @@ function replaceWhatIsNamed(before: Recipe, edited: Recipe, fresh: MatchDetail, 
     };
     r = normalize({ ...r, rules: r.rules.filter(keep) });
   }
+  // The gun's own ammo named ("shoot 3 rockets at once" on a rocket launcher): not a new thing. What the gun
+  // shot, how big, and its rules (a cluster's bomblets) stay; only the numbers the words changed move.
+  const nameWords = new Set((before.look.name.toLowerCase().match(/[a-z]+/g) ?? []).map(singular));
+  const ownAmmo = freshThing && (text.toLowerCase().match(/[a-z]+/g) ?? []).some((w) => w.length > 3 && nameWords.has(singular(w)));
+  if (ownAmmo && !IS_RE.test(text.trim())) {
+    const key = (x: Rule) => `${x.trigger}:${x.effect.kind}`;
+    const rules = [...before.rules, ...r.rules.filter((x) => !before.rules.some((y) => key(y) === key(x)) && x.of !== 'thing')].slice(0, LIMITS.maxRules);
+    return normalize({ ...r, rules, projectile: { ...r.projectile, shape: before.projectile.shape, glyph: before.projectile.glyph, model: before.projectile.model,
+      size: before.projectile.size, flight: before.projectile.flight }, look: { ...r.look, primary: before.look.primary, secondary: before.look.secondary } });
+  }
   // A thing ("make it a pizza", "shoot bees instead"): the old thing's rules and look go, the typed mechanics stay.
   const thingChanged = edited.projectile.model !== before.projectile.model || edited.projectile.glyph !== before.projectile.glyph;
   if (freshThing && thingChanged && !fresh.archetypeFound && !stack) {
     const oldThing = (x: Rule): boolean => (x.of === 'thing' || x.of === 'arch') && before.rules.some((y) => y.trigger === x.trigger && y.effect.kind === x.effect.kind && y.of === x.of)
       && !f.rules.some((y) => y.trigger === x.trigger && y.effect.kind === x.effect.kind);
     const rules = r.rules.filter((x) => !oldThing(x));
-    for (const y of f.rules) if (!rules.some((x) => x.trigger === y.trigger && x.effect.kind === y.effect.kind) && rules.length < LIMITS.maxRules) rules.push(y);
+    // The new thing's own statuses only as the ruling allows (tidy.ts intrinsicOnly).
+    const ok = new Set(intrinsicOnly({ ...f, rules: f.rules.map((y) => ({ ...y, of: 'thing' as const })) }, text).rules.map((y) => `${y.trigger}:${y.effect.kind}`));
+    for (let i = rules.length - 1; i >= 0; i--) {
+      const x = rules[i]!;
+      const k = `${x.trigger}:${x.effect.kind}`;
+      if (!before.rules.some((y) => `${y.trigger}:${y.effect.kind}` === k) && f.rules.some((y) => y.effect.kind === x.effect.kind) && THING_STATUS.has(x.effect.kind) && !ok.has(k)
+        && ![...ok].some((o) => o.endsWith(`:${x.effect.kind}`))) rules.splice(i, 1);
+    }
+    for (const y of f.rules) if (!ok.has(`${y.trigger}:${y.effect.kind}`) && THING_STATUS.has(y.effect.kind)) continue; else if (!rules.some((x) => x.trigger === y.trigger && x.effect.kind === y.effect.kind) && rules.length < LIMITS.maxRules) rules.push(y);
     const p = f.projectile;
     r = normalize({
       ...r, rules,

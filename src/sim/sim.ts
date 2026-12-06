@@ -697,7 +697,11 @@ export class Sim {
     this.pullStarts = false;
     let lead: Shot | undefined;
     for (let i = 0; i < n; i++) {
-      this.spreadDir(aim, spread, this.dir);
+      if ((e.ring ?? 0) > 0 && n > 1) {
+        // A ring: the shots leave evenly all the way around, level with the aim.
+        const yaw = Math.atan2(aim[0], aim[2]) + (2 * Math.PI * i) / n;
+        this.dir[0] = Math.sin(yaw); this.dir[1] = 0; this.dir[2] = Math.cos(yaw);
+      } else this.spreadDir(aim, spread, this.dir);
       const shot = this.spawnShot(r, muzzle, this.dir, 1, false, events, i, n);
       shot.damage *= hurt;
       if (e.trap) layTrap(this, shot, i, n, events);

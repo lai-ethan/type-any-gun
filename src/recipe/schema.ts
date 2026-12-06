@@ -52,6 +52,8 @@ export interface Emitter {
   critBonus?: number;
   /** 0 or 1: each shot also has a twin fired straight backwards (no onFire rules on it). Absent = 0. */
   rear?: number;
+  /** 0 or 1: a ring: each pull's `count` shots leave evenly all the way around the player (level with the aim). Absent = 0. */
+  ring?: number;
   /** 0-6 m: a melee swing first dashes the player this far toward the enemy nearest the crosshair (bites, tackles). Absent = 0. */
   lunge?: number;
   /**
@@ -148,7 +150,7 @@ export const LIMITS = {
   rate: [0.2, 20], count: [1, 24], spreadDeg: [0, 60], magazine: [1, 200],
   reloadS: [0.2, 8], chargeS: [CHARGE_MIN_S, 6], kick: [0, 1], selfDamage: [0, 2], desperation: [0, 1], speed: [2, 120], size: [0.05, 3],
   gravity: [-0.5, 2], lifeS: [0.1, 10], damage: [0, 100], power: [0, 1], radius: [0, 12], durationS: [0, 10],
-  effectCount: [1, 12], everyS: [0.2, 10], ruleN: [2, 20], aimAssist: [0, 1], zoom: [1, 4], hands: [1, 2], critBonus: [0, 2], rear: [0, 1], lunge: [0, 6], maxRules: 8, maxDepth: 3, maxLive: 400,
+  effectCount: [1, 12], everyS: [0.2, 10], ruleN: [2, 20], aimAssist: [0, 1], zoom: [1, 4], hands: [1, 2], critBonus: [0, 2], rear: [0, 1], ring: [0, 1], lunge: [0, 6], maxRules: 8, maxDepth: 3, maxLive: 400,
   scale: [0.4, 3],
 } as const;
 
@@ -260,6 +262,7 @@ function normalizeEmitter(input: unknown): Emitter {
     ...passive('hands', e.hands, 1, LIMITS.hands, true),
     ...passive('critBonus', e.critBonus, 0, LIMITS.critBonus),
     ...passive('rear', e.rear, 0, LIMITS.rear, true),
+    ...passive('ring', kind === 'melee' || kind === 'beam' || kind === 'stream' ? undefined : e.ring, 0, LIMITS.ring, true),
     ...passive('lunge', kind === 'melee' ? e.lunge : undefined, 0, LIMITS.lunge),
     ...(e.trap === 1 && kind !== 'melee' && kind !== 'beam' && kind !== 'stream' ? { trap: 1 as const } : {}),
   };

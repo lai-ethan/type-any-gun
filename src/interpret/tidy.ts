@@ -11,7 +11,7 @@
 import { LIMITS, normalize, type Recipe, type Rule } from '../recipe/schema';
 import { fx } from './lexicon';
 import { signatureIn } from './signatures';
-import type { MatchDetail } from './matcher';
+import { CONDITIONS, type MatchDetail } from './matcher';
 
 /**
  * Kinds of effect a thing brings by itself, at most. Three, not two: the owner's poop launcher glues,
@@ -23,6 +23,9 @@ export const ODD_MAX = 2;
 const ODD: ReadonlySet<string> = new Set(['freeze', 'charm', 'blind', 'mark', 'confuse', 'polymorph', 'shrink', 'grow',
   'swap', 'teleport', 'stunDance']);
 
+/** A ring of shots all the way around the player. */
+export const RING_RE = /\b(?:in\s+a\s+(?:circle|ring)(?:\s+around\s+(?:me|you|myself))?|(?:all\s+(?:the\s+way\s+)?)?around\s+(?:me|you|myself)\s+in\s+a\s+(?:circle|ring)|in\s+all\s+directions|(?:in\s+)?every\s+direction|360(?:\s*(?:degrees?|°))?|ring\s+of\s+(?:bullets|shots|fire|lasers)|nova)\b/i;
+const RING_COUNT = 8;
 const DRONE_RE = /^(?:an?\s+|my\s+)?(?:combat\s+|attack\s+|helper\s+)?drones?$/i;
 const BOMB_RE = /\b(?:nukes?|nuclear|atom(?:ic)?\s+bombs?|h[- ]bombs?)\b/i;
 const SLANG_RE = /\b(?:fr\s*fr|fr|no\s+cap|on\s+god|ong|deadass|lowkey|highkey|ngl|tbh|bruh|istg|frfr)\b/gi;
@@ -128,6 +131,45 @@ export function intrinsicOnly(r: Recipe, text: string): Recipe {
   return { ...r, rules, projectile: { ...r.projectile, flight: flight.length > 0 ? flight : ['straight'] } };
 }
 
+const PAYLOAD_RE = /\b(?:shoots?|fires?|(?:is|becomes?|turns\s+into)(?=\s+(?:a|an)\s)|drops?|throws?|launch(?:es)?|lays?|spawns?|releases?|leaves?|spits?)\s+(?:out\s+)?(?:a|an|some|one|two|three|\d+)?\s*([a-z]+(?:\s+[a-z]+)?)/i;
+const PAYLOAD_STOP = /^(?:when|whenever|every|each|on|if|while|after|at|and|that|which|as|then|per|with|to|from)$/i;
+/** Triggers a "shoots X <condition>" phrase can set (the gun's own firing ones are not conditions on a payload). */
+const NOT_A_CONDITION = new Set(['onFire', 'onHit', 'onExpire', 'whileHeld', 'onBounce', 'always']);
+
+async function conditionalPayload(r: Recipe, t: string, d: MatchDetail, read: Read): Promise<Recipe> {
+  const low = t.toLowerCase().replace(/['’]/g, '');
+  let cond: { trigger: Rule['trigger']; n?: number } | undefined;
+  for (const c of CONDITIONS) {
+    if (NOT_A_CONDITION.has(c.trigger)) continue;
+    const m = c.re.exec(low);
+    if (m) { cond = { trigger: c.trigger, ...(c.n ? { n: c.n(m) } : {}) }; break; }
+  }
+  const pm = PAYLOAD_RE.exec(low);
+  if (!cond || !pm) return r;
+  const thing = pm[1]!.split(/\s+/).filter((w, i, all) => !PAYLOAD_STOP.test(w) && all.slice(0, i).every((x) => !PAYLOAD_STOP.test(x))).join(' ');
+  if (thing === '' || /^(?:shots?|bullets?|rounds?|it|them|faster|more)$/.test(thing)) return r;
+  const child = normalize((await nested(() => read(thing))).recipe);
+  const drawn = child.projectile.model !== undefined || (child.projectile.glyph ?? '') !== '';
+  if (!drawn && !child.rules.length) return r;
+  const has = r.rules.find((x) => x.trigger === cond!.trigger);
+  let rules: Rule[];
+  if (has && has.effect.kind === 'spawn') {
+    rules = r.rules.map((x) => (x === has ? { ...x, effect: { ...x.effect, child } } : x));
+  } else if (!has && r.rules.length < LIMITS.maxRules) {
+    rules = [...r.rules, { trigger: cond.trigger, everyS: 1, ...(cond.n ? { n: cond.n } : {}),
+      effect: { kind: 'spawn', power: 0.5, radius: 0, durationS: 0, count: 1, child } }];
+  } else return r;
+  let out: Recipe = { ...r, rules };
+  // A weapon noun typed with it: the gun shoots as that weapon; the thing is the conditional payload only.
+  const nouns = d.heard?.archetype ?? [];
+  if (d.archetypeFound && nouns.length > 0 && drawn) {
+    const gun = normalize((await nested(() => read(nouns.join(' ')))).recipe);
+    out = { ...out, emitter: { ...gun.emitter }, projectile: { ...gun.projectile }, cls: gun.cls,
+      rules: out.rules.filter((x) => x.of !== 'thing' || x.effect.kind === 'spawn') };
+  }
+  return out;
+}
+
 /** The thing's own effects, trimmed (see the header). Typed effects and the weapon's own are kept. */
 export function trimThingRules(rules: readonly Rule[], text = ''): Rule[] {
   const typed = rules.some((r) => r.of === undefined);
@@ -175,6 +217,20 @@ export async function tidyNew(text: string, d: MatchDetail, read: Read): Promise
     }
     r = { ...r, rules };
   }
+
+  // "shoots in a circle around me": a ring of shots, not orbiting ones (and not a guessed word's rule).
+  if (RING_RE.test(t) && r.emitter.kind !== 'melee' && r.emitter.kind !== 'beam' && r.emitter.kind !== 'stream') {
+    const rules = r.rules.filter((x) => !(x.effect.kind === 'thorns' && !/\b(?:thorns?|spik\w*)\b/i.test(t)) && !(x.effect.kind === 'spawn' && x.trigger === 'onFire' && !/\b(?:spawn\w*|split\w*|smaller|mini)\b/i.test(t)));
+    const flight = r.projectile.flight.filter((f) => f !== 'orbiting' || /\borbit/i.test(t));
+    const named = r.look.name.split(' ').filter((w) => !/^(?:orbiting|around|circle|ring)$/i.test(w));
+    const name = named.length === 0 || (named.length === 1 && /^gun$/i.test(named[0]!)) ? 'Ring Gun' : `Ring ${named.join(' ')}`;
+    r = { ...r, rules, look: { ...r.look, name }, emitter: { ...r.emitter, ring: 1, count: Math.max(r.emitter.count, RING_COUNT) },
+      projectile: { ...r.projectile, flight: flight.length > 0 ? flight : ['straight'] } };
+  }
+
+  // "shoots a heart when I land", "every 5th shot fires a nuke", "drops a landmine every third shot": the
+  // thing comes out when the condition happens (a spawn with the thing as its child); the gun stays the gun.
+  if (depth === 0) r = await conditionalPayload(r, t, d, read);
 
   // One intrinsic effect per typed object (the ruling above).
   if (depth === 0) r = intrinsicOnly(r, t);
