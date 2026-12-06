@@ -1,115 +1,193 @@
-// Enemies (Task 13): geometric robots that live in the deterministic sim. Each
-// step (Sim.stepEnemies, after statuses and before shots):
-//   1. dead enemies leave `sim.targets` (dummies stay; the game respawns them)
-//   2. each living enemy picks a goal, steers, moves, turns and acts (contact,
-//      firing, spawning)
-//   3. enemies separate from each other by radius, then slide out of solids and
-//      stay inside the bounds
-//   4. hostile orbs move and hit the player, solids or the bounds
+// Enemies (Task 13, reworked for the bigger arenas): geometric robots that live in
+// the deterministic sim. Each step (Sim.stepEnemies, after statuses, before shots):
+//   1. dead enemies leave `sim.targets` (dummies stay; a dead barrel goes off once);
+//      a dying splitter splits, and drops / room-modifier bursts are rolled
+//   2. telegraphed spawns whose warning ran out arrive
+//   3. the navigation field toward the player refreshes (low rate, nav.ts)
+//   4. each living enemy picks a goal, steers round walls (straight when the way is
+//      clear, else down the flow field), keeps apart from the others, moves, turns
+//      and acts (contact, lunges, dashes, fire, heals, boss patterns)
+//   5. enemies separate by radius, lift onto low solids (hop), slide out of walls
+//   6. hostile orbs (and bomber shells) move; blasts, floor hazards, pickups and
+//      the low-gravity lift apply; the renderer's warnings (world.ts) are rebuilt
 //
-// Enemies hover at a fixed height per kind, their bodies across the eye line
-// (EYE_HEIGHT 1.6) so a level shot hits them, and move only in x and z, so the
-// `float` status (gravityFlip lifts 3 m and effects.ts puts them back) and
-// low crates work without gravity. `vel` is the enemy's whole horizontal
-// velocity: steering pulls it toward the wanted velocity at STEER_RATE per
-// second, so a push or pull impulse written into it carries the enemy and then
-// wears off.
+// Kinds. The five base kinds (chaser, shooter, shield, swarm, boss) are `Target.kind`.
+// Newer kinds borrow a base body as `kind` (ENEMY_BODY) and name themselves in
+// `Target.variant`; `kindOf` gives the real kind. Ranks: `elite` (bigger, faster,
+// tinted, drops a pickup) and `miniboss` (much bigger and tougher).
 //
-// Enemy time runs at sim.timeScale (0.3 while slowTime runs): movement,
-// steering, fire and spawn timers, charm damage and orb flight all scale. Player-side
-// timers (invulnS, shieldS) count real sim seconds in effects.ts.
+// Enemies hover at a per-kind height above the floor they are over: a solid no
+// taller than HOP_H (crates, low steps) lifts them onto it; taller solids are
+// walked round. Enemy time runs at sim.timeScale (0.3 while slowTime runs).
 //
-// Statuses: freeze and float stop an enemy completely (no movement, turning,
-// contact damage or timers). charm makes it chase the nearest other enemy and
-// deal CHARM_DPS to it on contact; a charmed enemy never hurts the player and
-// does not fire. shrink halves `radius`, which everything here reads live.
+// Statuses: freeze and float stop an enemy completely. charm makes it chase the
+// nearest other enemy and deal CHARM_DPS on contact; a charmed enemy never hurts
+// the player and does not fire. shrink halves `radius`, which everything reads live.
 //
-// Hostile orbs are a separate list, `sim.orbs`, not Sim shots: the player's
-// 400-shot cap never culls them and they never cull player shots. At most
-// MAX_ORBS fly at once; an enemy that fires at the cap loses the orbs that do
-// not fit.
-//
-// Player hits (hitPlayer) respect invulnS and shieldS: invulnerable = nothing;
-// shield up = the hit is absorbed (shieldS cleared, playerHurt with absorbed:
-// true, no pip lost); otherwise Sim.hurtPlayer removes one pip. Both start
-// PLAYER_INVULN_S of invulnerability, which effects.ts counts down each step.
-// The player is a capsule PLAYER_RADIUS wide and PLAYER_HEIGHT tall from the feet.
-//
-// Personal space: an enemy's centre never ends a step closer to the player
-// horizontally than PLAYER_RADIUS + its radius + MIN_GAP (it is pushed out), so
-// it never sits inside the camera. Contact is horizontal: within that distance
-// + CONTACT_SLACK, with its body overlapping the player's height. The hit lands
-// once the enemy has stayed in contact for its CONTACT_WINDUP_S (0 for chasers,
-// so swarm and shield bodies can be shaken off by moving away). A contact hit
-// that lands (or is absorbed) knocks the enemy back KNOCKBACK_SPEED along the
-// line from the player, through `vel`, and it stops chasing for KNOCKBACK_S, so
-// it slides about KNOCKBACK_SPEED / STEER_RATE = 2.5 m (less against a solid).
+// Hostile orbs are `sim.orbs`, capped at MAX_ORBS, never culled by the player's shot
+// cap. Player hits (hitPlayer) respect invulnS and shieldS. Contact is horizontal,
+// lands after the kind's CONTACT_WINDUP_S, and knocks the enemy back.
 
 import { dealDamage } from './effect-handlers';
 import { flightHitWall } from './flight';
 import { DT, type Sim } from './sim';
 import { sweepSphereSphere } from './collide';
-import type { EnemyAI, Shot, ShotFate, SimEvent, Target, Vec3 } from './types';
+import { NAV_BAND_TOP, NAV_MIN_S, NAV_REFRESH_S, buildGrid, cellOf, floorAt, flowDir, pathClear, refreshField, sightClear } from './nav';
+import { worldOf, type Blast, type DropKind, type Hazard, type SimMods, type Telegraph, type World } from './world';
+import type { EnemyAI, EnemyRank, EnemyVariant, Shot, ShotFate, SimEvent, Target, Vec3 } from './types';
 
-export type EnemyKind = Exclude<Target['kind'], 'dummy'>;
+export type BaseKind = Exclude<Target['kind'], 'dummy'>;
+/** Every kind that can be spawned: the base kinds and the variants. */
+export type SpawnKind = BaseKind | Exclude<EnemyVariant, 'barrel'>;
+/**
+ * The body kinds (`Target.kind` of an enemy), kept under this name for the
+ * renderer, which keys its looks by `tg.kind`. Spawning takes a SpawnKind.
+ */
+export type EnemyKind = BaseKind;
+
+/** Every kind spawnEnemy accepts (the debug surface checks against this). */
+export const ENEMY_KINDS: readonly SpawnKind[] = [
+  'chaser', 'shooter', 'shield', 'swarm', 'boss', 'bomber', 'sniper', 'splitter', 'splitling', 'charger', 'healer',
+];
 
 /** hp at room 1, speed m/s, hit radius m, hover height of the centre above the floor m. */
-export const ENEMY_STATS: Record<EnemyKind, { hp: number; speed: number; radius: number; height: number }> = {
-  chaser: { hp: 40, speed: 4, radius: 0.55, height: 1.2 },
-  shooter: { hp: 30, speed: 2, radius: 0.45, height: 1.6 },
-  shield: { hp: 60, speed: 2.5, radius: 0.7, height: 1.1 },
+export const ENEMY_STATS: Record<SpawnKind, { hp: number; speed: number; radius: number; height: number }> = {
+  chaser: { hp: 40, speed: 5.5, radius: 0.55, height: 1.2 },
+  shooter: { hp: 30, speed: 3.5, radius: 0.45, height: 1.6 },
+  shield: { hp: 60, speed: 3.2, radius: 0.7, height: 1.1 },
   // A swarm unit is small: 1.4 puts its top just above the eye line.
-  swarm: { hp: 8, speed: 4.5, radius: 0.25, height: 1.4 },
-  boss: { hp: 1200, speed: 2, radius: 1.5, height: 1.8 },
+  swarm: { hp: 8, speed: 5.5, radius: 0.25, height: 1.4 },
+  boss: { hp: 1500, speed: 2.5, radius: 1.5, height: 1.8 },
+  bomber: { hp: 45, speed: 3, radius: 0.6, height: 1.8 },
+  sniper: { hp: 28, speed: 3.2, radius: 0.4, height: 1.7 },
+  splitter: { hp: 55, speed: 4.5, radius: 0.65, height: 1.2 },
+  splitling: { hp: 12, speed: 6.5, radius: 0.3, height: 1.3 },
+  charger: { hp: 80, speed: 3.5, radius: 0.75, height: 1.1 },
+  healer: { hp: 40, speed: 4, radius: 0.45, height: 1.9 },
 };
+
+/** The base body each kind is drawn and treated as (`Target.kind`). */
+export const ENEMY_BODY: Record<SpawnKind, BaseKind> = {
+  chaser: 'chaser', shooter: 'shooter', shield: 'shield', swarm: 'swarm', boss: 'boss',
+  bomber: 'shooter', sniper: 'shooter', splitter: 'chaser', splitling: 'swarm', charger: 'chaser', healer: 'shooter',
+};
+
+/** Rank multipliers: radius, hp, speed, fire rate. */
+export const RANKS: Record<EnemyRank, { radius: number; hp: number; speed: number; fire: number }> = {
+  elite: { radius: 1.3, hp: 2.5, speed: 1.2, fire: 1.35 },
+  miniboss: { radius: 1.8, hp: 6, speed: 1.05, fire: 1.5 },
+};
+
+/** The enemy's real kind (its variant, else its base kind). */
+export function kindOf(t: Target): SpawnKind {
+  return t.variant && t.variant !== 'barrel' ? t.variant : (t.kind as BaseKind);
+}
 
 /** hp × (1 + HP_PER_ROOM × (room − 1)). */
 export const HP_PER_ROOM = 0.1;
+/** Fire rates (shots, shells, sniper and charge cooldowns, heals) × (1 + FIRE_PER_ROOM × (room − 1)). */
+export const FIRE_PER_ROOM = 0.04;
 /** spawnEnemy('swarm') makes this many, in a ring of SWARM_RING metres. */
 export const SWARM_GROUP = 8;
 export const SWARM_RING = 1.2;
+/** Swarm units nearer the player than this stop chasing and take a slot round it. */
+export const SURROUND_FROM = 7;
 /** Shooters stay between these distances from the player (xz), circling at SHOOTER_STRAFE × speed. */
-export const SHOOTER_MIN = 10;
-export const SHOOTER_MAX = 16;
-export const SHOOTER_STRAFE = 0.5;
+export const SHOOTER_MIN = 12;
+export const SHOOTER_MAX = 22;
+export const SHOOTER_STRAFE = 0.7;
 export const SHOOTER_FIRE_S = 2;
-export const ORB_SPEED = 8;
+/** Shooters aim this fraction of the way to where the player will be when the orb arrives. */
+export const SHOOTER_LEAD = 0.6;
+export const ORB_SPEED = 12;
 export const ORB_RADIUS = 0.3;
 export const ORB_LIFE_S = 6;
 /** Hostile orbs in flight at most. */
 export const MAX_ORBS = 96;
-/** Height above the feet that shooters aim at. */
+/** Height above the feet that enemies aim at. */
 export const AIM_HEIGHT = 1.0;
-export const BOSS_BURST = 12;
-export const BOSS_BURST_S = 4;
-export const BOSS_SPAWN_S = 10;
+/** Chasers within LUNGE_RANGE stop for LUNGE_TELL_S (the tell), then lunge at LUNGE_MUL × speed for LUNGE_S. */
+export const LUNGE_RANGE = 6;
+export const LUNGE_TELL_S = 0.4;
+export const LUNGE_S = 0.35;
+export const LUNGE_MUL = 3;
+export const LUNGE_COOLDOWN_S = 1.6;
+/** Chargers: lock a lane within CHARGE_RANGE, wind up CHARGE_TELL_S, dash at CHARGE_SPEED for up to CHARGE_MAX_S; a wall dazes them. */
+export const CHARGE_RANGE = 20;
+export const CHARGE_TELL_S = 0.8;
+export const CHARGE_SPEED = 24;
+export const CHARGE_MAX_S = 0.9;
+export const CHARGE_DAZE_S = 1.2;
+export const CHARGE_COOLDOWN_S = 2.6;
+/** Snipers: keep SNIPER_MIN–SNIPER_MAX away, show a charge line SNIPER_TELL_S (tracking until the last SNIPER_LOCK_S), fire a fast orb. */
+export const SNIPER_MIN = 18;
+export const SNIPER_MAX = 40;
+export const SNIPER_TELL_S = 1.5;
+export const SNIPER_LOCK_S = 0.35;
+export const SNIPER_SPEED = 40;
+export const SNIPER_RADIUS = 0.22;
+export const SNIPER_COOLDOWN_S = 3.2;
+/** Bombers: keep BOMBER_MIN–BOMBER_MAX away and lob a shell over cover every BOMBER_FIRE_S, landing where the player is heading. */
+export const BOMBER_MIN = 9;
+export const BOMBER_MAX = 20;
+export const BOMBER_FIRE_S = 3;
+export const BOMB_FLIGHT_S = 1.15;
+export const BOMB_GRAVITY = 14;
+export const BOMB_BLAST = 2.6;
+export const BOMB_RADIUS = 0.35;
+/** Healers mend allies within HEALER_RANGE by HEALER_FRACTION of their max hp every HEALER_EVERY_S, and back off from a player nearer than HEALER_FLEE. */
+export const HEALER_RANGE = 7;
+export const HEALER_EVERY_S = 1.2;
+export const HEALER_FRACTION = 0.1;
+export const HEALER_FLEE = 9;
+/** A dying splitter leaves this many splitlings. */
+export const SPLIT_COUNT = 2;
+
+// Boss: three phases by hp (above 2/3, above 1/3, below), each its own orb pattern.
+/** Phase 1: a ring of BOSS_RING orbs, then an aimed fan of BOSS_FAN, alternating every BOSS_RING_S. */
+export const BOSS_RING = 14;
+export const BOSS_RING_S = 2.4;
+export const BOSS_FAN = 5;
+export const BOSS_ORB_SPEED = 7;
+/** Phase 2: two-arm spiral, one pair every BOSS_SPIRAL_EVERY for BOSS_SPIRAL_S, then BOSS_SPIRAL_REST_S of rest; swarm adds. */
+export const BOSS_SPIRAL_EVERY = 0.14;
+export const BOSS_SPIRAL_S = 3;
+export const BOSS_SPIRAL_REST_S = 1.4;
+export const BOSS_SPIRAL_STEP = 0.33;
+/** Phase 3: a sweeping stream across the player (±BOSS_SWEEP_HALF rad over BOSS_SWEEP_PERIOD s) and gapped rings every BOSS_GAP_RING_S. */
+export const BOSS_SWEEP_EVERY = 0.1;
+export const BOSS_SWEEP_HALF = 1.1;
+export const BOSS_SWEEP_PERIOD = 1.6;
+export const BOSS_GAP_RING = 18;
+export const BOSS_GAP = 4;
+export const BOSS_GAP_RING_S = 3.2;
+/** Seconds the boss holds fire after a phase change (it fires a ring of BOSS_PHASE_RING as it changes). */
+export const BOSS_PHASE_PAUSE_S = 1.2;
+export const BOSS_PHASE_RING = 24;
+export const BOSS_SPAWN_S = 9;
 export const BOSS_SPAWN_COUNT = 4;
 /** A boss does not spawn more swarm while this many are alive. */
 export const BOSS_SWARM_CAP = 24;
-/** A boss does not spawn while this many enemies are alive. */
+/** A boss does not spawn (and splitters do not split) while this many enemies are alive. */
 export const MAX_ENEMIES = 64;
 /** Shield enemies block shots arriving within 60° of their facing. */
 export const SHIELD_BLOCK_COS = 0.5;
-/** Shield enemies turn this fast, rad/s, so they can be flanked. Others face their goal at once. */
+/** Shield enemies turn this fast, rad/s, so they can be flanked. */
 export const SHIELD_TURN_RAD_S = 2;
 export const CHARM_DPS = 20;
 /** Velocity follows the wanted velocity at this rate per second (and impulses decay at it). */
 export const STEER_RATE = 6;
 /** Enemy speed limit, m/s, however much push stacks up. */
-export const MAX_ENEMY_SPEED = 20;
+export const MAX_ENEMY_SPEED = 26;
+/** Enemies steer apart when their bodies come within this gap. */
+export const SEPARATION_GAP = 0.7;
 /** Contact reaches this far past the closest an enemy may stand. */
 export const CONTACT_SLACK = 0.1;
-/**
- * Seconds an enemy must stay in contact, without a break, before its hit lands
- * (enemy time), by kind. Swarm and shield wind up (Task 15 tuning: a 16-robot
- * swarm otherwise took a pip a second from anyone it reached).
- */
-export const CONTACT_WINDUP_S: Record<EnemyKind, number> = { chaser: 0, shooter: 0, shield: 0.3, swarm: 0.4, boss: 0 };
-/**
- * Horizontal clearance kept between an enemy's body and the player's. With
- * PLAYER_RADIUS this keeps an enemy's nearest surface 1.0 m from the player's
- * axis (the camera), so a chaser at its closest no longer fills the view.
- */
+/** Seconds an enemy must stay in contact, without a break, before its hit lands (enemy time). */
+export const CONTACT_WINDUP_S: Record<SpawnKind, number> = {
+  chaser: 0, shooter: 0, shield: 0.3, swarm: 0.5, boss: 0, bomber: 0.2, sniper: 0.2, splitter: 0, splitling: 0.4, charger: 0, healer: 0.3,
+};
+/** Horizontal clearance kept between an enemy's body and the player's. */
 export const MIN_GAP = 0.6;
 /** Speed of the knockback after a contact hit, m/s, and how long the enemy stops chasing. */
 export const KNOCKBACK_SPEED = 15;
@@ -118,19 +196,55 @@ export const PLAYER_RADIUS = 0.4;
 export const PLAYER_HEIGHT = 1.8;
 /** Seconds of invulnerability after any playerHurt. */
 export const PLAYER_INVULN_S = 1;
+/** Bosses and mini-bosses lose freeze and charm this many times faster. */
+export const STUN_SHRUG = 4;
+const SHRUGGED = ['freeze', 'charm'] as const;
+/** Enemies leaving a lifted floor sink at this speed, m/s. */
+export const FALL_SPEED = 10;
+/** Seconds a telegraphed spawn shows before the enemy arrives (queueSpawn default). */
+export const SPAWN_TELL_S = 1;
+
+// Room extras (world.ts).
+/** The `explosive` modifier: dying enemies (not swarm) burst EXPLODE_RADIUS wide after EXPLODE_FUSE_S. */
+export const EXPLODE_FUSE_S = 0.6;
+export const EXPLODE_RADIUS = 2.5;
+/** Barrels: dummy targets that burst BARREL_BLAST wide for BARREL_DAMAGE to enemies (and a pip from a near player). */
+export const BARREL_HP = 20;
+export const BARREL_RADIUS = 0.55;
+export const BARREL_BLAST = 4.5;
+export const BARREL_DAMAGE = 120;
+/** Pickups: chance per normal kill, life, pickup reach; elites always drop, mini-bosses drop both kinds. */
+export const DROP_PIP_CHANCE = 0.05;
+export const DROP_OVERCHARGE_CHANCE = 0.04;
+export const DROP_LIFE_S = 15;
+export const PICKUP_REACH = 1.3;
+/** Most pips a pickup can take the player to. */
+export const MAX_PIPS = 5;
+/** Overcharge: damage × OVERCHARGE_DAMAGE and rate × OVERCHARGE_RATE for OVERCHARGE_S. */
+export const OVERCHARGE_S = 6;
+export const OVERCHARGE_DAMAGE = 1.5;
+export const OVERCHARGE_RATE = 1.3;
+/** Spikes are up for the last SPIKES_UP_S of every SPIKES_PERIOD_S. */
+export const SPIKES_PERIOD_S = 3;
+export const SPIKES_UP_S = 1;
 
 const EPS = 1e-9;
 const TAU = Math.PI * 2;
+const ACT_IDLE = 0;
+const ACT_TELL = 1;
+const ACT_GO = 2;
+const ACT_DAZED = 3;
 
 // ---------------------------------------------------------------- spawning
 
 /**
  * Spawns an enemy of `kind` standing on the floor point `pos` (x, z; its centre
- * hovers at the kind's height above pos[1]), with hp scaled for `room`. A swarm
- * spawns SWARM_GROUP robots in a ring around pos. Returns the (first) id.
+ * hovers at the kind's height above pos[1]), with hp scaled for `room` and
+ * `rank`. A swarm spawns SWARM_GROUP robots in a ring around pos (never ranked).
+ * Returns the (first) id.
  */
-export function spawnEnemy(sim: Sim, kind: EnemyKind, pos: Vec3, room: number): number {
-  if (kind !== 'swarm') return spawnOne(sim, kind, pos[0], pos[1], pos[2], room);
+export function spawnEnemy(sim: Sim, kind: SpawnKind, pos: Vec3, room: number, rank?: EnemyRank): number {
+  if (kind !== 'swarm') return spawnOne(sim, kind, pos[0], pos[1], pos[2], room, rank);
   let first = -1;
   for (let i = 0; i < SWARM_GROUP; i++) {
     const a = (i * TAU) / SWARM_GROUP;
@@ -140,55 +254,133 @@ export function spawnEnemy(sim: Sim, kind: EnemyKind, pos: Vec3, room: number): 
   return first;
 }
 
-function spawnOne(sim: Sim, kind: EnemyKind, x: number, floor: number, z: number, room: number): number {
+/** Enemies one spawnEnemy call makes. */
+export function unitsOf(kind: SpawnKind): number {
+  return kind === 'swarm' ? SWARM_GROUP : 1;
+}
+
+/**
+ * A telegraphed spawn: a `spawn` warning shows at `pos` for `delayS` (enemy
+ * time), then spawnEnemy runs. Counted by pendingUnits until it arrives.
+ */
+export function queueSpawn(sim: Sim, kind: SpawnKind, pos: Vec3, room: number, delayS = SPAWN_TELL_S, rank?: EnemyRank): void {
+  worldOf(sim).spawns.push({ kind, pos: [pos[0], pos[1], pos[2]], room, rank, leftS: delayS, units: unitsOf(kind) });
+}
+
+/** Enemies still to come from what is already under way: telegraphed spawns and dead splitters about to split. */
+export function pendingUnits(sim: Sim): number {
+  let n = 0;
+  for (const s of worldOf(sim).spawns) n += s.units;
+  for (const t of sim.targets) if (!t.alive && t.variant === 'splitter') n += SPLIT_COUNT;
+  return n;
+}
+
+/** Places a barrel (an exploding dummy) on the floor at (x, z). */
+export function spawnBarrel(sim: Sim, x: number, z: number): number {
+  const id = sim.addTarget({ kind: 'dummy', pos: [x, BARREL_RADIUS + 0.05, z], hp: BARREL_HP, radius: BARREL_RADIUS });
+  sim.targets[sim.targets.length - 1]!.variant = 'barrel';
+  return id;
+}
+
+/** A room's extras (the run calls this once per room's sim). */
+export function setupRoom(sim: Sim, opts: { hazards?: readonly Hazard[]; barrels?: readonly Vec3[]; mods?: Partial<SimMods> }): void {
+  const w = worldOf(sim);
+  w.hazards = (opts.hazards ?? []).map((h) => ({ kind: h.kind, min: [h.min[0], h.min[1]], max: [h.max[0], h.max[1]] }));
+  for (const b of opts.barrels ?? []) spawnBarrel(sim, b[0], b[2]);
+  Object.assign(w.mods, opts.mods ?? {});
+}
+
+function spawnOne(sim: Sim, kind: SpawnKind, x: number, floor: number, z: number, room: number, rank?: EnemyRank): number {
   const st = ENEMY_STATS[kind];
+  const rk = rank ? RANKS[rank] : null;
   const r = Math.max(1, room);
-  const hp = st.hp * (1 + HP_PER_ROOM * (r - 1));
+  const radius = st.radius * (rk?.radius ?? 1);
+  const hp = st.hp * (1 + HP_PER_ROOM * (r - 1)) * (rk?.hp ?? 1);
+  const hover = Math.max(st.height, radius + 0.1);
   // Facing the player from the start.
   const p = sim.player.pos;
   const fx = p[0] - x;
   const fz = p[2] - z;
   const fl = Math.hypot(fx, fz);
   const facing: Vec3 = fl > EPS ? [fx / fl, 0, fz / fl] : [0, 0, 1];
-  const id = sim.addTarget({ kind, pos: [x, floor + st.height, z], hp, radius: st.radius, facing });
+  const id = sim.addTarget({ kind: ENEMY_BODY[kind], pos: [x, floor + hover, z], hp, radius, facing });
   const tg = sim.targets[sim.targets.length - 1]!;
-  tg.ai = newAI(sim, kind, r);
+  if (ENEMY_BODY[kind] !== kind) tg.variant = kind as Exclude<EnemyVariant, 'barrel'>;
+  if (rank) tg.rank = rank;
+  tg.ai = newAI(sim, kind, r, rank, hover);
   return id;
 }
 
-function newAI(sim: Sim, kind: EnemyKind, room: number): EnemyAI {
-  const ai: EnemyAI = { room, fireS: 0, spawnS: 0, strafe: 1, bursts: 0, recoilS: 0, safeX: NaN, safeZ: NaN, contactS: 0 };
-  if (kind === 'shooter') {
-    // Staggered so a pack does not fire in step; the sim's seeded RNG only.
-    ai.fireS = 1 + sim.rng.next();
-    ai.strafe = sim.rng.next() < 0.5 ? -1 : 1;
-  } else if (kind === 'boss') {
-    ai.fireS = BOSS_BURST_S;
-    ai.spawnS = BOSS_SPAWN_S;
+function newAI(sim: Sim, kind: SpawnKind, room: number, rank: EnemyRank | undefined, hover: number): EnemyAI {
+  const rk = rank ? RANKS[rank] : null;
+  const ai: EnemyAI = {
+    room, fireS: 0, spawnS: 0, strafe: 1, bursts: 0, recoilS: 0, safeX: NaN, safeZ: NaN, contactS: 0,
+    act: ACT_IDLE, actS: 0, actX: 0, actY: 0, actZ: 0, phase: 1, hover, speedMul: rk?.speed ?? 1, fireMul: (rk?.fire ?? 1) * (1 + FIRE_PER_ROOM * (room - 1)),
+  };
+  // Staggered so a pack does not act in step: the room's own seeded stream only.
+  const rng = worldOf(sim).rng;
+  switch (kind) {
+    case 'shooter': ai.fireS = 1 + rng.next(); ai.strafe = rng.next() < 0.5 ? -1 : 1; ai.spawnS = 2 + 2 * rng.next(); break;
+    case 'bomber': ai.fireS = 1.5 + 1.5 * rng.next(); ai.strafe = rng.next() < 0.5 ? -1 : 1; ai.spawnS = 3; break;
+    case 'sniper': ai.fireS = 1.5 + rng.next(); ai.strafe = rng.next() < 0.5 ? -1 : 1; ai.spawnS = 3; break;
+    case 'chaser': case 'splitter': ai.fireS = 0.8 * rng.next(); break;
+    case 'charger': ai.fireS = 1 + rng.next(); break;
+    case 'healer': ai.spawnS = HEALER_EVERY_S; ai.strafe = rng.next() < 0.5 ? -1 : 1; break;
+    case 'boss': ai.fireS = 1.5; ai.spawnS = BOSS_SPAWN_S; ai.actY = 1.6; break;
+    default: break;
   }
   return ai;
 }
 
 // ---------------------------------------------------------------- the step
 
-/** One step of every enemy and hostile orb (Sim.stepEnemies). Dummies are never touched. */
+/** One step of every enemy, hostile orb and room extra (Sim.stepEnemies). Plain dummies are never touched. */
 export function stepEnemies(sim: Sim, events: SimEvent[]): void {
+  const w = worldOf(sim);
+  w.feed.length = 0;
   const targets = sim.targets;
-  let w = 0;
+  let wr = 0;
   let enemies = 0;
-  for (let i = 0; i < targets.length; i++) {
+  const n0 = targets.length;
+  for (let i = 0; i < n0; i++) {
     const t = targets[i]!;
-    if (t.kind === 'dummy') targets[w++] = t;
-    else if (t.alive) { targets[w++] = t; enemies++; }
+    if (t.kind === 'dummy') {
+      targets[wr++] = t;
+      if (t.variant === 'barrel' && !t.alive && !w.spent.has(t.id)) {
+        w.spent.add(t.id);
+        w.blasts.push({ pos: [t.pos[0], t.pos[1], t.pos[2]], radius: BARREL_BLAST, leftS: 0, damage: BARREL_DAMAGE });
+      }
+    } else if (t.alive) { targets[wr++] = t; enemies++; }
+    else onDeath(sim, w, t, events);
   }
-  targets.length = w;
+  // Splits made above were pushed past the end: keep them.
+  for (let i = n0; i < targets.length; i++) { targets[wr++] = targets[i]!; enemies++; }
+  targets.length = wr;
   const edt = DT * sim.timeScale;
+
+  if (w.spawns.length > 0) {
+    let k = 0;
+    for (const s of w.spawns) {
+      s.leftS -= edt;
+      if (s.leftS <= EPS) {
+        const first = spawnEnemy(sim, s.kind as SpawnKind, s.pos, s.room, s.rank);
+        enemies += s.units;
+        for (let id = first; id < first + s.units; id++) {
+          const t = sim.targets.find((x) => x.id === id);
+          if (t) events.push(s.rank ? { t: 'enemySpawn', target: id, kind: s.kind, pos: [t.pos[0], t.pos[1], t.pos[2]], rank: s.rank } : { t: 'enemySpawn', target: id, kind: s.kind, pos: [t.pos[0], t.pos[1], t.pos[2]] });
+        }
+      }
+      else w.spawns[k++] = s;
+    }
+    w.spawns.length = k;
+  }
+
   if (enemies > 0) {
-    // Spawns during the loop join next step.
+    refreshNav(sim, w);
     const n = targets.length;
     for (let i = 0; i < n; i++) {
       const t = targets[i]!;
-      if (t.kind !== 'dummy' && t.alive) stepEnemy(sim, t, edt, events);
+      if (t.kind !== 'dummy' && t.alive) stepEnemy(sim, w, t, edt, events);
     }
     separate(sim);
     for (let i = 0; i < targets.length; i++) {
@@ -196,73 +388,273 @@ export function stepEnemies(sim: Sim, events: SimEvent[]): void {
       if (t.kind !== 'dummy' && t.alive) place(sim, t);
     }
   }
-  if (sim.orbs.length > 0) stepOrbs(sim, edt, events);
+  if (sim.orbs.length > 0) stepOrbs(sim, w, edt, events);
+  if (w.blasts.length > 0) stepBlasts(sim, w, edt, events);
+  stepRoom(sim, w, events);
+  buildTelegraphs(sim, w);
+}
+
+function refreshNav(sim: Sim, w: World): void {
+  if (!w.nav) w.nav = buildGrid(sim.cfg.bounds, sim.cfg.solids);
+  const g = w.nav;
+  const p = sim.player.pos;
+  const since = sim.time - g.at;
+  if (since >= NAV_REFRESH_S - EPS || (since >= NAV_MIN_S - EPS && cellOf(g, p[0], p[2]) !== g.goal)) refreshField(g, p[0], p[2], sim.time);
 }
 
 function stunned(t: Target): boolean {
   return t.status.freeze! > 0 || t.status.float! > 0;
 }
 
-function stepEnemy(sim: Sim, t: Target, edt: number, events: SimEvent[]): void {
-  const kind = t.kind as EnemyKind;
-  const ai = t.ai ?? (t.ai = newAI(sim, kind, 1));
+const flow: [number, number] = [0, 0];
+/**
+ * Unit xz direction from `t` toward (gx, gz): straight when the way is clear of
+ * walls, else down the flow field toward the player (`viaPlayer`), into out.
+ */
+function seek(sim: Sim, w: World, t: Target, gx: number, gz: number, out: [number, number]): void {
+  const p = t.pos;
+  const dx = gx - p[0];
+  const dz = gz - p[2];
+  const d = Math.hypot(dx, dz);
+  if (d < EPS) { out[0] = 0; out[1] = 0; return; }
+  if (pathClear(sim.cfg.solids, p[0], p[2], gx, gz, t.radius * 0.9) || !w.nav || !flowDir(w.nav, p[0], p[2], flow)) {
+    out[0] = dx / d; out[1] = dz / d;
+    return;
+  }
+  out[0] = flow[0]; out[1] = flow[1];
+}
+
+const dir2: [number, number] = [0, 0];
+
+function stepEnemy(sim: Sim, w: World, t: Target, edt: number, events: SimEvent[]): void {
+  const kind = kindOf(t);
+  const ai = t.ai ?? (t.ai = newAI(sim, kind, 1, t.rank, ENEMY_STATS[kind].height));
   const v = t.vel;
+  // Bosses and mini-bosses shake off freeze (and charm) STUN_SHRUG times faster; effects.ts
+  // still owns the timers and clears them (they are only shortened here, never below a hair).
+  if (kind === 'boss' || t.rank === 'miniboss') {
+    const st = t.status;
+    for (const k of SHRUGGED) if (st[k]! > 0) st[k] = Math.max(1e-6, st[k]! - (STUN_SHRUG - 1) * DT);
+  }
   if (stunned(t)) {
     v[0] = 0; v[1] = 0; v[2] = 0;
+    if (ai.act === ACT_GO) ai.act = ACT_IDLE;
     return;
   }
   const dt = edt;
   const charmed = t.status.charm! > 0;
   const pos = t.pos;
+  const pl = sim.player.pos;
+  const pdx = pl[0] - pos[0];
+  const pdz = pl[2] - pos[2];
+  const d = Math.hypot(pdx, pdz);
+  const ux = d > EPS ? pdx / d : 0;
+  const uz = d > EPS ? pdz / d : 0;
+  const speed = ENEMY_STATS[kind].speed * (ai.speedMul ?? 1) * w.mods.enemySpeed;
+  const fireMul = ai.fireMul ?? 1;
+  const reach = minDist(t);
 
-  // Goal: the player, or (charmed) the nearest other enemy.
-  let other: Target | null = null;
-  let gx: number;
-  let gz: number;
-  let reach: number;
-  if (charmed) {
-    other = nearestOther(sim, t);
-    if (other) { gx = other.pos[0]; gz = other.pos[2]; reach = t.radius + other.radius; }
-    else { gx = pos[0]; gz = pos[2]; reach = 0; }
-  } else {
-    const p = sim.player.pos;
-    gx = p[0]; gz = p[2]; reach = minDist(t);
-  }
-  const dx = gx - pos[0];
-  const dz = gz - pos[2];
-  const d = Math.hypot(dx, dz);
-  const ux = d > EPS ? dx / d : 0;
-  const uz = d > EPS ? dz / d : 0;
-
-  // Wanted velocity.
-  const speed = ENEMY_STATS[kind].speed;
+  // Wanted direction (wx, wz), speed factor, and what to face.
   let wx = 0;
   let wz = 0;
+  let sp = speed;
+  let snap = false; // velocity set at once (lunges, dashes)
+  let fx = ux;
+  let fz = uz;
+  let other: Target | null = null;
+
+  const goToPlayer = () => { seek(sim, w, t, pl[0], pl[2], dir2); wx = dir2[0]; wz = dir2[1]; };
+  const strafe = (s: number) => { wx += -uz * ai.strafe * s; wz += ux * ai.strafe * s; };
+  /** Keep between lo and hi from the player; walk to it when out of sight. */
+  const band = (lo: number, hi: number, seen: boolean) => {
+    if (!seen || d > hi) goToPlayer();
+    else if (d < lo) { wx = -ux; wz = -uz; strafe(0.5); }
+    else strafe(SHOOTER_STRAFE);
+    ai.spawnS -= dt;
+    if (ai.spawnS <= 0) { ai.spawnS = 2 + 2 * w.rng.next(); ai.strafe = -ai.strafe; }
+  };
+
   if (ai.recoilS > 0) {
     ai.recoilS -= dt; // knocked back: let the impulse play out
-  } else if (kind === 'shooter' && !charmed) {
-    if (d < SHOOTER_MIN) { wx = -ux; wz = -uz; }
-    else if (d > SHOOTER_MAX) { wx = ux; wz = uz; }
-    else { wx = -uz * SHOOTER_STRAFE * ai.strafe; wz = ux * SHOOTER_STRAFE * ai.strafe; }
-  } else if (d > reach) {
-    wx = ux; wz = uz;
+  } else if (charmed) {
+    other = nearestOther(sim, t);
+    if (other) {
+      const ox = other.pos[0] - pos[0];
+      const oz = other.pos[2] - pos[2];
+      const od = Math.hypot(ox, oz);
+      if (od > t.radius + other.radius && od > EPS) { wx = ox / od; wz = oz / od; }
+      if (od > EPS) { fx = ox / od; fz = oz / od; }
+    }
+  } else {
+    switch (kind) {
+      case 'chaser': {
+        if (ai.act === ACT_TELL) {
+          ai.actS! -= dt;
+          ai.actX = ux; ai.actZ = uz; // tracks through the tell, locks as it goes
+          if (ai.actS! <= 0) { ai.act = ACT_GO; ai.actS = LUNGE_S; }
+        } else if (ai.act === ACT_GO) {
+          ai.actS! -= dt;
+          wx = ai.actX!; wz = ai.actZ!; sp = speed * LUNGE_MUL; snap = true;
+          fx = wx; fz = wz;
+          if (ai.actS! <= 0) { ai.act = ACT_IDLE; ai.fireS = LUNGE_COOLDOWN_S; }
+        } else {
+          ai.fireS -= dt;
+          if (d > reach) goToPlayer();
+          if (ai.fireS <= 0 && d < LUNGE_RANGE && d > reach + 0.5 && pathClear(sim.cfg.solids, pos[0], pos[2], pl[0], pl[2], t.radius)) {
+            ai.act = ACT_TELL; ai.actS = LUNGE_TELL_S; ai.actX = ux; ai.actZ = uz;
+            events.push({ t: 'enemyWindup', target: t.id, kind, s: LUNGE_TELL_S });
+          }
+        }
+        break;
+      }
+      case 'charger': {
+        if (ai.act === ACT_TELL) {
+          ai.actS! -= dt;
+          fx = ai.actX!; fz = ai.actZ!;
+          if (ai.actS! <= 0) { ai.act = ACT_GO; ai.actS = CHARGE_MAX_S; }
+        } else if (ai.act === ACT_GO) {
+          ai.actS! -= dt;
+          wx = ai.actX!; wz = ai.actZ!; sp = CHARGE_SPEED * w.mods.enemySpeed; snap = true;
+          fx = wx; fz = wz;
+          if (ai.actS! <= 0) { ai.act = ACT_IDLE; ai.fireS = CHARGE_COOLDOWN_S / fireMul; }
+        } else if (ai.act === ACT_DAZED) {
+          ai.actS! -= dt;
+          if (ai.actS! <= 0) { ai.act = ACT_IDLE; ai.fireS = CHARGE_COOLDOWN_S / fireMul; }
+        } else {
+          ai.fireS -= dt;
+          if (d > reach) goToPlayer();
+          if (ai.fireS <= 0 && d < CHARGE_RANGE && d > 4 && pathClear(sim.cfg.solids, pos[0], pos[2], pl[0], pl[2], t.radius)) {
+            ai.act = ACT_TELL; ai.actS = CHARGE_TELL_S; ai.actX = ux; ai.actZ = uz;
+            events.push({ t: 'enemyWindup', target: t.id, kind, s: CHARGE_TELL_S });
+          }
+        }
+        break;
+      }
+      case 'splitter': case 'shield':
+        if (d > reach) goToPlayer();
+        break;
+      case 'swarm': case 'splitling': {
+        if (d > SURROUND_FROM) goToPlayer();
+        else {
+          // Each unit takes its own slot on the contact ring, the ring turning slowly: they surround.
+          const a = t.id * 2.39996 + sim.time * 0.5;
+          const gx = pl[0] + Math.sin(a) * reach;
+          const gz = pl[2] + Math.cos(a) * reach;
+          const ex = gx - pos[0];
+          const ez = gz - pos[2];
+          const el = Math.hypot(ex, ez);
+          if (el > 0.15) { wx = ex / el; wz = ez / el; }
+        }
+        break;
+      }
+      case 'shooter': {
+        const seen = canSee(sim, t);
+        band(SHOOTER_MIN, SHOOTER_MAX, seen);
+        ai.fireS -= dt;
+        if (ai.fireS <= EPS) {
+          if (seen) {
+            ai.fireS += SHOOTER_FIRE_S / fireMul;
+            fireAimed(sim, t, ORB_SPEED, ORB_RADIUS, SHOOTER_LEAD, t.rank ? 3 : 1, 0.12, events);
+          } else ai.fireS = 0.3;
+        }
+        break;
+      }
+      case 'bomber': {
+        band(BOMBER_MIN, BOMBER_MAX, d <= BOMBER_MAX + 2);
+        ai.fireS -= dt;
+        if (ai.fireS <= EPS) {
+          if (d <= BOMBER_MAX + 4) { ai.fireS += BOMBER_FIRE_S / fireMul; lob(sim, t, events); }
+          else ai.fireS = 0.5;
+        }
+        break;
+      }
+      case 'sniper': {
+        if (ai.act === ACT_TELL) {
+          ai.actS! -= dt;
+          if (ai.actS! > SNIPER_LOCK_S) { ai.actX = pl[0]; ai.actY = pl[1] + AIM_HEIGHT; ai.actZ = pl[2]; }
+          wx = 0; wz = 0;
+          fx = ai.actX! - pos[0]; fz = ai.actZ! - pos[2];
+          const fl = Math.hypot(fx, fz) || 1;
+          fx /= fl; fz /= fl;
+          if (ai.actS! <= 0) {
+            ai.act = ACT_IDLE;
+            ai.fireS = SNIPER_COOLDOWN_S / fireMul;
+            fireAt(sim, t, ai.actX!, ai.actY!, ai.actZ!, SNIPER_SPEED, SNIPER_RADIUS, events);
+          }
+        } else {
+          const seen = canSee(sim, t);
+          band(SNIPER_MIN, SNIPER_MAX, seen);
+          ai.fireS -= dt;
+          if (ai.fireS <= 0 && seen && d <= SNIPER_MAX + 6) {
+            ai.act = ACT_TELL; ai.actS = SNIPER_TELL_S;
+            events.push({ t: 'enemyWindup', target: t.id, kind, s: SNIPER_TELL_S });
+            ai.actX = pl[0]; ai.actY = pl[1] + AIM_HEIGHT; ai.actZ = pl[2];
+          }
+        }
+        break;
+      }
+      case 'healer': {
+        const ally = neediest(sim, t);
+        if (d < HEALER_FLEE) { wx = -ux; wz = -uz; strafe(0.6); }
+        else if (ally) {
+          const ax = ally.pos[0] - pos[0];
+          const az = ally.pos[2] - pos[2];
+          const ad = Math.hypot(ax, az);
+          if (ad > HEALER_RANGE * 0.5) { seek(sim, w, t, ally.pos[0], ally.pos[2], dir2); wx = dir2[0]; wz = dir2[1]; }
+          else strafe(0.4);
+        } else band(12, 18, canSee(sim, t));
+        ai.spawnS -= dt;
+        if (ai.spawnS <= 0) { ai.spawnS += HEALER_EVERY_S / fireMul; heal(sim, w, t); }
+        break;
+      }
+      case 'boss':
+        stepBoss(sim, w, t, ai, d, ux, uz, dt, events);
+        if (d > reach + 5) goToPlayer();
+        else strafe(0.5);
+        sp = speed * (ai.phase === 3 ? 1.5 : ai.phase === 2 ? 1.15 : 1);
+        break;
+    }
+  }
+
+  // Keep apart from the others (not mid-dash).
+  if (!snap && (wx !== 0 || wz !== 0)) {
+    let sx = 0;
+    let sz = 0;
+    const targets = sim.targets;
+    for (let i = 0; i < targets.length; i++) {
+      const o = targets[i]!;
+      if (o === t || !o.alive || o.kind === 'dummy') continue;
+      const ox = pos[0] - o.pos[0];
+      const oz = pos[2] - o.pos[2];
+      const rr = t.radius + o.radius + SEPARATION_GAP;
+      const d2 = ox * ox + oz * oz;
+      if (d2 >= rr * rr || d2 < 1e-12) continue;
+      const od = Math.sqrt(d2);
+      const k = (rr - od) / rr;
+      sx += (ox / od) * k;
+      sz += (oz / od) * k;
+    }
+    wx += sx * 1.5;
+    wz += sz * 1.5;
+    const wl = Math.hypot(wx, wz);
+    if (wl > 1) { wx /= wl; wz /= wl; }
   }
 
   // Steer, then move.
-  const k = Math.min(1, STEER_RATE * dt);
-  v[0] += (wx * speed - v[0]) * k;
-  v[2] += (wz * speed - v[2]) * k;
+  const k = snap ? 1 : Math.min(1, STEER_RATE * dt);
+  v[0] += (wx * sp - v[0]) * k;
+  v[2] += (wz * sp - v[2]) * k;
   v[1] = 0;
-  const sp = Math.hypot(v[0], v[2]);
-  if (sp > MAX_ENEMY_SPEED) { v[0] *= MAX_ENEMY_SPEED / sp; v[2] *= MAX_ENEMY_SPEED / sp; }
+  const vs = Math.hypot(v[0], v[2]);
+  if (vs > MAX_ENEMY_SPEED) { v[0] *= MAX_ENEMY_SPEED / vs; v[2] *= MAX_ENEMY_SPEED / vs; }
   pos[0] += v[0] * dt;
   pos[2] += v[2] * dt;
 
-  // Face the goal (shields turn at a limited rate).
-  if (d > EPS) {
+  // Face (shields turn at a limited rate).
+  if (fx !== 0 || fz !== 0) {
     const f = t.facing;
-    if (kind === 'shield') turnToward(f, ux, uz, SHIELD_TURN_RAD_S * dt);
-    else { f[0] = ux; f[1] = 0; f[2] = uz; }
+    if (kind === 'shield') turnToward(f, fx, fz, SHIELD_TURN_RAD_S * dt);
+    else { f[0] = fx; f[1] = 0; f[2] = fz; }
   }
 
   // Act.
@@ -273,17 +665,18 @@ function stepEnemy(sim: Sim, t: Target, edt: number, events: SimEvent[]): void {
   if (!touchesPlayer(sim, t)) ai.contactS = 0;
   else {
     ai.contactS += dt;
-    if (ai.contactS >= CONTACT_WINDUP_S[kind] - EPS && hitPlayer(sim, events)) { ai.contactS = 0; knockBack(sim, t, ai); }
+    if (ai.contactS >= CONTACT_WINDUP_S[kind] - EPS && hitPlayer(sim, events)) {
+      ai.contactS = 0;
+      if (ai.act === ACT_GO) { ai.act = ACT_IDLE; ai.fireS = kind === 'charger' ? CHARGE_COOLDOWN_S : LUNGE_COOLDOWN_S; }
+      knockBack(sim, t, ai);
+    }
   }
-  if (kind === 'shooter') {
-    ai.fireS -= dt;
-    if (ai.fireS <= EPS) { ai.fireS += SHOOTER_FIRE_S; fireAtPlayer(sim, t, events); }
-  } else if (kind === 'boss') {
-    ai.fireS -= dt;
-    if (ai.fireS <= EPS) { ai.fireS += BOSS_BURST_S; burst(sim, t, ai, events); }
-    ai.spawnS -= dt;
-    if (ai.spawnS <= EPS) { ai.spawnS += BOSS_SPAWN_S; spawnSwarm(sim, t, ai); }
-  }
+}
+
+/** Line of sight from the enemy's centre to the player's chest. */
+function canSee(sim: Sim, t: Target): boolean {
+  const p = sim.player.pos;
+  return sightClear(sim.cfg.solids, t.pos[0], t.pos[1], t.pos[2], p[0], p[1] + AIM_HEIGHT, p[2]);
 }
 
 /** Rotates the unit xz vector `f` toward unit (ux, uz) by at most `maxRad`. */
@@ -315,6 +708,33 @@ function nearestOther(sim: Sim, t: Target): Target | null {
     if (d2 < bestD2) { bestD2 = d2; best = o; }
   }
   return best;
+}
+
+/** The ally (not a healer) with the lowest hp fraction below full within 25 m, else the nearest non-healer ally. */
+function neediest(sim: Sim, t: Target): Target | null {
+  let best: Target | null = null;
+  let bestF = Infinity;
+  let near: Target | null = null;
+  let nearD = Infinity;
+  for (const o of sim.targets) {
+    if (o === t || !o.alive || o.kind === 'dummy' || o.variant === 'healer') continue;
+    const d = Math.hypot(o.pos[0] - t.pos[0], o.pos[2] - t.pos[2]);
+    if (d < nearD) { nearD = d; near = o; }
+    const f = o.hp / o.maxHp;
+    if (d <= 25 && f < 0.999 && f < bestF) { bestF = f; best = o; }
+  }
+  return best ?? near;
+}
+
+/** Heals every other living enemy within HEALER_RANGE by HEALER_FRACTION of its max hp (never above max). */
+function heal(sim: Sim, w: World, t: Target): void {
+  for (const o of sim.targets) {
+    if (o === t || !o.alive || o.kind === 'dummy' || o.hp >= o.maxHp) continue;
+    if (Math.hypot(o.pos[0] - t.pos[0], o.pos[2] - t.pos[2]) > HEALER_RANGE) continue;
+    const add = Math.min(o.maxHp - o.hp, o.maxHp * HEALER_FRACTION);
+    o.hp += add;
+    w.feed.push({ t: 'heal', pos: [o.pos[0], o.pos[1], o.pos[2]], value: add });
+  }
 }
 
 function touching(a: Target, b: Target): boolean {
@@ -367,11 +787,11 @@ function knockBack(sim: Sim, t: Target, ai: EnemyAI): void {
 // ---------------------------------------------------------------- the player
 
 /**
- * An enemy hit on the player (contact or orb). Does nothing while invulnerable;
- * a running shield absorbs it (shieldS → 0, playerHurt with absorbed: true, no
- * pip lost, no onDamaged); otherwise removes one pip through Sim.hurtPlayer.
- * Either way the player is invulnerable for PLAYER_INVULN_S. Returns true if
- * the hit landed or was absorbed.
+ * An enemy hit on the player (contact, orb, blast, hazard). Does nothing while
+ * invulnerable; a running shield absorbs it (shieldS → 0, playerHurt with
+ * absorbed: true, no pip lost); otherwise removes one pip through
+ * Sim.hurtPlayer. Either way the player is invulnerable for PLAYER_INVULN_S.
+ * Returns true if the hit landed or was absorbed.
  */
 export function hitPlayer(sim: Sim, events: SimEvent[]): boolean {
   const p = sim.player;
@@ -414,8 +834,7 @@ const blockNormal: Vec3 = [0, 0, 0];
 /**
  * A shield's plate stopped shot `s` (Sim.onShotHitTarget): emits `blocked`, marks
  * the target hit so the shot does not touch it again, then treats the plate as a
- * wall: bouncing shots bounce off, others expire there (onExpire runs, so an
- * explosive round still goes off).
+ * wall: bouncing shots bounce off, others expire there.
  */
 export function blockShot(sim: Sim, s: Shot, tg: Target, events: SimEvent[]): ShotFate {
   events.push({ t: 'blocked', target: tg.id, pos: [s.pos[0], s.pos[1], s.pos[2]] });
@@ -432,44 +851,154 @@ export function blockShot(sim: Sim, s: Shot, tg: Target, events: SimEvent[]): Sh
 
 // ---------------------------------------------------------------- fire
 
-/** Adds an orb at (x, y, z) moving along unit (dx, dy, dz); false at the cap. */
-function spawnOrb(sim: Sim, x: number, y: number, z: number, dx: number, dy: number, dz: number): boolean {
+/** Adds an orb at (x, y, z) with velocity (vx, vy, vz); false at the cap. */
+function spawnOrb(sim: Sim, x: number, y: number, z: number, vx: number, vy: number, vz: number, radius = ORB_RADIUS, gravity?: number, blast?: number): boolean {
   if (sim.orbs.length >= MAX_ORBS) return false;
-  sim.orbs.push({ id: sim.nextOrbId++, pos: [x, y, z], vel: [dx * ORB_SPEED, dy * ORB_SPEED, dz * ORB_SPEED], radius: ORB_RADIUS, age: 0 });
+  const o = { id: sim.nextOrbId++, pos: [x, y, z] as Vec3, vel: [vx, vy, vz] as Vec3, radius, age: 0 };
+  sim.orbs.push(gravity === undefined ? o : { ...o, gravity, blast });
   return true;
 }
 
-function fireAtPlayer(sim: Sim, t: Target, events: SimEvent[]): void {
-  const p = sim.player.pos;
-  const dx = p[0] - t.pos[0];
-  const dy = p[1] + AIM_HEIGHT - t.pos[1];
-  const dz = p[2] - t.pos[2];
+/** One orb from `t`'s surface at `speed` toward the point (x, y, z); emits enemyFire unless `events` is null. True if it flew. */
+function fireAt(sim: Sim, t: Target, x: number, y: number, z: number, speed: number, radius: number, events: SimEvent[] | null): boolean {
+  const dx = x - t.pos[0];
+  const dy = y - t.pos[1];
+  const dz = z - t.pos[2];
   const l = Math.hypot(dx, dy, dz);
-  if (l < EPS) return;
+  if (l < EPS) return false;
   const r = t.radius;
-  const x = t.pos[0] + (dx / l) * r;
-  const y = t.pos[1] + (dy / l) * r;
-  const z = t.pos[2] + (dz / l) * r;
-  if (spawnOrb(sim, x, y, z, dx / l, dy / l, dz / l)) events.push({ t: 'enemyFire', target: t.id, pos: [x, y, z], count: 1 });
+  const ox = t.pos[0] + (dx / l) * r;
+  const oy = t.pos[1] + (dy / l) * r;
+  const oz = t.pos[2] + (dz / l) * r;
+  if (!spawnOrb(sim, ox, oy, oz, (dx / l) * speed, (dy / l) * speed, (dz / l) * speed, radius)) return false;
+  events?.push({ t: 'enemyFire', target: t.id, pos: [ox, oy, oz], count: 1 });
+  return true;
 }
 
-/** BOSS_BURST orbs evenly round the boss in the xz plane; each burst turns by half a spacing. */
-function burst(sim: Sim, t: Target, ai: EnemyAI, events: SimEvent[]): void {
-  const step = TAU / BOSS_BURST;
-  const a0 = ai.bursts * step * 0.5;
-  ai.bursts++;
+/**
+ * Fires `count` orbs (spread `spread` rad apart in yaw) at where the player will
+ * be: the player's horizontal velocity × flight time × `lead` ahead.
+ */
+function fireAimed(sim: Sim, t: Target, speed: number, radius: number, lead: number, count: number, spread: number, events: SimEvent[]): void {
+  const p = sim.player;
+  const d = Math.hypot(p.pos[0] - t.pos[0], p.pos[2] - t.pos[2]);
+  const T = d / speed;
+  const ax = p.pos[0] + p.vel[0] * T * lead;
+  const az = p.pos[2] + p.vel[2] * T * lead;
+  const ay = p.pos[1] + AIM_HEIGHT;
+  if (count === 1) { fireAt(sim, t, ax, ay, az, speed, radius, events); return; }
+  const dx = ax - t.pos[0];
+  const dz = az - t.pos[2];
+  const base = Math.atan2(dx, dz);
+  const hd = Math.hypot(dx, dz);
   let n = 0;
-  for (let i = 0; i < BOSS_BURST; i++) {
-    const a = a0 + i * step;
-    const dx = Math.sin(a);
-    const dz = Math.cos(a);
-    if (spawnOrb(sim, t.pos[0] + dx * t.radius, t.pos[1], t.pos[2] + dz * t.radius, dx, 0, dz)) n++;
+  for (let i = 0; i < count; i++) {
+    const a = base + (i - (count - 1) / 2) * spread;
+    if (fireAt(sim, t, t.pos[0] + Math.sin(a) * hd, ay, t.pos[2] + Math.cos(a) * hd, speed, radius, null)) n++;
   }
   if (n > 0) events.push({ t: 'enemyFire', target: t.id, pos: [t.pos[0], t.pos[1], t.pos[2]], count: n });
 }
 
+/** A bomber's shell: a ballistic arc landing in BOMB_FLIGHT_S where the player is heading. */
+function lob(sim: Sim, t: Target, events: SimEvent[]): void {
+  const p = sim.player;
+  const T = BOMB_FLIGHT_S;
+  const tx = p.pos[0] + p.vel[0] * T * 0.7;
+  const tz = p.pos[2] + p.vel[2] * T * 0.7;
+  const ty = p.pos[1] + BOMB_RADIUS;
+  const x = t.pos[0];
+  const y = t.pos[1] + t.radius;
+  const z = t.pos[2];
+  const vx = (tx - x) / T;
+  const vz = (tz - z) / T;
+  const vy = (ty - y + 0.5 * BOMB_GRAVITY * T * T) / T;
+  if (spawnOrb(sim, x, y, z, vx, vy, vz, BOMB_RADIUS, BOMB_GRAVITY, BOMB_BLAST)) {
+    events.push({ t: 'enemyFire', target: t.id, pos: [x, y, z], count: 1 });
+  }
+}
+
+/** `count` orbs evenly round `t` in the xz plane from angle a0, skipping `gap` orbs centred on angle `gapAt` (if given). */
+function ring(sim: Sim, t: Target, count: number, speed: number, a0: number, events: SimEvent[], gap = 0, gapAt = 0): void {
+  const step = TAU / count;
+  let n = 0;
+  for (let i = 0; i < count; i++) {
+    const a = a0 + i * step;
+    if (gap > 0) {
+      let da = Math.abs(((a - gapAt) % TAU + TAU) % TAU);
+      if (da > Math.PI) da = TAU - da;
+      if (da < (gap * step) / 2) continue;
+    }
+    const dx = Math.sin(a);
+    const dz = Math.cos(a);
+    if (spawnOrb(sim, t.pos[0] + dx * t.radius, t.pos[1], t.pos[2] + dz * t.radius, dx * speed, 0, dz * speed)) n++;
+  }
+  if (n > 0) events.push({ t: 'enemyFire', target: t.id, pos: [t.pos[0], t.pos[1], t.pos[2]], count: n });
+}
+
+/** The boss's phase (by hp) and its orb patterns. */
+function stepBoss(sim: Sim, w: World, t: Target, ai: EnemyAI, d: number, ux: number, uz: number, dt: number, events: SimEvent[]): void {
+  const frac = t.hp / t.maxHp;
+  const ph = frac > 2 / 3 ? 1 : frac > 1 / 3 ? 2 : 3;
+  const toPlayer = Math.atan2(ux, uz);
+  if (ph > (ai.phase ?? 1)) {
+    ai.phase = ph;
+    ai.fireS = BOSS_PHASE_PAUSE_S;
+    ai.actS = 0;
+    ai.actY = BOSS_PHASE_PAUSE_S + 1.5;
+    ai.bursts = 0;
+    ring(sim, t, BOSS_PHASE_RING, BOSS_ORB_SPEED * 0.8, toPlayer + Math.PI / BOSS_PHASE_RING, events);
+    w.feed.push({ t: 'phase', pos: [t.pos[0], t.pos[1], t.pos[2]], value: ph });
+    events.push({ t: 'bossPhase', target: t.id, phase: ph });
+  }
+  ai.fireS -= dt;
+  if (ph === 1) {
+    if (ai.fireS <= EPS) {
+      ai.fireS += BOSS_RING_S;
+      if (ai.bursts % 2 === 0) ring(sim, t, BOSS_RING, BOSS_ORB_SPEED, ai.bursts * (Math.PI / BOSS_RING) * 0.5, events);
+      else fireAimed(sim, t, BOSS_ORB_SPEED * 1.4, ORB_RADIUS, 0.5, BOSS_FAN, 0.2, events);
+      ai.bursts++;
+    }
+    return;
+  }
+  if (ph === 2) {
+    ai.actS! += dt;
+    const inSpiral = ai.actS! % (BOSS_SPIRAL_S + BOSS_SPIRAL_REST_S) < BOSS_SPIRAL_S;
+    if (!inSpiral) ai.fireS = Math.max(ai.fireS, 0);
+    else if (ai.fireS <= EPS) {
+      ai.fireS += BOSS_SPIRAL_EVERY;
+      ai.actX! += BOSS_SPIRAL_STEP;
+      ring(sim, t, 2, BOSS_ORB_SPEED * 0.95, ai.actX!, events);
+    }
+    ai.spawnS -= dt;
+    if (ai.spawnS <= EPS) {
+      ai.spawnS += BOSS_SPAWN_S;
+      const n = spawnSwarm(sim, t, ai);
+      if (n > 0) events.push({ t: 'bossSummon', target: t.id, count: n });
+    }
+    return;
+  }
+  // Phase 3: a stream sweeping across the player, and rings with a gap toward the player.
+  ai.actS! += dt;
+  if (ai.fireS <= EPS) {
+    ai.fireS += BOSS_SWEEP_EVERY;
+    const a = toPlayer + BOSS_SWEEP_HALF * Math.sin((TAU * ai.actS!) / BOSS_SWEEP_PERIOD);
+    const s = BOSS_ORB_SPEED * 1.2;
+    const dx = Math.sin(a);
+    const dz = Math.cos(a);
+    if (spawnOrb(sim, t.pos[0] + dx * t.radius, t.pos[1], t.pos[2] + dz * t.radius, dx * s, 0, dz * s)) {
+      events.push({ t: 'enemyFire', target: t.id, pos: [t.pos[0], t.pos[1], t.pos[2]], count: 1 });
+    }
+  }
+  ai.actY! -= dt;
+  if (ai.actY! <= EPS) {
+    ai.actY! += BOSS_GAP_RING_S;
+    ring(sim, t, BOSS_GAP_RING, BOSS_ORB_SPEED, toPlayer, events, BOSS_GAP, toPlayer);
+  }
+  void d;
+}
+
 /** BOSS_SPAWN_COUNT swarm around the boss, unless too many are alive. */
-function spawnSwarm(sim: Sim, t: Target, ai: EnemyAI): void {
+function spawnSwarm(sim: Sim, t: Target, ai: EnemyAI): number {
   let alive = 0;
   let swarm = 0;
   const targets = sim.targets;
@@ -480,12 +1009,48 @@ function spawnSwarm(sim: Sim, t: Target, ai: EnemyAI): void {
     if (o.kind === 'swarm') swarm++;
   }
   const n = Math.min(BOSS_SPAWN_COUNT, MAX_ENEMIES - alive, BOSS_SWARM_CAP - swarm);
-  const ring = t.radius + 1;
-  const floor = t.pos[1] - ENEMY_STATS.boss.height;
+  const r = t.radius + 1;
+  const floor = t.pos[1] - (ai.hover ?? ENEMY_STATS.boss.height);
   for (let i = 0; i < n; i++) {
     const a = (i * TAU) / BOSS_SPAWN_COUNT + ai.bursts * 0.5;
-    spawnOne(sim, 'swarm', t.pos[0] + Math.sin(a) * ring, floor, t.pos[2] + Math.cos(a) * ring, ai.room);
+    spawnOne(sim, 'swarm', t.pos[0] + Math.sin(a) * r, floor, t.pos[2] + Math.cos(a) * r, ai.room);
   }
+  ai.bursts++;
+  return Math.max(0, n);
+}
+
+// ---------------------------------------------------------------- deaths
+
+/** A dead enemy leaves the list: splitters split, the explosive modifier arms a blast, a pickup may drop. */
+function onDeath(sim: Sim, w: World, t: Target, events: SimEvent[]): void {
+  const kind = kindOf(t);
+  const pos = t.pos;
+  if (kind === 'splitter') {
+    let alive = 0;
+    for (const o of sim.targets) if (o.alive && o.kind !== 'dummy') alive++;
+    const n = Math.min(SPLIT_COUNT, MAX_ENEMIES - alive);
+    const floor = pos[1] - (t.ai?.hover ?? ENEMY_STATS.splitter.height);
+    for (let i = 0; i < n; i++) {
+      const s = i === 0 ? 1 : -1;
+      const id = spawnOne(sim, 'splitling', pos[0] - t.facing[2] * 0.7 * s, floor, pos[2] + t.facing[0] * 0.7 * s, t.ai?.room ?? 1);
+      const c = sim.targets[sim.targets.length - 1]!;
+      events.push({ t: 'enemySpawn', target: id, kind: 'splitling', pos: [c.pos[0], c.pos[1], c.pos[2]] });
+    }
+    w.feed.push({ t: 'split', pos: [pos[0], pos[1], pos[2]] });
+  }
+  if (w.mods.explosive && kind !== 'swarm' && kind !== 'splitling') {
+    w.blasts.push({ pos: [pos[0], pos[1], pos[2]], radius: EXPLODE_RADIUS, leftS: EXPLODE_FUSE_S, damage: 0 });
+  }
+  let drop: DropKind | null = null;
+  let second: DropKind | null = null;
+  if (t.rank === 'miniboss') { drop = 'pip'; second = 'overcharge'; }
+  else if (t.rank === 'elite') drop = w.rng.next() < 0.5 ? 'pip' : 'overcharge';
+  else if (kind !== 'swarm' && kind !== 'splitling') {
+    const r = w.rng.next();
+    drop = r < DROP_PIP_CHANCE ? 'pip' : r < DROP_PIP_CHANCE + DROP_OVERCHARGE_CHANCE ? 'overcharge' : null;
+  }
+  if (drop) w.drops.push({ id: w.nextDropId++, kind: drop, pos: [pos[0], 0.5, pos[2]], ageS: 0 });
+  if (second) w.drops.push({ id: w.nextDropId++, kind: second, pos: [pos[0] + 1, 0.5, pos[2]], ageS: 0 });
 }
 
 // ---------------------------------------------------------------- placement
@@ -530,15 +1095,28 @@ function separate(sim: Sim): void {
 }
 
 /**
- * Keeps an enemy out of the player's personal space, out of solids and inside
- * the bounds: slides it out (a few passes, for corners). If it is still inside
- * a solid (wedged in a gap narrower than itself), it goes back to the last
- * clear place it stood.
+ * Keeps an enemy out of the player's personal space, at its hover height over
+ * whatever low solid it is above, out of solids and inside the bounds. If it is
+ * still inside a solid (wedged), it goes back to the last clear place it stood.
+ * A dashing charger that meets a wall is dazed.
  */
 function place(sim: Sim, t: Target): void {
   const ai = t.ai!;
   keepClearOfPlayer(sim, t);
+  if (!stunned(t)) {
+    const hover = ai.hover ?? ENEMY_STATS[kindOf(t)].height;
+    const want = floorAt(sim.cfg.solids, t.pos[0], t.pos[2], t.radius) + hover;
+    if (t.pos[1] < want) t.pos[1] = want;
+    else if (t.pos[1] > want) t.pos[1] = Math.max(want, t.pos[1] - FALL_SPEED * DT * sim.timeScale);
+  }
+  const x0 = t.pos[0];
+  const z0 = t.pos[2];
   for (let pass = 0; pass < 3; pass++) if (!slideOut(sim, t)) break;
+  if (ai.act === ACT_GO && t.variant === 'charger' && Math.hypot(t.pos[0] - x0, t.pos[2] - z0) > 1e-3) {
+    ai.act = ACT_DAZED;
+    ai.actS = CHARGE_DAZE_S;
+    t.vel[0] = 0; t.vel[2] = 0;
+  }
   if (!overlapsSolid(sim, t)) { ai.safeX = t.pos[0]; ai.safeZ = t.pos[2]; return; }
   if (!Number.isNaN(ai.safeX)) {
     t.pos[0] = ai.safeX; t.pos[2] = ai.safeZ;
@@ -554,6 +1132,8 @@ function keepClearOfPlayer(sim: Sim, t: Target): void {
   let dz = t.pos[2] - p[2];
   const d2 = dx * dx + dz * dz;
   if (d2 >= m * m) return;
+  // Not when one is well above the other (the player on a tower).
+  if (t.pos[1] - t.radius >= p[1] + PLAYER_HEIGHT || t.pos[1] + t.radius <= p[1]) return;
   const d = Math.sqrt(d2);
   if (d > 1e-6) { dx /= d; dz /= d; } else { dx = -t.facing[0]; dz = -t.facing[2]; if (dx === 0 && dz === 0) dz = -1; }
   t.pos[0] = p[0] + dx * m;
@@ -568,7 +1148,7 @@ function overlapsSolid(sim: Sim, t: Target): boolean {
   const solids = sim.cfg.solids;
   for (let i = 0; i < solids.length; i++) {
     const b = solids[i]!;
-    if (p[1] - r >= b.max[1] || p[1] + r <= b.min[1]) continue;
+    if (p[1] - r >= b.max[1] || p[1] + r <= b.min[1] || b.min[1] >= NAV_BAND_TOP) continue;
     const cx = p[0] < b.min[0] ? b.min[0] : p[0] > b.max[0] ? b.max[0] : p[0];
     const cz = p[2] < b.min[2] ? b.min[2] : p[2] > b.max[2] ? b.max[2] : p[2];
     const dx = p[0] - cx;
@@ -579,7 +1159,8 @@ function overlapsSolid(sim: Sim, t: Target): boolean {
 }
 
 /**
- * One pass: slides an enemy out of every solid its height overlaps (circle
+ * One pass: slides an enemy out of every solid its height overlaps (bridges,
+ * starting at NAV_BAND_TOP or higher, are passed under even by the boss) (circle
  * against the box in xz), removing velocity into the face, then into the
  * bounds. Returns true if it moved.
  */
@@ -591,7 +1172,7 @@ function slideOut(sim: Sim, t: Target): boolean {
   let moved = false;
   for (let i = 0; i < solids.length; i++) {
     const b = solids[i]!;
-    if (p[1] - r >= b.max[1] || p[1] + r <= b.min[1]) continue;
+    if (p[1] - r >= b.max[1] || p[1] + r <= b.min[1] || b.min[1] >= NAV_BAND_TOP) continue;
     const cx = p[0] < b.min[0] ? b.min[0] : p[0] > b.max[0] ? b.max[0] : p[0];
     const cz = p[2] < b.min[2] ? b.min[2] : p[2] > b.max[2] ? b.max[2] : p[2];
     let nx = p[0] - cx;
@@ -630,45 +1211,175 @@ function slideOut(sim: Sim, t: Target): boolean {
 
 // ---------------------------------------------------------------- orbs
 
+/** Orbs move in sub-steps of at most this many metres, so fast sniper orbs do not tunnel. */
+const ORB_SUBSTEP_M = 0.25;
+
 /**
- * Moves every orb by `edt` (orbs move under 0.14 m a step against a 0.3 m radius,
- * so overlap tests do not tunnel). An orb is gone when it touches the player
- * (hitPlayer, even while invulnerable), a solid, the bounds, or ages out.
+ * Moves every orb by `edt`. An orb is gone when it touches the player
+ * (hitPlayer, even while invulnerable), a solid, the bounds, or ages out. A
+ * shell (blast > 0) falls under its gravity and bursts where it lands or hits.
  */
-function stepOrbs(sim: Sim, edt: number, events: SimEvent[]): void {
+function stepOrbs(sim: Sim, w: World, edt: number, events: SimEvent[]): void {
   const orbs = sim.orbs;
   const solids = sim.cfg.solids;
   const bd = sim.cfg.bounds;
-  let w = 0;
+  let wr = 0;
   for (let i = 0; i < orbs.length; i++) {
     const o = orbs[i]!;
     o.age += edt;
     const p = o.pos;
-    p[0] += o.vel[0] * edt;
-    p[1] += o.vel[1] * edt;
-    p[2] += o.vel[2] * edt;
+    const v = o.vel;
+    const g = o.gravity ?? 0;
     const r = o.radius;
-    if (o.age >= ORB_LIFE_S - EPS) continue;
-    if (p[0] - r <= bd.min[0] || p[0] + r >= bd.max[0] || p[1] - r <= bd.min[1] || p[1] + r >= bd.max[1]
-      || p[2] - r <= bd.min[2] || p[2] + r >= bd.max[2]) continue;
-    let blocked = false;
-    for (let j = 0; j < solids.length && !blocked; j++) {
-      const b = solids[j]!;
-      const cx = p[0] < b.min[0] ? b.min[0] : p[0] > b.max[0] ? b.max[0] : p[0];
-      const cy = p[1] < b.min[1] ? b.min[1] : p[1] > b.max[1] ? b.max[1] : p[1];
-      const cz = p[2] < b.min[2] ? b.min[2] : p[2] > b.max[2] ? b.max[2] : p[2];
-      const dx = p[0] - cx;
-      const dy = p[1] - cy;
-      const dz = p[2] - cz;
-      blocked = dx * dx + dy * dy + dz * dz <= r * r;
+    const speed = Math.hypot(v[0], v[1], v[2]);
+    const n = Math.max(1, Math.ceil((speed * edt) / ORB_SUBSTEP_M));
+    const h = edt / n;
+    let gone = false;
+    let burst = false;
+    for (let k = 0; k < n && !gone; k++) {
+      v[1] -= g * h;
+      p[0] += v[0] * h;
+      p[1] += v[1] * h;
+      p[2] += v[2] * h;
+      if (p[0] - r <= bd.min[0] || p[0] + r >= bd.max[0] || p[1] - r <= bd.min[1] || p[1] + r >= bd.max[1]
+        || p[2] - r <= bd.min[2] || p[2] + r >= bd.max[2]) { gone = true; burst = true; break; }
+      for (let j = 0; j < solids.length; j++) {
+        const b = solids[j]!;
+        const cx = p[0] < b.min[0] ? b.min[0] : p[0] > b.max[0] ? b.max[0] : p[0];
+        const cy = p[1] < b.min[1] ? b.min[1] : p[1] > b.max[1] ? b.max[1] : p[1];
+        const cz = p[2] < b.min[2] ? b.min[2] : p[2] > b.max[2] ? b.max[2] : p[2];
+        const dx = p[0] - cx;
+        const dy = p[1] - cy;
+        const dz = p[2] - cz;
+        if (dx * dx + dy * dy + dz * dz <= r * r) { gone = true; burst = true; break; }
+      }
+      if (gone) break;
+      const hr = r + PLAYER_RADIUS;
+      if (capsuleD2(sim, p[0], p[1], p[2]) <= hr * hr) {
+        gone = true;
+        if (o.blast) burst = true;
+        else hitPlayer(sim, events);
+      }
     }
-    if (blocked) continue;
-    const hr = r + PLAYER_RADIUS;
-    if (capsuleD2(sim, p[0], p[1], p[2]) <= hr * hr) {
-      hitPlayer(sim, events);
+    if (gone) {
+      if (burst && o.blast) w.blasts.push({ pos: [p[0], p[1], p[2]], radius: o.blast, leftS: 0, damage: 0 });
       continue;
     }
-    orbs[w++] = o;
+    if (o.age >= ORB_LIFE_S - EPS) continue;
+    orbs[wr++] = o;
   }
-  orbs.length = w;
+  orbs.length = wr;
+}
+
+// ---------------------------------------------------------------- blasts, hazards, pickups
+
+/** Blasts whose fuse ran out: a hit on a player within reach, damage to enemies and barrels within reach. */
+function stepBlasts(sim: Sim, w: World, edt: number, events: SimEvent[]): void {
+  let k = 0;
+  const due: Blast[] = [];
+  for (const b of w.blasts) {
+    b.leftS -= edt;
+    if (b.leftS <= EPS) due.push(b);
+    else w.blasts[k++] = b;
+  }
+  w.blasts.length = k;
+  for (const b of due) {
+    const p = b.pos;
+    w.feed.push({ t: 'blast', pos: [p[0], p[1], p[2]], value: b.radius });
+    events.push({ t: 'effect', kind: 'explode', pos: [p[0], p[1], p[2]], radius: b.radius });
+    const hr = b.radius + PLAYER_RADIUS;
+    if (capsuleD2(sim, p[0], p[1], p[2]) <= hr * hr) hitPlayer(sim, events);
+    if (b.damage <= 0) continue;
+    for (const t of sim.targets) {
+      if (!t.alive || (t.kind === 'dummy' && t.variant !== 'barrel')) continue;
+      const rr = b.radius + t.radius;
+      const dx = t.pos[0] - p[0];
+      const dy = t.pos[1] - p[1];
+      const dz = t.pos[2] - p[2];
+      if (dx * dx + dy * dy + dz * dz <= rr * rr) dealDamage(sim, t, b.damage, events, true);
+    }
+  }
+}
+
+/** Floor hazards hurt a player standing on them; pickups age and are collected; low gravity lifts. */
+function stepRoom(sim: Sim, w: World, events: SimEvent[]): void {
+  const pl = sim.player;
+  const p = pl.pos;
+  if (w.hazards.length > 0) {
+    w.spikesUp = sim.time % SPIKES_PERIOD_S >= SPIKES_PERIOD_S - SPIKES_UP_S - EPS;
+    if (p[1] < 0.1) {
+      for (const h of w.hazards) {
+        if (h.kind === 'spikes' && !w.spikesUp) continue;
+        if (p[0] >= h.min[0] && p[0] <= h.max[0] && p[2] >= h.min[1] && p[2] <= h.max[1]) {
+          if (hitPlayer(sim, events)) w.feed.push({ t: 'hazard', pos: [p[0], p[1], p[2]], kind: h.kind });
+          break;
+        }
+      }
+    }
+  }
+  if (w.drops.length > 0) {
+    let k = 0;
+    for (const d of w.drops) {
+      d.ageS += DT;
+      if (d.ageS >= DROP_LIFE_S) continue;
+      if (Math.hypot(d.pos[0] - p[0], d.pos[2] - p[2]) <= PICKUP_REACH && Math.abs(d.pos[1] - (p[1] + 0.5)) < 2) {
+        let value = 0;
+        if (d.kind === 'pip') {
+          if (pl.pips > 0 && pl.pips < MAX_PIPS) { pl.pips++; value = 1; }
+        } else {
+          sim.damageBoostS = Math.max(sim.damageBoostS, OVERCHARGE_S);
+          sim.damageBoostMult = Math.max(sim.damageBoostMult, OVERCHARGE_DAMAGE);
+          sim.rateBoostS = Math.max(sim.rateBoostS, OVERCHARGE_S);
+          sim.rateBoostMult = Math.max(sim.rateBoostMult, OVERCHARGE_RATE);
+          value = 1;
+        }
+        w.feed.push({ t: 'pickup', pos: [d.pos[0], d.pos[1], d.pos[2]], kind: d.kind, value });
+        continue;
+      }
+      w.drops[k++] = d;
+    }
+    w.drops.length = k;
+  }
+  if (w.mods.lift > 0 && pl.airborne && pl.pips > 0) {
+    pl.vel[1] += w.mods.lift * DT;
+    events.push({ t: 'playerMove', pos: [p[0], p[1], p[2]], vel: [pl.vel[0], pl.vel[1], pl.vel[2]] });
+  }
+}
+
+/** Rebuilds the renderer's warnings from the state this step ends with. */
+function buildTelegraphs(sim: Sim, w: World): void {
+  const out: Telegraph[] = [];
+  for (const s of w.spawns) out.push({ kind: 'spawn', pos: [s.pos[0], 0, s.pos[2]], radius: s.units > 1 ? SWARM_RING + 0.5 : 1, leftS: s.leftS });
+  for (const t of sim.targets) {
+    if (!t.alive || t.kind === 'dummy' || !t.ai) continue;
+    const ai = t.ai;
+    const k = kindOf(t);
+    const at: Vec3 = [t.pos[0], t.pos[1], t.pos[2]];
+    if (ai.act === ACT_TELL) {
+      if (k === 'chaser') out.push({ kind: 'lunge', pos: at, radius: t.radius, leftS: ai.actS!, source: t.id });
+      else if (k === 'charger') {
+        const len = CHARGE_SPEED * CHARGE_MAX_S;
+        out.push({ kind: 'charge', pos: at, to: [at[0] + ai.actX! * len, at[1], at[2] + ai.actZ! * len], radius: t.radius, leftS: ai.actS!, source: t.id });
+      } else if (k === 'sniper') {
+        out.push({ kind: 'sniper', pos: at, to: [ai.actX!, ai.actY!, ai.actZ!], radius: SNIPER_RADIUS, leftS: ai.actS!, source: t.id, locked: ai.actS! <= SNIPER_LOCK_S });
+      }
+    } else if (k === 'healer') {
+      for (const o of sim.targets) {
+        if (o === t || !o.alive || o.kind === 'dummy' || o.hp >= o.maxHp) continue;
+        if (Math.hypot(o.pos[0] - t.pos[0], o.pos[2] - t.pos[2]) > HEALER_RANGE) continue;
+        out.push({ kind: 'heal', pos: at, to: [o.pos[0], o.pos[1], o.pos[2]], radius: 0.1, leftS: 0, source: t.id });
+      }
+    }
+  }
+  for (const o of sim.orbs) {
+    if (!o.blast) continue;
+    const g = o.gravity ?? 0;
+    const y = o.pos[1] - o.radius;
+    const vy = o.vel[1];
+    // Time to reach the floor: y + vy·t − g·t²/2 = 0.
+    const tl = g > 0 ? (vy + Math.sqrt(Math.max(0, vy * vy + 2 * g * y))) / g : 0;
+    out.push({ kind: 'bomb', pos: [o.pos[0] + o.vel[0] * tl, 0, o.pos[2] + o.vel[2] * tl], radius: o.blast, leftS: tl });
+  }
+  for (const b of w.blasts) out.push({ kind: 'fuse', pos: [b.pos[0], b.pos[1], b.pos[2]], radius: b.radius, leftS: b.leftS });
+  w.telegraphs = out;
 }

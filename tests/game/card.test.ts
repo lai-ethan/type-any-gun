@@ -6,7 +6,8 @@ import { STARTER, normalize } from '../../src/recipe/schema';
 
 function state(over: Partial<RunState> = {}): RunState {
   const recipe = normalize({ ...STARTER, look: { ...STARTER.look, name: 'Shotgun of Shotguns' } });
-  return { phase: 'dead', room: 5, prompts: ['shotgun that fires smaller shotguns', 'it also bounces', 'bigger bullets'], recipe, kills: 42, startedAt: 1_000, fightS: 187, seed: 3, ...over };
+  return { phase: 'dead', room: 5, prompts: ['shotgun that fires smaller shotguns', 'it also bounces', 'bigger bullets'], recipe, kills: 42, startedAt: 1_000, fightS: 187, seed: 3,
+    score: 0, combo: 0, comboS: 0, bestCombo: 0, modifiers: [], boss: null, ...over };
 }
 
 group('cardLines', () => {

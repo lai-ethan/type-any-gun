@@ -1,37 +1,122 @@
-// Rooms (Task 14): the arena layouts a run moves through, where enemies may
-// spawn, and what each room sends. Pure: no three.js, no DOM, no clock.
+// Rooms: the arena layouts a run moves through, where enemies may spawn, what
+// each room sends and which modifiers it carries. Pure: no three.js, no DOM, no clock.
 //
-// Every layout sits in the same 30 × 30 m arena (ARENA_BOUNDS, 6 m walls) and
-// differs only in its solids, spawn points and player start. A run's room n uses
-// LAYOUTS[(seed + n) mod 6], so two rooms in a row never share a layout.
+// Every layout sits in the same 60 × 60 m open-air arena (ARENA_BOUNDS, low
+// perimeter walls) and differs in its solids (all axis-aligned boxes: walls,
+// containers, towers, stair runs, crates, bridges), floor hazards, barrels,
+// spawn points and player start. Stairs are runs of boxes STEP_H apart, each
+// jumpable; solids up to HOP_H (nav.ts) are hopped onto by enemies, taller ones
+// are walked round; bridges start above the enemies and pass over them.
+// A run's room n uses LAYOUTS[(seed + n) mod LAYOUTS.length], so two rooms in a
+// row never share a layout.
 //
-// Wave counts are individual enemies. spawnEnemy makes a swarm as a group of
-// SWARM_GROUP per call, so swarm counts are always whole groups and the run
-// spawns count / SWARM_GROUP groups (spawnCalls).
+// Waves: each room is a list of entries arriving at their atS (seconds since the
+// fight started); when the room is empty the next entry comes early (the run
+// does this). Counts are individual enemies; swarm counts are whole groups.
 
-import { SWARM_GROUP, type EnemyKind } from '../sim/enemies';
-import type { AABB, Vec3 } from '../sim/types';
+import { SWARM_GROUP, type SpawnKind } from '../sim/enemies';
+import type { Hazard } from '../sim/world';
+import type { AABB, EnemyRank, Vec3 } from '../sim/types';
 
-export interface Layout { name: string; solids: AABB[]; spawns: Vec3[]; playerStart: Vec3 }
+export interface Layout {
+  name: string; solids: AABB[]; spawns: Vec3[]; playerStart: Vec3;
+  /** Floor tiles that hurt (lava always, spikes in a cycle); drawn by the renderer from here or worldOf(sim).hazards. */
+  hazards?: Hazard[];
+  /** Exploding barrels (floor points); they become `dummy` targets with variant 'barrel'. */
+  barrels?: Vec3[];
+}
 
-/** 30 × 30 m. Shots may fly above the 6 m walls; the bounds stop them 20 m up. */
-export const ARENA_BOUNDS: AABB = { min: [-15, 0, -15], max: [15, 20, 15] };
-export const WALL_HEIGHT = 6;
+/** 60 × 60 m. Shots may fly above the walls; the bounds stop them 20 m up. */
+export const ARENA_BOUNDS: AABB = { min: [-30, 0, -30], max: [30, 20, 30] };
+export const WALL_HEIGHT = 5;
 /** Enemies never spawn closer to the player than this (xz, metres) while a spawn point that far exists. */
-export const MIN_SPAWN_DIST = 8;
+export const MIN_SPAWN_DIST = 14;
 /** Number of rooms in a run before overtime; the last one is the boss. */
 export const BOSS_ROOM = 8;
 /**
- * In overtime (rooms after BOSS_ROOM) at most this many enemies are alive at
- * once; wave entries that are due wait and arrive as others die. 32 is just
- * above the busiest scripted room (27 in room 5), so overtime stays harder
- * than the run without putting ~100 robots on screen by room 20.
+ * At most this many enemies are alive at once (any room): wave entries that are
+ * due wait and arrive as others die.
  */
-export const OVERTIME_LIVE_CAP = 32;
+export const LIVE_CAP = 40;
+/** Kept for older callers: the cap in overtime (the same LIVE_CAP). */
+export const OVERTIME_LIVE_CAP = LIVE_CAP;
+/** Stair step height (the player's jump clears about 1 m). */
+export const STEP_H = 0.7;
 
-const box = (x0: number, z0: number, x1: number, z1: number, h: number): AABB => ({ min: [x0, 0, z0], max: [x1, h, z1] });
+// ---------------------------------------------------------------- building blocks
 
-/** The range's arena (and the first layout): two pillars and two jumpable crates (jump apex ≈ 0.84 m). */
+const box = (x0: number, z0: number, x1: number, z1: number, h: number, y0 = 0): AABB =>
+  ({ min: [Math.min(x0, x1), y0, Math.min(z0, z1)], max: [Math.max(x0, x1), y0 + h, Math.max(z0, z1)] });
+/** A box centred at (cx, cz), w wide (x) and d deep (z). */
+const block = (cx: number, cz: number, w: number, d: number, h: number, y0 = 0): AABB => box(cx - w / 2, cz - d / 2, cx + w / 2, cz + d / 2, h, y0);
+const crate = (cx: number, cz: number, h = STEP_H, s = 1.6) => block(cx, cz, s, s, h);
+/** A shipping container: 6 × 2.4, 2.6 tall, along x or z. */
+const container = (cx: number, cz: number, alongX: boolean) => (alongX ? block(cx, cz, 6, 2.4, 2.6) : block(cx, cz, 2.4, 6, 2.6));
+/**
+ * A stair run of `n` steps starting at (x, z) and climbing along (dx, dz) (one
+ * axis, ±1): step i is `len` long, `width` wide and (i + 1) × STEP_H tall.
+ */
+function stairs(x: number, z: number, dx: number, dz: number, n: number, width = 2.4, len = 1.4): AABB[] {
+  const out: AABB[] = [];
+  for (let i = 0; i < n; i++) {
+    const a = i * len;
+    const b = (i + 1) * len;
+    const h = (i + 1) * STEP_H;
+    if (dx !== 0) out.push(box(x + dx * a, z - width / 2, x + dx * b, z + width / 2, h));
+    else out.push(box(x - width / 2, z + dz * a, x + width / 2, z + dz * b, h));
+  }
+  return out;
+}
+/** A floating slab (bridge, overpass) from y to y + 0.4. */
+const slab = (x0: number, z0: number, x1: number, z1: number, y: number) => box(x0, z0, x1, z1, 0.4, y);
+
+const mirrorX = (b: AABB): AABB => ({ min: [-b.max[0], b.min[1], b.min[2]], max: [-b.min[0], b.max[1], b.max[2]] });
+const mirrorZ = (b: AABB): AABB => ({ min: [b.min[0], b.min[1], -b.max[2]], max: [b.max[0], b.max[1], -b.min[2]] });
+const rot90 = (b: AABB): AABB => ({ min: [-b.max[2], b.min[1], b.min[0]], max: [-b.min[2], b.max[1], b.max[0]] });
+/** The boxes and their mirror across x = 0. */
+const sym2 = (bs: AABB[]) => [...bs, ...bs.map(mirrorX)];
+/** The boxes in all four quadrants (mirrored in x and z). */
+const sym4 = (bs: AABB[]) => { const h = sym2(bs); return [...h, ...h.map(mirrorZ)]; };
+/** The boxes rotated four times by 90° about the centre. */
+const spin4 = (bs: AABB[]) => { const a = bs.map(rot90); const b = a.map(rot90); const c = b.map(rot90); return [...bs, ...a, ...b, ...c]; };
+const lava = (x0: number, z0: number, x1: number, z1: number): Hazard => ({ kind: 'lava', min: [Math.min(x0, x1), Math.min(z0, z1)], max: [Math.max(x0, x1), Math.max(z0, z1)] });
+const spikes = (x0: number, z0: number, x1: number, z1: number): Hazard => ({ kind: 'spikes', min: [Math.min(x0, x1), Math.min(z0, z1)], max: [Math.max(x0, x1), Math.max(z0, z1)] });
+
+/** Horizontal distance from (x, z) to a box (0 inside). */
+function toBox(x: number, z: number, b: AABB): number {
+  return Math.hypot(Math.max(b.min[0] - x, 0, x - b.max[0]), Math.max(b.min[2] - z, 0, z - b.max[2]));
+}
+
+/** Spawn clearance from every solid and hazard: a boss or a swarm ring fits. */
+export const SPAWN_CLEARANCE = 2;
+
+/**
+ * Spawn points: a ring of candidates near the walls and a coarse inner grid, kept
+ * where they are SPAWN_CLEARANCE clear of every solid and hazard and away from
+ * the walls.
+ */
+function spawnsFor(solids: readonly AABB[], hazards: readonly Hazard[] = []): Vec3[] {
+  const out: Vec3[] = [];
+  const lim = ARENA_BOUNDS.max[0] - 3;
+  const cands: [number, number][] = [];
+  for (const a of [-lim, lim]) for (let t = -lim; t <= lim; t += 9) { cands.push([a, t]); cands.push([t, a]); }
+  for (let x = -18; x <= 18; x += 9) for (let z = -18; z <= 18; z += 9) cands.push([x, z]);
+  for (const [x, z] of cands) {
+    if (solids.some((b) => toBox(x, z, b) < SPAWN_CLEARANCE)) continue;
+    if (hazards.some((h) => x > h.min[0] - SPAWN_CLEARANCE && x < h.max[0] + SPAWN_CLEARANCE && z > h.min[1] - SPAWN_CLEARANCE && z < h.max[1] + SPAWN_CLEARANCE)) continue;
+    if (out.some((p) => p[0] === x && p[2] === z)) continue;
+    out.push([x, 0, z]);
+  }
+  return out;
+}
+
+function layout(name: string, solids: AABB[], playerStart: Vec3, extra: { hazards?: Hazard[]; barrels?: Vec3[] } = {}): Layout {
+  return { name, solids, playerStart, spawns: spawnsFor(solids, extra.hazards), ...extra };
+}
+
+// ---------------------------------------------------------------- the layouts
+
+/** The range's arena: two pillars and two jumpable crates. */
 const PILLARS: AABB[] = [
   box(-9.75, -0.75, -8.25, 0.75, 6),
   box(8.25, -0.75, 9.75, 0.75, 6),
@@ -40,51 +125,129 @@ const PILLARS: AABB[] = [
 ];
 
 export const LAYOUTS: readonly Layout[] = [
-  {
-    name: 'pillars',
-    solids: PILLARS,
-    spawns: [[-12, 0, -12], [0, 0, -12], [12, 0, -12], [-12, 0, -4], [12, 0, -4], [-6, 0, -8], [6, 0, -8]],
-    playerStart: [0, 0, 12],
-  },
-  {
-    name: 'cross',
-    solids: [box(-6, -1, 6, 1, 3), box(-1, -6, 1, 6, 3)],
-    spawns: [[-11, 0, -11], [11, 0, -11], [-11, 0, -3], [11, 0, -3], [-4, 0, -11], [4, 0, -11], [-11, 0, 6], [11, 0, 6]],
-    playerStart: [0, 0, 12],
-  },
-  {
-    name: 'corridors',
-    solids: [box(-10, -4.5, -8.5, 8, 4), box(8.5, -4.5, 10, 8, 4), box(-1.5, -2, 1.5, 0, 1)],
-    spawns: [[-12.5, 0, -12], [12.5, 0, -12], [-12.5, 0, 4], [12.5, 0, 4], [-5, 0, -11], [5, 0, -11], [0, 0, -8]],
-    playerStart: [0, 0, 12],
-  },
-  {
-    name: 'ring',
-    solids: [box(3.5, 3.5, 6.5, 6.5, 2.5), box(-6.5, 3.5, -3.5, 6.5, 2.5), box(3.5, -6.5, 6.5, -3.5, 2.5), box(-6.5, -6.5, -3.5, -3.5, 2.5)],
-    spawns: [[-12, 0, -12], [12, 0, -12], [-12, 0, 12], [12, 0, 12], [0, 0, -12], [0, 0, 12], [-12, 0, 0], [12, 0, 0]],
-    playerStart: [0, 0, 0],
-  },
-  {
-    name: 'bunkers',
-    solids: [
-      box(-7, -7, -4, -4, 4), box(4, -7, 7, -4, 4),
-      box(-6, 3, -4, 5, 0.7), box(4, 3, 6, 5, 0.7), box(-1, -1, 1, 1, 0.7),
-    ],
-    spawns: [[-12, 0, -12], [0, 0, -12], [12, 0, -12], [-12, 0, -1], [12, 0, -1], [0, 0, -6]],
-    playerStart: [0, 0, 12],
-  },
-  {
-    name: 'split',
-    solids: [box(-15, -1, -4, 1, 3), box(4, -1, 15, 1, 3)],
-    spawns: [[-11, 0, -11], [-4, 0, -8], [4, 0, -8], [11, 0, -11], [-11, 0, 6], [11, 0, 6]],
-    playerStart: [0, 0, 12],
-  },
+  // An open square: a stepped dais in the middle, crate clusters and four tall posts. Long sightlines.
+  layout('plaza', [
+    block(0, 0, 8, 8, STEP_H), block(0, 0, 4, 4, 2 * STEP_H),
+    ...sym4([crate(14, 14), crate(15.6, 14, 2 * STEP_H), crate(14, 15.6), block(20, 6, 1.4, 1.4, 4)]),
+  ], [0, 0, 24]),
+
+  // Four L-walls round a cross of lanes that loop; containers in the corners to climb onto.
+  layout('junction', [
+    ...spin4([box(5, 5, 14, 6.2, 3), box(5, 6.2, 6.2, 14, 3)]),
+    ...spin4([container(20, 20, true)]),
+    ...spin4([...stairs(14.3, 20, 1, 0, 3, 2.4, 0.9)]),
+  ], [0, 0, 24]),
+
+  // Two towers (2.8 m, stairs) joined by a bridge the enemies pass under; cover crates below.
+  layout('twin spires', [
+    block(-14, 0, 5, 5, 4 * STEP_H), block(14, 0, 5, 5, 4 * STEP_H),
+    ...stairs(-14, 6.7, 0, -1, 3), ...stairs(14, -6.7, 0, 1, 3),
+    slab(-11.5, -1.2, 11.5, 1.2, 4 * STEP_H - 0.4),
+    ...sym4([crate(6, 9), crate(7.6, 9, 2 * STEP_H), crate(22, 16)]),
+  ], [0, 0, 24]),
+
+  // Container yard: rows of containers make lanes; crate steps lead onto them.
+  layout('dockyard', [
+    ...sym2([container(8, -14, false), container(8, 0, false), container(8, 14, false), container(20, -7, false), container(20, 7, false)]),
+    ...sym2([...stairs(13.4, 0, -1, 0, 3, 2), ...stairs(25.4, -7, -1, 0, 3, 2), crate(14, 9), crate(14, -9, 2 * STEP_H)]),
+    block(0, 22, 2.4, 2.4, 2.6),
+  ], [0, 0, 25]),
+
+  // A big central keep with a lane looping round it; corner posts and low walls.
+  layout('ring road', [
+    block(0, 0, 14, 14, 3.5),
+    ...sym4([block(18, 18, 2, 2, 5), box(11, 18, 15, 19, 1.2), crate(18, 10)]),
+  ], [0, 0, 25]),
+
+  // Terraces climbing toward the north wall in three tiers; crates on the floor below.
+  layout('terraces', [
+    box(-24, -30, 24, -24, 3 * STEP_H), box(-18, -24, 18, -20, 2 * STEP_H), box(-12, -20, 12, -16, STEP_H),
+    ...sym2([crate(10, 4), crate(18, 10, 2 * STEP_H), block(24, -6, 2, 2, 4)]),
+    crate(0, 8),
+  ], [0, 0, 24]),
+
+  // A forest of tall pillars in a grid: close fights, peeks round corners.
+  layout('colonnade', [
+    ...[-18, -6, 6, 18].flatMap((x) => [-18, -6, 6, 18].map((z) => block(x, z, 2, 2, 5))),
+    ...sym2([crate(12, 0), crate(0, 12)]),
+  ], [0, 0, 25]),
+
+  // An island dais ringed by a lava moat, with crate bridges across it.
+  layout('caldera', [
+    block(0, 0, 10, 10, STEP_H), block(0, 0, 4, 4, 2 * STEP_H),
+    ...spin4([crate(0, 7.5, STEP_H, 1.6)]),
+    ...sym4([block(20, 20, 3, 3, 3)]),
+  ], [0, 0, 24], {
+    hazards: [lava(-9, -9, 9, -5), lava(-9, 5, 9, 9), lava(-9, -5, -5, 5), lava(5, -5, 9, 5)].flatMap((h) => splitAround(h, 7.5)),
+  }),
+
+  // Lanes of spike strips between low walls; barrels to set off in the middle.
+  layout('thornfield', [
+    ...sym2([box(6, -20, 7, 20, 0.9), box(18, -12, 19, 12, 0.9)]),
+    block(0, -22, 4, 1, 3), block(0, 22, 4, 1, 3),
+  ], [0, 0, 25], {
+    hazards: [spikes(-5, -14, 5, -10), spikes(-5, 10, 5, 14), spikes(9, -3, 16, 3), spikes(-16, -3, -9, 3)],
+    barrels: [[0, 0, -4], [0, 0, 4], [12, 0, -16], [-12, 0, 16]],
+  }),
+
+  // A canyon: two long walls split the map into three lanes with crossings; side ledges to climb.
+  layout('gorge', [
+    ...sym2([box(7, -24, 8.5, -6, 4), box(7, -2, 8.5, 2, 4), box(7, 6, 8.5, 24, 4)]),
+    ...sym2([box(24, -20, 30, 20, 2 * STEP_H), ...stairs(24, 0, -1, 0, 1, 3)]),
+    crate(0, -10), crate(0, 10, 2 * STEP_H),
+  ], [0, 0, 25], { barrels: [[0, 0, 0], [-16, 0, -12], [16, 0, 12]] }),
+
+  // A fort with gated walls and four corner towers reached by stairs.
+  layout('bastion', [
+    ...spin4([box(-10, -10.8, -2.5, -10, 2.5), box(2.5, -10.8, 10, -10, 2.5)]),
+    ...sym4([block(20, 20, 4, 4, 4 * STEP_H), ...stairs(13.8, 20, 1, 0, 3)]),
+    crate(0, 0, 2 * STEP_H, 2.4),
+  ], [0, 0, 25], { barrels: [[5, 0, 5], [-5, 0, -5]] }),
+
+  // Scattered blocks of every height and barrels: improvised cover everywhere.
+  layout('rubble', [
+    block(-16, -14, 4, 3, 2.6), block(-4, -18, 3, 3, STEP_H), block(9, -15, 5, 2, 1.2), block(19, -6, 3, 6, 3),
+    block(-20, 2, 3, 5, 3), block(-8, 0, 2, 2, 2 * STEP_H), block(6, 3, 4, 4, STEP_H), block(6, 3, 2, 2, 2 * STEP_H),
+    block(-12, 14, 6, 2, 1.2), block(2, 16, 3, 3, 3), block(16, 13, 2, 2, STEP_H), block(22, 20, 3, 3, 2.6),
+  ], [0, 0, 25], { barrels: [[-10, 0, -8], [12, 0, -2], [-2, 0, 8], [14, 0, 20]] }),
+
+  // An overpass on pillars crosses the whole map; stairs at both ends, the lane below loops.
+  layout('overpass', [
+    slab(-3, -22, 3, 22, 4 * STEP_H - 0.4),
+    ...stairs(0, -26.2, 0, 1, 3, 4), ...stairs(0, 26.2, 0, -1, 3, 4),
+    ...sym2([block(2.5, -10, 1, 1, 4 * STEP_H - 0.4), block(2.5, 10, 1, 1, 4 * STEP_H - 0.4)]),
+    ...sym4([block(14, 12, 6, 2, 3), crate(14, 4)]),
+  ], [10, 0, 25]),
+
+  // A low-walled ring arena: walls the enemies hop, the player vaults; spike strips at the four gates.
+  layout('coliseum', [
+    ...spin4([box(-9, 12, 9, 13, 0.9), box(13, 9, 14, 12, 0.9)]),
+    ...spin4([block(0, 22, 4, 4, 3)]),
+    block(0, 0, 3, 3, 4),
+  ], [0, 0, 7], {
+    hazards: [spikes(-3, 16, 3, 18), spikes(-3, -18, 3, -16), spikes(16, -3, 18, 3), spikes(-18, -3, -16, 3)],
+  }),
 ];
 
-/** The practice range: the pillars arena, no spawns, the player a little further in. */
+/** A hazard rectangle with a gap of `gap` metres cut out of its middle (where crate bridges sit). */
+function splitAround(h: Hazard, gap: number): Hazard[] {
+  // Moat strips are cut at their middle so the crate bridges stay dry.
+  const w = h.max[0] - h.min[0];
+  const d = h.max[1] - h.min[1];
+  const half = 1;
+  void gap;
+  if (w >= d) {
+    const mx = (h.min[0] + h.max[0]) / 2;
+    return [{ ...h, max: [mx - half, h.max[1]] }, { ...h, min: [mx + half, h.min[1]] }];
+  }
+  const mz = (h.min[1] + h.max[1]) / 2;
+  return [{ ...h, max: [h.max[0], mz - half] }, { ...h, min: [h.min[0], mz + half] }];
+}
+
+/** The practice range: the pillars, no spawns, the player a little further in. */
 export const RANGE_LAYOUT: Layout = { name: 'range', solids: PILLARS, spawns: [], playerStart: [0, 0, 10] };
 
-/** Index into LAYOUTS for `room` of a run with `seed`: (seed + room) mod 6, never negative. */
+/** Index into LAYOUTS for `room` of a run with `seed`: (seed + room) mod LAYOUTS.length, never negative. */
 export function layoutIndex(seed: number, room: number): number {
   const n = LAYOUTS.length;
   return (((Math.trunc(seed) + Math.trunc(room)) % n) + n) % n;
@@ -104,48 +267,56 @@ export function roomLabel(room: number): string {
   return isBossRoom(room) ? 'BOSS' : `ROOM ${room}`;
 }
 
-export interface WaveEntry { kind: EnemyKind; count: number; atS: number }
+// ---------------------------------------------------------------- waves
 
-/** Later entries of a wave arrive at these times (seconds since the room started). */
-const ENTRY_TIMES = [0, 8, 16];
+export interface WaveEntry { kind: SpawnKind; count: number; atS: number; rank?: EnemyRank }
 
-/** Each room's wave, rooms 1–7: [kind, count] in arrival order. */
-const WAVES: readonly (readonly [EnemyKind, number][])[] = [
-  [['chaser', 5]],
-  [['chaser', 6], ['shooter', 2]],
-  [['swarm', 16], ['shooter', 2]],
-  [['chaser', 4], ['shield', 2], ['shooter', 2]],
-  [['swarm', 24], ['shield', 3]],
-  [['chaser', 6], ['shooter', 4], ['shield', 2]],
-  [['swarm', 16], ['shield', 4], ['shooter', 4]],
+type Row = readonly [SpawnKind, number, number] | readonly [SpawnKind, number, number, EnemyRank];
+
+/**
+ * Rooms 1–7: [kind, count, atS, rank?]. The curve: room 1 teaches chasers and a
+ * shooter; each later room adds a new kind and more pressure; rooms 4 and 6 end
+ * with a mini-boss; room 7 is a mixed rush before the boss.
+ */
+const WAVES: readonly (readonly Row[])[] = [
+  [['chaser', 4, 0], ['chaser', 3, 7], ['shooter', 2, 13]],
+  [['chaser', 4, 0], ['shooter', 2, 5], ['swarm', 8, 11], ['charger', 1, 17]],
+  [['swarm', 8, 0], ['shooter', 2, 5], ['splitter', 2, 10], ['swarm', 8, 15], ['bomber', 1, 20]],
+  [['chaser', 4, 0], ['shield', 2, 5], ['sniper', 1, 10], ['charger', 2, 15], ['shield', 1, 22, 'miniboss']],
+  [['swarm', 8, 0], ['bomber', 2, 6], ['shield', 2, 12], ['healer', 1, 12], ['splitter', 3, 18], ['sniper', 2, 24], ['swarm', 8, 28]],
+  [['charger', 3, 0], ['shooter', 4, 6], ['splitter', 4, 12], ['shield', 3, 18], ['healer', 1, 18], ['charger', 1, 24, 'miniboss'], ['sniper', 2, 28]],
+  [['swarm', 16, 0], ['sniper', 2, 5], ['bomber', 3, 10], ['shield', 4, 15], ['healer', 2, 15], ['chaser', 6, 20], ['swarm', 8, 24], ['charger', 3, 26]],
 ];
 
-const timed = (entries: readonly (readonly [EnemyKind, number])[]): WaveEntry[] =>
-  entries.map(([kind, count], i) => ({ kind, count, atS: ENTRY_TIMES[Math.min(i, ENTRY_TIMES.length - 1)]! }));
+/** Overtime rooms cycle through these rooms' waves (scaled). */
+const OVERTIME_FROM = [5, 6, 7] as const;
+
+const entry = ([kind, count, atS, rank]: Row): WaveEntry => (rank ? { kind, count, atS, rank } : { kind, count, atS });
 
 /** A count scaled by `f`, rounded; swarm to whole groups, and never below one group or one enemy. */
-function scaled(kind: EnemyKind, count: number, f: number): number {
+function scaled(kind: SpawnKind, count: number, f: number): number {
   const unit = unitsPerSpawn(kind);
   return Math.max(1, Math.round((count * f) / unit)) * unit;
 }
 
 /**
  * The enemies room `room` sends, in arrival order; `count` is individual enemies.
- * Rooms 1–7 from the table, room 8 the boss with 4 chasers at 20 s. Overtime
- * (room n > 8): room 7's wave with counts × (1 + 0.25 × (n − 8)), plus a boss
- * at 0 s every fourth room.
+ * Rooms 1–7 from the table; room 8 the boss with chasers at 25 s and a sniper
+ * pair at 40 s; overtime (n > 8) cycles rooms 5–7 with counts × (1 + 0.2 × (n − 8)),
+ * mini-bosses kept at one, plus a boss at 0 s every fourth room.
  */
 export function wavesFor(room: number): WaveEntry[] {
   const n = Math.max(1, Math.trunc(room));
-  if (n < BOSS_ROOM) return timed(WAVES[n - 1]!);
-  if (n === BOSS_ROOM) return [{ kind: 'boss', count: 1, atS: 0 }, { kind: 'chaser', count: 4, atS: 20 }];
-  const f = 1 + 0.25 * (n - BOSS_ROOM);
-  const wave = timed(WAVES[BOSS_ROOM - 2]!.map(([kind, count]) => [kind, scaled(kind, count, f)] as const));
+  if (n < BOSS_ROOM) return WAVES[n - 1]!.map(entry);
+  if (n === BOSS_ROOM) return [{ kind: 'boss', count: 1, atS: 0 }, { kind: 'chaser', count: 4, atS: 25 }, { kind: 'sniper', count: 2, atS: 40 }];
+  const f = 1 + 0.2 * (n - BOSS_ROOM);
+  const base = WAVES[OVERTIME_FROM[(n - BOSS_ROOM - 1) % OVERTIME_FROM.length]! - 1]!.map(entry);
+  const wave = base.map((e) => (e.rank ? e : { ...e, count: scaled(e.kind, e.count, f) }));
   return isBossRoom(n) ? [{ kind: 'boss', count: 1, atS: 0 }, ...wave] : wave;
 }
 
 /** Enemies one spawnEnemy call makes: SWARM_GROUP for swarm, else 1. */
-export function unitsPerSpawn(kind: EnemyKind): number {
+export function unitsPerSpawn(kind: SpawnKind): number {
   return kind === 'swarm' ? SWARM_GROUP : 1;
 }
 
@@ -165,4 +336,55 @@ export function pickSpawn(layout: Layout, from: Vec3, k: number): Vec3 {
   let best = layout.spawns[0] ?? layout.playerStart;
   for (const p of layout.spawns) if (d(p) > d(best)) best = p;
   return best;
+}
+
+// ---------------------------------------------------------------- modifiers and elites
+
+export type RoomModifier = 'lowGravity' | 'darkness' | 'double' | 'explosive' | 'swift' | 'elites';
+export const MODIFIERS: readonly RoomModifier[] = ['lowGravity', 'darkness', 'double', 'explosive', 'swift', 'elites'];
+/** HUD names and one-line descriptions. */
+export const MODIFIER_INFO: Record<RoomModifier, { label: string; blurb: string }> = {
+  lowGravity: { label: 'LOW GRAVITY', blurb: 'Jumps float' },
+  darkness: { label: 'BLACKOUT', blurb: 'The lights are down' },
+  double: { label: 'DOUBLE TROUBLE', blurb: 'Twice the enemies' },
+  explosive: { label: 'VOLATILE', blurb: 'Enemies burst when they die' },
+  swift: { label: 'OVERCLOCKED', blurb: 'Enemies move faster' },
+  elites: { label: 'ELITE SQUAD', blurb: 'More elites' },
+};
+
+/** A deterministic hash of integers to [0, 1). */
+export function hash01(...xs: number[]): number {
+  let h = 0x811c9dc5;
+  for (const x of xs) {
+    h = Math.imul(h ^ (Math.trunc(x) | 0), 0x01000193);
+    h ^= h >>> 13;
+    h = Math.imul(h, 0x5bd1e995);
+    h ^= h >>> 15;
+  }
+  return (h >>> 0) / 4294967296;
+}
+
+/**
+ * The modifiers of `room` in a run with `seed`. Rooms 1–2 and boss rooms have
+ * none; rooms 3–7 have one about half the time; overtime room n has
+ * 1 + ⌊(n − 9) / 2⌋ (cumulative: a seed's order of all six, so each room keeps
+ * the last one's and adds).
+ */
+export function modifiersFor(seed: number, room: number): RoomModifier[] {
+  const n = Math.trunc(room);
+  if (n <= 2 || n === BOSS_ROOM) return [];
+  if (n < BOSS_ROOM) return hash01(seed, n, 1) < 0.5 ? [MODIFIERS[Math.floor(hash01(seed, n, 2) * MODIFIERS.length)]!] : [];
+  // A seed's shuffle of all six.
+  const order = [...MODIFIERS];
+  for (let i = order.length - 1; i > 0; i--) {
+    const j = Math.floor(hash01(seed, 99, i) * (i + 1));
+    [order[i], order[j]] = [order[j]!, order[i]!];
+  }
+  return order.slice(0, Math.min(order.length, 1 + Math.floor((n - BOSS_ROOM - 1) / 2)));
+}
+
+/** Chance that a spawn (not swarm, not boss, not already ranked) is elite in `room`. */
+export function eliteChance(room: number, mods: readonly RoomModifier[] = []): number {
+  const base = room < 3 ? 0 : Math.min(0.4, 0.05 + 0.025 * (room - 3));
+  return Math.min(0.6, base + (mods.includes('elites') ? 0.25 : 0));
 }

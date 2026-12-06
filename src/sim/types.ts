@@ -16,7 +16,19 @@ export interface Target {
   statusPower: Record<string, number>;
   /** Enemy brain (Task 13, enemies.ts); set by spawnEnemy, absent on dummies. */
   ai?: EnemyAI;
+  /**
+   * The enemy's real kind when it is not one of the base kinds above (enemies.ts):
+   * `kind` is then the base body it borrows (so code keyed on `kind` keeps working)
+   * and `variant` names it. Render by `variant ?? kind`. `barrel` is an exploding
+   * prop: a `dummy` target with this variant.
+   */
+  variant?: EnemyVariant;
+  /** Elite (bigger, faster, tinted) or mini-boss; absent for a normal enemy. */
+  rank?: EnemyRank;
 }
+
+export type EnemyVariant = 'bomber' | 'sniper' | 'splitter' | 'splitling' | 'charger' | 'healer' | 'barrel';
+export type EnemyRank = 'elite' | 'miniboss';
 
 /** Per-enemy timers and choices (Task 13). Times are enemy seconds (scaled by sim.timeScale). */
 export interface EnemyAI {
@@ -37,13 +49,35 @@ export interface EnemyAI {
   safeZ: number;
   /** Seconds this enemy has been in contact with the player without a break (contact wind-up). */
   contactS: number;
+  /**
+   * Action state (enemies.ts ACT_*): 0 idle; 1 telling (wind-up before a lunge, dash
+   * or sniper shot, visible to the renderer); 2 acting (lunging / dashing); 3 dazed.
+   * `actS` counts down the current state; `actX/actY/actZ` is the locked direction
+   * (lunge, dash) or aim point (sniper).
+   */
+  act?: number;
+  actS?: number;
+  actX?: number;
+  actY?: number;
+  actZ?: number;
+  /** Boss phase 1–3 (by hp); boss pattern step counter. */
+  phase?: number;
+  /** Hover height of the centre above the floor it stands on (scaled for rank). */
+  hover?: number;
+  /** Rank / modifier speed and fire-rate multipliers. */
+  speedMul?: number;
+  fireMul?: number;
 }
 
 /**
  * A hostile orb fired by an enemy (Task 13). Kept apart from `Sim.shots`, so the
  * player's shot cap never culls enemy fire; capped by MAX_ORBS in enemies.ts.
  */
-export interface Orb { id: number; pos: Vec3; vel: Vec3; radius: number; age: number }
+export interface Orb {
+  id: number; pos: Vec3; vel: Vec3; radius: number; age: number;
+  /** Bomber shells (enemies.ts): fall at this many m/s² and burst `blast` metres wide where they land. */
+  gravity?: number; blast?: number;
+}
 
 export interface Shot {
   id: number; pos: Vec3; vel: Vec3; radius: number; age: number; damage: number; depth: number;
@@ -94,7 +128,15 @@ export type SimEvent =
   // effect damage with no shot (explode, shock).
   // Task 13. playerHurt with absorbed: true = the shield took an enemy hit (no pip lost).
   // blocked: a shield enemy's plate stopped a shot. enemyFire: an enemy fired `count` orbs from `pos`.
-  | { t: 'blocked'; target: number; pos: Vec3 } | { t: 'enemyFire'; target: number; pos: Vec3; count: number };
+  | { t: 'blocked'; target: number; pos: Vec3 } | { t: 'enemyFire'; target: number; pos: Vec3; count: number }
+  // enemies.ts: enemySpawn = a telegraphed enemy (or a splitling) arrived; `kind` is its real kind
+  // (variant ?? kind). enemyWindup = an enemy started a tell (chaser lunge, charger dash, sniper
+  // shot) lasting `s` seconds. bossSummon = the boss called `count` swarm. bossPhase = the boss
+  // entered phase 2 or 3. Enemy kind on hit/kill: look the target id up in sim.targets (a
+  // killed enemy stays there until the next step).
+  | { t: 'enemySpawn'; target: number; kind: string; pos: Vec3; rank?: EnemyRank }
+  | { t: 'enemyWindup'; target: number; kind: string; s: number }
+  | { t: 'bossSummon'; target: number; count: number } | { t: 'bossPhase'; target: number; phase: number };
 
 /** What a contact or flight handler decides for a shot. */
 export type ShotFate = 'keep' | 'remove';

@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { Run, clipPrompts, gunDescription, promptLines, type Interpreter, type Phase } from '../../src/game/run';
-import { MIN_SPAWN_DIST, OVERTIME_LIVE_CAP, layoutFor, wavesFor, type Layout } from '../../src/game/rooms';
+import { LIVE_CAP, MIN_SPAWN_DIST, layoutFor, wavesFor, type Layout } from '../../src/game/rooms';
+import { EARLY_GAP_S, SPAWN_TELL_S } from '../../src/game/run';
+import { kindOf } from '../../src/sim/enemies';
+import { worldOf } from '../../src/sim/world';
 import { budgetForRoom } from '../../src/balance/budget';
 import { calibrate } from '../../src/balance/range';
 import { interpret } from '../../src/interpret/index';
@@ -38,7 +41,10 @@ function rig(opts: { realInterpret?: boolean; realCalibrate?: boolean; interpret
 }
 
 const enemies = (s: Sim): Target[] => s.targets.filter((t) => t.alive && t.kind !== 'dummy');
-const ofKind = (s: Sim, kind: Target['kind']) => enemies(s).filter((t) => t.kind === kind);
+const ofKind = (s: Sim, kind: string) => enemies(s).filter((t) => kindOf(t) === kind);
+/** Steps for a telegraphed spawn to arrive. */
+const ARRIVE = Math.ceil(SPAWN_TELL_S / DT) + 2;
+const total = (room: number) => wavesFor(room).reduce((n, e) => n + e.count, 0);
 
 /** One game tick as main.ts runs it: sim step, events to the run, run update. */
 function tick(run: Run, n = 1): void {
@@ -100,12 +106,17 @@ describe('Run: one room', () => {
     expect(run.sim.recipe.look.name).toBe('a pistol');
     expect(run.state.recipe.look.name).toBe('a pistol');
 
-    tick(run);
-    expect(ofKind(run.sim, 'chaser')).toHaveLength(5);
-    expect(hud.enemies).toBe(5);
-    killAll(run);
+    tick(run, 2);
+    // Telegraphed first: the warning shows, the chasers arrive SPAWN_TELL_S later.
+    expect(ofKind(run.sim, 'chaser')).toHaveLength(0);
+    expect(worldOf(run.sim).telegraphs.filter((t) => t.kind === 'spawn')).toHaveLength(4);
+    expect(hud.enemies).toBe(total(1));
+    tick(run, ARRIVE);
+    expect(ofKind(run.sim, 'chaser')).toHaveLength(4);
+    clearRoom(run);
     expect(run.state.phase).toBe('cleared');
-    expect(run.state.kills).toBe(5);
+    expect(run.state.kills).toBe(total(1));
+    expect(run.state.score).toBeGreaterThan(0);
     expect(hud.enemies).toBe(0);
     expect(hud.banner).toBe('Room 1 cleared — type one change');
     expect(r.asks.at(-1)).toBe('Room 1 cleared — type one change');
@@ -209,15 +220,17 @@ describe('Run: waves', () => {
     await reach(r, 3);
     const run = r.run;
     run.sim.player.invulnS = 1e9; // keep the player alive while the clock runs
-    tick(run);
-    // 16 swarm = two groups of 8; the shooters wait for 8 s.
-    expect(ofKind(run.sim, 'swarm')).toHaveLength(16);
+    expect(run.state.modifiers).toEqual([]); // so the counts below are the table's
+    tick(run, ARRIVE);
+    // 8 swarm = one group; the shooters wait for 5 s (plus the telegraph).
+    expect(ofKind(run.sim, 'swarm')).toHaveLength(8);
     expect(ofKind(run.sim, 'shooter')).toHaveLength(0);
-    expect(run.enemiesLeft()).toBe(18);
-    expect(r.hud.enemies).toBe(18);
-    while (run.fightClock() < 8 - 2 * DT) tick(run);
+    expect(run.enemiesLeft()).toBe(total(3));
+    expect(r.hud.enemies).toBe(total(3));
+    expect(wavesFor(3)[1]).toMatchObject({ kind: 'shooter', count: 2, atS: 5 });
+    while (run.fightClock() < 5 + SPAWN_TELL_S - 2 * DT) tick(run);
     expect(ofKind(run.sim, 'shooter')).toHaveLength(0);
-    tick(run, 3);
+    tick(run, 4);
     expect(ofKind(run.sim, 'shooter')).toHaveLength(2);
   });
 
@@ -232,10 +245,10 @@ describe('Run: waves', () => {
     await r.run.answer('x');
     r.run.sim.player.invulnS = 1e9;
     tick(r.run);
-    // Not stepping the sim (text box open, pause) stops room time: no shooters yet.
+    // Not stepping the sim (text box open, pause) stops room time: nothing arrives.
     for (let i = 0; i < 100; i++) r.run.update();
-    expect(ofKind(r.run.sim, 'shooter')).toHaveLength(0);
-    expect(wavesFor(2)[1]).toMatchObject({ kind: 'shooter', atS: 8 });
+    expect(enemies(r.run.sim)).toHaveLength(0);
+    expect(r.run.fightClock()).toBeCloseTo(DT, 9);
   });
 
   it('spawns enemies at layout spawn points at least 8 m from where the player is', async () => {
@@ -244,12 +257,11 @@ describe('Run: waves', () => {
     const run = r.run;
     run.sim.player.invulnS = 1e9;
     const spawns = run.layout.spawns;
-    // Stand on a spawn point when the shooters arrive.
-    while (run.fightClock() < 8 - 2 * DT) { killAll(run); tick(run); }
+    // Stand on a spawn point while the shooters are telegraphed and arrive.
     const stand: Vec3 = [spawns[0]![0], 0, spawns[0]![2]];
-    run.sim.player.pos = [...stand];
+    while (run.fightClock() < 5 - 2 * DT) { tick(run); run.sim.player.pos = [...stand]; }
     let fresh: Target[] = [];
-    for (let i = 0; i < 5 && fresh.length === 0; i++) {
+    for (let i = 0; i < ARRIVE + 5 && fresh.length === 0; i++) {
       run.onSimEvents(run.sim.step(IDLE));
       run.sim.player.pos = [...stand];
       run.update();
@@ -258,7 +270,8 @@ describe('Run: waves', () => {
     expect(fresh).toHaveLength(2);
     for (const t of fresh) {
       expect(Math.hypot(t.pos[0] - stand[0], t.pos[2] - stand[2])).toBeGreaterThanOrEqual(MIN_SPAWN_DIST);
-      expect(spawns.some((p) => p[0] === t.pos[0] && p[2] === t.pos[2])).toBe(true);
+      // At a spawn point (it has moved for one step since).
+      expect(spawns.some((p) => Math.hypot(p[0] - t.pos[0], p[2] - t.pos[2]) < 0.2)).toBe(true);
     }
   });
 
@@ -266,8 +279,9 @@ describe('Run: waves', () => {
     const r = rig();
     await reach(r, 8);
     expect(r.hud.room).toBe('BOSS');
-    tick(r.run);
+    tick(r.run, ARRIVE);
     expect(ofKind(r.run.sim, 'boss')).toHaveLength(1);
+    expect(r.run.state.boss).toMatchObject({ phase: 1 });
   }, 30_000);
 
   it('overtime rooms keep escalating', async () => {
@@ -275,39 +289,52 @@ describe('Run: waves', () => {
     await reach(r, 9);
     expect(r.hud.room).toBe('ROOM 9');
     r.run.sim.player.invulnS = 1e9;
-    tick(r.run);
-    expect(ofKind(r.run.sim, 'swarm').length).toBe(wavesFor(9)[0]!.count);
-    expect(wavesFor(9)[0]!.count).toBeGreaterThan(wavesFor(7)[0]!.count);
+    expect(r.run.state.modifiers.length).toBeGreaterThanOrEqual(1);
+    tick(r.run, ARRIVE);
+    const first = wavesFor(9)[0]!;
+    const double = r.run.state.modifiers.includes('double') ? 2 : 1;
+    expect(ofKind(r.run.sim, first.kind).length).toBe(Math.min(first.count * double, LIVE_CAP));
+    expect(total(9)).toBeGreaterThan(total(5));
     expect(r.budgets.at(-1)).toBe(budgetForRoom(9));
   }, 30_000);
 });
 
-describe('Run: overtime cap', () => {
-  it('overtime keeps at most OVERTIME_LIVE_CAP enemies alive and sends the rest as others die', async () => {
-    expect(OVERTIME_LIVE_CAP).toBe(32);
-    const total = (room: number) => wavesFor(room).reduce((n, e) => n + e.count, 0);
-    expect(total(20)).toBeGreaterThan(3 * OVERTIME_LIVE_CAP); // why the cap exists
-    expect(total(9)).toBeGreaterThan(OVERTIME_LIVE_CAP);
+describe('Run: live cap', () => {
+  it('keeps at most LIVE_CAP enemies alive (and arriving) and sends the rest as others die', async () => {
+    expect(LIVE_CAP).toBe(40);
+    expect(total(20)).toBeGreaterThan(2 * LIVE_CAP); // why the cap exists
     const r = rig();
-    await reach(r, 9);
+    await reach(r, 13);
     const run = r.run;
+    const due = run.enemiesLeft();
+    expect(due).toBeGreaterThan(LIVE_CAP);
     const killsBefore = run.state.kills;
     run.sim.player.invulnS = 1e9;
     let most = 0;
-    while (run.fightClock() < 17) {
+    while (run.fightClock() < 30) {
       tick(run);
       run.sim.player.invulnS = 1e9;
       most = Math.max(most, enemies(run.sim).length);
     }
-    expect(most).toBe(OVERTIME_LIVE_CAP);
-    expect(run.enemiesLeft()).toBe(total(9));
-    expect(r.hud.enemies).toBe(total(9));
+    expect(most).toBeGreaterThan(LIVE_CAP - 8);
+    expect(most).toBeLessThanOrEqual(LIVE_CAP);
+    expect(run.enemiesLeft()).toBe(due);
     clearRoom(run);
-    expect(run.state.kills - killsBefore).toBe(total(9));
-  }, 30_000);
+    // Splitters add their splitlings on top of the count that was due.
+    expect(run.state.kills - killsBefore).toBeGreaterThanOrEqual(due);
+  }, 60_000);
 
-  it('scripted rooms 1-8 are never held back by the cap', () => {
-    for (let room = 1; room <= 7; room++) expect(wavesFor(room).reduce((n, e) => n + e.count, 0)).toBeLessThanOrEqual(OVERTIME_LIVE_CAP);
+  it('rooms bring the next entry early once they are emptied', async () => {
+    const r = rig();
+    await reach(r, 1);
+    const run = r.run;
+    tick(run, ARRIVE);
+    killAll(run);
+    // Chasers were due at 7 s; with the room empty they are telegraphed EARLY_GAP_S later.
+    const at = run.sim.time;
+    while (worldOf(run.sim).spawns.length === 0 && run.sim.time - at < 10) tick(run);
+    expect(run.sim.time - at).toBeLessThanOrEqual(EARLY_GAP_S + 2 * DT);
+    expect(run.sim.time).toBeLessThan(5);
   });
 });
 
@@ -338,16 +365,16 @@ describe('Run: pips and death', () => {
   it('death at 0 pips sets dead, says so, stops spawning and takes no answer', async () => {
     const r = rig();
     await reach(r, 2);
-    tick(r.run);
+    tick(r.run, ARRIVE);
     const before = enemies(r.run.sim).length;
-    expect(before).toBe(6);
+    expect(before).toBe(4);
     const ev: SimEvent[] = [];
     r.run.sim.hurtPlayer(5, ev);
     r.run.onSimEvents(ev);
     expect(r.run.state.phase).toBe('dead');
     expect(r.hud.banner).toBe('You died in room 2 · press Enter to type a new gun');
     expect(r.run.prompt()).toBeNull();
-    // Even if something kept stepping, nothing more arrives (the shooters were due at 8 s).
+    // Even if something kept stepping, nothing more arrives (the shooters were due at 5 s).
     for (let i = 0; i < 60 * 12; i++) tick(r.run);
     expect(ofKind(r.run.sim, 'shooter')).toHaveLength(0);
     expect(r.run.state.phase).toBe('dead');
@@ -419,7 +446,7 @@ describe('Run: while the range has the HUD (inactive)', () => {
     expect(r.hud).toMatchObject(RANGE_HUD);
     const asks = r.asks.length;
     r.run.setActive(true);
-    expect(r.hud).toMatchObject({ room: 'ROOM 1', lines: ['“a pistol”'], enemies: 5, banner: null });
+    expect(r.hud).toMatchObject({ room: 'ROOM 1', lines: ['“a pistol”'], enemies: total(1), banner: null });
     expect(r.hud.description).toBe(gunDescription(r.run.sim.recipe, false));
     expect(r.asks).toHaveLength(asks); // fighting: nothing to ask
   });
@@ -478,9 +505,11 @@ describe('Run: fight time (the death card)', () => {
     expect(r.run.state.fightS).toBe(0);
     r.run.sim.player.invulnS = 1e9;
     tick(r.run, 120);
-    killAll(r.run);
+    let steps = 120;
+    while (r.run.state.phase === 'fighting') { killAll(r.run); if (r.run.state.phase !== 'fighting') break; tick(r.run); steps++; }
     expect(r.run.state.phase).toBe('cleared');
-    expect(r.run.state.fightS).toBeCloseTo(120 * DT, 6);
+    // Sim seconds, not the room clock (which jumps ahead when a wave comes early).
+    expect(r.run.state.fightS).toBeCloseTo(steps * DT, 6);
     tick(r.run, 300); // walking about in the cleared room
     await r.run.answer('x');
     r.run.sim.player.invulnS = 0;
@@ -490,7 +519,7 @@ describe('Run: fight time (the death card)', () => {
     r.run.sim.hurtPlayer(5, ev);
     r.run.onSimEvents(ev);
     expect(r.run.state.phase).toBe('dead');
-    expect(r.run.state.fightS).toBeCloseTo(180 * DT, 6);
+    expect(r.run.state.fightS).toBeCloseTo((steps + 60) * DT, 6);
   });
 });
 

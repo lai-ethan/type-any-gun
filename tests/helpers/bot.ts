@@ -6,7 +6,9 @@
 // faces it comes last), circles the nearest enemy at a distance and backs
 // straight off from anything about to touch it, circles close behind a facing
 // shield to get round its plate, walks round cover (a grid route) when nothing
-// is in sight, and circles the other way when it is stuck. It holds the
+// is in sight, and circles the other way when it is stuck. Like a person who can
+// see them, it sidesteps orbs about to hit it and keeps off lava and spike tiles
+// (its walking route avoids them too). It holds the
 // trigger (a charge gun is released when full), reloads when the gun is empty
 // and not already reloading, dashes whenever an enemy is within DASH_NEAR m,
 // and answers each cleared room with the next change from its list (blank once
@@ -20,6 +22,8 @@ import { ARENA_BOUNDS } from '../../src/game/rooms';
 import { DT, EYE_HEIGHT } from '../../src/sim/sim';
 import type { AABB, FireInput, PlayerState, Target, Vec3 } from '../../src/sim/types';
 import { fakeHud, makeSim } from '../game/fakes';
+import { kindOf } from '../../src/sim/enemies';
+import { worldOf, type Hazard } from '../../src/sim/world';
 
 /** The changes the bot types after each cleared room, in order; blank after these. */
 export const BOT_CHANGES: readonly string[] = ['it also bounces', 'bigger bullets', 'it also burns'];
@@ -68,6 +72,8 @@ export interface BotResult {
   /** Whatever a step threw, or null. */
   error: unknown;
   kills: number;
+  /** What took each pip: `hazard`, `contact:<kind>` (an enemy within 3 m), or `fire` (orbs, shells, blasts). */
+  hurts: string[];
 }
 
 export interface BotOptions {
@@ -86,7 +92,7 @@ export async function playRun(gun: string, seed: number, opts: BotOptions = {}):
   const me: PlayerState = { pos: [0, 0, 0], vel: [0, 0, 0], aim: [0, 0, -1], pips: PLAYER.pips, airborne: false, shieldS: 0, invulnS: 0 };
   const res: BotResult = {
     gun, seed, roomReached: 1, roomCleared: 0, died: false, rooms: [], simSeconds: 0,
-    maxLiveShots: 0, maxOrbs: 0, promptsKeepFirst: true, error: null, kills: 0,
+    maxLiveShots: 0, maxOrbs: 0, promptsKeepFirst: true, error: null, kills: 0, hurts: [],
   };
   let steps = 0;
   let changeIndex = 0;
@@ -143,6 +149,7 @@ export async function playRun(gun: string, seed: number, opts: BotOptions = {}):
           me.vel = [e.vel[0], e.vel[1], e.vel[2]];
         }
       }
+      for (const e of events) if (e.t === 'playerHurt' && !e.absorbed) res.hurts.push(`r${run.state.room}:${hurtCause(sim, me)}`);
       run.onSimEvents(events);
       run.update();
       steps++;
@@ -158,6 +165,17 @@ export async function playRun(gun: string, seed: number, opts: BotOptions = {}):
   res.kills = run.state.kills;
   res.simSeconds = steps * DT;
   return res;
+}
+
+function hurtCause(sim: Run['sim'], me: PlayerState): string {
+  if (worldOf(sim).feed.some((f) => f.t === 'hazard')) return 'hazard';
+  let best: Target | null = null;
+  let bd = 3;
+  for (const t of living(sim.targets)) {
+    const d = Math.hypot(t.pos[0] - me.pos[0], t.pos[2] - me.pos[2]) - t.radius;
+    if (d < bd) { bd = d; best = t; }
+  }
+  return best ? `contact:${kindOf(best)}` : 'fire';
 }
 
 interface Decision { move: MoveInput; fire: FireInput; aimYaw: number; aimPitch: number }
@@ -202,15 +220,18 @@ const NAV_STEP = 1.5;
 const navCache = new WeakMap<readonly AABB[], Nav>();
 
 /** Is xz point (x, z) clear of every solid grown by the player's radius plus a little? */
-function standable(x: number, z: number, solids: readonly AABB[]): boolean {
+function standable(x: number, z: number, solids: readonly AABB[], hazards: readonly Hazard[] = []): boolean {
   const r = PLAYER.radius + 0.1;
   for (const s of solids) {
     if (x > s.min[0] - r && x < s.max[0] + r && z > s.min[2] - r && z < s.max[2] + r) return false;
   }
+  for (const h of hazards) {
+    if (x > h.min[0] - r && x < h.max[0] + r && z > h.min[1] - r && z < h.max[1] + r) return false;
+  }
   return true;
 }
 
-function navFor(solids: readonly AABB[]): Nav {
+function navFor(solids: readonly AABB[], hazards: readonly Hazard[] = []): Nav {
   const cached = navCache.get(solids);
   if (cached) return cached;
   const lo = ARENA_BOUNDS.min[0] + NAV_STEP;
@@ -220,7 +241,7 @@ function navFor(solids: readonly AABB[]): Nav {
   for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
     const x = lo + i * NAV_STEP;
     const z = lo + j * NAV_STEP;
-    index.push(standable(x, z, solids) ? nodes.push([x, EYE_HEIGHT, z]) - 1 : -1);
+    index.push(standable(x, z, solids, hazards) ? nodes.push([x, EYE_HEIGHT, z]) - 1 : -1);
   }
   const links: number[][] = nodes.map(() => []);
   for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
@@ -236,7 +257,7 @@ function navFor(solids: readonly AABB[]): Nav {
       const B = nodes[b]!;
       // Diagonals need both corners free so the player does not clip a solid's corner.
       if (di !== 0 && dj !== 0 && (index[ii * n + j]! < 0 || index[i * n + jj]! < 0)) continue;
-      if (!standable((A[0] + B[0]) / 2, (A[2] + B[2]) / 2, solids)) continue;
+      if (!standable((A[0] + B[0]) / 2, (A[2] + B[2]) / 2, solids, hazards)) continue;
       links[a]!.push(b);
       links[b]!.push(a);
     }
@@ -251,8 +272,8 @@ function navFor(solids: readonly AABB[]): Nav {
  * graph, seeded from every node that sees `to` (cost: the distance to it), then
  * the best nearby node the player can walk straight to. Null if there is no way.
  */
-function routeToward(from: Vec3, to: Vec3, solids: readonly AABB[]): Vec3 | null {
-  const nav = navFor(solids);
+function routeToward(from: Vec3, to: Vec3, solids: readonly AABB[], hazards: readonly Hazard[]): Vec3 | null {
+  const nav = navFor(solids, hazards);
   const { nodes, links } = nav;
   const cost = new Array<number>(nodes.length).fill(Infinity);
   const done = new Array<boolean>(nodes.length).fill(false);
@@ -307,6 +328,10 @@ interface Memo {
 const STUCK_EVERY = 120;
 const STUCK_M = 1.5;
 const ROUTE_EVERY = 15;
+/** Sidestep orbs that would pass within 1.2 m in the next DODGE_S seconds. */
+const DODGE_S = 0.6;
+/** Stay this far from hazard tiles. */
+const HAZARD_MARGIN = 2;
 
 /**
  * One step's input: aim at the nearest enemy in sight (or walk toward the
@@ -378,13 +403,58 @@ function decide(targets: readonly Target[], me: PlayerState, sim: Run['sim'], so
   } else if (near) {
     // Nothing in sight: walk round the cover toward the nearest enemy.
     if (memo.goal === null || memo.age <= 0) {
-      memo.goal = routeToward(eye, [near.pos[0], EYE_HEIGHT, near.pos[2]], solids) ?? [0, 0, 0];
+      memo.goal = routeToward(eye, [near.pos[0], EYE_HEIGHT, near.pos[2]], solids, worldOf(sim).hazards) ?? [0, 0, 0];
       memo.age = ROUTE_EVERY;
     }
     memo.age--;
     const goal = memo.goal;
     wx = goal[0] - me.pos[0];
     wz = goal[2] - me.pos[2];
+  }
+  // Sidestep orbs that would hit within DODGE_S (perpendicular to the orb, away from its line).
+  for (const o of sim.orbs) {
+    const rx = me.pos[0] - o.pos[0];
+    const rz = me.pos[2] - o.pos[2];
+    const vx = o.vel[0];
+    const vz = o.vel[2];
+    const v2 = vx * vx + vz * vz;
+    if (v2 < 1e-6) continue;
+    const tc = (rx * vx + rz * vz) / v2; // time of closest approach
+    if (tc < 0 || tc > DODGE_S) continue;
+    const cx = rx - vx * tc;
+    const cz = rz - vz * tc;
+    const miss = Math.hypot(cx, cz);
+    if (miss > 1.2) continue;
+    const vl = Math.sqrt(v2);
+    // Away from the orb's line; straight across it if dead on.
+    let px = cx;
+    let pz = cz;
+    if (miss < 1e-3) { px = -vz / vl; pz = vx / vl; } else { px /= miss; pz /= miss; }
+    const k = 2.5 * (1.2 - miss + 0.3);
+    wx += px * k;
+    wz += pz * k;
+  }
+  // Keep off floor hazards (lava, spikes): push out of any within HAZARD_MARGIN.
+  for (const h of worldOf(sim).hazards) {
+    const qx = Math.max(h.min[0], Math.min(h.max[0], me.pos[0]));
+    const qz = Math.max(h.min[1], Math.min(h.max[1], me.pos[2]));
+    let dx = me.pos[0] - qx;
+    let dz = me.pos[2] - qz;
+    let d = Math.hypot(dx, dz);
+    if (d > HAZARD_MARGIN) continue;
+    if (d < 1e-6) {
+      // Inside: out through the nearest edge the bot can stand beyond (it never jumps onto a ledge).
+      const exits: [number, number, number][] = [
+        [me.pos[0] - h.min[0], -1, 0], [h.max[0] - me.pos[0], 1, 0], [me.pos[2] - h.min[1], 0, -1], [h.max[1] - me.pos[2], 0, 1],
+      ];
+      exits.sort((a, b) => a[0] - b[0]);
+      const ok = exits.find(([m, ex, ez]) => standable(me.pos[0] + ex * (m + 0.8), me.pos[2] + ez * (m + 0.8), solids)) ?? exits[0]!;
+      dx = ok[1];
+      dz = ok[2];
+      d = 1;
+    }
+    wx += (dx / d) * 10;
+    wz += (dz / d) * 10;
   }
   // Keep off the walls: push back toward the middle near the bounds.
   const b = ARENA_BOUNDS;

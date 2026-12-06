@@ -1,10 +1,14 @@
 // Full seeded runs played by a headless bot (tests/helpers/bot.ts) with the
 // real Run, Sim, matcher and calibration: difficulty checked by numbers.
 //
-// For each of three guns over five seeds: every run reaches room 3, at least
-// four reach room 4, at least one reaches room 6, and no run clears the boss
-// room (8) without losing a pip on the way. Every step stays inside the shot
-// and orb caps and keeps the first prompt first.
+// The intended curve (bigger arenas, pathing enemies, new kinds, elites): rooms 1–2
+// are a warm-up the bot always clears, the middle rooms (4–6, mini-bosses, healers,
+// snipers, bombers) are where a run usually ends, and the boss room is the late
+// game. For each of three guns over five seeds: every run reaches room 3, at least
+// three reach room 4, at least one reaches room 6, the median run ends between
+// rooms 4 and 8, at most one clears the boss room, and none clears it without
+// losing a pip. Every step stays inside the shot and orb caps and keeps the first
+// prompt first.
 
 import { describe, expect, it } from 'vitest';
 import { LIMITS } from '../../src/recipe/schema';
@@ -21,7 +25,7 @@ const pipsThroughBoss = (r: BotResult) => r.rooms.filter((l) => l.room <= BOSS_R
 
 describe('full runs (bot)', () => {
   for (const gun of GUNS) {
-    it(`"${gun}": room 3 on every seed, room 4 on 4 of 5, room 6 on one, never a clean boss room, inside the caps`, async () => {
+    it(`"${gun}": room 3 on every seed, room 4 on 3 of 5, room 6 on one, median death in rooms 4–8, the boss rarely cleared and never cleanly, inside the caps`, async () => {
       const results: BotResult[] = [];
       for (const seed of SEEDS) results.push(await playRun(gun, seed, { maxSimS: MAX_SIM_S }));
       const all = results.map(describeResult).join('\n');
@@ -37,9 +41,13 @@ describe('full runs (bot)', () => {
         expect(r.maxOrbs, msg).toBeLessThanOrEqual(96);
         expect(r.promptsKeepFirst, msg).toBe(true);
       }
-      expect(results.filter((r) => r.roomReached >= 4).length, all).toBeGreaterThanOrEqual(4);
+      expect(results.filter((r) => r.roomReached >= 4).length, all).toBeGreaterThanOrEqual(3);
       expect(results.filter((r) => r.roomReached >= 6).length, all).toBeGreaterThanOrEqual(1);
-    }, 20_000);
+      const median = results.map((r) => r.roomReached).sort((a, b) => a - b)[2]!;
+      expect(median, all).toBeGreaterThanOrEqual(4);
+      expect(median, all).toBeLessThanOrEqual(BOSS_ROOM);
+      expect(results.filter((r) => r.roomCleared >= BOSS_ROOM).length, all).toBeLessThanOrEqual(1);
+    }, 40_000);
   }
 
   it('is deterministic for a seed', async () => {

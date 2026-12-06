@@ -22,7 +22,7 @@ import type { InterpretDeps, InterpretResult } from '../interpret/index';
 import { DEFAULT_MODEL, loadModel, webgpuAvailable } from '../interpret/model';
 import type { Recipe } from '../recipe/schema';
 import { DT, Sim } from '../sim/sim';
-import { spawnEnemy, type EnemyKind } from '../sim/enemies';
+import { ENEMY_KINDS, spawnEnemy, type SpawnKind } from '../sim/enemies';
 import type { FireInput, PlayerState, SimEvent } from '../sim/types';
 import { worldOf } from '../sim/world';
 import { cardElement } from './card';
@@ -48,8 +48,6 @@ const MODEL_BUILD_S = 6;
 const MATCHER_BUILD_S = 0.5;
 /** Keys (KeyboardEvent.code) that switch between the run and the range. R is reload. */
 const RANGE_KEYS: ReadonlySet<string> = new Set(['F1', 'Backquote']);
-
-const ENEMY_KINDS: readonly EnemyKind[] = ['chaser', 'shooter', 'shield', 'swarm', 'boss'];
 
 
 const arenaOf = (layout: Layout): ArenaLayout => ({ bounds: ARENA_BOUNDS, wallHeight: WALL_HEIGHT, solids: layout.solids, name: layout.name });
@@ -407,8 +405,8 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
       },
       frames,
       spawn(kind, x, z, room = 1) {
-        if (!ENEMY_KINDS.includes(kind as EnemyKind)) throw new Error(`unknown enemy kind: ${kind}`);
-        return spawnEnemy(active().sim, kind as EnemyKind, [x, 0, z], room);
+        if (!ENEMY_KINDS.includes(kind as SpawnKind)) throw new Error(`unknown enemy kind: ${kind}`);
+        return spawnEnemy(active().sim, kind as SpawnKind, [x, 0, z], room);
       },
       killAll() {
         const cur = active();

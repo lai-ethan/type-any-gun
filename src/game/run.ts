@@ -13,23 +13,56 @@
 //
 // Room time runs from the start of the fight in sim seconds, so time spent
 // typing, building or paused never skips a wave. Each wave entry arrives at its
-// atS, at spawn points at least 8 m from where the player is then. In overtime
-// at most OVERTIME_LIVE_CAP enemies are alive at once: what is due waits and
-// arrives as others die.
+// atS (or early, EARLY_GAP_S after the room is emptied), telegraphed for
+// SPAWN_TELL_S at spawn points at least MIN_SPAWN_DIST from where the player is
+// then. At most LIVE_CAP enemies are alive at once: what is due waits and arrives
+// as others die. Some spawns are elites (eliteChance); rooms carry modifiers
+// (modifiersFor). The run keeps a score and a kill combo for the HUD.
 
 import { interpret as interpretText, type InterpretDeps, type InterpretResult } from '../interpret/index';
 import { STARTER, normalize, type Recipe } from '../recipe/schema';
-import { spawnEnemy, type EnemyKind } from '../sim/enemies';
+import { kindOf, pendingUnits, queueSpawn, setupRoom, type SpawnKind } from '../sim/enemies';
 import type { Sim } from '../sim/sim';
-import type { SimEvent } from '../sim/types';
+import type { EnemyRank, SimEvent } from '../sim/types';
+import { worldOf } from '../sim/world';
 import { arm, type Calibrator } from './arm';
 import type { Hud } from './hud';
 import { PLAYER } from './player';
-import { BOSS_ROOM, OVERTIME_LIVE_CAP, isBossRoom, layoutFor, pickSpawn, roomLabel, spawnCalls, unitsPerSpawn, wavesFor, type Layout, type WaveEntry } from './rooms';
+import {
+  LIVE_CAP, eliteChance, hash01, isBossRoom, layoutFor, modifiersFor, pickSpawn, roomLabel, spawnCalls, unitsPerSpawn, wavesFor,
+  type Layout, type RoomModifier, type WaveEntry,
+} from './rooms';
 
 export type Phase = 'typing' | 'building' | 'fighting' | 'cleared' | 'dead';
-/** `fightS`: sim seconds spent fighting, summed over the run's rooms (the death card's time). */
-export interface RunState { phase: Phase; room: number; prompts: string[]; recipe: Recipe; kills: number; startedAt: number; fightS: number; seed: number }
+/**
+ * `fightS`: sim seconds spent fighting, summed over the run's rooms (the death card's time).
+ * For the HUD: `score`; `combo` kills chained (each within COMBO_WINDOW_S of the last; 0 when
+ * the chain broke) and `comboS` seconds left to extend it; `bestCombo`; `modifiers` of the
+ * current room (MODIFIER_INFO in rooms.ts names them); `boss` while a boss is alive.
+ */
+export interface RunState {
+  phase: Phase; room: number; prompts: string[]; recipe: Recipe; kills: number; startedAt: number; fightS: number; seed: number;
+  score: number; combo: number; comboS: number; bestCombo: number;
+  modifiers: RoomModifier[];
+  boss: { hp: number; maxHp: number; phase: number } | null;
+}
+
+/** Kills within this many seconds of the last chain the combo. */
+export const COMBO_WINDOW_S = 3;
+/** Score multiplier for a combo of `n` kills: +10% a kill after the first, at most ×3. */
+export const comboMultiplier = (n: number) => 1 + 0.1 * Math.min(20, Math.max(0, n - 1));
+/** Points per kill by kind, before rank and combo. */
+export const KILL_POINTS: Record<SpawnKind, number> = {
+  chaser: 100, shooter: 120, shield: 150, swarm: 25, boss: 5000, bomber: 150, sniper: 175, splitter: 120, splitling: 20, charger: 200, healer: 200,
+};
+export const RANK_POINTS: Record<EnemyRank, number> = { elite: 3, miniboss: 10 };
+/** Points per room cleared × the room, and the same again for clearing it without losing a pip. */
+export const CLEAR_POINTS = 250;
+export const PICKUP_POINTS = 50;
+/** When the room is empty, the next wave entry comes this long after (if it was due later). */
+export const EARLY_GAP_S = 1.5;
+/** Seconds a spawn is telegraphed before it arrives. */
+export const SPAWN_TELL_S = 1;
 
 export type Interpreter = (text: string, previous: Recipe | undefined, deps: InterpretDeps) => Promise<InterpretResult>;
 export type { Calibrator } from './arm';
@@ -104,7 +137,12 @@ export class Run {
   /** Wave entries due so far (spawned, or queued behind the overtime cap). */
   private nextWave = 0;
   /** Spawn calls that are due but held back by OVERTIME_LIVE_CAP, oldest first. */
-  private queued: EnemyKind[] = [];
+  private queued: { kind: SpawnKind; rank?: EnemyRank }[] = [];
+  /** Seconds the room clock was moved forward (waves brought early when the room was emptied). */
+  private skipS = 0;
+  /** Sim time of the last kill (combo), and pips when the fight started (clear bonus). */
+  private lastKillAt = -Infinity;
+  private pipsAtFight = 0;
   /** Sim time the fight started. */
   private fightStartS = 0;
   /** Spawn picks so far this room (pickSpawn cycles through the far spawns). */
@@ -210,13 +248,29 @@ export class Run {
     return { ...result, recipe: this.sim.recipe };
   }
 
-  /** Events of one sim step: kills are counted; the player's last pip ends the run. */
+  /** Events of one sim step: kills are counted and scored; a hurt breaks the combo; the player's last pip ends the run. */
   onSimEvents(events: SimEvent[]): void {
     if (this.state.phase === 'dead') return;
     for (const e of events) {
-      if (e.t === 'kill') this.state.kills++;
-      else if (e.t === 'playerHurt' && e.pips <= 0 && !e.absorbed) { this.die(); return; }
+      if (e.t === 'kill') this.onKill(e.target);
+      else if (e.t === 'playerHurt' && !e.absorbed) {
+        this.state.combo = 0;
+        if (e.pips <= 0) { this.die(); return; }
+      }
     }
+  }
+
+  private onKill(id: number): void {
+    const t = this.sim.targets.find((x) => x.id === id);
+    if (t && t.kind === 'dummy') return; // barrels and range dummies are not kills
+    const st = this.state;
+    st.kills++;
+    const now = this.sim.time;
+    st.combo = now - this.lastKillAt <= COMBO_WINDOW_S && st.combo > 0 ? st.combo + 1 : 1;
+    this.lastKillAt = now;
+    st.bestCombo = Math.max(st.bestCombo, st.combo);
+    const base = t ? KILL_POINTS[kindOf(t)] * (t.rank ? RANK_POINTS[t.rank] : 1) : 100;
+    st.score += Math.round(base * comboMultiplier(st.combo));
   }
 
   /** After each sim step: waves that are due arrive, the counter updates, the room clears. */
@@ -224,26 +278,47 @@ export class Run {
     if (this.state.phase === 'dead') return;
     if (this.sim.player.pips <= 0) { this.die(); return; }
     if (this.state.phase !== 'fighting') return;
+    const st = this.state;
+    const w = worldOf(this.sim);
+    for (const f of w.feed) if (f.t === 'pickup') st.score += PICKUP_POINTS;
+    st.comboS = st.combo > 0 ? Math.max(0, COMBO_WINDOW_S - (this.sim.time - this.lastKillAt)) : 0;
+    if (st.comboS <= 0) st.combo = 0;
+    let boss: RunState['boss'] = null;
+    for (const t of this.sim.targets) if (t.alive && t.kind === 'boss') { boss = { hp: t.hp, maxHp: t.maxHp, phase: t.ai?.phase ?? 1 }; break; }
+    st.boss = boss;
+
+    // The room is empty: the next entry comes soon instead of at its time.
+    const empty = this.queued.length === 0 && this.living() === 0 && pendingUnits(this.sim) === 0;
+    if (empty && this.nextWave < this.waves.length) {
+      const due = this.waves[this.nextWave]!.atS - EARLY_GAP_S;
+      const clock = this.fightClock();
+      if (due > clock) this.skipS += due - clock;
+    }
     const clock = this.fightClock();
     while (this.nextWave < this.waves.length && this.waves[this.nextWave]!.atS <= clock + EPS) {
       const e = this.waves[this.nextWave]!;
-      for (let i = spawnCalls(e); i > 0; i--) this.queued.push(e.kind);
+      for (let i = spawnCalls(e); i > 0; i--) this.queued.push(e.rank ? { kind: e.kind, rank: e.rank } : { kind: e.kind });
       this.nextWave++;
     }
     this.spawnQueued();
     this.showEnemies();
-    if (this.nextWave >= this.waves.length && this.queued.length === 0 && this.living() === 0) this.clear();
+    if (this.nextWave >= this.waves.length && this.queued.length === 0 && this.living() === 0 && pendingUnits(this.sim) === 0) this.clear();
   }
 
-  /** Seconds of sim time since the fight in this room started (0 before it has). */
+  /** Seconds of room time since the fight in this room started (0 before it has); jumps ahead when a wave is brought early. */
   fightClock(): number {
+    return this.state.phase === 'fighting' ? this.sim.time - this.fightStartS + this.skipS : 0;
+  }
+
+  /** Sim seconds since the fight in this room started (0 before it has): the room clock without the skips. */
+  private fightSeconds(): number {
     return this.state.phase === 'fighting' ? this.sim.time - this.fightStartS : 0;
   }
 
   /** Enemies alive plus those still to arrive this room. */
   enemiesLeft(): number {
-    let n = this.living();
-    for (const k of this.queued) n += unitsPerSpawn(k);
+    let n = this.living() + pendingUnits(this.sim);
+    for (const q of this.queued) n += unitsPerSpawn(q.kind);
     for (let i = this.nextWave; i < this.waves.length; i++) n += this.waves[i]!.count;
     return n;
   }
@@ -262,7 +337,10 @@ export class Run {
   // ---------------------------------------------------------------- inside
 
   private fresh(seed: number, startedAt: number): RunState {
-    return { phase: 'typing', room: 1, prompts: [], recipe: normalize(STARTER), kills: 0, startedAt, fightS: 0, seed };
+    return {
+      phase: 'typing', room: 1, prompts: [], recipe: normalize(STARTER), kills: 0, startedAt, fightS: 0, seed,
+      score: 0, combo: 0, comboS: 0, bestCombo: 0, modifiers: [], boss: null,
+    };
   }
 
   /** A new sim for `room`: its layout, the player at the start, pips and gun carried over from the last sim. */
@@ -276,47 +354,75 @@ export class Run {
     p.pos = [...this.layout.playerStart];
     p.vel = [0, 0, 0];
     p.pips = room === 1 ? PLAYER.pips : pips;
+    const mods = modifiersFor(this.state.seed, room);
+    this.state.modifiers = mods;
+    this.state.boss = null;
+    this.state.combo = 0;
+    this.state.comboS = 0;
+    setupRoom(this.sim, {
+      hazards: this.layout.hazards, barrels: this.layout.barrels,
+      mods: {
+        enemySpeed: mods.includes('swift') ? 1.25 : 1,
+        explosive: mods.includes('explosive'),
+        lift: mods.includes('lowGravity') ? PLAYER.gravity * 0.55 : 0,
+      },
+    });
     this.waves = [];
     this.nextWave = 0;
     this.queued = [];
     this.spawnCount = 0;
     this.fightStartS = 0;
+    this.skipS = 0;
+    this.lastKillAt = -Infinity;
     if (notify) this.deps.on?.onRoom?.(this.sim, this.layout);
   }
 
   private startFight(): void {
-    this.waves = wavesFor(this.state.room);
+    const double = this.state.modifiers.includes('double');
+    this.waves = wavesFor(this.state.room).map((e) => (double && e.kind !== 'boss' && !e.rank ? { ...e, count: e.count * 2 } : e));
     this.nextWave = 0;
     this.queued = [];
+    this.skipS = 0;
     this.fightStartS = this.sim.time;
+    this.pipsAtFight = this.sim.player.pips;
     this.setPhase('fighting');
   }
 
   /**
-   * Spawns what is due, oldest first, each at the next far spawn point (swarm in
-   * groups). In overtime a spawn waits while it would take the living count over
-   * OVERTIME_LIVE_CAP (a swarm group always fits an empty room).
+   * Telegraphs what is due, oldest first, each at the next far spawn point (swarm
+   * in groups); it arrives SPAWN_TELL_S later. A spawn waits while it would take
+   * the living (and arriving) count over LIVE_CAP (a swarm group always fits an
+   * empty room). Unranked spawns may be made elite (eliteChance, hashed from the
+   * seed, room and spawn number).
    */
   private spawnQueued(): void {
-    const capped = this.state.room > BOSS_ROOM;
-    let alive = capped ? this.living() : 0;
+    let alive = this.living() + pendingUnits(this.sim);
+    const { seed, room, modifiers } = this.state;
+    const chance = eliteChance(room, modifiers);
     while (this.queued.length > 0) {
-      const kind = this.queued[0]!;
-      const units = unitsPerSpawn(kind);
-      if (capped && alive > 0 && alive + units > OVERTIME_LIVE_CAP) break;
+      const q = this.queued[0]!;
+      const units = unitsPerSpawn(q.kind);
+      if (alive > 0 && alive + units > LIVE_CAP) break;
       this.queued.shift();
-      const at = pickSpawn(this.layout, this.sim.player.pos, this.spawnCount++);
-      spawnEnemy(this.sim, kind, [at[0], 0, at[2]], this.state.room);
+      const k = this.spawnCount++;
+      const at = pickSpawn(this.layout, this.sim.player.pos, k);
+      const elite = !q.rank && q.kind !== 'swarm' && q.kind !== 'boss' && hash01(seed, room, k, 7) < chance;
+      queueSpawn(this.sim, q.kind, [at[0], 0, at[2]], room, SPAWN_TELL_S, q.rank ?? (elite ? 'elite' : undefined));
       alive += units;
     }
   }
 
   private clear(): void {
+    const room = this.state.room;
+    this.state.score += CLEAR_POINTS * room * (this.sim.player.pips >= this.pipsAtFight ? 2 : 1);
+    this.state.combo = 0;
+    this.state.comboS = 0;
+    this.state.boss = null;
     if (isBossRoom(this.state.room)) {
       const p = this.sim.player;
       p.pips = Math.min(PLAYER.pips, p.pips + 1);
     }
-    this.state.fightS += this.fightClock();
+    this.state.fightS += this.fightSeconds();
     this.setPhase('cleared');
     this.showBanner();
     this.ask(clearedLabel(this.state.room));
@@ -324,7 +430,7 @@ export class Run {
 
   private die(): void {
     this.pending = null;
-    this.state.fightS += this.fightClock();
+    this.state.fightS += this.fightSeconds();
     this.setPhase('dead');
     this.showBanner();
     this.showPrompts();

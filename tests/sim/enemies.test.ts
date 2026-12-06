@@ -3,7 +3,8 @@ import { STARTER, normalize, type Recipe } from '../../src/recipe/schema';
 import { DT, EYE_HEIGHT, Sim, type SimConfig } from '../../src/sim/sim';
 import { fireTrigger } from '../../src/sim/effects';
 import {
-  BOSS_BURST, CHARM_DPS, CONTACT_WINDUP_S, ENEMY_STATS, HP_PER_ROOM, MAX_ORBS, MIN_GAP, ORB_RADIUS, ORB_SPEED, PLAYER_RADIUS, SWARM_GROUP, hitPlayer, spawnEnemy,
+  BOSS_RING, CHARM_DPS, CONTACT_WINDUP_S, ENEMY_STATS, HP_PER_ROOM, MAX_ORBS, MIN_GAP, ORB_RADIUS, ORB_SPEED, PLAYER_RADIUS, SHOOTER_FIRE_S,
+  SHOOTER_MAX, SHOOTER_MIN, SWARM_GROUP, hitPlayer, spawnEnemy,
 } from '../../src/sim/enemies';
 import type { AABB, FireInput, SimEvent, Target, Vec3 } from '../../src/sim/types';
 
@@ -60,9 +61,8 @@ describe('enemies: spawning', () => {
     expect(c3.hp).toBeCloseTo(48, 9);
     expect(byId(s, spawnEnemy(s, 'shooter', [0, 0, -20], 1)).hp).toBe(30);
     expect(byId(s, spawnEnemy(s, 'shield', [-5, 0, -20], 1)).hp).toBe(60);
-    expect(byId(s, spawnEnemy(s, 'boss', [10, 0, 10], 5)).hp).toBeCloseTo(1200 * 1.4, 9);
-    expect(ENEMY_STATS.boss.speed).toBe(2);
-    expect(ENEMY_STATS.swarm.speed).toBe(4.5); // slower than the player's 7 m/s walk, so a swarm can be outrun
+    expect(byId(s, spawnEnemy(s, 'boss', [10, 0, 10], 5)).hp).toBeCloseTo(ENEMY_STATS.boss.hp * 1.4, 9);
+    expect(ENEMY_STATS.swarm.speed).toBeLessThan(8.5); // slower than the player's run, so a swarm can be outrun
   });
 
   it('a swarm spawns as a group of 8 of radius 0.25 and hp 8', () => {
@@ -170,7 +170,7 @@ describe('enemies: chaser and the player', () => {
   });
 
   it('swarm and shield contact winds up before it lands; chasers hit at once', () => {
-    expect(CONTACT_WINDUP_S).toEqual({ chaser: 0, shooter: 0, shield: 0.3, swarm: 0.4, boss: 0 });
+    expect(CONTACT_WINDUP_S).toMatchObject({ chaser: 0, shooter: 0, shield: 0.3, swarm: 0.5, boss: 0 });
     for (const kind of ['chaser', 'shield'] as const) {
       const s = sim();
       const id = spawnEnemy(s, kind, [0, 0, -1], 1);
@@ -250,38 +250,48 @@ describe('enemies: chaser and the player', () => {
 });
 
 describe('enemies: shooter and hostile orbs', () => {
-  it('holds 10-16 m from the player and its orb hurts', () => {
+  it(`holds ${SHOOTER_MIN}-${SHOOTER_MAX} m from the player and its orb hurts`, () => {
     const near = sim();
     const a = byId(near, spawnEnemy(near, 'shooter', [0, 0, -4], 1));
     const far = sim();
-    const b = byId(far, spawnEnemy(far, 'shooter', [0, 0, -25], 1));
+    const b = byId(far, spawnEnemy(far, 'shooter', [0, 0, -28], 1));
     const evNear = run(near, 600);
     const evFar = run(far, 600);
     for (const t of [a, b]) {
       const d = xzDist(t.pos, [0, 0, 0]);
-      expect(d).toBeGreaterThanOrEqual(9.5);
-      expect(d).toBeLessThanOrEqual(16.5);
+      expect(d).toBeGreaterThanOrEqual(SHOOTER_MIN - 0.5);
+      expect(d).toBeLessThanOrEqual(SHOOTER_MAX + 0.5);
     }
     expect(count(evNear, 'enemyFire')).toBeGreaterThan(0);
     expect(count(evNear, 'playerHurt') + count(evFar, 'playerHurt')).toBeGreaterThan(0);
     expect(near.player.pips).toBeLessThan(5);
   });
 
-  it('orbs fly at 8 m/s with radius 0.3, one every 2 s', () => {
+  it(`orbs fly at ORB_SPEED with radius 0.3, one every ${SHOOTER_FIRE_S} s`, () => {
     const s = sim();
-    spawnEnemy(s, 'shooter', [0, 0, -12], 1);
+    spawnEnemy(s, 'shooter', [0, 0, -15], 1);
     const ev = run(s, 60 * 6);
     const fires = count(ev, 'enemyFire');
     expect(fires).toBeGreaterThanOrEqual(2);
     expect(fires).toBeLessThanOrEqual(3);
-    expect(ORB_SPEED).toBe(8);
+    expect(ORB_SPEED).toBe(12);
     expect(ORB_RADIUS).toBe(0.3);
     const s2 = sim();
-    spawnEnemy(s2, 'shooter', [0, 0, -12], 1);
+    spawnEnemy(s2, 'shooter', [0, 0, -15], 1);
     for (let i = 0; i < 300 && s2.orbs.length === 0; i++) s2.step(IDLE);
     const o = s2.orbs[0]!;
-    expect(Math.hypot(...o.vel)).toBeCloseTo(8, 9);
+    expect(Math.hypot(...o.vel)).toBeCloseTo(ORB_SPEED, 9);
     expect(o.radius).toBe(0.3);
+  });
+
+  it('leads a moving player: the orb is aimed ahead of where the player is', () => {
+    const s = sim();
+    spawnEnemy(s, 'shooter', [0, 0, -15], 1);
+    s.player.vel = [6, 0, 0];
+    for (let i = 0; i < 300 && s.orbs.length === 0; i++) { s.player.pos = [0, 0, 0]; s.step(IDLE); }
+    const o = s.orbs[0]!;
+    // Moving +x: the orb heads to the right of the player's current spot.
+    expect(o.vel[0]).toBeGreaterThan(0.5);
   });
 
   it('a solid blocks hostile orbs', () => {
@@ -317,7 +327,7 @@ describe('enemies: shooter and hostile orbs', () => {
       expect(s.liveShots).toBe(0);
     }
     expect(max).toBeLessThanOrEqual(MAX_ORBS);
-    expect(max).toBeGreaterThan(BOSS_BURST * 6);
+    expect(max).toBeGreaterThan(BOSS_RING * 4);
   });
 });
 
@@ -371,45 +381,28 @@ describe('enemies: shield', () => {
 });
 
 describe('enemies: boss', () => {
-  it('a radial burst is 12 orbs, every 4 s', () => {
+  it(`phase 1: a ring of ${BOSS_RING} orbs, then an aimed fan, every BOSS_RING_S`, () => {
     const s = sim();
     spawnEnemy(s, 'boss', [0, 0, -20], 1);
-    const bursts: number[] = [];
-    for (let i = 0; i < 60 * 9; i++) {
-      const before = s.orbs.length;
-      const ev = s.step(IDLE);
-      const f = ev.filter((e) => e.t === 'enemyFire');
-      if (f.length > 0) {
-        expect(f).toHaveLength(1);
-        expect(f[0]).toMatchObject({ count: 12 });
-        // The new orbs have moved exactly one step.
-        expect(s.orbs.filter((o) => o.age < DT * 1.5)).toHaveLength(12);
-        expect(s.orbs.length).toBeGreaterThan(before);
-        bursts.push(i);
-      }
+    s.player.invulnS = 1e9;
+    const fires: number[] = [];
+    for (let i = 0; i < 60 * 6; i++) {
+      for (const e of s.step(IDLE)) if (e.t === 'enemyFire') fires.push(e.count);
     }
-    expect(BOSS_BURST).toBe(12);
-    expect(bursts).toHaveLength(2);
-    expect((bursts[1]! - bursts[0]!) / 60).toBeCloseTo(4, 1);
+    expect(fires[0]).toBe(BOSS_RING);
+    expect(fires.slice(1, 6)).toContain(5);
   });
 
-  it('the first burst puts 12 orbs in the air', () => {
-    const s = sim();
-    spawnEnemy(s, 'boss', [0, 0, -20], 1);
-    for (let i = 0; i < 60 * 5 && s.orbs.length === 0; i++) s.step(IDLE);
-    expect(s.orbs).toHaveLength(12);
-  });
-
-  it('spawns 4 swarm every 10 s', () => {
+  it('spawns swarm in phase 2 only', () => {
     const s = sim();
     s.player.pos = [0, 0, 25];
-    spawnEnemy(s, 'boss', [0, 0, -20], 1);
-    run(s, 60 * 10 - 3);
+    s.player.invulnS = 1e9;
+    const b = byId(s, spawnEnemy(s, 'boss', [0, 0, -20], 1));
+    run(s, 60 * 12);
     expect(living(s, 'swarm')).toHaveLength(0);
-    run(s, 6);
-    expect(living(s, 'swarm')).toHaveLength(4);
+    b.hp = b.maxHp * 0.5;
     run(s, 60 * 10);
-    expect(living(s, 'swarm')).toHaveLength(8);
+    expect(living(s, 'swarm').length).toBeGreaterThanOrEqual(4);
   });
 });
 

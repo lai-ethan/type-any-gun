@@ -3,6 +3,8 @@ import { STARTER, normalize, type Recipe } from '../../src/recipe/schema';
 import { makeRng } from '../../src/sim/rng';
 import { Sim } from '../../src/sim/sim';
 import type { FireInput, Vec3 } from '../../src/sim/types';
+import { ENEMY_KINDS, MAX_ENEMIES, spawnEnemy } from '../../src/sim/enemies';
+import { ARENA_BOUNDS, LAYOUTS } from '../../src/game/rooms';
 
 // A wall-clock limit: this file is in the TIMED group (vite.config.ts), so it runs
 // after the other files, one file at a time.
@@ -36,6 +38,27 @@ describe('Sim performance', () => {
       mean = Math.min(mean, (performance.now() - t0) / n);
     }
     expect(s.shots).toHaveLength(400);
+    expect(mean).toBeLessThan(2);
+  });
+
+  it('steps MAX_ENEMIES enemies of every kind (navigation, separation, orbs) well under 2 ms', () => {
+    const layout = LAYOUTS[1]!;
+    const s = new Sim({ seed: 1, bounds: ARENA_BOUNDS, solids: layout.solids });
+    s.player.pos = [...layout.playerStart];
+    const alive = () => s.targets.filter((t) => t.alive).length;
+    for (let i = 0; alive() < MAX_ENEMIES; i++) {
+      const k = ENEMY_KINDS[i % ENEMY_KINDS.length]!;
+      if (k === 'swarm' && alive() > MAX_ENEMIES - 8) continue;
+      spawnEnemy(s, k, layout.spawns[i % layout.spawns.length]!, 5);
+    }
+    const go = (n: number) => { for (let i = 0; i < n; i++) { s.player.invulnS = 1e9; s.player.pos[0] = Math.sin(i / 30) * 10; s.step(IDLE); } };
+    go(60);
+    let mean = Infinity;
+    for (let batch = 0; batch < 5 && mean >= 2; batch++) {
+      const t0 = performance.now();
+      go(100);
+      mean = Math.min(mean, (performance.now() - t0) / 100);
+    }
     expect(mean).toBeLessThan(2);
   });
 });
