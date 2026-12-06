@@ -43,6 +43,8 @@ export const SHRINK_SCALE = 0.5;
 export const SHRINK_DAMAGE_TAKEN = 1.5;
 export const SLOW_TIME_SCALE = 0.3;
 export const SLOW_TIME_PER_POWER_S = 2;
+/** A ricochet jumps only to an enemy within this many metres of the shot. */
+export const RICOCHET_RANGE = 15;
 export const SPLIT_MIN = 2;
 export const SPLIT_MAX = 5;
 export const SPLIT_HALF_ANGLE_DEG = 15;
@@ -128,7 +130,7 @@ export function runEffect(sim: Sim, recipe: Recipe, e: Effect, ctx: TriggerCtx, 
     case 'teleport': emit(events, e.kind, ctx.pos, 0); teleport(sim, ctx, events); return;
     case 'recoilJump': emit(events, e.kind, ctx.pos, 0); recoilJump(sim, p, events); return;
     case 'grow': emit(events, e.kind, ctx.pos, 0); grow(ctx.shot, p); return;
-    case 'ricochet': emit(events, e.kind, ctx.pos, 0); ricochet(sim, ctx); return;
+    case 'ricochet': emit(events, e.kind, ctx.pos, 0); ricochet(sim, ctx, e.count); return;
     case 'slowTime':
       emit(events, e.kind, ctx.pos, 0);
       if (SLOW_TIME_PER_POWER_S * p > sim.slowTimeS) sim.slowTimeS = SLOW_TIME_PER_POWER_S * p;
@@ -194,7 +196,7 @@ function eventDir(sim: Sim, ctx: TriggerCtx, out: Vec3): Vec3 {
 }
 
 function shotFx(s: Shot): ShotFx {
-  if (s.fx === null) s.fx = { grow: 0, baseRadius: s.radius, ricocheted: false, keepOnce: false };
+  if (s.fx === null) s.fx = { grow: 0, baseRadius: s.radius, hops: 0, keepOnce: false };
   return s.fx;
 }
 
@@ -280,33 +282,42 @@ function grow(s: Shot | undefined, p: number): void {
 }
 
 /**
- * The event's shot turns toward the nearest living enemy target (isEnemyTarget: no barrels) it has not hit,
- * keeping its speed, once per shot. Raised by a target hit, it also survives
- * that hit (Sim.onShotHitTarget reads `keepOnce`).
+ * Ricochet, enemy to enemy: the event's shot turns toward the nearest living enemy target (isEnemyTarget:
+ * no barrels) it has not hit, within RICOCHET_RANGE m, leading it by where it will be when the shot gets
+ * there, keeping its speed. A shot makes at most `hops` (the effect's count) of these. Raised by a target
+ * hit, the shot also survives that hit (Sim.onShotHitTarget reads `keepOnce`). Nothing in range: it does
+ * not turn (and flies on, or ends, as it would have).
  */
-function ricochet(sim: Sim, ctx: TriggerCtx): void {
+function ricochet(sim: Sim, ctx: TriggerCtx, hops: number): void {
   const s = ctx.shot;
   if (!s || s.dead) return;
   const fx = shotFx(s);
-  if (fx.ricocheted) return;
+  if (fx.hops >= Math.max(1, hops)) return;
   let best: Target | null = null;
   let bestD2 = Infinity;
+  const range = RICOCHET_RANGE;
   for (const tg of sim.targets) {
     if (!tg.alive || !isEnemyTarget(tg) || tg === ctx.target || s.hitIds.indexOf(tg.id) >= 0) continue;
     const dx = tg.pos[0] - s.pos[0];
     const dy = tg.pos[1] - s.pos[1];
     const dz = tg.pos[2] - s.pos[2];
     const d2 = dx * dx + dy * dy + dz * dz;
-    if (d2 < bestD2 && d2 > EPS) { bestD2 = d2; best = tg; }
+    const r = range + tg.radius;
+    if (d2 < bestD2 && d2 > EPS && d2 <= r * r) { bestD2 = d2; best = tg; }
   }
   if (!best) return;
   const v = s.vel;
   const speed = Math.hypot(v[0], v[1], v[2]) || s.recipe.projectile.speed;
-  const d = Math.sqrt(bestD2);
-  v[0] = ((best.pos[0] - s.pos[0]) / d) * speed;
-  v[1] = ((best.pos[1] - s.pos[1]) / d) * speed;
-  v[2] = ((best.pos[2] - s.pos[2]) / d) * speed;
-  fx.ricocheted = true;
+  // Lead the target: where it will be when the shot arrives.
+  const t = Math.sqrt(bestD2) / Math.max(1, speed);
+  const ax = best.pos[0] + best.vel[0] * t - s.pos[0];
+  const ay = best.pos[1] - s.pos[1];
+  const az = best.pos[2] + best.vel[2] * t - s.pos[2];
+  const d = Math.hypot(ax, ay, az) || 1;
+  v[0] = (ax / d) * speed;
+  v[1] = (ay / d) * speed;
+  v[2] = (az / d) * speed;
+  fx.hops++;
   if (ctx.target) fx.keepOnce = true;
 }
 

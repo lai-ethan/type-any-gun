@@ -65,6 +65,19 @@ export interface Emitter {
    * everything in reach. At most TRAP_MAX_LIVE wait at once (the oldest goes). Absent = an ordinary gun.
    */
   trap?: 1;
+  /**
+   * 1-2: a held shield (sim GUARD_*): while the player holds aim (right mouse) or crouches it is raised and
+   * stops enemy shots and contact hits from the front; GUARD_HITS blocks break it until it re-arms. 2: it
+   * also sends the shots it stops back at the enemies. Works on any gun (it keeps firing). Absent = none.
+   */
+  guard?: number;
+  /** 1.2-8 m: how far a melee swing reaches (a spear's thrust, a whip's lash). Melee only. Absent = MELEE_REACH_M. */
+  reach?: number;
+  /**
+   * 1: a blade under the barrel (a bayonet): a pull with an enemy within BAYONET_REACH_M in front stabs it
+   * instead of shooting (no round spent). Not on a melee weapon. Absent = none.
+   */
+  bayonet?: number;
 }
 /**
  * wave: an expanding arc of sound that sweeps through every enemy once and pushes it.
@@ -79,6 +92,8 @@ export interface Projectile {
    * hand-made model for (shotmodels.ts findShotModel by noun) before falling back to `model` or the glyph.
    */
   thing?: string;
+  /** 1-10: how many times a bouncing shot bounces before the next surface ends it ("bounces 3 times"). Absent = MAX_BOUNCES. */
+  bounces?: number;
 }
 /**
  * `fuel` (optional, 1): the puddle, cloud or zone this effect leaves is flammable: fire touching it
@@ -166,7 +181,7 @@ export const LIMITS = {
   reloadS: [0.2, 8], chargeS: [CHARGE_MIN_S, 6], kick: [0, 1], selfDamage: [0, 2], desperation: [0, 1], speed: [2, 120], size: [0.05, 3],
   gravity: [-0.5, 2], lifeS: [0.1, 10], damage: [0, 100], power: [0, 1], radius: [0, 12], durationS: [0, 10],
   effectCount: [1, 12], everyS: [0.2, 10], ruleN: [2, 20], aimAssist: [0, 1], zoom: [1, 4], hands: [1, 2], critBonus: [0, 2], rear: [0, 1], ring: [0, 1], lunge: [0, 6], maxRules: 8, maxDepth: 3, maxLive: 400,
-  scale: [0.4, 3],
+  scale: [0.4, 3], guard: [0, 2], reach: [1.2, 8], bayonet: [0, 1], bounces: [1, 10],
 } as const;
 
 export const STARTER: Recipe = {
@@ -283,6 +298,9 @@ function normalizeEmitter(input: unknown): Emitter {
     ...passive('ring', kind === 'melee' || kind === 'beam' || kind === 'stream' ? undefined : e.ring, 0, LIMITS.ring, true),
     ...passive('lunge', kind === 'melee' ? e.lunge : undefined, 0, LIMITS.lunge),
     ...(e.trap === 1 && kind !== 'melee' && kind !== 'beam' && kind !== 'stream' ? { trap: 1 as const } : {}),
+    ...passive('guard', e.guard, 0, LIMITS.guard, true),
+    ...(kind === 'melee' && typeof e.reach === 'number' && Number.isFinite(e.reach) ? { reach: num(e.reach, 3.2, LIMITS.reach) } : {}),
+    ...passive('bayonet', kind === 'melee' ? undefined : e.bayonet, 0, LIMITS.bayonet, true),
   };
 }
 
@@ -332,6 +350,7 @@ function normalizeProjectile(input: unknown, kind: EmitterKind, cls?: string): P
     // A model descriptor is kept only when it is well formed, so old recipes and stray text load unchanged.
     ...(typeof p.model === 'string' && p.model.length > 0 && p.model.length <= MODEL_MAX && MODEL_RE.test(p.model) ? { model: p.model } : {}),
     ...(noun(p.thing) ? { thing: noun(p.thing)! } : {}),
+    ...(typeof p.bounces === 'number' && Number.isFinite(p.bounces) ? { bounces: num(p.bounces, 4, LIMITS.bounces, true) } : {}),
   };
 }
 

@@ -25,9 +25,11 @@ import { MAX_PIPS, dealDamage } from './effect-handlers';
 import { afterStep, fireTrigger, stepStatuses, targetDamageTaken } from './effects';
 import { ARMORED_TAKEN, PLAYER_INVULN_S, blockShot, critMultiplier, headHit, headZone, hitPlayer, shieldBlocks, shotNoise, staggerHit, stepEnemies, sweepPlayerShot } from './enemies';
 import {
-  FLIGHT_AIRDROP, FLIGHT_ORBITING, FLIGHT_SLIDING, canHitTarget, flightHitTarget, flightHitWall, ignoresSolids, ignoresWalls, initFlight, stepFlight,
+  BOOMERANG_HOME_LIFE, FLIGHT_AIRDROP, FLIGHT_BOOMERANG, FLIGHT_ORBITING, FLIGHT_SLIDING, ORBIT_MAX, canHitTarget, flightHitTarget, flightHitWall, ignoresSolids, ignoresWalls, initFlight, joinRing, stepFlight,
 } from './flight';
-import { lunge, type Critter, type Patch } from './matter';
+import { lungePlan, type Critter, type Patch } from './matter';
+import { BAYONET_HALF_DEG, BAYONET_REACH_M, LUNGE_STEPS, MELEE_LUNGE_M, bayonetRecipe, bayonetTarget, cutArc, meleeArcDeg, meleeReach, stepLunge, type Lunge } from './melee';
+import { GUARD_HITS, stepGuard } from './guard';
 import { bossShapes, shapeAt } from './bosses';
 import { makeRng, type Rng } from './rng';
 import { layTrap, TRAP_LIFE_S } from './traps';
@@ -114,6 +116,8 @@ export const STREAM_MIN_GRAVITY = 0.5;
 export const WAVE_RADIUS = 2;
 /** A floor-sliding shot hits targets whose underside is at most this far above it. */
 export const SLIDE_REACH_UP = 1.6;
+/** A single-shot boomerang gun firing slower than this waits for its boomerang to come back (Sim.boomerangOut). */
+export const BOOMERANG_HOLD_RATE = 5;
 
 export class Sim {
   readonly cfg: SimConfig;
@@ -152,6 +156,10 @@ export class Sim {
   healCooldownS = 0;
   /** `shield` (a rule's, not a pickup's): seconds until a broken block may be raised again. */
   shieldRearmS = 0;
+  /** A held shield (Emitter.guard, guard.ts): raised this step, blocks left before it breaks, seconds toward the next point back. */
+  guardUp = false;
+  guardHits = GUARD_HITS;
+  guardRegen = 0;
   /** `leech`: fraction of a pip earned so far (damage × power / 500). */
   leechCredit = 0;
   /** `slowTime`: seconds left at timeScale 0.3. */
@@ -289,6 +297,8 @@ export class Sim {
     const events: SimEvent[] = [];
     this.triggerDown = input.held || input.pressed;
     this.ads = !!input.ads;
+    stepGuard(this, this.ads);
+    this.stepLunge(events);
     this.stepGun(input, events);
     this.stepStatuses(events);
     stepCompanions(this, events);
@@ -334,8 +344,10 @@ export class Sim {
     };
     if (r.emitter.kind === 'thrown') shot.vel[1] += THROW_UP_SPEED;
     // A sound wave widens as it travels (effects.ts stepGrowth).
-    if (r.projectile.shape === 'wave') shot.fx = { grow: Math.max(0, WAVE_RADIUS / Math.max(0.05, shot.radius) - 1), baseRadius: shot.radius, ricocheted: false, keepOnce: false };
+    if (r.projectile.shape === 'wave') shot.fx = { grow: Math.max(0, WAVE_RADIUS / Math.max(0.05, shot.radius) - 1), baseRadius: shot.radius, hops: 0, keepOnce: false };
     initFlight(this, shot, volleyIndex, volleyCount);
+    // An orbiter joins its ring: a gun's own ring keeps its count, satellites at most ORBIT_MAX.
+    if (shot.flightFlags & FLIGHT_ORBITING) joinRing(this, shot, r === this.recipe && depth <= 1 ? Math.max(1, r.emitter.count) : ORBIT_MAX);
     (this.movingShots ? this.pending : this.shots).push(shot);
     this.live++;
     events?.push({ t: 'spawn', shot: shot.id });
@@ -384,6 +396,14 @@ export class Sim {
   }
 
   /** Shots alive now, including ones spawned this step that join `shots` at cleanup. */
+  /** Every shot not yet removed (moving and pending), into `out` (cleared first). */
+  allShots(out: Shot[]): Shot[] {
+    out.length = 0;
+    for (const x of this.shots) if (!x.dead) out.push(x);
+    for (const x of this.pending) if (!x.dead) out.push(x);
+    return out;
+  }
+
   get liveShots(): number {
     return this.live;
   }
@@ -560,8 +580,8 @@ export class Sim {
   }
 
   /** HOOK (Task 13): hostile shot `s` touched the player: an enemy hit (enemies.ts hitPlayer); the shot is removed. */
-  onShotHitPlayer(_s: Shot, events: SimEvent[]): ShotFate {
-    hitPlayer(this, events);
+  onShotHitPlayer(s: Shot, events: SimEvent[]): ShotFate {
+    hitPlayer(this, events, s.pos, s.vel);
     return 'remove';
   }
 
@@ -603,7 +623,7 @@ export class Sim {
     }
 
     const down = input.held || input.pressed;
-    const ready = this.reloadLeft === 0 && this.ammo > 0 && this.burstLeft === 0 && this.cooldown <= EPS;
+    const ready = this.reloadLeft === 0 && this.ammo > 0 && this.burstLeft === 0 && this.cooldown <= EPS && !this.boomerangOut();
 
     let fired = false;
     if (e.kind === 'charge') {
@@ -634,6 +654,21 @@ export class Sim {
     // does not bank time towards later shots.
     if (fired || this.cooldown > 0) this.cooldown -= DT;
     else this.cooldown = 0;
+  }
+
+  /**
+   * A thrown boomerang is the gun's one boomerang: a single-shot, not automatic (rate under
+   * BOOMERANG_HOLD_RATE) gun whose shots come back cannot throw again until the last one is home
+   * (caught, or lost after BOOMERANG_HOME_LIFE × its life).
+   */
+  private boomerangOut(): boolean {
+    const r = this.recipe;
+    const e = r.emitter;
+    if (e.count !== 1 || e.rate >= BOOMERANG_HOLD_RATE || e.kind === 'melee' || e.kind === 'beam' || e.kind === 'stream' || e.trap) return false;
+    if (!r.projectile.flight.includes('boomerang') || r.projectile.flight.includes('orbiting')) return false;
+    for (const x of this.shots) if (!x.dead && x.recipe === r && x.depth === 1 && (x.flightFlags & FLIGHT_BOOMERANG) !== 0) return true;
+    for (const x of this.pending) if (!x.dead && x.recipe === r && x.depth === 1 && (x.flightFlags & FLIGHT_BOOMERANG) !== 0) return true;
+    return false;
   }
 
   /** One trigger pull: spends a round, fires (or starts a burst), owes self-damage, reloads when empty. */
@@ -694,8 +729,9 @@ export class Sim {
   private launch(n: number, events: SimEvent[]): void {
     const r = this.recipe;
     const e = r.emitter;
-    // A lunging melee attack closes the gap first, so the swing lands from where the lunge ends.
-    if (e.kind === 'melee' && (e.lunge ?? 0) > 0) lunge(this, e.lunge!, events);
+    if (e.kind === 'melee') { this.meleePull(events); return; }
+    // A bayonet: an enemy within its reach in front is stabbed instead of shot (no round spent).
+    if ((e.bayonet ?? 0) > 0 && this.pullStarts && this.bayonetStab(events)) return;
     events.push({ t: 'fire', kick: e.kick });
     shotNoise(this, events);
     this.makeRoom(n, events);
@@ -715,7 +751,6 @@ export class Sim {
       muzzle[2] += (a[0] / l) * side;
       this.hand = 1 - this.hand;
     }
-    if (e.kind === 'melee') this.parry(muzzle, aim, events);
     const first = this.pullStarts;
     this.pullStarts = false;
     let lead: Shot | undefined;
@@ -747,10 +782,87 @@ export class Sim {
     }
   }
 
+  /** A lunge under way (melee.ts): the player is being carried at an enemy; the swing lands when it ends. */
+  private lungeNow: Lunge | null = null;
+  private readonly lungeTo: Vec3 = [0, 0, 0];
+
+  /**
+   * A melee pull: the swing starts now (fire, noise, the parry of enemy shots in front). An enemy under the
+   * crosshair out of reach is lunged at first (melee.ts), and the cut lands where the lunge ends.
+   */
+  private meleePull(events: SimEvent[]): void {
+    const e = this.recipe.emitter;
+    events.push({ t: 'fire', kick: e.kick });
+    shotNoise(this, events);
+    const m = Math.max(e.lunge ?? 0, MELEE_LUNGE_M);
+    if (this.lungeNow === null && lungePlan(this, m, this.lungeTo, events, meleeReach(this.recipe))) {
+      const p = this.player.pos;
+      this.lungeNow = { from: [p[0], p[1], p[2]], to: [this.lungeTo[0], this.lungeTo[1], this.lungeTo[2]], left: LUNGE_STEPS };
+      return;
+    }
+    this.meleeCut(events);
+  }
+
+  /** Carries a lunge on one step; its last step lands the swing. Runs before the gun each step. */
+  private stepLunge(events: SimEvent[]): void {
+    const l = this.lungeNow;
+    if (l === null) return;
+    if (stepLunge(this, l, events)) {
+      this.lungeNow = null;
+      this.meleeCut(events);
+    }
+  }
+
+  /** The cut itself: parries enemy shots in front, then cuts everything in the arc (melee.ts cutArc). */
+  private meleeCut(events: SimEvent[]): void {
+    const r = this.recipe;
+    const e = r.emitter;
+    const aim = this.assistedAim();
+    const reach = meleeReach(r);
+    const eye = this.muzzle;
+    const p = this.player.pos;
+    eye[0] = p[0]; eye[1] = p[1] + EYE_HEIGHT; eye[2] = p[2];
+    this.parry(eye, aim, reach, events);
+    this.makeRoom(1, events);
+    const shot = this.spawnShot(r, eye, aim, 1, false, events);
+    shot.damage *= this.desperationFactor();
+    const first = this.pullStarts;
+    this.pullStarts = false;
+    this.trigger(r, 'onFire', shot.pos, aim, 1, events, undefined, shot);
+    if (first && r.rules.length > 0) {
+      this.trigger(r, 'everyNthShot', shot.pos, aim, 1, events, undefined, shot);
+    }
+    cutArc(this, shot, aim, reach, meleeArcDeg(e.spreadDeg * tuneOf(this).spreadMul), events);
+    // The cut is done: it leaves nothing flying.
+    this.removeShot(shot);
+  }
+
+  /** A bayonet's stab at the enemy in reach in front, if there is one: true when it stabbed (no shot fired). */
+  private bayonetStab(events: SimEvent[]): boolean {
+    const aim = this.assistedAim();
+    const tg = bayonetTarget(this, aim);
+    if (!tg) return false;
+    const r = this.recipe;
+    // No round spent: the pull took one, give it back.
+    if (!active(this, 'infiniteAmmo')) this.ammo++;
+    events.push({ t: 'fire', kick: 0.3 });
+    const eye = this.muzzle;
+    const p = this.player.pos;
+    eye[0] = p[0]; eye[1] = p[1] + EYE_HEIGHT; eye[2] = p[2];
+    const stab = bayonetRecipe(r);
+    this.makeRoom(1, events);
+    const shot = this.spawnShot(stab, eye, aim, 1, false, events);
+    shot.damage *= this.desperationFactor();
+    this.pullStarts = false;
+    cutArc(this, shot, aim, BAYONET_REACH_M, BAYONET_HALF_DEG * 2, events);
+    this.removeShot(shot);
+    return true;
+  }
+
   /** A melee swing knocks enemy shots inside its reach and cone out of the air. */
-  private parry(from: Vec3, aim: Vec3, events: SimEvent[]): void {
+  private parry(from: Vec3, aim: Vec3, swingReach: number, events: SimEvent[]): void {
     const cos = Math.cos((MELEE_PARRY_DEG * Math.PI) / 180);
-    const reach = MELEE_REACH_M + 0.5;
+    const reach = Math.max(MELEE_REACH_M, swingReach) + 0.5;
     let k = 0;
     for (const o of this.orbs) {
       const dx = o.pos[0] - from[0]; const dy = o.pos[1] - from[1]; const dz = o.pos[2] - from[2];
@@ -893,7 +1005,8 @@ export class Sim {
     if (g !== 0) s.vel[1] -= g * DT;
     if (this.steerShot(s, events) === 'remove') return 'remove';
     if (this.moveShot(s, events) === 'remove' || s.dead) return 'remove';
-    if (s.age >= shotLife(s.recipe) - EPS) {
+    // A boomerang on its way home has longer to get there (flight.ts BOOMERANG_HOME_LIFE).
+    if (s.age >= shotLife(s.recipe) * (s.returning ? BOOMERANG_HOME_LIFE : 1) - EPS) {
       this.expireShot(s, events);
       return 'remove';
     }

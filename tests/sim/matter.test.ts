@@ -269,7 +269,8 @@ describe('eat, slam, lunge', () => {
     const t = s.targets[s.addTarget({ kind: 'chaser', pos: [0, 1, -6], hp: 500 }) - 1]!;
     const ev = run(s, HOLD, 1).concat(run(s, IDLE, 12));
     expect(matter(ev, 'lunge')).toHaveLength(1);
-    expect(s.player.pos[2]).toBeLessThan(-3);
+    // It stops inside the swing's reach of the body (melee.ts), not right up against it.
+    expect(s.player.pos[2]).toBeLessThan(-2.5);
     expect(t.hp).toBeLessThan(500);
   });
   it('no target, no lunge', () => {

@@ -63,8 +63,27 @@ export const HOMING_TURN_DEG_PER_S = 180;
 export const MAX_BOUNCES = 4;
 /** Targets a piercing shot damages; the next target contact removes it. */
 export const PIERCE_MAX = 5;
-/** Orbit radius around the player's eye, metres. */
+/** Orbit radius around the player, metres. */
 export const ORBIT_RADIUS = 2.5;
+/**
+ * Orbiters circle this far below the eye (about waist height): they pass under the crosshair, never
+ * through the camera, and still cut through enemies standing round the player.
+ */
+export const ORBIT_BELOW_EYE = 0.6;
+/** Orbiters go round at most this fast (rad/s, a little over a turn every two seconds): a ring you can read. */
+export const ORBIT_MAX_W = 3.2;
+/** An orbiter knocked off its slot (a re-spaced ring) glides back at most this fast, m/s. */
+const ORBIT_CATCH_SPEED = 18;
+/** At most this many orbiting shots of one recipe circle at once (the oldest goes); a gun's own ring keeps its count. */
+export const ORBIT_MAX = 6;
+/**
+ * A boomerang goes out straight along the aim (it hits what it is thrown at), swings round in a tight
+ * loop this wide (metres, to the left) at the far end, and flies home along nearly the same line, so it
+ * hits what it passed on the way out again on the way back.
+ */
+export const BOOMERANG_LOOP_M = 1.2;
+/** A boomerang on its way back may take this many times its life to get home before it is lost. */
+export const BOOMERANG_HOME_LIFE = 2.5;
 /** An orbiting shot hits the same target at most once per this many seconds. */
 export const ORBIT_REHIT_S = 0.5;
 /** A returning boomerang is caught within this distance of the player's eye. */
@@ -143,12 +162,12 @@ export function stepFlight(sim: Sim, s: Shot, events: SimEvent[]): ShotFate {
     return 'keep';
   }
   if (f & FLIGHT_BOOMERANG) {
-    if (!s.returning && s.age >= shotLife(s.recipe) / 2 - EPS) {
-      s.returning = true;
-      s.hitIds.length = 0;
-      s.hitAt.length = 0;
+    if (!s.returning && s.age >= shotLife(s.recipe) / 2 - EPS) turnBack(s);
+    if (s.returning) {
+      // The loop at the far end first (orbitAngle counts its turn; a boomerang never orbits), then home.
+      if (s.orbitAngle < Math.PI) { loop(s); return 'keep'; }
+      return steerReturn(sim, s, events);
     }
-    if (s.returning) return steerReturn(sim, s, events);
   }
   if (f & FLIGHT_SLIDING) slide(sim, s);
   else if (f & FLIGHT_HOMING) steerHoming(sim, s);
@@ -174,8 +193,49 @@ function slide(sim: Sim, s: Shot): void {
   v[0] *= k; v[2] *= k;
 }
 
+/** A boomerang turns for home: it may hit everything again on the way back. */
+function turnBack(s: Shot): void {
+  s.returning = true;
+  s.orbitAngle = 0;
+  s.hitIds.length = 0;
+  s.hitAt.length = 0;
+}
+
+/** One step of a boomerang's turn at the far end: its heading swings left at the rate of a BOOMERANG_LOOP_M wide loop. */
+function loop(s: Shot): void {
+  const v = s.vel;
+  const speed = Math.hypot(v[0], v[2]);
+  if (speed < EPS) { s.orbitAngle = Math.PI; return; }
+  const a = Math.min(Math.PI - s.orbitAngle, (speed / (BOOMERANG_LOOP_M / 2)) * DT);
+  s.orbitAngle += a;
+  const c = Math.cos(a);
+  const sn = Math.sin(a);
+  const x = v[0];
+  const z = v[2];
+  // Left of a heading (x, z) is (z, -x) here (forward -z, right +x).
+  v[0] = x * c + z * sn;
+  v[2] = z * c - x * sn;
+}
+
+/** Bounces a bouncing shot may make: the recipe's typed count (Projectile.bounces), else MAX_BOUNCES. */
+export function maxBounces(r: Recipe): number {
+  return r.projectile.bounces ?? MAX_BOUNCES;
+}
+
 /** The `onShotHitWall` hook: bounce while bounces remain, otherwise expire. */
 export function flightHitWall(sim: Sim, s: Shot, normal: Vec3, events: SimEvent[]): ShotFate {
+  // A boomerang that meets a wall on its way out glances off it and comes home.
+  if ((s.flightFlags & FLIGHT_BOOMERANG) && !(s.flightFlags & (FLIGHT_BOUNCING | FLIGHT_STICKY)) && !s.returning) {
+    const v = s.vel;
+    const vn = v[0] * normal[0] + v[1] * normal[1] + v[2] * normal[2];
+    if (vn >= 0) return 'keep';
+    v[0] -= 2 * vn * normal[0]; v[1] -= 2 * vn * normal[1]; v[2] -= 2 * vn * normal[2];
+    s.pos[0] += normal[0] * BOUNCE_NUDGE; s.pos[1] += normal[1] * BOUNCE_NUDGE; s.pos[2] += normal[2] * BOUNCE_NUDGE;
+    events.push({ t: 'bounce', pos: [s.pos[0], s.pos[1], s.pos[2]], n: 1 });
+    turnBack(s);
+    s.orbitAngle = Math.PI;
+    return 'keep';
+  }
   if (s.flightFlags & FLIGHT_SLIDING) {
     const v = s.vel;
     const vn = v[0] * normal[0] + v[1] * normal[1] + v[2] * normal[2];
@@ -206,7 +266,7 @@ export function flightHitWall(sim: Sim, s: Shot, normal: Vec3, events: SimEvent[
     const vn = v[0] * normal[0] + v[1] * normal[1] + v[2] * normal[2];
     // Already moving off the surface (a resting overlap): no new bounce.
     if (vn >= 0) return 'keep';
-    if (s.bounces < MAX_BOUNCES) {
+    if (s.bounces < maxBounces(s.recipe)) {
       v[0] -= 2 * vn * normal[0];
       v[1] -= 2 * vn * normal[1];
       v[2] -= 2 * vn * normal[2];
@@ -281,9 +341,9 @@ export function ignoresWalls(s: Shot): boolean {
   return (s.flightFlags & FLIGHT_ORBITING) !== 0 || s.stuck;
 }
 
-/** Phasing shots pass through solids (still stopped by the bounds). */
+/** Phasing shots pass through solids (still stopped by the bounds); so does a boomerang on its way home (it always gets back). */
 export function ignoresSolids(s: Shot): boolean {
-  return (s.flightFlags & FLIGHT_PHASING) !== 0;
+  return (s.flightFlags & FLIGHT_PHASING) !== 0 || (s.returning && (s.flightFlags & FLIGHT_BOOMERANG) !== 0);
 }
 
 /**
@@ -401,31 +461,73 @@ function accelerate(s: Shot): void {
   v[0] *= k; v[1] *= k; v[2] *= k;
 }
 
-/** Sets the velocity that carries the shot to its next point on the orbit this step. */
-function steerOrbit(sim: Sim, s: Shot): void {
-  const p = sim.player.pos;
-  s.orbitAngle += (s.recipe.projectile.speed / ORBIT_RADIUS) * DT;
-  if (s.orbitAngle > Math.PI) s.orbitAngle -= 2 * Math.PI;
-  const tx = p[0] + ORBIT_RADIUS * Math.cos(s.orbitAngle);
-  const ty = p[1] + EYE_HEIGHT;
-  const tz = p[2] + ORBIT_RADIUS * Math.sin(s.orbitAngle);
-  s.vel[0] = (tx - s.pos[0]) / DT;
-  s.vel[1] = (ty - s.pos[1]) / DT;
-  s.vel[2] = (tz - s.pos[2]) / DT;
+/** How fast an orbiter of `r` goes round, rad/s: its speed over the radius, at most ORBIT_MAX_W. */
+export function orbitRate(r: Recipe): number {
+  return Math.min(ORBIT_MAX_W, r.projectile.speed / ORBIT_RADIUS);
 }
 
-/** Returning boomerang: straight at the player's eye at projectile speed; caught within CATCH_RADIUS. */
+/**
+ * Sets the velocity that carries the shot to its next point on the orbit this step (waist high,
+ * ORBIT_BELOW_EYE under the eye). It follows the player at once; an orbiter far off its point (a
+ * re-spaced ring, a fresh one released away from the player) glides there at ORBIT_CATCH_SPEED.
+ */
+function steerOrbit(sim: Sim, s: Shot): void {
+  const p = sim.player.pos;
+  const pv = sim.player.vel;
+  s.orbitAngle += orbitRate(s.recipe) * DT;
+  if (s.orbitAngle > Math.PI) s.orbitAngle -= 2 * Math.PI;
+  const tx = p[0] + ORBIT_RADIUS * Math.cos(s.orbitAngle);
+  const ty = p[1] + EYE_HEIGHT - ORBIT_BELOW_EYE;
+  const tz = p[2] + ORBIT_RADIUS * Math.sin(s.orbitAngle);
+  let vx = (tx - s.pos[0]) / DT;
+  let vy = (ty - s.pos[1]) / DT;
+  let vz = (tz - s.pos[2]) / DT;
+  // Off its point by more than the ring's own motion and the player's: glide, do not jump.
+  const cap = ORBIT_CATCH_SPEED + orbitRate(s.recipe) * ORBIT_RADIUS + Math.hypot(pv[0], pv[1], pv[2]);
+  const sp = Math.hypot(vx, vy, vz);
+  if (sp > cap) { const k = cap / sp; vx *= k; vy *= k; vz *= k; }
+  s.vel[0] = vx; s.vel[1] = vy; s.vel[2] = vz;
+}
+
+const ringScratch: Shot[] = [];
+/**
+ * A new orbiting shot `s` of recipe `r` joins the ring: at most `max` of that recipe circle at once (the
+ * oldest goes), and the ring is spaced evenly from its first member's angle, so three are a triangle.
+ */
+export function joinRing(sim: Sim, s: Shot, max: number): void {
+  const ring: Shot[] = [];
+  const all = sim.allShots(ringScratch);
+  for (let i = 0; i < all.length; i++) {
+    const o = all[i]!;
+    if (o !== s && !o.dead && o.recipe === s.recipe && (o.flightFlags & FLIGHT_ORBITING) !== 0 && o.hostile === s.hostile) ring.push(o);
+  }
+  // Oldest first (the highest age), then the newcomer last.
+  ring.sort((a, b) => b.age - a.age);
+  while (ring.length >= Math.max(1, max)) sim.removeShot(ring.shift()!);
+  ring.push(s);
+  if (ring.length < 2) return;
+  const base = ring[0]!.orbitAngle;
+  for (let i = 1; i < ring.length; i++) {
+    let a = base + (i * 2 * Math.PI) / ring.length;
+    while (a > Math.PI) a -= 2 * Math.PI;
+    ring[i]!.orbitAngle = a;
+  }
+}
+
+/** Returning boomerang: back to the throwing hand (a little under and right of the eye) at projectile speed; caught within CATCH_RADIUS. */
 function steerReturn(sim: Sim, s: Shot, events: SimEvent[]): ShotFate {
   const p = sim.player.pos;
-  const dx = p[0] - s.pos[0];
-  const dy = p[1] + EYE_HEIGHT - s.pos[1];
-  const dz = p[2] - s.pos[2];
+  const a = sim.player.aim;
+  const al = Math.hypot(a[0], a[2]) || 1;
+  const dx = p[0] - (a[2] / al) * 0.35 - s.pos[0];
+  const dy = p[1] + EYE_HEIGHT - 0.35 - s.pos[1];
+  const dz = p[2] + (a[0] / al) * 0.35 - s.pos[2];
   const d = Math.hypot(dx, dy, dz);
   if (d <= CATCH_RADIUS) {
     sim.expireShot(s, events);
     return 'remove';
   }
-  // Never overshoot the eye: a fast shot lands on it and is caught next step.
+  // Never overshoot the hand: a fast shot lands on it and is caught next step.
   const speed = Math.min(s.recipe.projectile.speed, d / DT);
   s.vel[0] = (dx / d) * speed;
   s.vel[1] = (dy / d) * speed;

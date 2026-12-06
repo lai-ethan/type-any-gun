@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { STARTER, normalize, type Flight, type Recipe } from '../../src/recipe/schema';
 import { DT, EYE_HEIGHT, GRAVITY, Sim, type SimConfig } from '../../src/sim/sim';
-import { HOMING_TURN_DEG_PER_S, MAX_BOUNCES, ORBIT_RADIUS, PIERCE_MAX } from '../../src/sim/flight';
+import { BOOMERANG_HOME_LIFE, HOMING_TURN_DEG_PER_S, MAX_BOUNCES, ORBIT_BELOW_EYE, ORBIT_RADIUS, PIERCE_MAX, orbitRate } from '../../src/sim/flight';
 import type { FireInput, SimEvent, Vec3 } from '../../src/sim/types';
 
 const PRESS: FireInput = { held: true, pressed: true, reload: false };
@@ -49,6 +49,10 @@ function angle(a: Vec3, b: Vec3): number {
 }
 function eye(s: Sim): Vec3 {
   return [s.player.pos[0], s.player.pos[1] + EYE_HEIGHT, s.player.pos[2]];
+}
+/** The centre of the orbit: under the eye by ORBIT_BELOW_EYE (waist high). */
+function ring(s: Sim): Vec3 {
+  return [s.player.pos[0], s.player.pos[1] + EYE_HEIGHT - ORBIT_BELOW_EYE, s.player.pos[2]];
 }
 function allFinite(s: Sim): boolean {
   return s.shots.every((sh) => [...sh.pos, ...sh.vel].every(Number.isFinite));
@@ -256,29 +260,31 @@ describe('boomerang', () => {
     }
     expect(s.shots).toHaveLength(0);
     expect(far).toBeGreaterThan(39); // 0.5 m + 20 m/s × 2 s out
-    expect(steps * DT).toBeLessThan(4); // caught before its lifetime ended
+    // Home in an arc (a little longer than the way out), well before it would be lost.
+    expect(steps * DT).toBeLessThan(4 * BOOMERANG_HOME_LIFE);
     const exp = ofType(ev, 'expire');
     expect(exp).toHaveLength(1);
-    expect(dist(exp[0]!.pos, eye(s))).toBeLessThanOrEqual(1);
+    expect(dist(exp[0]!.pos, eye(s))).toBeLessThanOrEqual(1.5);
   });
 
   it('follows a moving player and is caught even when fast', () => {
     const s = sim(recipe(['boomerang'], { speed: 120, lifeS: 1 }));
     s.step(PRESS);
     let n = 0;
-    while (s.shots.length > 0 && n < 60) {
+    while (s.shots.length > 0 && n < 150) {
       s.player.pos = [n * 0.1, 0, 0];
       s.step(IDLE);
       n++;
     }
     expect(s.shots).toHaveLength(0);
-    expect(n).toBeLessThan(59);
+    expect(n).toBeLessThan(75);
   });
 
   it('a plain boomerang passes through a target, hitting it out and back, and returns', () => {
     const s = sim(recipe(['boomerang'], { speed: 20, lifeS: 4 }));
     s.addTarget({ kind: 'dummy', pos: [0, 1.6, -10] });
-    const ev = fireOnce(s, 240);
+    // 2 s out, a short loop at the far end, 2 s back.
+    const ev = fireOnce(s, 300);
     const hits = ofType(ev, 'hit');
     expect(hits).toHaveLength(2);
     expect(hits[0]!.pos[2]).toBeLessThan(-9); // out: the near side
@@ -286,15 +292,35 @@ describe('boomerang', () => {
     expect(s.shots).toHaveLength(0);
     const exp = ofType(ev, 'expire');
     expect(exp).toHaveLength(1);
-    expect(dist(exp[0]!.pos, eye(s))).toBeLessThanOrEqual(1);
+    expect(dist(exp[0]!.pos, eye(s))).toBeLessThanOrEqual(1.5);
   });
 
-  it('a plain boomerang is still removed by a solid', () => {
+  it('a plain boomerang that meets a wall on the way out glances off it and still comes home', () => {
     const s = sim(recipe(['boomerang'], { speed: 20, lifeS: 4 }), { solids: [{ min: [-5, 0, -10.5], max: [5, 10, -10] }] });
-    const ev = fireOnce(s, 60);
-    expect(ofType(ev, 'expire')).toHaveLength(1);
-    expect(ofType(ev, 'expire')[0]!.pos[2]).toBeCloseTo(-10 + STARTER.projectile.size / 2, 6);
+    const ev = fireOnce(s, 40);
+    expect(ofType(ev, 'bounce')).toHaveLength(1);
+    expect(ofType(ev, 'bounce')[0]!.pos[2]).toBeCloseTo(-10 + STARTER.projectile.size / 2, 5);
+    // Straight back from the wall: home in about as long as it took to get there.
+    const home = run(s, IDLE, 60);
     expect(s.shots).toHaveLength(0);
+    const exp = ofType(home, 'expire');
+    expect(exp).toHaveLength(1);
+    expect(dist(exp[0]!.pos, eye(s))).toBeLessThanOrEqual(1.5);
+  });
+
+  it('a one-boomerang gun cannot throw again until it is back in the hand', () => {
+    const s = sim(recipe(['boomerang'], { speed: 20, lifeS: 1.5 }, { rate: 2, magazine: 10 }));
+    const ev = run(s, HOLD, 1);
+    let fires = ofType(ev, 'fire').length;
+    let caughtAt = -1;
+    for (let i = 1; i < 200; i++) {
+      const e = s.step(HOLD);
+      if (caughtAt < 0 && ofType(e, 'expire').length > 0) caughtAt = i;
+      const f = ofType(e, 'fire').length;
+      if (f > 0 && fires === 1) expect(caughtAt).toBeGreaterThan(0); // the second throw only once caught
+      fires += f;
+    }
+    expect(fires).toBeGreaterThan(1);
   });
 
   it('can hit a target on the way out and again on the way back', () => {
@@ -307,51 +333,64 @@ describe('boomerang', () => {
 });
 
 describe('orbiting', () => {
-  it('orbiting stays within 2.4–2.6 m of the player', () => {
+  it('orbiting glides out to a ring 2.5 m round the player at waist height, goes round at a readable rate, and follows', () => {
     const s = sim(recipe(['orbiting'], { speed: 20, lifeS: 3 }), {
       solids: [{ min: [2, 0, -1], max: [3, 5, 1] }], // a pillar across the orbit: ignored
     });
     s.step(PRESS);
     const shot = s.shots[0]!;
-    let prevAngle = Math.atan2(shot.pos[2] - eye(s)[2], shot.pos[0] - eye(s)[0]);
-    let steps = 1;
+    // Out of the muzzle and onto the ring within a few steps (a glide, not a jump).
+    run(s, IDLE, 15);
+    let prevAngle = Math.atan2(shot.pos[2] - ring(s)[2], shot.pos[0] - ring(s)[0]);
+    let steps = 16;
+    let settle = 0;
     while (s.shots.length > 0) {
-      const e = eye(s);
-      const d = dist(shot.pos, e);
-      expect(d).toBeGreaterThanOrEqual(2.4);
-      expect(d).toBeLessThanOrEqual(2.6);
-      expect(shot.pos[1]).toBeCloseTo(e[1], 9);
-      if (steps === 60) s.player.pos = [3, 0, -2]; // it follows the player
+      const c = ring(s);
+      if (settle === 0) {
+        const d = dist(shot.pos, c);
+        expect(d).toBeGreaterThanOrEqual(2.4);
+        expect(d).toBeLessThanOrEqual(2.6);
+        expect(shot.pos[1]).toBeCloseTo(c[1], 6);
+        // Under the eye line: never through the camera.
+        expect(shot.pos[1]).toBeLessThan(eye(s)[1] - 0.5);
+      }
+      if (steps === 60) { s.player.pos = [3, 0, -2]; settle = 12; } // it follows the player
       s.step(IDLE);
       steps++;
-      if (s.shots.length > 0 && steps !== 61) {
-        // Angular speed speed / 2.5 rad/s.
-        const a = Math.atan2(shot.pos[2] - eye(s)[2], shot.pos[0] - eye(s)[0]);
+      if (settle > 0) { settle--; prevAngle = Math.atan2(shot.pos[2] - ring(s)[2], shot.pos[0] - ring(s)[0]); continue; }
+      if (s.shots.length > 0) {
+        const a = Math.atan2(shot.pos[2] - ring(s)[2], shot.pos[0] - ring(s)[0]);
         let da = a - prevAngle;
         if (da > Math.PI) da -= 2 * Math.PI;
         if (da < -Math.PI) da += 2 * Math.PI;
-        expect(Math.abs(da)).toBeCloseTo((20 / ORBIT_RADIUS) * DT, 9);
+        expect(Math.abs(da)).toBeCloseTo(orbitRate(s.recipe) * DT, 6);
         prevAngle = a;
-      } else if (s.shots.length > 0) {
-        prevAngle = Math.atan2(shot.pos[2] - eye(s)[2], shot.pos[0] - eye(s)[0]);
       }
     }
+    expect(orbitRate(s.recipe)).toBeLessThan(20 / ORBIT_RADIUS);
     expect(steps).toBe(180); // removed only at lifeS = 3 s
   });
 
-  it('a volley of 4 orbiting shots starts about 90 degrees apart and stays apart', () => {
+  it('a volley of 4 orbiting shots settles about 90 degrees apart and stays apart', () => {
     for (const spreadDeg of [0, 10]) {
       const s = sim(recipe(['orbiting'], { speed: 20, lifeS: 3 }, { kind: 'spread', count: 4, spreadDeg }));
       s.step(PRESS);
+      run(s, IDLE, 20);
       for (let k = 0; k < 2; k++) {
         expect(s.shots).toHaveLength(4);
-        const e = eye(s);
+        const e = ring(s);
         const angles = s.shots.map((sh) => Math.atan2(sh.pos[2] - e[2], sh.pos[0] - e[0])).sort((x, y) => x - y);
         const gaps = angles.map((a, i) => (i < 3 ? angles[i + 1]! - a : angles[0]! + 2 * Math.PI - a));
-        for (const g of gaps) expect(Math.abs(g - Math.PI / 2)).toBeLessThan(spreadDeg === 0 ? 1e-9 : 0.15);
+        for (const g of gaps) expect(Math.abs(g - Math.PI / 2)).toBeLessThan(spreadDeg === 0 ? 1e-6 : 0.15);
         run(s, IDLE, 50);
       }
     }
+  });
+
+  it('the gun keeps its ring at its count: firing again refreshes it instead of stacking more', () => {
+    const s = sim(recipe(['orbiting'], { speed: 20, lifeS: 3 }, { kind: 'spread', count: 3, rate: 4 }));
+    run(s, HOLD, 120);
+    expect(s.shots.filter((x) => !x.dead)).toHaveLength(3);
   });
 
   it('a lone orbiting shot (spawnShot defaults) starts at its offset angle', () => {
@@ -364,10 +403,10 @@ describe('orbiting', () => {
 
   it('damages a target it touches at most once per 0.5 s and is not removed by it', () => {
     const s = sim(recipe(['orbiting', 'piercing'], { speed: 20, lifeS: 10 }));
-    // A target around the player's eye that the orbit never leaves.
-    const big = s.addTarget({ kind: 'dummy', pos: [0, 1.6, 0], radius: 2.6, hp: 1e6 });
-    // A small one on the circle, passed once per lap (2π·2.5/20 ≈ 0.785 s).
-    const small = s.addTarget({ kind: 'dummy', pos: [2.5, 1.6, 0], radius: 0.3, hp: 1e6 });
+    // A target round the ring's centre that the orbit never leaves.
+    const big = s.addTarget({ kind: 'dummy', pos: [0, EYE_HEIGHT - ORBIT_BELOW_EYE, 0], radius: 2.6, hp: 1e6 });
+    // A small one on the circle, passed once per lap (2π / ORBIT_MAX_W ≈ 2 s).
+    const small = s.addTarget({ kind: 'dummy', pos: [2.5, EYE_HEIGHT - ORBIT_BELOW_EYE, 0], radius: 0.3, hp: 1e6 });
     const hits: { step: number; target: number }[] = [];
     let step = 0;
     let ev = s.step(PRESS);
@@ -380,7 +419,7 @@ describe('orbiting', () => {
     const bigSteps = hits.filter((h) => h.target === big).map((h) => h.step);
     expect(bigSteps).toEqual(Array.from({ length: 20 }, (_, i) => i * 30));
     const smallSteps = hits.filter((h) => h.target === small).map((h) => h.step);
-    expect(smallSteps.length).toBeGreaterThanOrEqual(12);
+    expect(smallSteps.length).toBeGreaterThanOrEqual(4);
     for (let i = 1; i < smallSteps.length; i++) expect(smallSteps[i]! - smallSteps[i - 1]!).toBeGreaterThanOrEqual(30);
     // Far more than PIERCE_MAX hits: orbiting is not capped by piercing.
     expect(hits.length).toBeGreaterThan(PIERCE_MAX);
@@ -433,8 +472,11 @@ describe('combinations', () => {
     for (let i = 0; i < 600; i++) {
       s.step(HOLD);
       expect(allFinite(s)).toBe(true);
-      for (const sh of s.shots) expect(dist(sh.pos, eye(s))).toBeCloseTo(ORBIT_RADIUS, 6);
+      // One shot per pull, so a ring of one: each new one replaces the last.
+      expect(s.shots.filter((x) => !x.dead).length).toBeLessThanOrEqual(1);
     }
+    run(s, IDLE, 30);
+    for (const sh of s.shots) expect(dist(sh.pos, ring(s))).toBeCloseTo(ORBIT_RADIUS, 6);
   });
 
   it('bouncing + boomerang returns after bouncing and the run is deterministic', () => {

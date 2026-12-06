@@ -150,8 +150,8 @@ export interface ShotFx {
   /** `grow` power: radius goes from baseRadius to baseRadius × (1 + grow) over the shot's life. */
   grow: number;
   baseRadius: number;
-  /** A shot ricochets at most once. */
-  ricocheted: boolean;
+  /** Enemy-to-enemy ricochets this shot has made (the ricochet effect's count is how many it may). */
+  hops: number;
   /** Set by a ricochet during this target contact: the shot survives the hit that triggered it. */
   keepOnce: boolean;
 }
@@ -228,6 +228,11 @@ export type SimEvent =
   | { t: 'doubleJump'; pos: Vec3 }
   | { t: 'effect'; kind: EffectKind; pos: Vec3; radius: number } | { t: 'reload'; s: number } | { t: 'empty' }
   | { t: 'playerHurt'; pips: number; absorbed?: true } | { t: 'playerMove'; pos: Vec3; vel: Vec3 } | { t: 'cull'; count: number }
+  // A raised held shield (Emitter.guard, guard.ts) stopped something at `pos`: `left` blocks remain before it breaks
+  // (broke: this one broke it), reflected: the orb went back as the player's shot.
+  | { t: 'guard'; pos: Vec3; left: number; broke?: true; reflected?: true }
+  // A melee swing (Sim.swing): from the eye along `dir`, `reach` m out across `arcDeg` (full width), `hits` targets cut.
+  | { t: 'swing'; pos: Vec3; dir: Vec3; reach: number; arcDeg: number; hits: number }
   // hit.color (Task 16): the hitting shot's recipe look.primary (a plain hex string); absent for
   // effect damage with no shot (explode, shock).
   // hit.crit / kill.crit: a player shot hit the target's weak point (enemies.ts HEAD_ZONES) and

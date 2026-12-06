@@ -37,6 +37,7 @@ import { NAV_BAND_TOP, NAV_MIN_S, NAV_REFRESH_S, buildGrid, floorAt, navStep, no
 import { addDrop, tellOf, tuneOf, worldOf, type Drop, type PendingSpawn, type DropKind, type Hazard, type SimMods, type Telegraph, type World } from './world';
 import { active, buff, buffsOf, maxPips, perksOf, power as buffPower } from './buffs';
 import { decoyPoint } from './companions';
+import { GUARD_PLATE_M, guardBlock, guardFaces } from './guard';
 import { bossTelegraphs, stepBossProgram } from './bosses';
 import type { Affix, EnemyAI, EnemyRank, EnemyVariant, Shot, ShotFate, SimEvent, Target, Vec3 } from './types';
 
@@ -1049,7 +1050,7 @@ function stepEnemy(sim: Sim, w: World, t: Target, edt: number, events: SimEvent[
   if (!touchesPlayer(sim, t)) ai.contactS = 0;
   else {
     ai.contactS += dt;
-    if (ai.contactS >= CONTACT_WINDUP_S[kind] - EPS && hitPlayer(sim, events)) {
+    if (ai.contactS >= CONTACT_WINDUP_S[kind] - EPS && hitPlayer(sim, events, t.pos)) {
       ai.contactS = 0;
       if (active(sim, 'thorns')) {
         const tp = buffPower(sim, 'thorns');
@@ -1208,9 +1209,14 @@ function knockBack(sim: Sim, t: Target, ai: EnemyAI): void {
  * Sim.hurtPlayer. Either way the player is invulnerable for PLAYER_INVULN_S.
  * Returns true if the hit landed or was absorbed.
  */
-export function hitPlayer(sim: Sim, events: SimEvent[]): boolean {
+export function hitPlayer(sim: Sim, events: SimEvent[], from?: Vec3, vel?: Vec3): boolean {
   const p = sim.player;
   if (p.invulnS > 0 || worldOf(sim).mods.harmless) return false;
+  // A raised shield (guard.ts) stops what comes at it from the front: `from` is where the hit came from.
+  if (from !== undefined && guardFaces(sim, from)) {
+    guardBlock(sim, from, events, vel);
+    return true;
+  }
   const b = buffsOf(sim);
   if (b.armor > 0) {
     b.armor--;
@@ -1258,6 +1264,12 @@ export function shieldBlocks(tg: Target, vel: Vec3): boolean {
   if (l < EPS) return false;
   const f = tg.facing;
   return -(vel[0] * f[0] + vel[1] * f[1] + vel[2] * f[2]) / l >= SHIELD_BLOCK_COS;
+}
+
+/** A shield's plate stopped a melee cut (melee.ts): `blocked`, and the cut does not touch it again. */
+export function blockShotQuiet(sim: Sim, s: Shot, tg: Target, events: SimEvent[]): void {
+  events.push({ t: 'blocked', target: tg.id, pos: [s.pos[0], s.pos[1], s.pos[2]] });
+  if (s.hitIds.indexOf(tg.id) < 0) { s.hitIds.push(tg.id); s.hitAt.push(sim.time); }
 }
 
 const blockNormal: Vec3 = [0, 0, 0];
@@ -1858,10 +1870,18 @@ function stepOrbs(sim: Sim, w: World, edt: number, events: SimEvent[]): void {
       }
       if (gone) break;
       const hr = r + PLAYER_RADIUS * (sim.player.mods?.size ?? 1);
+      // A raised shield stands GUARD_PLATE_M out in front: an orb meets the plate before the body.
+      const gr = hr + GUARD_PLATE_M;
+      if (sim.guardUp && !o.blast && capsuleD2(sim, p[0], p[1], p[2]) <= gr * gr && guardFaces(sim, p)) {
+        gone = true;
+        if (!(sim.player.invulnS > 0)) guardBlock(sim, p, events, v);
+        else events.push({ t: 'blocked', target: -1, pos: [p[0], p[1], p[2]] });
+        break;
+      }
       if (capsuleD2(sim, p[0], p[1], p[2]) <= hr * hr) {
         gone = true;
         if (o.blast) burst = true;
-        else hitPlayer(sim, events);
+        else hitPlayer(sim, events, p, v);
       }
     }
     if (gone) {

@@ -520,6 +520,20 @@ const lungeTo: Vec3 = [0, 0, 0];
  * solid. Nothing to lunge at, no lunge. Returns true when the player moved.
  */
 export function lunge(sim: Sim, m: number, events: SimEvent[]): boolean {
+  const to: Vec3 = [0, 0, 0];
+  if (!lungePlan(sim, m, to, events)) return false;
+  const pl = sim.player;
+  pl.pos[0] = to[0]; pl.pos[2] = to[2];
+  events.push({ t: 'playerMove', pos: [to[0], pl.pos[1], to[2]], vel: [pl.vel[0], pl.vel[1], pl.vel[2]] });
+  return true;
+}
+
+/**
+ * Where a lunge of up to `m` metres would carry the player (the same rules as `lunge`), into `to`;
+ * emits the 'lunge' matter note. False (and nothing emitted) when there is nothing to lunge at or
+ * no room to move. Does not move the player.
+ */
+export function lungePlan(sim: Sim, m: number, to: Vec3, events: SimEvent[], reach = 0): boolean {
   if (m <= 0) return false;
   const pl = sim.player;
   const a = pl.aim;
@@ -541,7 +555,10 @@ export function lunge(sim: Sim, m: number, events: SimEvent[]): boolean {
   const dx = best.pos[0] - pl.pos[0];
   const dz = best.pos[2] - pl.pos[2];
   const d = Math.hypot(dx, dz);
-  const want = Math.min(m, d - best.radius - 1);
+  // A swing with a reach (melee.ts) lunges only at what it cannot reach from here but can after the lunge,
+  // and stops just inside that reach (a spear stays at spear's length); otherwise a metre short of the body.
+  if (reach > 0 && (d - best.radius <= reach || d - best.radius - m > reach)) return false;
+  const want = Math.min(m, d - best.radius - Math.max(1, reach * 0.75));
   if (want <= 0.05) return false;
   const ux = dx / d;
   const uz = dz / d;
@@ -561,9 +578,8 @@ export function lunge(sim: Sim, m: number, events: SimEvent[]): boolean {
     x = nx; z = nz;
   }
   if (x === pl.pos[0] && z === pl.pos[2]) return false;
-  pl.pos[0] = x; pl.pos[2] = z;
   lungeTo[0] = x; lungeTo[1] = pl.pos[1]; lungeTo[2] = z;
-  events.push({ t: 'playerMove', pos: [x, pl.pos[1], z], vel: [pl.vel[0], pl.vel[1], pl.vel[2]] });
+  to[0] = x; to[1] = pl.pos[1]; to[2] = z;
   note(events, 'lunge', lungeTo, 0, best.id);
   return true;
 }
