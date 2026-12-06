@@ -171,8 +171,6 @@
     .hud-description { margin-top: 6px; opacity: 0.8; font-size: 13px; }
     .hud-gunnote { margin-top: 3px; font-size: 12px; font-weight: bold; letter-spacing: 0.06em; color: #7ae0ff; }
     .hud-gunnote.same { color: #ffb86a; }
-    .hud-readnotes { margin-top: 3px; opacity: 0.45; font-size: 11px; font-style: italic; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .hud-readnotes.under-budget { display: none; }
     /* The budget panel: the typed sentence underlined by what each span became, the power bar, its items and an edit's diff.
        Folded to the one-line bar in a fight; open for a few seconds after a build or edit, and while paused or typing. */
     .hud-budget { margin-top: 5px; width: min(340px, 52vw); font-size: 11px; line-height: 1.35; }
@@ -202,6 +200,7 @@
     .hud-budget-row { display: contents; }
     .hud-budget-row .w { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; border-left: 3px solid var(--k); padding-left: 5px; }
     .hud-budget-row .c { text-align: right; font-variant-numeric: tabular-nums; font-weight: bold; color: var(--k); }
+    .hud-budget-row.guess .w { font-style: italic; }
     .hud-budget-row.more { display: block; grid-column: 1 / -1; opacity: 0.6; }
     .hud-budget-diff { margin-top: 4px; }
     .hud-budget-diff .d { display: inline-block; margin-right: 8px; white-space: nowrap; font-weight: bold; }

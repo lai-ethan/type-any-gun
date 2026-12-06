@@ -37,7 +37,7 @@ import {
 } from './hudmodel';
 import { Input, PITCH_LIMIT } from './input';
 import { NEUTRAL_BODY, PLAYER, motionOf, refillDash, resetMotion, setBody, stepPlayer, syncToSim, type BodyMods, type MoveInput } from './player';
-import { Range, newGunText } from './range';
+import { Range } from './range';
 import { ARENA_BOUNDS, BOSS_ROOM, LAYOUTS, MODIFIERS, MODIFIER_INFO, RANGE_LAYOUT, WALL_HEIGHT, freeSpot, type Layout, type RoomModifier } from './rooms';
 import {
   ARENA_TUNE, bossFor, completeTutorial, legalLoadout, loadSave, memoryStore, profileOf, setPinned, toggleChip, writeSave, applyRun,
@@ -58,7 +58,7 @@ import { Fx } from './render/fx';
 import { MultiKill, hitMarkerScale, multiKillName } from './render/feel';
 import { GunView, viewKey } from './render/gunview';
 import { setPlayerTyped } from './render/guntheme';
-import { bossLabel, budgetPanel, gunNote } from './hudmodel';
+import { bossLabel, gunNote } from './hudmodel';
 import { GameScene, type ArenaLayout } from './render/scene';
 import { ShotLayer } from './render/shots';
 import { desperationLook } from './render/flightfx';
@@ -309,13 +309,10 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   /** Answers what is being asked: in the run, the first gun or the change (restarting a dead run first). */
   function typeGun(text: string): Promise<InterpretResult> {
     // An edit the reader says changed nothing (InterpretResult.noChange) puts its reason on the gun card.
-    // The gun card's budget panel: what each word became, where the power went, and what an edit traded.
-    const before = active().sim.recipe;
-    const typed = (mode === 'range' ? newGunText(text) ?? text : text).trim();
+    // The gun card's budget panel (what each word became, where the power went, what an edit traded) is the
+    // run's and the range's own (Run.showBudget, Range.showBudget): they know the room's budget and tuning.
     const said = (p: Promise<InterpretResult>) => p.then((res) => {
       if (typeof res.noChange === 'string' && res.noChange !== '') hud.setGunNote(gunNote(null, res.recipe, true, res.noChange));
-      const edit = res.budget?.items[0]?.became.startsWith('your gun before') === true;
-      if (typed !== '') hud.setBudget(budgetPanel(res, Array.from(typed).slice(0, 300).join(''), edit ? before : null, res.recipe));
       return res;
     });
     hud.cancelAsk();
@@ -675,8 +672,10 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
         const v = workshopView(p);
         if (v) screens.workshop(v, {
           buy: (it) => { try { run.buy(it.buy); learn('workshopUsed'); } catch (err) { screens.toast(String((err as Error).message), 2); } after(); },
-          leave: () => { run.leaveWorkshop(); after(); },
+          leave: () => { run.leaveWorkshop(); run.showBudget('quiet'); after(); },
         }, tip('workshop'));
+        // The workshop keeps the gun's POWER panel open at the budget its chips buy.
+        run.showBudget('hold');
         return;
       }
       case 'rest': screens.rest(restView(p), { heal: () => { run.rest('heal'); after(); }, fortify: () => { run.rest('fortify'); after(); } }); return;

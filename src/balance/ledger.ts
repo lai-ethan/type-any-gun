@@ -9,7 +9,7 @@
 // Pure and deterministic: no DOM, no clock.
 
 import { EFFECTS } from '../recipe/parts';
-import { normalize, type EffectKind, type Recipe } from '../recipe/schema';
+import { SUMMON_KINDS, normalize, type EffectKind, type Recipe } from '../recipe/schema';
 import { signedCost } from './budget';
 
 /**
@@ -21,15 +21,24 @@ export const FLIGHT_VALUE: Readonly<Record<string, number>> = {
   homing: 1.4, bouncing: 1.1, orbiting: 1.1, boomerang: 1.15, piercing: 1.25, sticky: 1.05, phasing: 1.1, accelerating: 1.05, airdrop: 1, sliding: 1.15,
 };
 
-/** The ledger's price of a gun: cost() as if its shots flew straight, times what its flights are worth. */
+/**
+ * What a companion summoned at the start of each room is worth to the player, per point of its effect cost
+ * × power. cost() prices a room-start rule by how often it fires (almost never); the companion fights the
+ * whole room, so the ledger shows it as the real share of the gun it is.
+ */
+export const COMPANION_VALUE = 0.6;
+
+/** The ledger's price of a gun: cost() as if its shots flew straight, times what its flights are worth, plus its companions. */
 export function ledgerCost(r: Recipe): number {
   const n = normalize(r);
+  let pets = 0;
+  for (const x of n.rules) if (x.trigger === 'onRoomStart' && SUMMON_KINDS.includes(x.effect.kind)) pets += (EFFECTS[x.effect.kind]?.cost ?? 0) * x.effect.power * COMPANION_VALUE;
   const flights = n.projectile.flight.filter((f) => f !== 'straight');
-  if (flights.length === 0) return signedCost(n);
+  if (flights.length === 0) return signedCost(n) + pets;
   const straight = signedCost({ ...n, projectile: { ...n.projectile, flight: ['straight'] } });
   let v = 1;
   for (const f of new Set(flights)) v *= FLIGHT_VALUE[f] ?? 1;
-  return straight >= 0 ? straight * v : straight;
+  return (straight >= 0 ? straight * v : straight) + pets;
 }
 const cost = ledgerCost;
 
@@ -48,6 +57,8 @@ export interface BudgetItem {
   kind: BudgetKind;
   /** The base gun: what the budget left after every other item (its damage pays for them). */
   base?: boolean;
+  /** The reader guessed at these words (readback 'guess'): `became` is its guess. */
+  guess?: boolean;
 }
 
 export interface Budget {
@@ -87,6 +98,14 @@ export function kindOf(without: Recipe, full: Recipe): BudgetKind {
   return 'handling';
 }
 
+/** What the rules `full` has and `without` does not (by trigger and effect) cost on `full`. */
+function addedRulesCost(without: Recipe, full: Recipe): number {
+  const had = new Set(without.rules.map((x) => `${x.trigger}:${x.effect.kind}`));
+  const kept = full.rules.filter((x) => had.has(`${x.trigger}:${x.effect.kind}`));
+  if (kept.length === full.rules.length) return 0;
+  return Math.max(0, cost(full) - cost({ ...full, rules: kept }));
+}
+
 /** Integers that sum to `sum`, each near its share of `xs` (largest remainder). */
 function roundTo(xs: number[], sum: number): number[] {
   const floors = xs.map((x) => Math.floor(x));
@@ -110,8 +129,10 @@ export function priceItems(gun: Recipe, base: { words: string; became: string },
   const raw = spans.map((s) => {
     const kind = kindOf(normalize(s.without), normalize(s.full));
     let m = kind === 'look' ? 0 : cost(normalize(s.full)) - cost(normalize(s.without));
-    // A word that adds an effect is never a refund (a guessed word read without it can turn into a dearer guess).
-    if (m < 0 && (kind === 'effect' || kind === 'utility')) m = 0;
+    // A word that adds an effect is never a refund (a guessed word read without it can turn into a dearer guess),
+    // and costs at least what its new rules cost on the gun: a companion that replaces the base gun's
+    // damage ("a pet dog") is still what the power went to.
+    if (kind === 'effect' || kind === 'utility') m = Math.max(m, 0, addedRulesCost(normalize(s.without), normalize(s.full)));
     return { s, kind: m < -1e-6 ? 'drawback' as const : kind, m: Math.abs(m) < 1e-6 ? 0 : m };
   });
   let pos = raw.filter((x) => x.m > 0).reduce((a, x) => a + x.m, 0);
@@ -138,6 +159,30 @@ export function priceItems(gun: Recipe, base: { words: string; became: string },
   const spent = items.reduce((a, it) => a + it.cost, 0);
   for (const it of items) it.share = Math.min(1, Math.abs(it.cost) / total);
   return { total, spent: Math.min(total, spent), items };
+}
+
+/**
+ * The budget of a gun after an edit: `edit` prices the change against "your gun before this change" (its base
+ * item); that slice is handed back to the rows of `prev` (the gun before, as it was priced), scaled to fit, so
+ * every costly word the player has typed keeps its own row ("shotgun (base)", "huge", "infinite ammo", then the
+ * edit's own words). Rows with the same words are summed. Without `prev` the edit's budget is returned as it is.
+ */
+export function composeBudget(prev: Budget | null | undefined, edit: Budget): Budget {
+  const baseAt = edit.items.findIndex((it) => it.base);
+  if (!prev || prev.items.length === 0 || baseAt < 0) return edit;
+  const slice = edit.items[baseAt]!.cost;
+  const pTotal = prev.items.reduce((a, it) => a + it.cost, 0);
+  const ints = pTotal !== 0 ? roundTo(prev.items.map((it) => (it.cost * slice) / pTotal), slice) : prev.items.map(() => 0);
+  const rows: BudgetItem[] = prev.items.map((it, i) => ({ ...it, cost: ints[i]! }));
+  if (pTotal === 0 && rows.length > 0) rows[0]!.cost = slice;
+  for (const it of edit.items) {
+    if (it.base) continue;
+    const same = rows.find((r) => !r.base && r.words.toLowerCase() === it.words.toLowerCase());
+    if (same) { same.cost += it.cost; same.became = it.became; } else rows.push({ ...it });
+  }
+  const total = edit.total;
+  for (const it of rows) it.share = Math.min(1, Math.abs(it.cost) / total);
+  return { total, spent: Math.min(total, rows.reduce((a, it) => a + it.cost, 0)), items: rows };
 }
 
 /** The budget at another total (a later act's bigger budget): every item scaled, still summing to it. */

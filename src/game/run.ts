@@ -35,6 +35,9 @@ import type { EnemyRank, SimEvent, Target, Vec3 } from '../sim/types';
 import { bossBrain } from '../sim/bosses';
 import { NEUTRAL_TUNE, PICKUP_KINDS, addDrop, worldOf, type DropKind, type RunTune } from '../sim/world';
 import { armFor, type Calibrator } from './arm';
+import { BUDGET_TOTAL, type Budget } from '../balance/ledger';
+import { applyPins, ledgerAt, nextLedger, pinsAfter, tuningMul, typedChargeS, type Pins } from './gunbudget';
+import { budgetPanel } from './hudmodel';
 import type { Hud } from './hud';
 import type { BodyMods } from './player';
 export type { BodyMods } from './player';
@@ -290,13 +293,21 @@ export class Run {
   private readonly deps: RunDeps;
   /** The prompt being built, if any. */
   private pending: string | null = null;
-  /** How the last gun's words outside the lexicon were read (InterpretResult.readNotes), for the HUD. */
-  private readNotes: readonly string[] = [];
+  /** The gun's POWER ledger (gunbudget.ts nextLedger), at BUDGET_TOTAL × tuning; null before a gun is typed. */
+  private ledger: Budget | null = null;
+  /** The last panel's words, readback and before → after, so a new room's budget redraws it. */
+  private shown: { result: InterpretResult; text: string; before: Recipe | null; after: Recipe; tuning: number } | null = null;
+  /** Edits typed this run (each grants TUNING_STEP of budget, gunbudget.ts tuningMul). */
+  private edits = 0;
+  /** Asked numbers kept through calibration (gunbudget.ts pins). */
+  private pins: Pins = {};
   /** The typed gun as interpreted, before calibration: each room arms it at its own budget. */
   private typed: Recipe = normalize(STARTER);
   /** A gun has been typed this run (the starter is held until then). */
   private gunTyped = false;
   private setup: RoomSetup | null = null;
+  /** progress.mods.budgetMul when `setup` was made (a workshop chip bought since moves the budget). */
+  private setupMul = 1;
   private waves: WaveEntry[] = [];
   /** Wave entries due so far (spawned, or queued behind the cap). */
   private nextWave = 0;
@@ -348,7 +359,11 @@ export class Run {
     this.generation++;
     this.pending = null;
     this.state = this.fresh(seed, startedAt);
-    this.readNotes = [];
+    this.ledger = null;
+    this.shown = null;
+    this.edits = 0;
+    this.pins = {};
+    if (this.active) this.deps.hud.setBudget(null);
     this.begin(seed, opts);
     if (this.progress.phase === 'room') this.enterCombat(true);
     else {
@@ -431,10 +446,21 @@ export class Run {
 
     let result: InterpretResult;
     let recipe: Recipe;
+    const edit = from !== 'typing';
+    const before = this.gunTyped ? this.sim.recipe : null;
+    const edits = t === '' ? this.edits : edit ? this.edits + 1 : 0;
+    let pins: Pins = this.pins;
     try {
       result = t === '' ? { recipe: current, via: 'matcher', ms: 0, coverage: 1, modelMs: null, unreadWords: [], readNotes: [] }
         : await (this.deps.interpret ?? interpretText)(t, from === 'typing' ? undefined : current, this.deps.interpretDeps);
-      recipe = this.arm(result.recipe);
+      if (t !== '') {
+        const oldPins = edit ? this.pins : {};
+        const first = this.armAt(result.recipe, edits, oldPins);
+        const charge = typedChargeS(t);
+        const asked = [...(result.asked ?? []), ...(charge !== undefined ? [{ stat: 'charge' as const, factor: 1, set: charge }] : [])];
+        pins = pinsAfter(oldPins, edit ? before : null, first, asked);
+      }
+      recipe = this.armAt(result.recipe, edits, pins);
     } catch (err) {
       if (gen === this.generation && this.state.phase === 'building') {
         this.pending = null;
@@ -450,7 +476,10 @@ export class Run {
 
     this.pending = null;
     if (t !== '') {
-      this.readNotes = result.readNotes ?? [];
+      this.edits = edits;
+      this.pins = pins;
+      this.ledger = nextLedger(this.ledger, result.budget, edit && this.ledger !== null, BUDGET_TOTAL * tuningMul(edits));
+      this.shown = { result, text: t, before: edit ? before : null, after: recipe, tuning: edit ? tuningMul(edits) - tuningMul(edits - 1) : 0 };
       this.state.prompts.push(t);
       this.typed = result.recipe;
       this.tally({ t: 'prompt', text: t, act: this.progress.act, first: from === 'typing' });
@@ -476,6 +505,7 @@ export class Run {
       }
     }
     this.showHud();
+    if (t !== '') this.showBudget('fresh');
     return { ...result, recipe: this.sim.recipe };
   }
 
@@ -800,6 +830,7 @@ export class Run {
     this.shownEnemies = undefined;
     this.showEnemies();
     this.showPrompts();
+    this.showBudget('quiet');
   }
 
   /** The HUD's room label: "ACT I · 2/5 · 37 scrap", or the boss. */
@@ -857,9 +888,36 @@ export class Run {
     this.sim.player.pips = this.progress.health.pips;
   }
 
-  /** The typed gun calibrated for the current room's budget. */
+  /** The typed gun calibrated for the current room's budget, with the run's tuning and pins. */
   private arm(r: Recipe): Recipe {
-    return armFor(r, this.setup?.budget ?? 100, this.deps.calibrate);
+    return this.armAt(r, this.edits, this.pins);
+  }
+
+  private armAt(r: Recipe, edits: number, pins: Pins): Recipe {
+    return applyPins(armFor(r, this.roomBudget() * tuningMul(edits), this.deps.calibrate), pins);
+  }
+
+  /** The current room's power budget (act × step × budgetMul), before tuning. */
+  private roomBudget(): number {
+    const mul = this.progress?.mods.budgetMul ?? 1;
+    return this.setup ? (this.setup.budget / (this.setupMul || 1)) * mul : 100 * mul;
+  }
+
+  /** The POWER panel's total: the room's budget × the run's tuning, in display points. */
+  budgetTotal(): number {
+    return Math.round(this.roomBudget() * tuningMul(this.edits));
+  }
+
+  /**
+   * Puts the gun's POWER panel on the HUD at this room's budget: `mode` 'fresh' opens it for a while (a new
+   * gun or change), 'hold' keeps it open (the workshop), 'quiet' redraws it as it is (a new room's budget).
+   */
+  showBudget(mode: 'fresh' | 'hold' | 'quiet' = 'quiet'): void {
+    if (!this.active || !this.shown) return;
+    const s = this.shown;
+    const total = this.budgetTotal();
+    this.deps.hud.setBudget(budgetPanel({ readback: s.result.readback, budget: ledgerAt(this.ledger, total) ?? undefined }, s.text, s.before, s.after,
+      { tuning: s.tuning > 0 ? Math.round(s.tuning * this.roomBudget()) : 0 }), mode);
   }
 
   /**
@@ -925,6 +983,7 @@ export class Run {
   private enterCombat(notify: boolean, forceLayout?: Layout, forceMods?: RoomModifier[]): void {
     const setup = roomSetup(this.progress);
     this.setup = setup;
+    this.setupMul = this.progress.mods.budgetMul;
     const p = this.progress;
     const boss = setup.node === 'boss';
     const node = p.node;
@@ -1331,7 +1390,6 @@ export class Run {
     const { hud } = this.deps;
     hud.setPrompts(compactPrompts(this.state.prompts, this.pending));
     hud.setDescription(gunDescription(this.sim.recipe, this.state.phase === 'building'));
-    hud.setReadNotes(this.state.phase === 'building' ? [] : this.readNotes);
     this.shownLabel = this.roomLabel();
     hud.setRoom(this.shownLabel);
   }

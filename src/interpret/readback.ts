@@ -72,9 +72,19 @@ function tokens(text: string): Tok[] {
 
 const plural = (p: string, t: string): boolean => t === p || t === `${p}s` || t === `${p}es` || (p.endsWith('y') && t === `${p.slice(0, -1)}ies`);
 
+const TIME_NUM = '(?:\\d+(?:\\.\\d+)?|one|two|three|four|five|six|half)';
+const CHARGE_TIME = new RegExp(`\\b(?:${TIME_NUM}[\\s-]*(?:a\\s+)?(?:seconds?|secs?)(?:\\s+(?:long|of))?\\s+(?:charge|charging|charge\\s+time|charge\\s+up|wind\\s*up)|(?:charges?|charging)(?:\\s+up)?\\s+(?:for\\s+)?${TIME_NUM}\\s*(?:seconds?|secs?))\\b`, 'g');
+
 /** Spans: stat edits as typed, the lexicon's phrases (longest first), single words. */
 function spansOf(text: string, edit: boolean): { start: number; end: number; stat?: string }[] {
-  const { ops } = readStats(text, edit);
+  const ops: { start: number; end: number; stat: string }[] = [...readStats(text, edit).ops];
+  // A typed charge time ("a 3 second charge", "charges for 4 seconds") is one phrase, read and priced as one.
+  const flat = flatten(text).toLowerCase();
+  for (const m of flat.matchAll(CHARGE_TIME)) {
+    const start = m.index!;
+    const end = start + m[0].length;
+    if (!ops.some((o) => start < o.end && end > o.start)) ops.push({ start, end, stat: 'charge' });
+  }
   const toks = tokens(text);
   const out: { start: number; end: number; stat?: string }[] = ops.map((o) => ({ start: o.start, end: o.end, stat: o.stat }));
   const inStat = (t: Tok) => ops.some((o) => t.start >= o.start && t.end <= o.end);
@@ -255,6 +265,7 @@ export async function readBack(text: string, previous: Recipe | undefined, full:
   for (const sp of out) {
     if (sp.status !== 'applied' && sp.status !== 'guess') continue;
     const it = budget.items.find((x) => !x.base && x.words === sp.text);
+    if (it && sp.status === 'guess') it.guess = true;
     if (it) sp.kind = it.kind;
     else if (!sp.kind) sp.kind = 'look';
   }

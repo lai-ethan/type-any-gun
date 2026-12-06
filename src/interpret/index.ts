@@ -7,6 +7,7 @@ import { STARTER, normalize, type Recipe } from '../recipe/schema';
 import type { Budget } from '../balance/ledger';
 import { knowsWord, matchDetailed, type Embedder, type MatchDetail } from './matcher';
 import { readBack, type ReadSpan } from './readback';
+import type { StatKey } from './stats';
 import type { GunModel } from './model';
 import { mergeTags, parseTags, withDescriptions, type TagRead } from './tags';
 
@@ -29,6 +30,8 @@ export interface InterpretResult {
   readback?: ReadSpan[];
   /** Where the gun's power went, by the player's own words (balance/ledger.ts): items sum to spent ≤ total. */
   budget?: Budget;
+  /** The stat edits the words asked for ("double the damage", "a 3 second charge"), for the run's pins (game/gunbudget.ts). */
+  asked?: { stat: StatKey; factor: number; set?: number }[];
 }
 /**
  * `confidentAt`: at or above this coverage the matcher answers alone, weapon noun or not
@@ -76,9 +79,12 @@ async function askModel(model: GunModel, text: string, previous: Recipe | undefi
 
 type Outcome = Omit<InterpretResult, 'ms'> & { detail?: MatchDetail };
 
+const askedOf = (d: MatchDetail): NonNullable<InterpretResult['asked']> =>
+  (d.statChanges ?? []).map((c) => ({ stat: c.op.stat, factor: c.op.factor, ...(c.op.set !== undefined ? { set: c.op.set } : {}) }));
+
 const fromMatcher = (d: MatchDetail, modelMs: number | null = null): Outcome =>
   ({ recipe: finish(d.recipe), via: 'matcher', coverage: d.coverage, modelMs, unreadWords: d.unreadWords, readNotes: d.readNotes,
-    ...(d.noChange ? { noChange: d.noChange } : {}), detail: d });
+    asked: askedOf(d), ...(d.noChange ? { noChange: d.noChange } : {}), detail: d });
 
 /** The readback and the budget of `text` (see readback.ts); never throws. */
 async function withReadback(o: Outcome, text: string, previous: Recipe | undefined, deps: InterpretDeps): Promise<Outcome> {
@@ -113,7 +119,7 @@ async function run(input: unknown, previousInput: unknown, deps: InterpretDeps):
   // The model's tags are the ladder's rung before a guess: they read what the matcher only guessed at.
   const plain = await matchDetailed(text, { previous, embed: deps.embed, guess: false });
   const readNotes = [...plain.readNotes.filter((n) => !n.endsWith('→ a theme')), 'the rest read by the model'];
-  return { recipe: finish(mergeTags(plain, tags, previous)), via: 'model', coverage: plain.coverage, modelMs: ms, unreadWords: [], readNotes };
+  return { recipe: finish(mergeTags(plain, tags, previous)), via: 'model', coverage: plain.coverage, modelMs: ms, unreadWords: [], readNotes, asked: askedOf(plain) };
 }
 
 /**

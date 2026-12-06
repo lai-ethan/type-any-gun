@@ -103,7 +103,10 @@ describe('Range', () => {
     expect(interp.calls.at(-1)).toEqual({ text: 'laser', previous: undefined });
     expect(r.prompts).toEqual(['laser']);
     expect(hud.lines).toEqual(['“laser”']);
-    expect(budgets.every((b) => b === budgetForRoom(1))).toBe(true);
+    // Room 1's budget; an edit earns its tuning (gunbudget.ts), a new gun starts without.
+    expect(budgets.filter((b) => b === budgetForRoom(1) * 1.08).length).toBeGreaterThan(0);
+    expect(budgets.at(-1)).toBe(budgetForRoom(1));
+    expect(budgets.every((b) => b === budgetForRoom(1) || b === budgetForRoom(1) * 1.08)).toBe(true);
   });
 
   it('shows prompts still building with an ellipsis, and a blank prompt changes nothing', async () => {

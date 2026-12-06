@@ -11,7 +11,12 @@ import { interpret as interpretText, type InterpretDeps, type InterpretResult } 
 import type { Recipe } from '../recipe/schema';
 import { DT, type Sim } from '../sim/sim';
 import type { SimEvent, Vec3 } from '../sim/types';
-import { RANGE_ROOM, arm } from './arm';
+import { RANGE_ROOM, armFor } from './arm';
+import { BUDGET_TOTAL, type Budget } from '../balance/ledger';
+import { budgetForRoom } from '../balance/budget';
+import { calibrate } from '../balance/range';
+import { applyPins, ledgerAt, nextLedger, pinsAfter, tuningMul, typedChargeS, type Pins } from './gunbudget';
+import { budgetPanel } from './hudmodel';
 import type { Hud } from './hud';
 import { PLAYER } from './player';
 import { RANGE_LAYOUT, type Layout, type RangeDummy } from './rooms';
@@ -54,8 +59,11 @@ export class Range {
   prompts: string[] = [];
   /** Prompts typed but still building, in order. */
   private readonly pending: string[] = [];
-  /** How the last gun's words outside the lexicon were read, for the HUD. */
-  private readNotes: readonly string[] = [];
+  /** The gun's POWER ledger and its last panel (gunbudget.ts), its edits (tuning) and pins; a "new" gun starts them again. */
+  private ledger: Budget | null = null;
+  private shown: { result: InterpretResult; text: string; before: Recipe | null; after: Recipe; tuning: number } | null = null;
+  private edits = 0;
+  private pins: Pins = {};
   private readonly deps: RangeDeps;
   /** Home spot (and path) by dummy id, and the sim time each dead one was first seen dead. */
   private readonly homes = new Map<number, RangeDummy>();
@@ -89,6 +97,10 @@ export class Range {
   enter(recipe: Recipe, prompts: readonly string[]): void {
     this.sim.setRecipe(recipe);
     this.prompts = [...prompts];
+    this.ledger = null;
+    this.shown = null;
+    this.edits = 0;
+    this.pins = {};
     const p = this.sim.player;
     p.pos = [...this.layout.playerStart];
     p.vel = [0, 0, 0];
@@ -146,6 +158,7 @@ export class Range {
     hud.setEnemies(null);
     hud.setBanner(null);
     this.showPrompts();
+    this.showBudget('quiet');
   }
 
   private async build(text: string): Promise<InterpretResult> {
@@ -157,10 +170,21 @@ export class Range {
       const previous = fresh === null && this.prompts.length > 0 ? this.sim.recipe : undefined;
       this.deps.on?.onBuild?.(gunText);
       const result = await (this.deps.interpret ?? interpretText)(gunText, previous, this.deps.interpretDeps);
-      // Priced as room 1.
-      this.sim.setRecipe(arm(result.recipe, RANGE_ROOM, this.deps.calibrate));
+      // Priced as room 1, with the gun's tuning; the asked numbers kept (gunbudget.ts).
+      const edit = previous !== undefined;
+      const before = edit ? this.sim.recipe : null;
+      const edits = edit ? this.edits + 1 : 0;
+      const oldPins = edit ? this.pins : {};
+      const charge = typedChargeS(gunText);
+      const asked = [...(result.asked ?? []), ...(charge !== undefined ? [{ stat: 'charge' as const, factor: 1, set: charge }] : [])];
+      const armAt = (p: Pins) => applyPins(armFor(result.recipe, budgetForRoom(RANGE_ROOM) * tuningMul(edits), this.deps.calibrate ?? calibrate), p);
+      const pins = pinsAfter(oldPins, before, armAt(oldPins), asked);
+      this.sim.setRecipe(armAt(pins));
       built = true;
-      this.readNotes = result.readNotes ?? [];
+      this.ledger = nextLedger(edit ? this.ledger : null, result.budget, edit && this.ledger !== null, BUDGET_TOTAL * tuningMul(edits));
+      this.edits = edits;
+      this.pins = pins;
+      this.shown = { result, text: gunText, before, after: this.sim.recipe, tuning: edit ? tuningMul(edits) - tuningMul(edits - 1) : 0 };
       if (fresh !== null) this.prompts = [];
       this.prompts.push(gunText);
       this.deps.on?.onGun?.(this.sim.recipe);
@@ -170,7 +194,18 @@ export class Range {
       if (!built) this.deps.on?.onGun?.(this.sim.recipe);
       this.pending.splice(this.pending.indexOf(text), 1);
       this.showPrompts();
+      if (built) this.showBudget('fresh');
     }
+  }
+
+  /** The gun's POWER panel on the HUD (the range prices guns as room 1); see Run.showBudget. */
+  showBudget(mode: 'fresh' | 'hold' | 'quiet' = 'quiet'): void {
+    if (!this.active) return;
+    const s = this.shown;
+    if (!s) { this.deps.hud.setBudget(null); return; }
+    const room = budgetForRoom(RANGE_ROOM);
+    this.deps.hud.setBudget(budgetPanel({ readback: s.result.readback, budget: ledgerAt(this.ledger, room * tuningMul(this.edits)) ?? undefined }, s.text, s.before, s.after,
+      { tuning: Math.round(s.tuning * room) }), mode);
   }
 
   private showPrompts(): void {
@@ -178,6 +213,5 @@ export class Range {
     const { hud } = this.deps;
     hud.setPrompts(clipPrompts(promptLines(this.prompts, this.pending)));
     hud.setDescription(gunDescription(this.sim.recipe, this.building));
-    hud.setReadNotes(this.building ? [] : this.readNotes);
   }
 }

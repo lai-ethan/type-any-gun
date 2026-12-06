@@ -11,7 +11,7 @@ import type { SpawnKind } from '../sim/enemies';
 import type { EnemyRank, Vec3 } from '../sim/types';
 import type { FeedItem } from '../sim/world';
 import { CHARGE_AUTO_S, type Recipe } from '../recipe/schema';
-import { statDiff, tradeLine, type Budget, type BudgetKind } from '../balance/ledger';
+import { statDiff, tradeLine, type Budget, type BudgetItem, type BudgetKind } from '../balance/ledger';
 import type { ReadSpan, ReadStatus } from '../interpret/readback';
 
 // ---------------------------------------------------------------- kill feed
@@ -363,50 +363,122 @@ export function gunNote(prevIn: unknown, nextIn: unknown, edited: boolean, reaso
 /** What the gun card's budget panel shows (hud.ts setBudget draws it). */
 export interface BudgetPanel {
   total: number; spent: number;
+  /** Budget this edit earned (gunbudget.ts tuning), in the panel's points; 0 for a new gun. */
+  tuning: number;
   /** One bar segment per line item, in order; `w` is its share of the bar (0-1, summing to 1). */
   segments: { kind: BudgetKind; w: number; words: string; refund: boolean }[];
-  /** "big magazine  +18" rows. */
-  items: { words: string; cost: string; kind: BudgetKind; became: string; base: boolean }[];
+  /** "big magazine  +18" rows; a guessed word says what it was guessed as. */
+  items: { words: string; cost: string; kind: BudgetKind; became: string; base: boolean; guess?: boolean }[];
   /** The typed sentence in pieces: spans with their status, and the text between them (status null). */
   sentence: { text: string; status: ReadStatus | null; became: string }[];
   /** Content words nothing read ("not understood: sings opera"). */
   unknown: string[];
-  /** Before → after (edits only): damage, rate, mag, reload, charge, effect power. */
+  /** Before → after (edits only), from the guns as equipped: damage, rate, mag, reload, charge, effect power. */
   diff: { label: string; from: string; to: string; arrow: '▲' | '▼'; better: boolean }[];
-  /** "damage 18 → 12 to pay for explode" (edits only; empty when nothing was paid). */
+  /** "damage 18 → 12 to pay for it", or what a word at its limit could be traded for (empty when nothing). */
   trade: string;
 }
 
 const signed = (n: number): string => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '0');
 
+/** statDiff's label for the stat a stat-edit span names ("fire rate 2/s → 4/s" → rate). */
+function diffLabel(became: string): string | null {
+  const head = became.replace(/\s*[\d.—−-].*$/, '').trim().toLowerCase();
+  if (head === '') return null;
+  if (/magazine|\bmag\b|clip|ammo/.test(head)) return 'mag';
+  if (/rate|fire|speed of fire/.test(head)) return 'rate';
+  if (/reload/.test(head)) return 'reload';
+  if (/charge/.test(head)) return 'charge';
+  if (/damage/.test(head)) return 'damage';
+  if (/spread/.test(head)) return 'spread';
+  if (/range/.test(head)) return 'range';
+  return null;
+}
+
+/** The first number in a stat span ("damage 7.7 → 15" → 15, the number it said it went to). */
+const saidTo = (became: string): string | null => /→\s*([\d.]+)/.exec(became)?.[1] ?? null;
+
 /**
- * The panel for a typed gun or change: `result` is interpret()'s (readback, budget), `text` what was typed,
- * `before`/`after` the armed guns around an edit (no diff without `before`). Null when there is nothing to show.
+ * The panel for a typed gun or change: `result` is interpret()'s (readback, budget: the composed ledger at the
+ * room's total), `text` what was typed, `before`/`after` the guns as equipped around an edit (calibrated: the
+ * before → after numbers and every stat span's "became" are read from them, never from what the words intended;
+ * a stat the fit clipped says "capped"). Null when there is nothing to show.
  */
 export function budgetPanel(result: { readback?: readonly ReadSpan[]; budget?: Budget } | null | undefined, text: string,
-  before: Recipe | null | undefined, after: Recipe | null | undefined): BudgetPanel | null {
+  before: Recipe | null | undefined, after: Recipe | null | undefined, opts: { tuning?: number } = {}): BudgetPanel | null {
   if (!result || !result.budget || !result.readback) return null;
   const b = result.budget;
   const items = b.items.filter((it) => it.cost !== 0 || it.base);
   const pos = items.reduce((a, it) => a + Math.abs(it.cost), 0) || 1;
   const segments = items.map((it) => ({ kind: it.base ? 'damage' as BudgetKind : it.kind, w: Math.abs(it.cost) / pos, words: it.words, refund: it.cost < 0 }));
+  const statLines = before && after ? statDiff(before, after) : [];
+  // A stat span says what the gun as equipped got, not what the words asked.
+  const truth = (s: ReadSpan): string => {
+    if (!before || !after || (s.status !== 'applied' && s.status !== 'guess')) return s.became;
+    const label = diffLabel(s.became);
+    if (!label || !/→/.test(s.became)) return s.became;
+    const line = statLines.find((d) => d.label === label);
+    const head = s.became.replace(/\s*[\d.].*$/, '').trim();
+    if (line) {
+      const asked = saidTo(s.became);
+      const clipped = asked !== null && Math.abs(Number(asked) - Number(line.to.replace(/[^\d.]/g, ''))) > 0.1 * Math.max(1, Number(asked));
+      return `${head} ${line.from} → ${line.to}${clipped ? ` (asked ${asked}: capped)` : ''}`;
+    }
+    if (/already at its limit/.test(s.became)) return s.became;
+    return `${head}: no change on the gun as fitted (capped)`;
+  };
+  const spans = result.readback.map((s) => ({ ...s, became: truth(s) }));
   const sentence: BudgetPanel['sentence'] = [];
   let at = 0;
-  for (const s of result.readback) {
+  for (const s of spans) {
     if (s.start > at) sentence.push({ text: text.slice(at, s.start), status: null, became: '' });
     sentence.push({ text: text.slice(s.start, s.end), status: s.status, became: s.became });
     at = s.end;
   }
   if (at < text.length) sentence.push({ text: text.slice(at), status: null, became: '' });
-  const diff = before && after ? statDiff(before, after).map((d) => ({ ...d, arrow: d.dir === 'up' ? '▲' as const : '▼' as const })) : [];
+  const diff = statLines.map((d) => ({ ...d, arrow: d.dir === 'up' ? '▲' as const : '▼' as const }));
+  // A word whose ask the fitted gun does not show (a capped stat) gets nothing: its points stay with the base gun.
+  const capped = new Set(spans.filter((x) => /no change on the gun as fitted/.test(x.became)).map((x) => x.text));
+  const freed = items.filter((it) => !it.base && capped.has(it.words)).reduce((a, it) => a + it.cost, 0);
+  const rows = items.map((it) => {
+    const sp = spans.find((x) => x.text === it.words && (x.status === 'guess' || x.status === 'applied'));
+    const guess = sp?.status === 'guess' || it.guess === true;
+    const became = sp && !it.base ? sp.became : it.became;
+    const c = it.base ? it.cost + freed : capped.has(it.words) ? 0 : it.cost;
+    return {
+      words: it.base ? `${it.words} (base)` : guess ? `${it.words} → ${became.replace(/ \(guess\)$/, '')} (guess)` : capped.has(it.words) ? `${it.words} (capped)` : it.words,
+      cost: signed(c), kind: it.base ? 'damage' as BudgetKind : it.kind, became, base: it.base === true, ...(guess ? { guess: true } : {}),
+    };
+  });
   return {
-    total: b.total, spent: b.spent, segments,
-    items: items.map((it) => ({ words: it.base ? `${it.words} (base)` : it.words, cost: signed(it.cost), kind: it.base ? 'damage' : it.kind, became: it.became, base: it.base === true })),
+    total: b.total, spent: b.spent, tuning: Math.max(0, Math.round(opts.tuning ?? 0)), segments,
+    items: rows,
     sentence,
-    unknown: result.readback.filter((s) => s.status === 'unknown').map((s) => s.text),
+    unknown: spans.filter((s) => s.status === 'unknown').map((s) => s.text),
     diff,
-    trade: before && after ? tradeLine(statDiff(before, after)) : '',
+    trade: [limitTrade(spans, items), before && after ? tradeLine(statLines) : ''].filter((x) => x !== '').join(' · '),
   };
+}
+
+/**
+ * For a stat the words asked for that is already at its limit: what the player could drop to get power back
+ * ("magazine already at its limit — drop 'infinite ammo' to free 22"): the costly earlier word that set it, else
+ * nothing to trade for it. Empty when no span hit a limit.
+ */
+export function limitTrade(spans: readonly ReadSpan[], items: readonly BudgetItem[]): string {
+  const groups: { k: string; heads: string[] }[] = [];
+  for (const s of spans) {
+    if (!/already at its limit/.test(s.became)) continue;
+    const head = s.became.replace(/\s*[\d.].*$/, '').trim() || s.text;
+    const key = diffLabel(s.became);
+    const stem = key === 'mag' ? /\b(?:mag|magazine|ammo)/ : key ? new RegExp(`\\b${key}`) : null;
+    const by = items.filter((it) => !it.base && it.cost > 0 && it.words !== s.text && stem !== null && (stem.test(it.became) || stem.test(it.words)))
+      .sort((x, y) => y.cost - x.cost)[0];
+    const k = by ? `drop '${by.words}' to free ${by.cost}` : 'nothing to trade for more';
+    const g = groups.find((x) => x.k === k);
+    if (g) { if (!g.heads.includes(head)) g.heads.push(head); } else groups.push({ k, heads: [head] });
+  }
+  return groups.slice(0, 2).map((g) => `${g.heads.join(' and ')} already at ${g.heads.length > 1 ? 'their limits' : 'its limit'} — ${g.k}`).join(' · ');
 }
 
 /** Seconds the panel stays open after a build or an edit, before it folds to its one-line bar. */

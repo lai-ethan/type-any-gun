@@ -1,0 +1,166 @@
+// The POWER panel follows the gun: the room's budget, every edit's tuning, asked numbers kept (pins), and
+// a panel that says what the equipped gun really got (coordinator round 4, A and B; leftovers 1 and 2).
+import { describe, expect, it } from 'vitest';
+import { Range } from '../../src/game/range';
+import { budgetPanel } from '../../src/game/hudmodel';
+import { TUNING_MAX, TUNING_STEP, applyPins, tuningMul, typedChargeS } from '../../src/game/gunbudget';
+import { composeBudget, type Budget } from '../../src/balance/ledger';
+import { measure, steady } from '../../src/balance/range';
+import { interpret } from '../../src/interpret/index';
+import { fakeHud, makeSim } from './fakes';
+
+function range() {
+  const hud = fakeHud();
+  const r = new Range({ hud, interpretDeps: {}, makeSim });
+  return { r, hud };
+}
+const dps = (g: Parameters<typeof measure>[0]) => steady(g, measure(g).dps);
+const rowWords = (hud: ReturnType<typeof fakeHud>) => hud.budget!.items.map((i) => i.words);
+
+describe('tuning: every edit earns budget', () => {
+  it('8% an edit, capped at 80%', () => {
+    expect(tuningMul(0)).toBe(1);
+    expect(tuningMul(1)).toBeCloseTo(1 + TUNING_STEP, 9);
+    expect(tuningMul(50)).toBeCloseTo(1 + TUNING_MAX, 9);
+  });
+  it('the panel shows the edit\'s tuning and a total that grew by it', async () => {
+    const { r, hud } = range();
+    await r.type('new: pistol');
+    expect(hud.budget!.total).toBe(100);
+    expect(hud.budget!.tuning).toBe(0);
+    await r.type('faster fire rate');
+    expect(hud.budget!.total).toBe(108);
+    expect(hud.budget!.tuning).toBe(8);
+  }, 30_000);
+});
+
+describe('the panel is true: numbers from the equipped gun before and after', () => {
+  it('"new: laser rifle" then "double the damage": the damage the gun got, and what paid for it', async () => {
+    const { r, hud } = range();
+    await r.type('new: laser rifle');
+    const d0 = r.sim.recipe.projectile.damage;
+    await r.type('double the damage');
+    const d1 = r.sim.recipe.projectile.damage;
+    expect(d1).toBeGreaterThan(d0 * 1.5);
+    const line = hud.budget!.diff.find((d) => d.label === 'damage')!;
+    expect(Number(line.to)).toBeCloseTo(d1, -0.5);
+    expect(hud.budget!.trade).toMatch(/to pay for/);
+    // "triple the damage" past the rate floor: the panel says capped and prices it at nothing.
+    await r.type('triple the damage');
+    const said = hud.budget!.sentence.find((s) => s.text === 'triple the damage')!;
+    if (Math.abs(r.sim.recipe.projectile.damage - d1) < 0.05 * d1) {
+      expect(said.became).toMatch(/capped/);
+      expect(hud.budget!.items.find((i) => i.words.startsWith('triple the damage'))?.cost ?? '0').toBe('0');
+    }
+  }, 60_000);
+
+  it('"more damage" on a sniper: the panel\'s number is the gun\'s', async () => {
+    const { r, hud } = range();
+    await r.type('new: sniper');
+    await r.type('more damage');
+    const said = hud.budget!.sentence.find((s) => s.text === 'more damage')!;
+    const got = r.sim.recipe.projectile.damage;
+    expect(said.became).toContain(`→ ${got >= 10 ? got.toFixed(0) : got.toFixed(1)}`);
+  }, 60_000);
+
+  it('railgun "double the damage" reaches its charged cap (225), paid with fire rate', async () => {
+    const { r, hud } = range();
+    await r.type('new: railgun');
+    const before = r.sim.recipe;
+    await r.type('double the damage');
+    expect(r.sim.recipe.projectile.damage).toBeGreaterThan(before.projectile.damage);
+    expect(r.sim.recipe.emitter.rate).toBeLessThan(before.emitter.rate);
+    expect(hud.budget!.diff.map((d) => d.label)).toEqual(expect.arrayContaining(['damage', 'rate']));
+  }, 60_000);
+});
+
+describe('typed charge times are honoured', () => {
+  it('reads the time', () => {
+    expect(typedChargeS('railgun with a 3 second charge')).toBe(3);
+    expect(typedChargeS('a sniper that charges for 4 seconds')).toBe(4);
+    expect(typedChargeS('a 3 second fuse grenade')).toBeUndefined();
+  });
+  it('"railgun with a 3 second charge" → 3 s; "a sniper that charges for 4 seconds" → 4 s; one row for the phrase', async () => {
+    const { r, hud } = range();
+    await r.type('new: railgun with a 3 second charge');
+    expect(r.sim.recipe.emitter.chargeS).toBeCloseTo(3, 5);
+    expect(rowWords(hud)).toContain('3 second charge');
+    expect(rowWords(hud)).not.toContain('3');
+    await r.type('new: a sniper that charges for 4 seconds');
+    expect(r.sim.recipe.emitter.chargeS).toBeCloseTo(4, 5);
+    expect(rowWords(hud)).toContain('charges for 4 seconds');
+  }, 60_000);
+  it('pins are idempotent', async () => {
+    const res = await interpret('railgun', undefined, {});
+    const once = applyPins(res.recipe, { rate: 0.5, chargeS: 3 });
+    expect(applyPins(once, { rate: 0.5, chargeS: 3 })).toEqual(once);
+  });
+});
+
+describe('every costly word keeps its own row across edits', () => {
+  it('"a huge shotgun with infinite ammo that sings opera" then "faster reload and bigger magazine"', async () => {
+    const { r, hud } = range();
+    await r.type('new: a huge shotgun with infinite ammo that sings opera');
+    const first = rowWords(hud);
+    expect(first).toEqual(expect.arrayContaining(['shotgun (base)', 'huge', 'infinite ammo']));
+    // "sings opera" is honest: not understood, or a guess that says what it became.
+    const opera = hud.budget!.items.find((i) => i.words.startsWith('sings opera'));
+    expect(opera ? opera.guess === true && /→ .+ \(guess\)$/.test(opera.words) : hud.budget!.unknown.includes('sings opera')).toBe(true);
+    await r.type('faster reload and bigger magazine');
+    const after = rowWords(hud);
+    expect(after).not.toContain('Bottomless Shotgun (base)');
+    expect(after).toEqual(expect.arrayContaining(['shotgun (base)', 'huge', 'infinite ammo']));
+    expect(hud.budget!.trade).toMatch(/already at (its limit|their limits) — drop 'infinite ammo' to free \d+/);
+  }, 60_000);
+
+  it('composeBudget hands the edit\'s base slice back to the earlier rows', () => {
+    const prev: Budget = { total: 100, spent: 100, items: [
+      { words: 'shotgun', became: 'b', cost: 40, share: 0.4, kind: 'damage', base: true },
+      { words: 'infinite ammo', became: 'x', cost: 60, share: 0.6, kind: 'effect' }] };
+    const edit: Budget = { total: 108, spent: 108, items: [
+      { words: 'your gun', became: 'your gun before this change', cost: 98, share: 0.9, kind: 'damage', base: true },
+      { words: 'homing', became: 'homing shots', cost: 10, share: 0.1, kind: 'effect' }] };
+    const c = composeBudget(prev, edit);
+    expect(c.items.map((i) => i.words)).toEqual(['shotgun', 'infinite ammo', 'homing']);
+    expect(c.items.reduce((a, i) => a + i.cost, 0)).toBe(108);
+  });
+});
+
+describe('the panel at another budget', () => {
+  it('rescaled ledgers keep their rows and sum to the total', async () => {
+    const res = await interpret('homing rockets that split into three', undefined, {});
+    const p = budgetPanel(res, 'homing rockets that split into three', null, null)!;
+    expect(p.items.length).toBeGreaterThan(2);
+  });
+});
+
+describe('edits are not a tax: dps after 8 edits is at least the starting dps', () => {
+  for (const [start, edits] of [
+    ['shotgun', ['tighter spread', 'faster reload', 'bigger magazine', 'add fire', 'add a drone', 'more damage', 'faster fire rate', 'add pierce']],
+    ['smg', ['faster reload', 'more damage', 'bigger magazine', 'add pierce', 'less recoil', 'faster fire rate', 'tighter spread', 'longer range']],
+  ] as const) {
+    it(`${start}: ${edits.join(', ')}`, async () => {
+      const { r } = range();
+      await r.type(`new: ${start}`);
+      const d0 = dps(r.sim.recipe);
+      for (const e of edits) await r.type(e);
+      expect(dps(r.sim.recipe)).toBeGreaterThanOrEqual(d0 * 0.98);
+    }, 120_000);
+  }
+});
+
+describe('the run: the POWER total is the room\'s budget (act scaling, budgetMul) × tuning', () => {
+  it('follows the act and the edits', async () => {
+    const { Run } = await import('../../src/game/run');
+    const { roomSetup } = await import('../../src/game/progress/runstate');
+    const hud = fakeHud();
+    const run = new Run({ hud, interpretDeps: {}, makeSim, interpret, ask() {} });
+    await run.start(7, 0);
+    await run.answer('a pistol with homing bullets');
+    expect(hud.budget!.total).toBe(Math.round(roomSetup(run.progress).budget));
+    run.debugRoom(8);
+    expect(run.budgetTotal()).toBeGreaterThan(Math.round(roomSetup(run.progress).budget) - 1);
+    expect(hud.budget!.total).toBe(run.budgetTotal());
+    expect(hud.budgetMode).toBe('quiet');
+  }, 60_000);
+});

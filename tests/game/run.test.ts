@@ -635,15 +635,16 @@ describe('clipPrompts and compactPrompts', () => {
   });
 });
 
-describe('read notes under the description', () => {
-  it('the HUD shows how words outside the lexicon were read, hidden while building and cleared on a new run', async () => {
+describe('the POWER panel says how words were read (it replaced the read notes)', () => {
+  it('shows each span and what it became, and is cleared on a new run', async () => {
     const r = rig({ realInterpret: true });
     await r.run.start(SEED, 0);
     await r.run.answer('a frigid zesty pistol');
-    expect(r.hud.readNotes).toEqual(expect.arrayContaining(['frigid → ice']));
-    expect(r.hud.readNotes.some((n) => n.startsWith('zesty →') && n.endsWith('(guess)'))).toBe(true);
+    const said = r.hud.budget!.sentence.filter((x) => x.status !== null && x.status !== 'filler').map((x) => x.text);
+    expect(said).toEqual(expect.arrayContaining(['frigid', 'zesty', 'pistol']));
+    expect(r.hud.budgetMode).toBe('fresh');
     await r.run.start(SEED, 0);
-    expect(r.hud.readNotes).toEqual([]);
+    expect(r.hud.budget).toBeNull();
   });
 });
 

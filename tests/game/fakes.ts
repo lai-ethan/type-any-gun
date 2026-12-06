@@ -10,12 +10,12 @@ import type { Run } from '../../src/game/run';
 import { openEvent, mapChoices } from '../../src/game/progress/index';
 
 export interface FakeHud extends Hud {
-  room: string; lines: string[]; description: string; readNotes: string[]; enemies: number | null; banner: string | null; pips: number;
+  room: string; lines: string[]; description: string; readNotes: string[]; budget: import('../../src/game/hudmodel').BudgetPanel | null; budgetMode: string; enemies: number | null; banner: string | null; pips: number;
 }
 
 export function fakeHud(): FakeHud {
   const h: FakeHud = {
-    room: '', lines: [], description: '', readNotes: [], enemies: null, banner: null, pips: -1,
+    room: '', lines: [], description: '', readNotes: [], budget: null, budgetMode: '', enemies: null, banner: null, pips: -1,
     asking: false,
     askForGun: async () => null,
     cancelAsk() {},
@@ -24,7 +24,12 @@ export function fakeHud(): FakeHud {
     setRoom(text) { h.room = text; },
     setAmmo() {},
     setDescription(s) { h.description = s; },
-    setReadNotes(notes) { h.readNotes = [...notes]; },
+    setBudget(p, mode = 'fresh') {
+      h.budget = p;
+      h.budgetMode = mode;
+      // What the panel's sentence says each guessed or read-as word became (the old read notes' job).
+      h.readNotes = p ? p.sentence.filter((x) => x.status === 'guess' || (x.status === 'merged' && x.became.startsWith('read as'))).map((x) => `${x.text.toLowerCase()} → ${x.became.replace(/^read as /, '')}`) : [];
+    },
     setModelStatus() {},
     setBuffs() {},
     setPaused() {},

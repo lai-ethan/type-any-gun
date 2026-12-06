@@ -39,8 +39,14 @@ export interface Hud {
   setBanner(text: string | null): void;
   setAmmo(a: number, mag: number): void;
   setDescription(s: string): void;
-  /** One muted line under the description: how words outside the lexicon were read ("frigid → ice"); empty hides it. */
-  setReadNotes(notes: readonly string[]): void;
+  /**
+   * The gun card's budget panel (hudmodel.budgetPanel): the typed sentence underlined by what each span
+   * became, the segmented budget bar, its line items and, for an edit, the before → after numbers. Open for
+   * BUDGET_OPEN_S after it is set and whenever the game is paused or the text box is open; otherwise folded
+   * to the one-line bar. `mode`: 'fresh' (default) opens it for BUDGET_OPEN_S; 'hold' keeps it open until the
+   * next call (the workshop); 'quiet' redraws it without opening it (a new room's budget). Null hides it.
+   */
+  setBudget(p: BudgetPanel | null, mode?: 'fresh' | 'hold' | 'quiet'): void;
   setModelStatus(s: string): void;
   /** One muted row of running buffs with seconds left ("magnet 13s · speed 4s", hudmodel.buffLine); empty hides it. */
   setBuffs(line: string): void;
@@ -143,13 +149,6 @@ export interface GameHud extends Hud {
   setGunNote(s: string): void;
   /** The boss died: a big BOSS DEFEATED banner that punches in and fades (Fx.onBossDown; presentation only). */
   bossDefeated(): void;
-  /**
-   * The gun card's budget panel (hudmodel.budgetPanel): the typed sentence underlined by what each span
-   * became, the segmented budget bar, its line items and, for an edit, the before → after numbers. Open for
-   * BUDGET_OPEN_S after it is set and whenever the game is paused or the text box is open; otherwise folded
-   * to the one-line bar. Null hides it.
-   */
-  setBudget(p: BudgetPanel | null): void;
 }
 
 const MAX_PIPS = 5;
@@ -273,19 +272,15 @@ export function createHud(root: HTMLElement): GameHud {
   const description = div(corner, 'hud-description');
   const gunNoteEl = div(corner, 'hud-gunnote');
   gunNoteEl.hidden = true;
-  const readNotes = div(corner, 'hud-readnotes');
-  readNotes.hidden = true;
   const budgetEl = div(corner, 'hud-budget');
   budgetEl.hidden = true;
-  let budgetShown: BudgetPanel | null = null;
   let budgetTimer: ReturnType<typeof setTimeout> | undefined;
   let budgetFresh = false;
-  /** Open while fresh, paused or typing; folded to the bar otherwise. */
+  let budgetHeld = false;
+  /** Open while fresh, held (the workshop), paused or typing; folded to the bar otherwise. */
   function syncBudget(): void {
-    const open = budgetFresh || !paused.hidden || !box.hidden;
+    const open = budgetFresh || budgetHeld || !paused.hidden || !box.hidden;
     budgetEl.classList.toggle('open', open);
-    // The panel says what the read notes said, better: they hide while it shows.
-    readNotes.classList.toggle('under-budget', budgetShown !== null);
   }
   function drawBudget(p: BudgetPanel): void {
     const el = (tag: string, cls: string, txt?: string): HTMLElement => {
@@ -295,7 +290,7 @@ export function createHud(root: HTMLElement): GameHud {
       return e;
     };
     const head = el('div', 'hud-budget-head');
-    head.append(el('span', 'hud-budget-title', 'POWER'), el('span', 'hud-budget-sum', `${p.spent}/${p.total}`));
+    head.append(el('span', 'hud-budget-title', 'POWER'), el('span', 'hud-budget-sum', `${p.spent}/${p.total}${p.tuning > 0 ? ` · +${p.tuning} tuning` : ''}`));
     const bar = el('div', 'hud-budget-bar');
     for (const sg of p.segments) {
       const seg = el('div', `hud-seg k-${sg.kind}${sg.refund ? ' refund' : ''}`);
@@ -314,7 +309,7 @@ export function createHud(root: HTMLElement): GameHud {
     const list = el('div', 'hud-budget-items');
     const MAX_ROWS = 6;
     for (const it of p.items.slice(0, MAX_ROWS)) {
-      const row = el('div', `hud-budget-row k-${it.kind}`);
+      const row = el('div', `hud-budget-row k-${it.kind}${it.guess ? ' guess' : ''}`);
       row.title = it.became;
       row.append(el('span', 'w', it.words), el('span', 'c', it.cost));
       list.appendChild(row);
@@ -802,11 +797,6 @@ export function createHud(root: HTMLElement): GameHud {
       gunNoteEl.classList.toggle('same', same);
       if (same) gunNoteEl.animate([{ opacity: 0, transform: 'translateX(-6px)' }, { opacity: 1, transform: 'none' }], { duration: 220 });
     },
-    setReadNotes(notes) {
-      const line = notes.join(' · ');
-      readNotes.hidden = line === '';
-      text(readNotes, line);
-    },
     setModelStatus(s) {
       model.hidden = s === '';
       text(model, s);
@@ -820,14 +810,16 @@ export function createHud(root: HTMLElement): GameHud {
       text(paused, message ?? '');
       syncBudget();
     },
-    setBudget(p) {
-      budgetShown = p;
-      clearTimeout(budgetTimer);
-      if (!p) { budgetEl.hidden = true; budgetFresh = false; syncBudget(); return; }
+    setBudget(p, mode = 'fresh') {
+      budgetHeld = mode === 'hold' && p !== null;
+      if (!p) { clearTimeout(budgetTimer); budgetEl.hidden = true; budgetFresh = false; syncBudget(); return; }
       drawBudget(p);
       budgetEl.hidden = false;
-      budgetFresh = true;
-      budgetTimer = setTimeout(() => { budgetFresh = false; syncBudget(); }, BUDGET_OPEN_S * 1000);
+      if (mode === 'fresh') {
+        clearTimeout(budgetTimer);
+        budgetFresh = true;
+        budgetTimer = setTimeout(() => { budgetFresh = false; syncBudget(); }, BUDGET_OPEN_S * 1000);
+      }
       syncBudget();
     },
     showCard(el) {
