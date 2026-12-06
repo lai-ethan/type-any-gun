@@ -639,6 +639,8 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
       shownProgress = run.progress;
       drawScreen(want);
     }
+    // Every screen frees the cursor so its cards and buttons can be clicked (the number keys still work).
+    if (want !== '' && locked()) document.exitPointerLock();
     // The objective line, the tutorial line.
     const o = run.state.objective;
     const inRoom = !atHangar && !screens.open && (run.state.phase === 'fighting' || run.state.phase === 'cleared');
