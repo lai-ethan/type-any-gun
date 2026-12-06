@@ -26,7 +26,7 @@
 // (fire-time gun numbers, enemy numbers, max pips) and the player as `bodyMods`.
 
 import { interpret as interpretText, type InterpretDeps, type InterpretResult } from '../interpret/index';
-import { STARTER, normalize, type Recipe } from '../recipe/schema';
+import { LIMITS, STARTER, normalize, type Recipe } from '../recipe/schema';
 import { deathsPending, endFight, kindOf, LAST_STAND_S, pendingUnits, queueSpawn, setupRoom, type SpawnKind } from '../sim/enemies';
 import { buffsOf, perksOf, power } from '../sim/buffs';
 import { clearCompanions } from '../sim/companions';
@@ -79,6 +79,45 @@ export interface RunState {
   changesLeft: number;
 }
 
+/** An edit keeps at least this share of the gun's damage per trigger pull (same emitter, no faster fire asked). */
+export const EDIT_DAMAGE_FLOOR = 0.85;
+/**
+ * The most a run's edits may lift the shot's damage over what calibration gives it (all told): the
+ * added effect keeps the power calibration priced it at, and the shot keeps its punch on top.
+ */
+export const EDIT_BOOST_MAX = 2.5;
+
+/** Damage per trigger pull: a shot's damage × the shots it fires. */
+export function pullDamage(r: Recipe): number {
+  return r.projectile.damage * Math.max(1, r.emitter.count);
+}
+
+/**
+ * The damage multiplier (≥ 1, at most EDIT_BOOST_MAX) an edit's calibrated gun `after` needs to keep
+ * EDIT_DAMAGE_FLOOR of `before`'s damage per pull. 1 when it already does, or when the edit changed
+ * what a pull is (another emitter, another shot count, faster fire): those trades are the player's.
+ */
+export function editBoost(before: Recipe, after: Recipe): number {
+  const want = pullDamage(before) * EDIT_DAMAGE_FLOOR;
+  const got = pullDamage(after);
+  if (got >= want - 1e-9 || got <= 0) return 1;
+  if (after.emitter.kind !== before.emitter.kind || after.emitter.count !== before.emitter.count || after.emitter.rate > before.emitter.rate * 1.05) return 1;
+  return Math.min(EDIT_BOOST_MAX, want / got);
+}
+
+/** `r` with its shot's damage × `boost` (within LIMITS.damage, never below what it was). */
+export function boosted(r: Recipe, boost: number): Recipe {
+  if (boost <= 1) return r;
+  const d = r.projectile.damage;
+  return { ...r, projectile: { ...r.projectile, damage: Math.max(d, Math.min(d * boost, Math.max(d, LIMITS.damage[1]))) } };
+}
+
+/**
+ * Enemy hp × this per act, on top of the act's own: enemies that commit, arrive close and wind up
+ * readable attacks are killed faster than ones that kited at range, so acts II and III take it back.
+ */
+export const ACT_HP_TRIM: Record<number, number> = { 1: 1, 2: 1.15, 3: 1.15 };
+
 /** Kills within this many seconds of the last chain the combo. */
 export const COMBO_WINDOW_S = 3;
 /** Score multiplier for a combo of `n` kills: +10% a kill after the first, at most ×3. */
@@ -97,6 +136,13 @@ export const PLACED_PICKUPS_MAX = 3;
 export const BANKED_RING_M = 3;
 /** When the room is empty, the next wave entry comes this long after (if it was due later). */
 export const EARLY_GAP_S = 1.5;
+/**
+ * When this few are left alive (nothing else queued or arriving), the next wave entry comes
+ * EARLY_FEW_S after (if it was due later); with nothing left to come they rush (EnemyAI.rush).
+ * Not in boss rooms (the boss is one enemy, its escorts keep their times).
+ */
+export const FEW_LEFT = 2;
+export const EARLY_FEW_S = 3;
 /** Seconds a spawn is telegraphed before it arrives. */
 export const SPAWN_TELL_S = 1;
 /** A holdPad objective's pad: radius in metres. */
@@ -301,6 +347,8 @@ export class Run {
   private edits = 0;
   /** Asked numbers kept through calibration (gunbudget.ts pins). */
   private pins: Pins = {};
+  /** The shot's damage × this over calibration, so an edit never makes the gun weaker (EDIT_DAMAGE_FLOOR); 1 until one needed it. */
+  private boost = 1;
   /** The typed gun as interpreted, before calibration: each room arms it at its own budget. */
   private typed: Recipe = normalize(STARTER);
   /** A gun has been typed this run (the starter is held until then). */
@@ -363,6 +411,7 @@ export class Run {
     this.shown = null;
     this.edits = 0;
     this.pins = {};
+    this.boost = 1;
     if (this.active) this.deps.hud.setBudget(null);
     this.begin(seed, opts);
     if (this.progress.phase === 'room') this.enterCombat(true);
@@ -450,6 +499,7 @@ export class Run {
     const before = this.gunTyped ? this.sim.recipe : null;
     const edits = t === '' ? this.edits : edit ? this.edits + 1 : 0;
     let pins: Pins = this.pins;
+    let boost = t === '' || edit ? this.boost : 1;
     try {
       result = t === '' ? { recipe: current, via: 'matcher', ms: 0, coverage: 1, modelMs: null, unreadWords: [], readNotes: [] }
         : await (this.deps.interpret ?? interpretText)(t, from === 'typing' ? undefined : current, this.deps.interpretDeps);
@@ -460,7 +510,13 @@ export class Run {
         const asked = [...(result.asked ?? []), ...(charge !== undefined ? [{ stat: 'charge' as const, factor: 1, set: charge }] : [])];
         pins = pinsAfter(oldPins, edit ? before : null, first, asked);
       }
-      recipe = this.armAt(result.recipe, edits, pins);
+      recipe = this.armAt(result.recipe, edits, pins, boost);
+      // An edit never makes the gun feel weaker: when what it added was paid for out of the shot's damage,
+      // the shot gets its punch back (editBoost; the run's boosts all told stop at EDIT_BOOST_MAX).
+      if (t !== '' && edit && before) {
+        const more = editBoost(before, recipe);
+        if (more > 1) { boost = Math.min(EDIT_BOOST_MAX, boost * more); recipe = this.armAt(result.recipe, edits, pins, boost); }
+      }
     } catch (err) {
       if (gen === this.generation && this.state.phase === 'building') {
         this.pending = null;
@@ -478,6 +534,7 @@ export class Run {
     if (t !== '') {
       this.edits = edits;
       this.pins = pins;
+      this.boost = boost;
       this.ledger = nextLedger(this.ledger, result.budget, edit && this.ledger !== null, BUDGET_TOTAL * tuningMul(edits));
       this.shown = { result, text: t, before: edit ? before : null, after: recipe, tuning: edit ? tuningMul(edits) - tuningMul(edits - 1) : 0 };
       this.state.prompts.push(t);
@@ -715,12 +772,18 @@ export class Run {
     this.stepObjective();
     if (this.state.phase !== 'fighting') return;
 
-    // The room is empty: the next entry comes soon instead of at its time.
-    const empty = this.queued.length === 0 && this.living() === 0 && pendingUnits(this.sim) === 0;
-    if (empty && this.nextWave < this.waves.length) {
-      const due = this.waves[this.nextWave]!.atS - EARLY_GAP_S;
+    // The room is empty, or nearly: the next entry comes soon instead of at its time.
+    const alive = this.living();
+    const settled = this.queued.length === 0 && pendingUnits(this.sim) === 0;
+    const few = settled && alive <= FEW_LEFT && this.state.kind !== 'boss';
+    if (settled && (alive === 0 || few) && this.nextWave < this.waves.length) {
+      const due = this.waves[this.nextWave]!.atS - (alive === 0 ? EARLY_GAP_S : EARLY_FEW_S);
       const clock = this.fightClock();
       if (due > clock) this.skipS += due - clock;
+    }
+    // The room's last one or two commit: they close in and finish the fight (enemies.ts RUSH_*).
+    if (few && this.nextWave >= this.waves.length) {
+      for (const t of this.sim.targets) if (t.alive && t.ai && t.kind !== 'dummy' && !t.carrier) t.ai.rush = true;
     }
     const clock = this.fightClock();
     while (this.nextWave < this.waves.length && this.waves[this.nextWave]!.atS <= clock + EPS) {
@@ -875,7 +938,9 @@ export class Run {
     const budget = w.tune.summonBudget;
     w.tune = tuneFor(this.mods, this.progress.health.maxPips, boss);
     const act = ACT_SPECS[this.progress.act];
-    w.tune.enemyHpMul *= act.enemyHpMul * (this.state.modifiers.includes('plated') ? ARENA_TUNE.platedHpMul : 1);
+    w.tune.enemyHpMul *= act.enemyHpMul * (ACT_HP_TRIM[this.progress.act] ?? 1) * (this.state.modifiers.includes('plated') ? ARENA_TUNE.platedHpMul : 1);
+    // The trim is for the rank and file: a boss keeps the hp its act gives it.
+    w.tune.bossHpMul /= ACT_HP_TRIM[this.progress.act] ?? 1;
     w.tune.enemyFireRateMul *= act.enemyFireMul;
     if (this.setup && isOpener({ act: this.progress.act, step: this.state.step, node: this.setup.node })) w.tune.enemyFireRateMul *= OPENER_FIRE_MUL;
     w.tune.burstPips = act.burstPips;
@@ -898,8 +963,8 @@ export class Run {
     return this.armAt(r, this.edits, this.pins);
   }
 
-  private armAt(r: Recipe, edits: number, pins: Pins): Recipe {
-    return applyPins(armFor(r, this.roomBudget() * tuningMul(edits), this.deps.calibrate), pins);
+  private armAt(r: Recipe, edits: number, pins: Pins, boost = this.boost): Recipe {
+    return boosted(applyPins(armFor(r, this.roomBudget() * tuningMul(edits), this.deps.calibrate), pins), boost);
   }
 
   /** The current room's power budget (act × step × budgetMul), before tuning. */
@@ -1237,11 +1302,11 @@ export class Run {
       this.queued.shift();
       const k = this.spawnCount++;
       // A boss arena says where its boss arrives (rooms.ts BOSS_ARENAS).
-      // The room's opening wave comes from the near band in front of the player (in the fight within a
-      // couple of seconds, never 50 m off); later waves come from anywhere, to flank.
+      // Every wave comes from the near band (in the fight within a couple of seconds, never 50 m off);
+      // the opening wave in front of the player, later ones from any side, to flank.
       const aim = this.sim.player.aim;
       const at = q.kind === 'boss' && this.layout.bossSpawn ? this.layout.bossSpawn
-        : pickSpawn(this.layout, this.sim.player.pos, k, q.opening ? { near: true, facing: [aim[0], 0, aim[2]] } : {});
+        : pickSpawn(this.layout, this.sim.player.pos, k, q.opening ? { near: true, facing: [aim[0], 0, aim[2]] } : { near: true });
       const elite = !q.rank && q.kind !== 'swarm' && q.kind !== 'boss' && hash01(seed, room, k, 7) < chance;
       queueSpawn(this.sim, q.kind, [at[0], 0, at[2]], scaling, SPAWN_TELL_S, q.rank ?? (elite ? 'elite' : undefined), q.affix);
       alive += units;

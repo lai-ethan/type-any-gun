@@ -164,15 +164,24 @@ export function critMultiplier(t: Target): number {
 /** hp × (1 + HP_PER_ROOM × (room − 1)). */
 export const HP_PER_ROOM = 0.1;
 /** Fire rates (shots, shells, sniper and charge cooldowns, heals) × (1 + FIRE_PER_ROOM × (room − 1)). */
-export const FIRE_PER_ROOM = 0.04;
+export const FIRE_PER_ROOM = 0.06;
+/** Movement × (1 + SPEED_PER_ROOM × (room − 1)): later acts close in faster (room 1 is unchanged). */
+export const SPEED_PER_ROOM = 0;
 /** spawnEnemy('swarm') makes this many, in a ring of SWARM_RING metres. */
 export const SWARM_GROUP = 8;
 export const SWARM_RING = 1.2;
 /** Swarm units nearer the player than this stop chasing and take a slot round it. */
 export const SURROUND_FROM = 7;
 /** Shooters stay between these distances from the player (xz), circling at SHOOTER_STRAFE × speed. */
-export const SHOOTER_MIN = 12;
-export const SHOOTER_MAX = 22;
+/** Shooters hold this band from the player: inside most guns' effective range (a shotgun's reach is about 15 m). */
+export const SHOOTER_MIN = 8;
+export const SHOOTER_MAX = 15;
+/** Rushing (EnemyAI.rush: the room's last one or two): this much faster, and shooters close to this band. */
+export const RUSH_SPEED = 1.35;
+/** Shooters do not fire at a player closer than this (m): the orb would land before it could be seen. */
+export const SHOOTER_POINT_BLANK = 3.5;
+export const RUSH_MIN = 4;
+export const RUSH_MAX = 8;
 export const SHOOTER_STRAFE = 0.7;
 export const SHOOTER_FIRE_S = 2;
 /** The last this many seconds before a shooter's orb, it shows a wind-up ring (world telegraph 'lunge'). */
@@ -268,12 +277,20 @@ export const MAX_ENEMY_SPEED = 26;
 export const SEPARATION_GAP = 0.7;
 /** Contact reaches this far past the closest an enemy may stand. */
 export const CONTACT_SLACK = 0.1;
-/** Seconds an enemy must stay in contact, without a break, before its hit lands (enemy time). */
+/**
+ * Seconds an enemy must stay in contact, without a break, before its hit lands (enemy time). Every
+ * melee attack is wound up at least this long (the renderer shows the wind-up on the body and a ring
+ * at its feet); a lunge or a dash already told (ACT_GO) lands on touch.
+ */
 export const CONTACT_WINDUP_S: Record<SpawnKind, number> = {
-  chaser: 0, shooter: 0, shield: 0.3, swarm: 0.5, boss: 0, bomber: 0.2, sniper: 0.2, splitter: 0, splitling: 0.4, charger: 0, healer: 0.3,
+  chaser: 0.4, shooter: 0.4, shield: 0.45, swarm: 0.5, boss: 0.4, bomber: 0.4, sniper: 0.4, splitter: 0.4, splitling: 0.4, charger: 0.4, healer: 0.4,
 };
-/** Horizontal clearance kept between an enemy's body and the player's. */
-export const MIN_GAP = 0.6;
+/** After a contact hit an enemy waits this long (enemy seconds) before it may wind up again. */
+export const ATTACK_COOLDOWN_S = 1.2;
+/** A connecting melee hit from the player staggers a (non-boss) enemy this long: its wind-up is lost and it cannot start another. */
+export const MELEE_STAGGER_S = 0.45;
+/** Horizontal clearance kept between an enemy's body and the player's: melee enemies attack from just outside arm's reach. */
+export const MIN_GAP = 1.0;
 /** Speed of the knockback after a contact hit, m/s, and how long the enemy stops chasing. */
 export const KNOCKBACK_SPEED = 15;
 export const KNOCKBACK_S = 0.5;
@@ -503,7 +520,7 @@ function newAI(sim: Sim, kind: SpawnKind, room: number, rank: EnemyRank | undefi
   const ai: EnemyAI = {
     room, fireS: 0, spawnS: 0, strafe: 1, bursts: 0, recoilS: 0, safeX: NaN, safeZ: NaN, contactS: 0,
     act: ACT_IDLE, actS: 0, actX: 0, actY: 0, actZ: 0, phase: 1, hover,
-    speedMul: (rk?.speed ?? 1) * tuneOf(sim).enemySpeedMul, fireMul: (rk?.fire ?? 1) * (1 + FIRE_PER_ROOM * (room - 1)) * tuneOf(sim).enemyFireRateMul,
+    speedMul: (rk?.speed ?? 1) * (1 + SPEED_PER_ROOM * (room - 1)) * tuneOf(sim).enemySpeedMul, fireMul: (rk?.fire ?? 1) * (1 + FIRE_PER_ROOM * (room - 1)) * tuneOf(sim).enemyFireRateMul,
   };
   // Staggered so a pack does not act in step: the room's own seeded stream only.
   const rng = worldOf(sim).rng;
@@ -541,6 +558,7 @@ function setFocus(sim: Sim): void {
 export function stepEnemies(sim: Sim, events: SimEvent[]): void {
   const w = worldOf(sim);
   setFocus(sim);
+  gapNow = sim.player.pos[1] > 0.3 ? RAISED_GAP : MIN_GAP;
   w.feed.length = 0;
   const targets = sim.targets;
   let wr = 0;
@@ -796,7 +814,8 @@ function stepEnemy(sim: Sim, w: World, t: Target, edt: number, events: SimEvent[
   const uz = d > EPS ? pdz / d : 0;
   let stagger = 1;
   if (t.staggerS !== undefined && t.staggerS > 0) { t.staggerS = Math.max(0, t.staggerS - dt); stagger = HIT_STAGGER_SLOW; }
-  const speed = ENEMY_STATS[kind].speed * (ai.speedMul ?? 1) * (ai.enraged ? LAST_STAND_SPEED : 1) * w.mods.enemySpeed * statusSpeed(sim, t) * stagger;
+  const speed = ENEMY_STATS[kind].speed * (ai.speedMul ?? 1) * (ai.enraged ? LAST_STAND_SPEED : ai.rush ? RUSH_SPEED : 1) * w.mods.enemySpeed * statusSpeed(sim, t) * stagger;
+  if ((ai.cooldownS ?? 0) > 0) ai.cooldownS = Math.max(0, ai.cooldownS! - dt);
   const fireMul = ai.fireMul ?? 1;
   // First notice of the player (in sight within ALERT_RANGE_M, or close): one 'alert' for audio and the renderer.
   if (!ai.alerted && !charmed && (d < ALERT_NEAR_M || (d < ALERT_RANGE_M && canSee(sim, t)))) {
@@ -915,10 +934,12 @@ function stepEnemy(sim: Sim, w: World, t: Target, edt: number, events: SimEvent[
       }
       case 'shooter': {
         const seen = canSee(sim, t);
-        band(SHOOTER_MIN, SHOOTER_MAX, seen);
+        if (ai.rush) band(RUSH_MIN, RUSH_MAX, seen);
+        else band(SHOOTER_MIN, SHOOTER_MAX, seen);
         ai.fireS -= dt;
         if (ai.fireS <= EPS) {
-          if (seen) {
+          // Never point-blank: a shot from this close could not be read or dodged (it backs off first).
+          if (seen && d >= SHOOTER_POINT_BLANK) {
             ai.fireS += SHOOTER_FIRE_S / fireMul;
             fireAimed(sim, t, ORB_SPEED, ORB_RADIUS, SHOOTER_LEAD, t.rank ? 3 : 1, 0.12, events);
           } else ai.fireS = 0.3;
@@ -1047,11 +1068,15 @@ function stepEnemy(sim: Sim, w: World, t: Target, edt: number, events: SimEvent[
     if (other && touching(t, other)) dealDamage(sim, other, CHARM_DPS * dt, events, false);
     return;
   }
-  if (!touchesPlayer(sim, t)) ai.contactS = 0;
+  // A lunge or a dash (already told) lands on touch; any other touch winds up first, and not again
+  // until its cooldown (after a hit, or a melee stagger) has run out.
+  const going = ai.act === ACT_GO;
+  if (!touchesPlayer(sim, t) || ((ai.cooldownS ?? 0) > 0 && !going)) ai.contactS = 0;
   else {
     ai.contactS += dt;
-    if (ai.contactS >= CONTACT_WINDUP_S[kind] - EPS && hitPlayer(sim, events, t.pos)) {
+    if (ai.contactS >= (going ? 0 : CONTACT_WINDUP_S[kind]) - EPS && hitPlayer(sim, events, t.pos)) {
       ai.contactS = 0;
+      ai.cooldownS = ATTACK_COOLDOWN_S;
       if (active(sim, 'thorns')) {
         const tp = buffPower(sim, 'thorns');
         dealDamage(sim, t, THORNS_DAMAGE[0] + (THORNS_DAMAGE[1] - THORNS_DAMAGE[0]) * tp, events, true);
@@ -1160,8 +1185,14 @@ function capsuleD2(sim: Sim, x: number, y: number, z: number): number {
 
 /** The closest an enemy's centre may stand to the player, horizontally. */
 function minDist(t: Target): number {
-  return PLAYER_RADIUS + t.radius + MIN_GAP;
+  return PLAYER_RADIUS + t.radius + gapNow;
 }
+/**
+ * The gap kept this step: MIN_GAP on the ground; RAISED_GAP while the player stands up on
+ * something (a crate top, a spire: there may be no floor MIN_GAP away for a climber to stand on).
+ */
+let gapNow = MIN_GAP;
+export const RAISED_GAP = 0.6;
 
 /**
  * Horizontal contact: within minDist + CONTACT_SLACK, its body overlapping the
@@ -1187,6 +1218,30 @@ function touchesPlayer(sim: Sim, t: Target): boolean {
 
 /** touchesPlayer aims its clear-line check no lower than this above the player's feet (just above what they stand on). */
 const CONTACT_FEET = 0.05;
+
+/**
+ * A connecting melee hit from the player: a (non-boss, non-mini-boss) enemy loses its contact
+ * wind-up, cannot start another for MELEE_STAGGER_S, drops a lunge it was telling, and is shoved
+ * back a little. Close-range guns get a fair exchange instead of trading hits.
+ */
+export function staggerEnemy(sim: Sim, t: Target): void {
+  const ai = t.ai;
+  if (!ai || !t.alive || t.kind === 'boss' || t.kind === 'dummy' || t.rank === 'miniboss') return;
+  ai.contactS = 0;
+  ai.cooldownS = Math.max(ai.cooldownS ?? 0, MELEE_STAGGER_S);
+  if (ai.act === ACT_TELL && kindOf(t) === 'chaser') { ai.act = ACT_IDLE; ai.fireS = Math.max(ai.fireS, MELEE_STAGGER_S); }
+  const p = sim.player.pos;
+  const dx = t.pos[0] - p[0];
+  const dz = t.pos[2] - p[2];
+  const d = Math.hypot(dx, dz);
+  if (d > EPS && ai.act !== ACT_GO) {
+    t.vel[0] = (dx / d) * STAGGER_PUSH;
+    t.vel[2] = (dz / d) * STAGGER_PUSH;
+    ai.recoilS = Math.max(ai.recoilS, MELEE_STAGGER_S * 0.5);
+  }
+}
+/** The shove of a melee stagger, m/s (decays at STEER_RATE). */
+export const STAGGER_PUSH = 5;
 
 /** After a contact hit: an impulse away from the player and a pause in chasing. */
 function knockBack(sim: Sim, t: Target, ai: EnemyAI): void {

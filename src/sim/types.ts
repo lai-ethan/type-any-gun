@@ -89,6 +89,10 @@ export interface EnemyAI {
   alerted?: boolean;
   /** Seconds this enemy has been in contact with the player without a break (contact wind-up). */
   contactS: number;
+  /** Seconds before this enemy may start another contact wind-up (after it hit, or was staggered by a melee hit). */
+  cooldownS?: number;
+  /** The room's last one or two (the run sets it): it commits, closing to short range and moving faster (RUSH_*). */
+  rush?: boolean;
   /** warding affix: seconds until it wards its allies again. */
   wardS?: number;
   /**

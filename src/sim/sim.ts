@@ -23,7 +23,7 @@ import { stepCompanions } from './companions';
 import { sweepSphereAABBInto, sweepSphereExit, sweepSphereSphere } from './collide';
 import { MAX_PIPS, dealDamage } from './effect-handlers';
 import { afterStep, fireTrigger, stepStatuses, targetDamageTaken } from './effects';
-import { ARMORED_TAKEN, PLAYER_INVULN_S, blockShot, critMultiplier, headHit, headZone, hitPlayer, shieldBlocks, shotNoise, staggerHit, stepEnemies, sweepPlayerShot } from './enemies';
+import { ARMORED_TAKEN, PLAYER_INVULN_S, blockShot, critMultiplier, headHit, headZone, hitPlayer, shieldBlocks, shotNoise, staggerEnemy, staggerHit, stepEnemies, sweepPlayerShot } from './enemies';
 import {
   BOOMERANG_HOME_LIFE, FLIGHT_AIRDROP, FLIGHT_BOOMERANG, FLIGHT_ORBITING, FLIGHT_SLIDING, ORBIT_MAX, canHitTarget, flightHitTarget, flightHitWall, ignoresSolids, ignoresWalls, initFlight, joinRing, stepFlight,
 } from './flight';
@@ -560,6 +560,8 @@ export class Sim {
     events.push(hit);
     this.trigger(s.recipe, 'onHit', pos, s.vel, s.depth, events, tg, s, damage);
     if (crit) this.trigger(s.recipe, 'onHeadshot', pos, s.vel, s.depth, events, tg, s, damage);
+    // A connecting melee swing staggers what it cuts (enemies.ts staggerEnemy).
+    if (!s.hostile && s.recipe.emitter.kind === 'melee' && tg.hp > 0) staggerEnemy(this, tg);
     if (tg.hp <= 0 && tg.alive) {
       tg.hp = 0;
       tg.alive = false;

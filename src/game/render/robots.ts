@@ -130,10 +130,11 @@ export function windup(tg: Target): number {
     return clamp01(1 - (ai.actS ?? 0) / tell);
   }
   const kind = tg.kind as EnemyKind;
-  if (kind === 'shooter') return ai.fireS > 0 ? clamp01(1 - ai.fireS / 0.8) : 0;
-  if (kind === 'boss') return ai.fireS > 0 ? clamp01(1 - ai.fireS / 1.2) : 0;
-  const w = CONTACT_WINDUP_S[real] ?? 0;
-  return w > 0 ? clamp01(ai.contactS / w) : 0;
+  const cw = CONTACT_WINDUP_S[real] ?? 0;
+  const contact = cw > 0 ? clamp01(ai.contactS / cw) : 0;
+  if (kind === 'shooter') return Math.max(contact, ai.fireS > 0 ? clamp01(1 - ai.fireS / 0.8) : 0);
+  if (kind === 'boss') return Math.max(contact, ai.fireS > 0 ? clamp01(1 - ai.fireS / 1.2) : 0);
+  return contact;
 }
 
 /** Overshooting ease for the spawn pop: 0 → 1 with a bump above 1 near the end. */

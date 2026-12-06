@@ -19,7 +19,8 @@ describe('windup', () => {
 
   it('follows contact wind-up and telling actions', () => {
     expect(windup(enemy('swarm', { contactS: 0.2 }))).toBeGreaterThan(0.3);
-    expect(windup(enemy('chaser', { contactS: 1 }))).toBe(0); // chasers have no contact wind-up
+    expect(windup(enemy('chaser', { contactS: 0.2 }))).toBeCloseTo(0.5); // every contact attack winds up (0.4 s for a chaser)
+    expect(windup(enemy('shooter', { contactS: 0.4, fireS: 2 }))).toBe(1);
     expect(windup(enemy('chaser', { act: 1, actS: 0 }))).toBe(1);
     expect(windup(enemy('chaser', { act: 1, actS: 0.4 }, 'charger'))).toBeGreaterThan(0.3);
   });

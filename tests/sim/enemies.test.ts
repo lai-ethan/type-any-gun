@@ -3,7 +3,7 @@ import { STARTER, normalize, type Recipe } from '../../src/recipe/schema';
 import { DT, EYE_HEIGHT, Sim, type SimConfig } from '../../src/sim/sim';
 import { fireTrigger } from '../../src/sim/effects';
 import {
-  BOSS_RING, CHARM_DPS, CONTACT_WINDUP_S, ENEMY_STATS, HP_PER_ROOM, MAX_ORBS, MIN_GAP, ORB_RADIUS, ORB_SPEED, PLAYER_RADIUS, SHOOTER_FIRE_S,
+  ATTACK_COOLDOWN_S, BOSS_RING, CHARM_DPS, CONTACT_WINDUP_S, ENEMY_STATS, HP_PER_ROOM, MAX_ORBS, MIN_GAP, ORB_RADIUS, ORB_SPEED, PLAYER_RADIUS, SHOOTER_FIRE_S,
   SHOOTER_MAX, SHOOTER_MIN, SWARM_GROUP, hitPlayer, spawnEnemy,
 } from '../../src/sim/enemies';
 import type { AABB, FireInput, SimEvent, Target, Vec3 } from '../../src/sim/types';
@@ -102,7 +102,7 @@ describe('enemies: chaser and the player', () => {
     expect(s.player.pips).toBe(3);
   });
 
-  it('invulnerability holds for 1 s against an enemy kept in contact', () => {
+  it('invulnerability and the attacker\'s cooldown hold off a second hit for at least 1 s against an enemy kept in contact', () => {
     const s = sim();
     const c = byId(s, spawnEnemy(s, 'chaser', [0, 0, -8], 1));
     for (let i = 0; i < 300 && s.player.pips === 5; i++) s.step(IDLE);
@@ -110,11 +110,14 @@ describe('enemies: chaser and the player', () => {
     // Hold it at touching distance from now on.
     const gap = PLAYER_RADIUS + c.radius + MIN_GAP;
     const hurts: number[] = [];
-    for (let i = 0; i < 70; i++) {
+    for (let i = 0; i < 120; i++) {
       c.pos[0] = 0; c.pos[2] = -gap; c.vel[0] = 0; c.vel[2] = 0;
       if (count(s.step(IDLE), 'playerHurt') > 0) hurts.push(i);
     }
-    expect(hurts).toEqual([59]);
+    // The cooldown runs out, then a fresh wind-up: ATTACK_COOLDOWN_S + CONTACT_WINDUP_S after the first hit.
+    expect(hurts.length).toBe(1);
+    expect(hurts[0]! * DT).toBeGreaterThanOrEqual(1 - 1e-9);
+    expect(hurts[0]! * DT).toBeCloseTo(ATTACK_COOLDOWN_S + CONTACT_WINDUP_S.chaser, 1);
   });
 
   it('a contact hit knocks the enemy back at least 2 m within 0.5 s, also when absorbed', () => {
@@ -142,8 +145,8 @@ describe('enemies: chaser and the player', () => {
     expect(s.player.pips).toBe(4);
   });
 
-  it('keeps the nearest surface of every enemy at least 1.0 m from the player (the camera axis)', () => {
-    expect(PLAYER_RADIUS + MIN_GAP).toBeGreaterThanOrEqual(1.0 - 1e-9);
+  it('keeps the nearest surface of every enemy at least 1.4 m from the player (the camera axis): melee attacks from just outside arm\'s reach', () => {
+    expect(PLAYER_RADIUS + MIN_GAP).toBeGreaterThanOrEqual(1.4 - 1e-9);
     const s = sim();
     s.player.invulnS = 1e9;
     spawnEnemy(s, 'chaser', [0, 0, -8], 1);
@@ -155,8 +158,8 @@ describe('enemies: chaser and the player', () => {
       s.step(IDLE);
       for (const t of s.targets) if (t.alive) closest = Math.min(closest, xzDist(t.pos, s.player.pos) - t.radius);
     }
-    expect(closest).toBeGreaterThanOrEqual(1.0 - 1e-9);
-    expect(closest).toBeLessThan(1.1); // they do come right up to the gap
+    expect(closest).toBeGreaterThanOrEqual(1.4 - 1e-9);
+    expect(closest).toBeLessThan(1.5); // they do come right up to the gap
   });
 
   it('contact still lands from the keep-out distance for every kind that chases', () => {
@@ -169,8 +172,8 @@ describe('enemies: chaser and the player', () => {
     }
   });
 
-  it('swarm and shield contact winds up before it lands; chasers hit at once', () => {
-    expect(CONTACT_WINDUP_S).toMatchObject({ chaser: 0, shooter: 0, shield: 0.3, swarm: 0.5, boss: 0 });
+  it('every contact attack winds up at least 0.35 s before it lands (the body and a ring show it)', () => {
+    for (const k of Object.keys(CONTACT_WINDUP_S) as (keyof typeof CONTACT_WINDUP_S)[]) expect(CONTACT_WINDUP_S[k], k).toBeGreaterThanOrEqual(0.35);
     for (const kind of ['chaser', 'shield'] as const) {
       const s = sim();
       const id = spawnEnemy(s, kind, [0, 0, -1], 1);
