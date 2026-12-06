@@ -206,11 +206,11 @@ describe('review findings, each as its own prompt', () => {
   });
 
   it.each([
-    ['angry chickens', 'homing'], ['a cat', 'homing'], ['spaghetti', 'sticky'], ['banana that yells', 'boomerang'],
+    ['angry chickens', 'straight'], ['a cat', 'straight'], ['spaghetti', 'sticky'], ['banana that yells', 'boomerang'],
   ])('%s has a behaviour of its own (%s)', async (text, flight) => {
     const r = await matchRecipe(text);
     expect(r.projectile.flight).toContain(flight);
-    // Round-4 ruling: no unasked status; a cat's behaviour is its chase (rules only where the words or nature give one).
+    // Owner ruling: a creature shot that does not land and stay flies straight (creatures.ts); a cat is its look.
     if (text !== 'a cat') expect(r.rules.length).toBeGreaterThan(0);
   });
 

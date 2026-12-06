@@ -6,6 +6,7 @@
 import { STARTER, normalize, type Recipe } from '../recipe/schema';
 import { describe } from '../recipe/describe';
 import { lostIdeas, nameWithout } from './replaced';
+import { creatureSaid } from './creatures';
 import type { Budget } from '../balance/ledger';
 import { knowsWord, matchDetailed, type Embedder, type MatchDetail } from './matcher';
 import { readBack, type ReadSpan } from './readback';
@@ -158,6 +159,20 @@ function sayReplaced(o: Outcome, text: string, previous: Recipe): Outcome {
   return { ...o, recipe, readback, replaced: lost, readNotes: [said, ...o.readNotes] };
 }
 
+/** A creature shot's row says which it is: it lands and chases, or it flies straight like a bullet (creatures.ts). */
+function sayCreature(o: Outcome): Outcome {
+  const c = creatureSaid(o.recipe);
+  if (!c || !o.readback) return o;
+  const stem = c.creature.slice(0, Math.min(4, c.creature.length));
+  let done = false;
+  const readback = o.readback.map((x) => {
+    if (done || (x.status !== 'applied' && x.status !== 'guess') || !x.text.toLowerCase().split(/\s+/).some((w) => w.startsWith(stem))) return x;
+    done = true;
+    return { ...x, became: `${x.became.replace(/^homing shots, /, '')} (${c.said})` };
+  });
+  return done ? { ...o, readback } : o;
+}
+
 async function run(input: unknown, previousInput: unknown, deps: InterpretDeps): Promise<Outcome> {
   const text = cut(typeof input === 'string' ? input.trim() : '', MAX_TEXT);
   const previous = isObj(previousInput) ? finish(previousInput) : undefined;
@@ -195,6 +210,7 @@ export async function interpret(text: string, previous: Recipe | undefined, deps
     const t = cut(typeof text === 'string' ? text.trim() : '', MAX_TEXT);
     if (t !== '') result = await withReadback(result, t, isObj(previous) ? finish(previous) : undefined, d);
     if (t !== '' && isObj(previous)) result = sayReplaced(result, t, finish(previous));
+    if (t !== '') result = sayCreature(result);
     delete result.detail;
   } catch {
     result = { recipe: finish(isObj(previous) ? previous : STARTER), via: 'matcher', coverage: 0, modelMs: null, unreadWords: [], readNotes: [] };

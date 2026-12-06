@@ -210,7 +210,7 @@ describe('blades, swords and other objects do what they are', () => {
   });
 
   it.each([['shoots arrows', 'piercing'], ['arrow gun', 'piercing'], ['shoots nails', 'piercing'], ['nail gun', 'piercing'],
-    ['shoots spears', 'piercing'], ['shoots birds', 'homing'], ['shoots stars', 'homing'], ['shuriken gun', 'piercing'],
+    ['shoots spears', 'piercing'], ['shoots birds', 'straight'], ['shoots stars', 'homing'], ['shuriken gun', 'piercing'],
     ['shoots cards', 'piercing'], ['shoots darts', 'piercing']] as const)('%s → %s', async (p, flight) => {
     expect((await matchRecipe(p)).projectile.flight).toContain(flight);
   });
@@ -233,7 +233,7 @@ const SWEEP = [
   'shoots molotovs', 'shoots swords', 'shoots arrows', 'shoots bubbles', 'shoots nails', 'shoots drones', 'shoots knives',
   'shoots axes', 'shoots spears', 'shoots rocks', 'shoots discs', 'shoots needles', 'shoots hammers', 'shoots spikes',
   'shoots bats', 'shoots skulls', 'shoots darts', 'shoots frisbees', 'shoots bowling balls', 'shoots crystals', 'shoots stars',
-  'shoots asteroids', 'shoots vines', 'shoots thorns', 'shoots sharks', 'shoots piranhas', 'shoots birds', 'shoots eggs',
+  'shoots asteroids', 'shoots vines', 'shoots thorns', 'shoots sharks', 'shoots piranhas', 'shoots eggs',
   'shoots coins', 'shoots cards', 'shoots scythes', 'shoots cleavers', 'shoots chainsaws', 'sword gun', 'drone gun', 'nail gun',
   'bubble gun', 'arrow gun', 'shuriken gun', 'shuriken launcher', 'disc gun', 'molotov gun', 'turret gun', 'turret launcher',
   'axe gun', 'knife gun', 'a gun that rebounds', 'a gun that blinds', 'a gun that bleeds', 'a gun that cuts', 'a gun that slices',

@@ -23,6 +23,7 @@ import { NAMER_WORDS, shortName, singular, type NameParts } from './name';
 import { applyStats, readStats, type StatChange } from './stats';
 import { mechanicsOf, meleeBody, onlyFiller as onlyMechanicFiller, plainEffects } from './mechanics';
 import { readIntent, type IntentNote } from './intent';
+import { creatureFlight } from './creatures';
 import { withFrame } from './frame';
 
 export { LEXICON, NAMER_WORDS };
@@ -764,7 +765,8 @@ export async function matchDetailed(text0: string, opts: MatchOptions = {}): Pro
   const intent = readIntent(text0, (w) => knownWord(w) || realWord(w));
   const d = await matchPlain(intent.text, opts);
   // What the gun looks like in the hand (frame.ts): the weapon class, its barrels, attachments, colours.
-  const recipe = withFrame(text0, intent.text, opts.previous, d.recipe);
+  // A creature shot chases only when it lands and stays (creatures.ts).
+  const recipe = creatureFlight(text0, opts.previous, withFrame(text0, intent.text, opts.previous, d.recipe));
   const notes = intent.notes.map((n) => `${n.words.join(' ')}: ${n.note}`);
   // An edit whose look already was what it asks ("make it red" on a red gun) changed nothing: say so.
   let noChange = d.noChange;
