@@ -237,3 +237,4 @@ export * from './starts';
 export * from './summary';
 export * from './tutorial';
 export * from './xp';
+export * from './nodetext';

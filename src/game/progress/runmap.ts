@@ -3,7 +3,10 @@
 //
 // Guarantees (validateActMap checks them; generateActMap retries until they hold):
 // - every step has 2 or 3 nodes; every node has an edge in and (but the last
-//   step) an edge out; every last-step node leads to the boss;
+//   step) at least TWO edges out, so every non-boss step is a real choice;
+//   every last-step node leads to the boss;
+// - variety: no step is all one node type (but act 1's step 0, the tutorial
+//   fight the run picks for the player), and no node's options are all one type;
 // - from EVERY first-step node, at least one Rest and at least one Workshop are
 //   reachable (no early choice locks the player out of healing or shopping);
 // - no edge joins two Elites within the first three steps (steps 0–2);
@@ -85,16 +88,17 @@ function buildEdges(rng: Rng, steps: MapNode[][]): void {
   for (let s = 0; s < steps.length - 1; s++) {
     const a = steps[s]!;
     const b = steps[s + 1]!;
-    // Each node links to the node(s) at its relative position; then every node in b gets an incoming edge.
+    // Each node links to the node at its relative position and to a neighbour of it (every
+    // step has at least two nodes, so every node has at least two ways on).
     for (const n of a) {
       const pos = a.length === 1 ? 0.5 : n.lane / (a.length - 1);
       const centre = Math.round(pos * (b.length - 1));
       n.next = [b[centre]!.id];
-      if (rng.next() < 0.55) {
-        const side = centre + (rng.next() < 0.5 ? -1 : 1);
-        const other = b[Math.max(0, Math.min(b.length - 1, side))]!;
-        if (!n.next.includes(other.id)) n.next.push(other.id);
-      }
+      const sides = [centre - 1, centre + 1].filter((i) => i >= 0 && i < b.length);
+      const side = sides.length === 1 ? sides[0]! : sides[rng.next() < 0.5 ? 0 : 1]!;
+      n.next.push(b[side]!.id);
+      // A middle node of three sometimes reaches all three.
+      if (sides.length === 2 && rng.next() < 0.3) n.next.push(b[sides.find((i) => i !== side)!]!.id);
     }
     for (const m of b) {
       if (a.some((n) => n.next.includes(m.id))) continue;
@@ -102,6 +106,13 @@ function buildEdges(rng: Rng, steps: MapNode[][]): void {
       const pos = b.length === 1 ? 0.5 : m.lane / (b.length - 1);
       const near = a[Math.round(pos * (a.length - 1))]!;
       near.next.push(m.id);
+    }
+    // Options of one kind only are no choice: add the nearest node of another kind.
+    for (const n of a) {
+      const kinds = new Set(n.next.map((id) => b.find((q) => q.id === id)!.type));
+      if (kinds.size > 1) continue;
+      const other = b.filter((q) => !kinds.has(q.type)).sort((x, y) => Math.abs(x.lane - n.lane) - Math.abs(y.lane - n.lane))[0];
+      if (other) n.next.push(other.id);
     }
     for (const n of a) n.next.sort((x, y) => steps[s + 1]!.findIndex((q) => q.id === x) - steps[s + 1]!.findIndex((q) => q.id === y));
   }
@@ -127,8 +138,12 @@ export function validateActMap(map: ActMap, opts: MapOptions = {}): string[] {
   if (map.steps.length !== STEPS_PER_ACT) errs.push(`has ${map.steps.length} steps`);
   map.steps.forEach((step, s) => {
     if (step.length < 2 || step.length > 3) errs.push(`step ${s} has ${step.length} nodes`);
+    if (!(map.act === 1 && s === 0) && new Set(step.map((n) => n.type)).size < 2) errs.push(`step ${s} is all ${step[0]?.type}`);
     for (const n of step) {
       if (s < map.steps.length - 1 && n.next.length === 0) errs.push(`${n.id} leads nowhere`);
+      if (s < map.steps.length - 1 && n.next.length === 1) errs.push(`${n.id} offers one way on`);
+      if (s < map.steps.length - 1 && map.steps[s + 1]!.some((q) => q.type !== byId.get(n.next[0]!)?.type)
+        && new Set(n.next.map((id) => byId.get(id)?.type)).size === 1) errs.push(`${n.id} offers one kind of node`);
       if (s === map.steps.length - 1 && n.next.length !== 0) errs.push(`${n.id} on the last step has edges`);
       for (const id of n.next) if (byId.get(id)?.step !== s + 1) errs.push(`${n.id} → ${id} skips a step`);
       if (s > 0 && !map.steps[s - 1]!.some((p) => p.next.includes(n.id))) errs.push(`${n.id} has no way in`);
@@ -171,6 +186,16 @@ function attempt(rng: Rng, act: ActNumber, biome: Biome, seed: number, objective
     for (let i = 1; i < row.length; i++) {
       const n = row[i]!;
       if (!isCombat(n.type) && row.slice(0, i).some((m) => m.type === n.type)) { n.type = 'fight'; delete n.objective; }
+    }
+    // A step of one type is no choice (but act 1's opening fight): the last node becomes another type.
+    if (!(s === 0 && act === 1) && row.every((n) => n.type === row[0]!.type)) {
+      const last = row[row.length - 1]!;
+      const weights = { ...STEP_WEIGHTS[s]! };
+      weights[last.type] = 0;
+      for (const t of Object.keys(weights) as NodeType[]) if (!isCombat(t) && row.some((m) => m.type === t)) weights[t] = 0;
+      last.type = pickWeighted(rng, Object.keys(weights) as NodeType[], (t) => weights[t]) ?? 'fight';
+      delete last.objective;
+      if (last.type === 'challenge') last.objective = objectives[Math.floor(rng.next() * objectives.length)];
     }
     steps.push(row);
   }
@@ -216,7 +241,7 @@ function fallbackMap(seed: number, act: ActNumber, biome: Biome): ActMap {
   const rng = makeRng(hashSeed(seed, 'fallback', act));
   const counts = [3, 2, 3, 2, 3];
   const types: NodeType[][] = [
-    ['fight', 'fight', 'fight'], ['workshop', 'fight'], shuffled(rng, ['elite', 'fight', 'cache']), ['rest', 'fight'], shuffled(rng, ['fight', 'rest', 'workshop']),
+    act === 1 ? ['fight', 'fight', 'fight'] : ['fight', 'cache', 'fight'], ['workshop', 'fight'], shuffled(rng, ['elite', 'fight', 'cache']), ['rest', 'fight'], shuffled(rng, ['fight', 'rest', 'workshop']),
   ];
   const steps: MapNode[][] = counts.map((c, s) => Array.from({ length: c }, (_, lane) => ({
     id: `a${act}s${s}n${lane}`, step: s, lane, type: types[s]![lane]!, next: [], seed: hashSeed(seed, act, s, lane),
