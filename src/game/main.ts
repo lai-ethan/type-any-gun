@@ -48,6 +48,8 @@ import { gunLayout } from './render/gunparts';
 import { GameScene, type ArenaLayout } from './render/scene';
 import { ShotLayer } from './render/shots';
 import { desperationLook } from './render/flightfx';
+import { CamFeel } from './render/camfeel';
+import { SpeedLines } from './render/speedlines';
 
 /** Sim steps per frame at most; a longer stall is dropped rather than caught up. */
 const MAX_STEPS = 5;
@@ -71,6 +73,9 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   const gun = new GunView(view.camera);
   const fx = new Fx(view.scene, view.camera);
   const audio = new GunAudio();
+  // Camera feel on top of the player's motion (camfeel.ts): FOV curve, slide drop and roll, landing thump, speed lines.
+  const camFeel = new CamFeel();
+  const speedLines = new SpeedLines(view.camera);
   // The newer flights' moments (shots.ts): an airdrop's whistle and impact, a phasing shot slipping into a wall.
   shots.onCue = {
     airdropFall(_pos, fallS) { audio.airdropFall(fallS); },
@@ -360,7 +365,9 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     const sim = cur.sim;
     const { move, fire } = stepInput();
     stepPlayer(me, move, cur.layout.solids, ARENA_BOUNDS, DT);
-    audio.onMove(motionOf(me).events);
+    const moveEvents = motionOf(me).events;
+    audio.onMove(moveEvents);
+    for (const ev of moveEvents) if (ev.t === 'land') camFeel.land(ev.impact);
     // Position, velocity, aim, airborne, and the dash's moment of invulnerability.
     syncToSim(me, sim.player);
     noteNearestOrb(sim);
@@ -516,19 +523,22 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     const s = fx.shakePos;
     const sim = active().sim;
     // eyeOffset: head bob, landing dip and crouch (player.ts); the renderer may read the rest of motionOf(me).
-    eye[0] = me.pos[0] + s.x; eye[1] = me.pos[1] + PLAYER.eyeHeight + motionOf(me).eyeOffset + s.y; eye[2] = me.pos[2] + s.z;
     const mo = motionOf(me);
-    view.setFovKick(mo.fovKick);
+    // Sideways speed across the view (right = (cos yaw, 0, -sin yaw)): a slide cants away from it.
+    camFeel.step(dt, mo, me.vel[0] * Math.cos(input.yaw) - me.vel[2] * Math.sin(input.yaw));
+    eye[0] = me.pos[0] + s.x; eye[1] = me.pos[1] + PLAYER.eyeHeight + mo.eyeOffset + camFeel.drop + s.y; eye[2] = me.pos[2] + s.z;
+    view.setFovKick(Math.max(mo.fovKick, camFeel.fov));
+    speedLines.update(dt, dead() ? 0 : camFeel.lines, mo.hSpeed, Math.tan((view.camera.fov * Math.PI) / 360), view.camera.aspect);
     view.setDarkness(mode === 'run' && run.state.modifiers.includes('darkness'));
     updateArrows(eye, input.yaw, input.pitch);
     // The shots are drawn against this frame's camera and gun: a gun's shot leaves its barrel.
-    const yaw = input.yaw + fx.shakeYaw, pitch = input.pitch + fx.shakePitch;
-    view.pose(eye, yaw, pitch, mo.strafeTilt);
+    const yaw = input.yaw + fx.shakeYaw, pitch = input.pitch + fx.shakePitch + camFeel.pitch;
+    view.pose(eye, yaw, pitch, camFeel.roll);
     gun.muzzle.getWorldPosition(muzzleW);
     shots.setSolids(active().layout.solids);
     shots.sync(sim.shots, eyeW.set(eye[0], eye[1], eye[2]), muzzleW);
     // Robots animate on the effects' clock: a kill's hit-stop slows them too.
-    view.render(eye, yaw, pitch, sim.targets, dt * fx.timeScale, sim.orbs, mo.strafeTilt, worldOf(sim));
+    view.render(eye, yaw, pitch, sim.targets, dt * fx.timeScale, sim.orbs, camFeel.roll, worldOf(sim));
   }
 
   let last = performance.now();
