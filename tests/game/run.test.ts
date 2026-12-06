@@ -344,9 +344,12 @@ describe('Run: pips and death', () => {
     await reach(r, 1);
     r.run.sim.player.pips = 2;
     clearRoom(r.run);
+    // A pip dropped in the room is taken at the clear (endFight); nothing else changes them.
+    const atClear = r.run.sim.player.pips;
+    expect(atClear).toBeLessThan(5);
     await r.run.answer('x');
     expect(r.run.state.room).toBe(2);
-    expect(r.run.sim.player.pips).toBe(2);
+    expect(r.run.sim.player.pips).toBe(atClear);
   });
 
   it('+1 pip after the boss, capped at 5', async () => {

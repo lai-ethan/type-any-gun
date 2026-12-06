@@ -21,7 +21,7 @@
 
 import { interpret as interpretText, type InterpretDeps, type InterpretResult } from '../interpret/index';
 import { STARTER, normalize, type Recipe } from '../recipe/schema';
-import { kindOf, pendingUnits, queueSpawn, setupRoom, type SpawnKind } from '../sim/enemies';
+import { deathsPending, endFight, kindOf, pendingUnits, queueSpawn, setupRoom, type SpawnKind } from '../sim/enemies';
 import type { Sim } from '../sim/sim';
 import type { EnemyRank, SimEvent } from '../sim/types';
 import { worldOf } from '../sim/world';
@@ -302,7 +302,10 @@ export class Run {
     }
     this.spawnQueued();
     this.showEnemies();
-    if (this.nextWave >= this.waves.length && this.queued.length === 0 && this.living() === 0 && pendingUnits(this.sim) === 0) this.clear();
+    // Cleared once nothing is left to come and the last kill has been dealt with (its drops,
+    // splits and blast come on the step after it dies).
+    if (this.nextWave >= this.waves.length && this.queued.length === 0 && this.living() === 0 && pendingUnits(this.sim) === 0
+      && !deathsPending(this.sim)) this.clear();
   }
 
   /** Seconds of room time since the fight in this room started (0 before it has); jumps ahead when a wave is brought early. */
@@ -365,6 +368,7 @@ export class Run {
         enemySpeed: mods.includes('swift') ? 1.25 : 1,
         explosive: mods.includes('explosive'),
         lift: mods.includes('lowGravity') ? PLAYER.gravity * 0.55 : 0,
+        harmless: this.state.phase !== 'fighting',
       },
     });
     this.waves = [];
@@ -414,6 +418,8 @@ export class Run {
 
   private clear(): void {
     const room = this.state.room;
+    // Leftover orbs and shells go, drops still on the floor are taken (the next room is a new sim).
+    this.state.score += PICKUP_POINTS * endFight(this.sim);
     this.state.score += CLEAR_POINTS * room * (this.sim.player.pips >= this.pipsAtFight ? 2 : 1);
     this.state.combo = 0;
     this.state.comboS = 0;
@@ -446,8 +452,10 @@ export class Run {
     return null;
   }
 
+  /** Also makes the room harmless (SimMods.harmless) whenever the run is not fighting: the sim steps on while a gun builds. */
   private setPhase(p: Phase): void {
     this.state.phase = p;
+    worldOf(this.sim).mods.harmless = p !== 'fighting';
   }
 
   private living(): number {
