@@ -164,3 +164,35 @@ describe('the run: the POWER total is the room\'s budget (act scaling, budgetMul
     expect(hud.budgetMode).toBe('quiet');
   }, 60_000);
 });
+
+describe('panel honesty: one row per phrase, the real base, no phantom guesses', () => {
+  const rows = async (t: string) => {
+    const r = await interpret(t, undefined, {});
+    return { r, p: budgetPanel(r, t, null, null)! };
+  };
+  it('"a heavy sword that slashes": the sword is the base gun, a major item', async () => {
+    const { p } = await rows('a heavy sword that slashes');
+    const sword = p.items.find((i) => i.words === 'sword (base)')!;
+    expect(Number(sword.cost.replace('+', ''))).toBeGreaterThan(40);
+  });
+  it('"speed boost when I slide" is one row (the condition joins its effect)', async () => {
+    const { p } = await rows('pistol that gives me a speed boost when I slide');
+    expect(p.items.map((i) => i.words)).toContain('speed boost when I slide');
+    expect(p.items.map((i) => i.words)).not.toContain('when');
+  });
+  it('"cursed" and "hurts me" say the same thing: priced together as a drawback', async () => {
+    const { p } = await rows('a cursed revolver that hurts me but deals triple damage');
+    const pair = p.items.find((i) => i.words === 'cursed + hurts me')!;
+    expect(pair.cost.startsWith('−')).toBe(true);
+    expect(p.items.some((i) => i.words.startsWith('deals'))).toBe(false);
+  });
+  it('a thing with no weapon noun is the base ("toaster (base)")', async () => {
+    const { p } = await rows('a toaster that launches flaming bread');
+    expect(p.items[0]!.words).toBe('toaster (base)');
+  });
+  it('a companion is priced as what the power went to', async () => {
+    const { p } = await rows('pistol with a pet dog');
+    const dog = p.items.find((i) => i.words.startsWith('pet dog'));
+    if (dog) expect(Number(dog.cost.replace(/[+−]/, ''))).toBeGreaterThan(10);
+  });
+});

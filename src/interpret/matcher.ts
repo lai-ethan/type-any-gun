@@ -253,7 +253,8 @@ const STOPWORDS = words(`
   one ones thing things stuff something anything everything someone everyone enemy enemies bullet bullets shot shots projectile
   projectiles round rounds ammo shoots shoot shooting firing fires launches spits throws uses use using kind sort type lot lots bit
   way ways time times basically literally actually kinda sorta super extremely insanely ultra hyper again even still always never
-  hit hits hitting whatever whoever whenever them add adds added call calls calling summon summoning behind put puts putting once away`);
+  hit hits hitting whatever whoever whenever them add adds added call calls calling summon summoning behind put puts putting once away
+  deal deals dealing dealt`);
 
 // ── Conditions ───────────────────────────────────────────────────────────────
 
