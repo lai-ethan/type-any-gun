@@ -23,7 +23,7 @@ import type { World } from '../../sim/world';
 import { MarksLayer } from './marks';
 import { sharedFx, type SharedFx } from './particles';
 import { RobotLayer } from './robots';
-import { layoutSeed, roomTheme, type RoomTheme } from './theme';
+import { enemyOutline, layoutSeed, roomTheme, type RoomTheme } from './theme';
 import { buildWorld } from './world';
 
 /** Draws the sim's live shots each frame (ShotLayer). */
@@ -346,6 +346,7 @@ export class GameScene {
     this.arena = this.buildArena(layout);
     this.scene.add(this.arena);
     this.targets = new TargetLayer(this.scene);
+    this.targets.robots.setOutlineColor(enemyOutline(this.theme));
     this.orbs = new OrbLayer(this.scene);
     this.marks = new MarksLayer(this.scene);
     this.shieldFlash = new ShieldFlash(this.camera);
@@ -375,8 +376,9 @@ export class GameScene {
     this.lamps[1]!.position.copy(w.lampSpots[3] ?? w.lampSpots[0]!);
     for (const l of this.lamps) l.color.setHex(theme.lamp);
     this.shared.sparks.floorY = this.shared.smoke.floorY = this.shared.chunks.floorY = layout.bounds.min[1];
-    // Fx reads the arena for impact marks.
-    this.scene.userData.arena = { bounds: layout.bounds, solids: layout.solids };
+    // Fx reads the arena for impact marks and the colour of the dust they kick up.
+    this.scene.userData.arena = { bounds: layout.bounds, solids: layout.solids, colors: { floor: theme.floor, wall: theme.wall, block: theme.block } };
+    this.targets?.robots.setOutlineColor(enemyOutline(theme));
     this.lampHome = this.lamps[1]!.position.clone();
     this.applyDarkness();
     return w.group;
@@ -450,20 +452,47 @@ export class GameScene {
   }
 
   /**
-   * Compiles every material in the scene once, with each robot kind and every
-   * pooled effect forced visible, so the first fight never stalls on shader
-   * compiles. Runs on the first render (after the shot and effect layers exist).
+   * Warms the GPU once so the first fight, the first explosion and the first gun
+   * never stall: with each robot kind, every pooled effect and a stand-in for the
+   * gun's lit materials forced visible (and every empty instanced pool drawing one
+   * instance), it compiles every program and then draws the whole scene once into
+   * a tiny off-screen target with culling off, which also uploads every texture
+   * and instance buffer. Runs on the first render (after the shot and effect layers exist).
    */
   private prewarm(): void {
     this.warmed = true;
     this.targets.robots.prewarm();
+    // The gun is built later from MeshStandardMaterial: warm both its plain and emissive kinds.
+    const stand = new THREE.Group();
+    for (const m of [
+      new THREE.MeshStandardMaterial({ flatShading: true, roughness: 0.5, metalness: 0.2 }),
+      new THREE.MeshStandardMaterial({ flatShading: true, emissive: 0xffffff, emissiveIntensity: 0.9 }),
+    ]) stand.add(new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.01, 0.01), m));
+    stand.position.set(0, 0, -1);
+    this.camera.add(stand);
     const hidden: THREE.Object3D[] = [];
-    this.scene.traverse((o) => { if (!o.visible) { hidden.push(o); o.visible = true; } });
+    const culled: THREE.Object3D[] = [];
+    const empty: THREE.InstancedMesh[] = [];
+    this.scene.traverse((o) => {
+      if (!o.visible) { hidden.push(o); o.visible = true; }
+      if (o.frustumCulled) { culled.push(o); o.frustumCulled = false; }
+      const im = o as THREE.InstancedMesh;
+      if (im.isInstancedMesh && im.count === 0) { empty.push(im); im.count = 1; }
+    });
+    const target = new THREE.WebGLRenderTarget(8, 8);
     try {
       this.renderer.compile(this.scene, this.camera);
+      this.renderer.setRenderTarget(target);
+      this.renderer.render(this.scene, this.camera);
     } finally {
+      this.renderer.setRenderTarget(null);
+      target.dispose();
       for (const o of hidden) o.visible = false;
-      this.targets.robots.clear();
+      for (const o of culled) o.frustumCulled = true;
+      for (const im of empty) im.count = 0;
+      // Kept (hidden) rather than disposed: a disposed material's program is freed with it.
+      stand.visible = false;
+      this.targets.robots.park();
     }
   }
 

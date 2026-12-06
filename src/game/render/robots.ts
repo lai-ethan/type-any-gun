@@ -23,8 +23,10 @@
 // Darkness: every robot's eye gets a glowing halo.
 // All: spawn-in beam and pop, hit flash and squash, stagger lean on knockback,
 // a blob shadow, status looks (ice shell, flames, charm pink, float lilac, a red
-// mark reticle), the close-to-camera fade, and a death that swells, flashes and
-// bursts into chunks and sparks. Hit sizes come from the sim (radius, hover
+// mark reticle), the close-to-camera fade, and a death that snaps: a white flash
+// for a few frames, then a burst of chunks and sparks. Far away a robot glows a
+// little and wears an outline in the room's outline colour (theme.enemyOutline),
+// a constant few pixels thick, so it reads against bright rooms. Hit sizes come from the sim (radius, hover
 // height): the rigs are built in metres for the kind's standard radius and
 // scaled by the live radius (shrink).
 
@@ -34,7 +36,7 @@ import {
   CHARGE_TELL_S, CONTACT_WINDUP_S, ENEMY_BODY, ENEMY_STATS, KNOCKBACK_S, LUNGE_TELL_S, MAX_ENEMIES, SNIPER_TELL_S, kindOf,
   type EnemyKind, type SpawnKind,
 } from '../../sim/enemies';
-import { closeFade } from './feel';
+import { closeFade, enemyFar01, outlineMetres } from './feel';
 import { sharedFx, type SharedFx } from './particles';
 import { Spring } from './spring';
 
@@ -82,7 +84,7 @@ export const BOSS_PHASES: Record<1 | 2 | 3, { glow: number; eye: number; open: n
 };
 
 /** Seconds of the death swell before a robot bursts. */
-export const DEATH_S: Record<EnemyKind, number> = { chaser: 0.14, shooter: 0.14, shield: 0.18, swarm: 0.08, boss: 0.7 };
+export const DEATH_S: Record<EnemyKind, number> = { chaser: 0.06, shooter: 0.06, shield: 0.08, swarm: 0.04, boss: 0.7 };
 /** Seconds of the spawn-in pop. */
 export const SPAWN_S = 0.45;
 
@@ -118,6 +120,10 @@ const ICE_MAT = new THREE.MeshLambertMaterial({ color: 0xbfefff, emissive: 0x3a7
 const FLAME_MAT = new THREE.MeshBasicMaterial({ color: 0xffa040, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false });
 const WING_MAT = new THREE.MeshBasicMaterial({ color: 0xeaffff, transparent: true, opacity: 0.45, depthWrite: false, side: THREE.DoubleSide });
 const MARK_MAT = new THREE.MeshBasicMaterial({ color: 0xff2a5a, depthTest: false });
+/** The far-away outline: the body's big boxes again, a little larger, back faces only. */
+const OUTLINE_MAT = new THREE.MeshBasicMaterial({ color: 0x0c0a10, side: THREE.BackSide, fog: false });
+/** Body boxes at least this big (m³) get an outline. */
+const OUTLINE_MIN_VOLUME = 0.012;
 const BEAM_MAT_COLOR = 0x9ff0ff;
 
 const TINT = {
@@ -181,6 +187,12 @@ interface Rig {
   halo: THREE.Sprite;
   /** Boss phase the rig is dressed for. */
   bossPhase: number;
+  /** 0..1 how far away it is (feel.enemyFar01), for the glow lift. */
+  far: number;
+  /** Outline shells and the size of the part each wraps. */
+  outlines: { mesh: THREE.Mesh; w: number; h: number; d: number }[];
+  /** Outline shown (far enough away, not in darkness). */
+  outlined: boolean;
 }
 
 function add(parent: THREE.Object3D, mat: THREE.Material, w: number, h: number, d: number, x: number, y: number, z: number,
@@ -615,10 +627,11 @@ export class RobotLayer {
       squash: new Spring(260, 12), tilt: new Spring(90, 10), recoil: new Spring(200, 16),
       facing: Math.atan2(tg.facing[0], tg.facing[2]), spawnT: 0, dying: -1, burnAcc: 0,
       lastX: tg.pos[0], lastZ: tg.pos[2], hover: tg.ai?.hover ?? ENEMY_STATS[real].height,
-      eyeAt: EYE_AT[kind], halo: new THREE.Sprite(), bossPhase: 1,
+      eyeAt: EYE_AT[kind], halo: new THREE.Sprite(), bossPhase: 1, outlines: [], outlined: true, far: 0,
     };
     BUILD[real](r);
     this.dress(r, tg);
+    this.outline(r);
     // Darkness: a glowing halo on the eye.
     const haloMat = new THREE.SpriteMaterial({ map: haloTexture(), color: col.eye, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false });
     r.halo.material = haloMat;
@@ -657,6 +670,45 @@ export class RobotLayer {
       for (const c of rig.pose.children) c.visible = true;
       this.rigs.set(tg.id, rig);
     });
+  }
+
+  /** Outline shells round the rig's big body boxes (hidden until it is far away). */
+  private outline(r: Rig): void {
+    const found: THREE.Mesh[] = [];
+    r.pose.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh && m.material === r.body && m.geometry === BOX && m.scale.x * m.scale.y * m.scale.z >= OUTLINE_MIN_VOLUME) found.push(m);
+    });
+    for (const m of found) {
+      const shell = new THREE.Mesh(BOX, OUTLINE_MAT);
+      shell.renderOrder = -1;
+      m.add(shell);
+      r.outlines.push({ mesh: shell, w: m.scale.x, h: m.scale.y, d: m.scale.z });
+    }
+    this.showOutline(r, false);
+  }
+
+  private showOutline(r: Rig, on: boolean): void {
+    if (on === r.outlined) return;
+    r.outlined = on;
+    for (const o of r.outlines) o.mesh.visible = on;
+  }
+
+  /** The outline colour for the room (theme.enemyOutline). */
+  setOutlineColor(hex: number): void {
+    OUTLINE_MAT.color.setHex(hex);
+  }
+
+  /**
+   * After prewarm: the stand-in robots are hidden and kept (never disposed), so
+   * the shader programs their materials hold stay compiled for the first wave.
+   */
+  park(): void {
+    for (const [id, rig] of this.rigs) {
+      if (id >= 0) continue;
+      rig.root.visible = false;
+      this.rigs.delete(id);
+    }
   }
 
   /** Rank trims on top of the body. */
@@ -794,6 +846,14 @@ export class RobotLayer {
     const surface = Math.hypot(tg.pos[0] - cam.x, tg.pos[1] - cam.y, tg.pos[2] - cam.z) - tg.radius;
     this.applyFade(r, closeFade(surface));
     const camDist = surface + tg.radius;
+    // Far away: an outline a few pixels thick (shells grown by a fixed screen width) and a glow lift.
+    const far = enemyFar01(camDist);
+    this.showOutline(r, far > 0 && !this.dark);
+    if (r.outlined) {
+      const t = (outlineMetres(camDist) * Math.min(1, far * 3)) / Math.max(0.05, scale);
+      for (const o of r.outlines) o.mesh.scale.set(1 + (2 * t) / o.w, 1 + (2 * t) / o.h, 1 + (2 * t) / o.d);
+    }
+    r.far = far;
 
     // Springs: squash on hits, lean back while knocked back, recoil when firing or blocking.
     const stagger = ai ? ai.recoilS / KNOCKBACK_S : 0;
@@ -955,7 +1015,7 @@ export class RobotLayer {
       body.color.copy(TINT.hurt).lerp(r.baseBody, 0.45 + 0.55 * Math.max(0, tg.hp / tg.maxHp));
       // The boss's hull runs hot in phase 3.
       if (r.bossPhase === 3) body.emissive.setRGB(0.45 + 0.3 * Math.sin(this.time * 8), 0.06, 0.02);
-      else body.emissive.setRGB(0, 0, 0);
+      else body.emissive.copy(r.baseBody).multiplyScalar(0.38 * r.far);
     }
     if ((st.charm ?? 0) > 0) r.eye.color.copy(TINT.charmed);
 
@@ -1005,10 +1065,16 @@ export class RobotLayer {
     r.dying += dt;
     const dur = DEATH_S[r.kind];
     const u = Math.min(1, r.dying / dur);
-    r.pose.scale.setScalar(1 + u * 0.35 + Math.sin(r.dying * 90) * 0.04 * u);
+    // Normal robots: a hard white flash and a quick swell, then the burst (a few frames).
+    // The boss shudders and flickers through its long death.
+    const boss = r.kind === 'boss';
+    r.pose.scale.setScalar(1 + u * (boss ? 0.35 : 0.22) + (boss ? Math.sin(r.dying * 90) * 0.04 * u : 0));
     r.pose.rotation.set(Math.sin(r.dying * 60) * 0.1 * u, Math.sin(r.dying * 47) * 0.15 * u, 0);
-    const white = Math.sin(r.dying * 70) > 0;
+    const white = !boss || Math.sin(r.dying * 70) > 0;
+    r.body.color.copy(TINT.white);
     r.body.emissive.setRGB(white ? 1 : 0.5, white ? 1 : 0.3, white ? 1 : 0.1);
+    r.dark.emissive.setRGB(white ? 0.8 : 0.3, white ? 0.8 : 0.2, white ? 0.8 : 0.1);
+    this.showOutline(r, false);
     r.eye.color.copy(TINT.white);
     r.ice.visible = false;
     r.mark.visible = false;

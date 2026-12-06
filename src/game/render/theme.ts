@@ -141,3 +141,25 @@ export function wallSpots(bounds: Box, solids: readonly Box[], spacing: number, 
   for (let i = 1; i < nz; i++) { const z = z0 + ((z1 - z0) * i) / nz; push(x0, z); push(x1, z); }
   return out;
 }
+
+/** WCAG contrast ratio of two colours (1..21). */
+export function contrastRatio(a: number, b: number): number {
+  const lin = (c: number) => { const s = c / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; };
+  const lum = (h: number) => 0.2126 * lin((h >> 16) & 255) + 0.7152 * lin((h >> 8) & 255) + 0.0722 * lin(h & 255);
+  const x = lum(a), y = lum(b);
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
+
+/** The two enemy outline colours: near-black for bright rooms, a pale glow for dark ones. */
+export const OUTLINE_DARK = 0x0c0a10;
+export const OUTLINE_LIGHT = 0xfff4e0;
+
+/**
+ * The outline enemies wear in a room painted with `t`: whichever of the two
+ * outline colours stands out more against the room's big backdrops (floor, fog
+ * and horizon), so a robot's silhouette reads whatever colour its body is.
+ */
+export function enemyOutline(t: RoomTheme): number {
+  const worst = (c: number) => Math.min(contrastRatio(c, t.floor), contrastRatio(c, t.fog), contrastRatio(c, t.skyHorizon));
+  return worst(OUTLINE_DARK) >= worst(OUTLINE_LIGHT) ? OUTLINE_DARK : OUTLINE_LIGHT;
+}

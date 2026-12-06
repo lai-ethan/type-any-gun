@@ -93,3 +93,102 @@ export const ZONE_FADE_S = 0.5;
 export function zoneOpacity(secondsLeft: number): number {
   return Math.max(0, Math.min(1, secondsLeft / ZONE_FADE_S));
 }
+
+// ---------------------------------------------------------------- on-screen size
+
+/**
+ * Scale factor (≤ 1) that keeps an object of `size` m, `dist` m from the eye, no
+ * wider on screen than `maxAngle` radians: debris flying past the camera stays a
+ * chunk, not a wall.
+ */
+export function screenSizeClamp(size: number, dist: number, maxAngle: number): number {
+  if (!(size > 0)) return 1;
+  const most = Math.max(0, dist) * maxAngle;
+  return size > most ? most / size : 1;
+}
+
+/** Explosions never look smaller on screen than this (radians of fireball radius). */
+export const BLAST_MIN_ANGLE = 0.15;
+/** ... nor grow past this many times their real size to get there. */
+export const BLAST_MAX_BOOST = 2.6;
+
+/**
+ * Size boost for an explosion of radius `r` m seen from `dist` m: 1 up close (the
+ * real radius), growing with distance so a blast at 15–30 m still reads as big as
+ * its damage, capped at BLAST_MAX_BOOST.
+ */
+export function blastScale(r: number, dist: number): number {
+  if (!(r > 0) || !(dist > 0)) return 1;
+  const want = (BLAST_MIN_ANGLE * dist) / r;
+  return Math.max(1, Math.min(BLAST_MAX_BOOST, want));
+}
+
+// ---------------------------------------------------------------- enemy readability
+
+/** From this far out an enemy starts to glow a little and wear an outline; full by ENEMY_FAR_M. */
+export const ENEMY_NEAR_M = 7;
+export const ENEMY_FAR_M = 30;
+
+/** 0..1: how far an enemy at `dist` m is into the far range (smoothstep). Drives its emissive lift and outline. */
+export function enemyFar01(dist: number): number {
+  if (!(dist > ENEMY_NEAR_M)) return 0;
+  if (dist >= ENEMY_FAR_M) return 1;
+  const u = (dist - ENEMY_NEAR_M) / (ENEMY_FAR_M - ENEMY_NEAR_M);
+  return u * u * (3 - 2 * u);
+}
+
+/** Outline thickness in metres for an enemy `dist` m away: about OUTLINE_PX pixels at a 768 px tall view. */
+export const OUTLINE_RAD = 0.0042;
+export function outlineMetres(dist: number): number {
+  return Math.max(0.012, Math.max(0, dist) * OUTLINE_RAD);
+}
+
+// ---------------------------------------------------------------- hits and kills
+
+/** Hit marker size (multiplier of its base size) for a hit of `damage`: 1 for a scratch, up to 1.8 for a big hit. */
+export function hitMarkerScale(damage: number): number {
+  const d = Math.max(0, Number.isFinite(damage) ? damage : 0);
+  return 1 + 0.8 * Math.min(1, Math.sqrt(d / 80));
+}
+
+/** Seconds a kill slows the rendered effects (not the sim), and how slow (fraction of real time). */
+export const HIT_STOP_S = 0.055;
+export const HIT_STOP_SCALE = 0.12;
+
+/** Render time scale `left` seconds into nothing (0 left = normal speed). */
+export function hitStopScale(left: number): number {
+  return left > 0 ? HIT_STOP_SCALE : 1;
+}
+
+/** Kills closer together than this chain into a multi-kill. */
+export const MULTI_KILL_S = 0.75;
+const MULTI_NAMES = ['', '', 'DOUBLE KILL', 'TRIPLE KILL', 'QUAD KILL', 'MEGA KILL'];
+
+/** The callout for `n` kills in a chain ('' for one); past five it reads "RAMPAGE ×n". */
+export function multiKillName(n: number): string {
+  if (n < 2) return '';
+  return n < MULTI_NAMES.length ? MULTI_NAMES[n]! : `RAMPAGE ×${n}`;
+}
+
+/** Counts kills that come within MULTI_KILL_S of each other. */
+export class MultiKill {
+  count = 0;
+  private since = Infinity;
+
+  /** A kill: returns the chain length so far (1 for a lone kill). */
+  kill(): number {
+    this.count = this.since < MULTI_KILL_S ? this.count + 1 : 1;
+    this.since = 0;
+    return this.count;
+  }
+
+  step(dt: number): void {
+    this.since += Math.max(0, dt);
+    if (this.since >= MULTI_KILL_S) this.count = 0;
+  }
+
+  reset(): void {
+    this.count = 0;
+    this.since = Infinity;
+  }
+}

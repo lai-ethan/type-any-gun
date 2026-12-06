@@ -3,25 +3,33 @@
 // one for smoke (normal blending, dithered edges), one InstancedMesh for solid
 // chunks that tumble, bounce on the floor and shrink away. Fixed capacity; the
 // oldest slot is reused when full. Nothing allocates after construction.
+// Nothing gets huge right at the camera: a spark is at most MAX_POINT_FRAC of the
+// view's height, and a chunk at most CHUNK_MAX_ANGLE radians across (feel.ts).
 
 import * as THREE from 'three';
+import { screenSizeClamp } from './feel';
 
 /** Spark particles (additive). Smoke has its own, smaller pool. */
 export const SPARKS = 2000;
 export const SMOKE = 600;
 export const CHUNKS = 320;
+/** A spark or smoke puff is never drawn taller than this fraction of the view. */
+export const MAX_POINT_FRAC = 0.045;
+/** A chunk is never wider on screen than this (radians): about a fifteenth of the view. */
+export const CHUNK_MAX_ANGLE = 0.1;
 
 const POINT_VERT = /* glsl */ `
 attribute float aSize;
 attribute vec3 aColor;
 attribute float aAlpha;
 uniform float uScale;
+uniform float uMaxPx;
 varying vec3 vColor;
 varying float vAlpha;
 void main() {
   vec4 mv = modelViewMatrix * vec4(position, 1.0);
   gl_Position = projectionMatrix * mv;
-  gl_PointSize = aSize * uScale / max(0.05, -mv.z);
+  gl_PointSize = min(uMaxPx, aSize * uScale / max(0.05, -mv.z));
   vColor = aColor;
   vAlpha = aAlpha;
 }`;
@@ -94,7 +102,7 @@ export class Particles {
     geo.setAttribute('aSize', this.attrs[2]!);
     geo.setAttribute('aAlpha', this.attrs[3]!);
     this.mat = new THREE.ShaderMaterial({
-      vertexShader: POINT_VERT, fragmentShader: smoke ? SMOKE_FRAG : ADD_FRAG, uniforms: { uScale: { value: 500 } },
+      vertexShader: POINT_VERT, fragmentShader: smoke ? SMOKE_FRAG : ADD_FRAG, uniforms: { uScale: { value: 500 }, uMaxPx: { value: 60 } },
       transparent: true, depthWrite: false, blending: smoke ? THREE.NormalBlending : THREE.AdditiveBlending,
     });
     const points = new THREE.Points(geo, this.mat);
@@ -105,6 +113,7 @@ export class Particles {
       renderer.getDrawingBufferSize(drawSize);
       const fov = (camera as THREE.PerspectiveCamera).fov ?? 75;
       this.mat.uniforms.uScale!.value = drawSize.y / (2 * Math.tan((fov * Math.PI) / 360));
+      this.mat.uniforms.uMaxPx!.value = drawSize.y * MAX_POINT_FRAC;
     };
     scene.add(points);
   }
@@ -185,6 +194,8 @@ export class Chunks {
   private readonly a = new THREE.Vector3();
   private readonly zero = new THREE.Matrix4().makeScale(0, 0, 0);
   floorY = 0;
+  /** The eye, for the on-screen size clamp (Fx.update sets it each frame). */
+  readonly eye = new THREE.Vector3(0, -1e4, 0);
 
   constructor(scene: THREE.Scene) {
     this.mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshLambertMaterial({ color: 0xffffff }), CHUNKS);
@@ -246,9 +257,12 @@ export class Chunks {
       this.pos[i3 + 1] = y;
       this.pos[i3 + 2] = this.pos[i3 + 2]! + this.vel[i3 + 2]! * dt;
       this.ang[i] = this.ang[i]! + spin * dt;
-      const shrink = Math.min(1, l / 0.35);
+      const sx = this.size[i3]!, sy = this.size[i3 + 1]!, sz = this.size[i3 + 2]!;
+      const big = sx > sy ? (sx > sz ? sx : sz) : (sy > sz ? sy : sz);
+      const ex = this.pos[i3]! - this.eye.x, ey = y - this.eye.y, ez = this.pos[i3 + 2]! - this.eye.z;
+      const shrink = Math.min(1, l / 0.35) * screenSizeClamp(big, Math.sqrt(ex * ex + ey * ey + ez * ez), CHUNK_MAX_ANGLE);
       this.q.setFromAxisAngle(this.a.set(this.axis[i3]!, this.axis[i3 + 1]!, this.axis[i3 + 2]!), this.ang[i]!);
-      this.s.set(this.size[i3]! * shrink, this.size[i3 + 1]! * shrink, this.size[i3 + 2]! * shrink);
+      this.s.set(sx * shrink, sy * shrink, sz * shrink);
       this.p.set(this.pos[i3]!, y, this.pos[i3 + 2]!);
       this.m.compose(this.p, this.q, this.s);
       this.mesh.setMatrixAt(i, this.m);

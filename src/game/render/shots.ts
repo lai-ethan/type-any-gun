@@ -23,6 +23,8 @@ import { BLEND_M, beamLength, endOnWidth, muzzleBlend, nearScale } from './muzzl
 const CAP = LIMITS.maxLive;
 const HOSTILE = '#ff3030';
 const HOSTILE_STREAK = '#ff9a30';
+/** A gun shot at least this fast (m/s) draws a long, bright bullet streak. */
+const FAST_TRACER = 60;
 
 
 // Glyph atlas: GRID × GRID cells of CELL_PX on one canvas.
@@ -591,8 +593,10 @@ export class ShotLayer implements ShotDrawer {
       // no longer than the path so far; thinned when seen end-on so it never blooms over the crosshair.
       if (speed > 3) {
         const beam = look.style === 'beam';
+        // Fast, bullet-like shots get a long, hot streak (hitscan feel); slow ones a short tail.
+        const fast = !beam && !s.hostile && speed >= FAST_TRACER;
         const travelled = speed * s.age;
-        let len = Math.min(travelled, beam ? beamLength(speed, r.emitter.rate) : Math.min(5, speed * 0.06) + rad);
+        let len = Math.min(travelled, beam ? beamLength(speed, r.emitter.rate) : fast ? Math.min(9, speed * 0.085) + rad : Math.min(5, speed * 0.06) + rad);
         if (fromGun && (beam || travelled < 2 * BLEND_M)) {
           this.back.set(this.birth[this.slot * 3]! - this.p.x, this.birth[this.slot * 3 + 1]! - this.p.y, this.birth[this.slot * 3 + 2]! - this.p.z);
           const toBarrel = this.back.length();
@@ -607,13 +611,13 @@ export class ShotLayer implements ShotDrawer {
           const vd = this.view.length();
           const endOn = endOnWidth(vd > 1e-4 ? this.back.dot(this.view) / vd : 1, vd);
           this.q.setFromUnitVectors(this.fwd, this.back);
-          const w = (beam ? Math.max(rad, 0.06) * 1.2 : Math.max(rad * 0.9, 0.035)) * endOn;
+          const w = (beam ? Math.max(rad, 0.06) * 1.2 : Math.max(rad * 0.9, fast ? 0.03 : 0.035)) * endOn;
           this.sc.set(w, w, len);
           this.m.compose(this.p, this.q, this.sc);
-          this.put(this.tracerCore, this.white.setRGB(1, 1, 0.92).lerp(beam ? color : second, beam ? 0.45 : 0.3));
+          this.put(this.tracerCore, this.white.setRGB(1, 1, 0.92).lerp(beam ? color : second, beam ? 0.45 : fast ? 0.15 : 0.3));
           this.sc.set(w * 3, w * 3, len * 1.1);
           this.m.compose(this.p, this.q, this.sc);
-          this.put(this.tracerGlow, beam ? color : second);
+          this.put(this.tracerGlow, fast ? this.white.copy(second).multiplyScalar(1.8) : beam ? color : second);
         }
       }
 
