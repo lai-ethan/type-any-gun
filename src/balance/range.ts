@@ -4,8 +4,10 @@
 //
 //   measure   10 simulated seconds; a bot holds fire at a ring of 12 dummies
 //             (hp effectively infinite) 6-14 m away and reports the damage.
-//   calibrate fitToBudget, then at most 3 rounds scaling damage and damaging
-//             rule power until measured dps is within ±25% of targetDps.
+//   calibrate fitToBudget, then up to 3 rounds scaling damage and damaging
+//             rule power (then prices, then rate) until measured dps is within
+//             ±25% of targetDps; the range runs at most MAX_MEASURES times and
+//             the best measured candidate is returned.
 //
 // Deterministic: the only randomness is the Sim's seeded RNG. `Measure.ms` is
 // the one wall-clock number; the clock is injected (default: the host's
@@ -34,6 +36,10 @@ const DUMMY_Y = 1.3;
 /** Calibration stops when measured dps is within this fraction of the target. */
 const TOLERANCE = 0.25;
 const MAX_ROUNDS = 3;
+/** Runs of the range one calibration may spend (the fitted gun's included). */
+export const MAX_MEASURES = 3;
+/** Calibration never raises emitter.rate past this multiple of the recipe's own rate. */
+const MAX_RATE_GAIN = 3;
 /** A gun that measures no damage gets at least this projectile damage. */
 const MIN_DAMAGE = 8;
 /** One round never scales by more than this factor (or less than its inverse). */
@@ -219,18 +225,25 @@ const PRICE_STEPS = 40;
  * Pays back prices so the gun pulls the trigger `factor` times as often, by
  * pullRate: chargeS toward 0 (charge emitter only), then reloadS toward its
  * minimum, then a bigger magazine, each only as far as needed and within LIMITS.
+ * When all of those are paid and it is still short, emitter.rate rises, as far as
+ * needed and no higher than `rateCap`.
  * Used when damage is at its cap and more dps is wanted.
  */
-function cheaperPrices(r: Recipe, factor: number): Recipe {
+function cheaperPrices(r: Recipe, factor: number, rateCap: number): Recipe {
   const want = pullRate(r.emitter) * factor;
   let e: Emitter = { ...r.emitter };
   const enough = (x: Emitter) => pullRate(x) >= want;
   /** Moves `field` from its value toward `to`, as little as reaches `want` (all the way if it cannot). */
-  const toward = (field: 'chargeS' | 'reloadS', to: number): void => {
+  const toward = (field: 'chargeS' | 'reloadS' | 'rate', to: number): void => {
     const from = e[field];
-    if (from <= to || enough(e)) return;
-    const at = (t: number): Emitter => ({ ...e, [field]: from + (to - from) * t });
-    if (!enough(at(1))) { e = at(1); return; }
+    const up = to > from;
+    if ((up ? from >= to : from <= to) || enough(e)) return;
+    const at = (t: number): Emitter => ({ ...e, [field]: t >= 1 ? to : from + (to - from) * t });
+    if (!enough(at(1))) {
+      // Rate that buys nothing (a burst whose length sets the gap) is left alone.
+      if (field !== 'rate' || pullRate(at(1)) > pullRate(e)) e = at(1);
+      return;
+    }
     let lo = 0;
     let hi = 1;
     for (let i = 0; i < PRICE_STEPS; i++) {
@@ -253,6 +266,8 @@ function cheaperPrices(r: Recipe, factor: number): Recipe {
     }
     e = { ...e, magazine: hi };
   }
+  // Every price paid back and still short: a faster trigger.
+  toward('rate', Math.min(LIMITS.rate[1], rateCap));
   return { ...r, emitter: e };
 }
 
@@ -261,42 +276,53 @@ function cheaperPrices(r: Recipe, factor: number): Recipe {
  * measure-and-scale (projectile damage at every depth and damaging rule power
  * by target / measured) until measured dps is within ±25% of targetDps(budget).
  * When more dps is wanted than the damage cap allows, the rest comes from
- * cheaper prices (cheaperPrices: charge, then reload, then magazine). The range
- * runs at most 3 times.
+ * cheaper prices (cheaperPrices: charge, then reload, then magazine) and, once
+ * those are fully paid, a higher emitter.rate (at most ×3 the recipe's rate,
+ * within LIMITS).
  * Dummies never die, so dps is exactly proportional to that scale: after a round
- * that no limit clipped, the new dps is known without firing again, which keeps
- * calibration to one or two runs of the range. A gun that measures 0 dps gets
- * projectile damage of at least 8 before the next round. Rules and kinds are
+ * that no limit clipped, the new dps is known without firing again. Every other
+ * round is measured; the range runs at most MAX_MEASURES (3) times, and a round
+ * that would need a run beyond that is not applied. The result is the candidate
+ * whose known dps is closest to target, so a round that came out worse (paying a
+ * price can change when the bot fires) is never kept. A gun that measures 0 dps
+ * gets projectile damage of at least 8 before the next round. Rules and kinds are
  * never removed or changed. Pure and deterministic; the output is normalized
- * with a fresh description.
+ * with a fresh description. `now` is only passed on to measure (for its `ms`).
  */
-export function calibrate(r: Recipe, budget: number): Recipe {
+export function calibrate(r: Recipe, budget: number, now: () => number = noClock): Recipe {
   const target = targetDps(budget);
+  const off = (x: number): number => Math.abs(x - target);
+  const rateCap = MAX_RATE_GAIN * normalize(r).emitter.rate;
   let out = fitToBudget(r, budget);
-  let dps = measure(out).dps;
+  let dps = measure(out, DEFAULT_SEED, now).dps;
+  let runs = 1;
+  let best = out;
+  let bestDps = dps;
   for (let round = 0; round < MAX_ROUNDS; round++) {
-    if (Math.abs(dps - target) <= TOLERANCE * target) break;
-    // The last round's result is not measured: nothing would change after it.
-    const last = round === MAX_ROUNDS - 1;
+    if (off(dps) <= TOLERANCE * target) break;
+    let next: Recipe;
+    let exact = false;
+    let f = 1;
     if (dps <= 0) {
-      out = finish({ ...out, projectile: { ...out.projectile, damage: Math.max(out.projectile.damage, MIN_DAMAGE) } });
-      if (!last) dps = measure(out).dps;
-      continue;
+      next = { ...out, projectile: { ...out.projectile, damage: Math.max(out.projectile.damage, MIN_DAMAGE) } };
+    } else {
+      f = Math.min(MAX_FACTOR, Math.max(1 / MAX_FACTOR, target / dps));
+      const d0 = out.projectile.damage;
+      const scaled = scaleDamage(out, f);
+      next = scaled.recipe;
+      exact = scaled.exact;
+      // Damage hit its cap: buy the rest of the dps with cheaper prices, then rate.
+      const reached = d0 > 0 ? next.projectile.damage / d0 : 1;
+      if (f > 1 && reached < f) {
+        next = cheaperPrices(next, f / reached, rateCap);
+        exact = false;
+      }
     }
-    const f = Math.min(MAX_FACTOR, Math.max(1 / MAX_FACTOR, target / dps));
-    const d0 = out.projectile.damage;
-    const scaled = scaleDamage(out, f);
-    let next = scaled.recipe;
-    let exact = scaled.exact;
-    // Damage hit its cap: buy the rest of the dps with cheaper prices.
-    const reached = d0 > 0 ? next.projectile.damage / d0 : 1;
-    if (f > 1 && reached < f) {
-      next = cheaperPrices(next, f / reached);
-      exact = false;
-    }
+    if (!exact && runs >= MAX_MEASURES) break; // never keep a round nobody measured
     out = finish(next);
-    if (last) break;
-    dps = exact ? dps * f : measure(out).dps;
+    if (exact) dps *= f;
+    else { dps = measure(out, DEFAULT_SEED, now).dps; runs++; }
+    if (off(dps) < off(bestDps)) { best = out; bestDps = dps; }
   }
-  return out;
+  return best;
 }

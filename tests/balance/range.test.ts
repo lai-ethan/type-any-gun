@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { budgetForRoom, fitToBudget } from '../../src/balance/budget';
-import { DUMMIES, RANGE_S, calibrate, measure, targetDps } from '../../src/balance/range';
+import { DUMMIES, MAX_MEASURES, RANGE_S, calibrate, measure, targetDps } from '../../src/balance/range';
 import { describe as describeRecipe } from '../../src/recipe/describe';
 import { LIMITS, STARTER, normalize, type Effect, type Recipe, type Rule } from '../../src/recipe/schema';
 
@@ -187,8 +187,76 @@ describe('calibrate', () => {
     expect(r.emitter.reloadS).toBeGreaterThanOrEqual(LIMITS.reloadS[0]);
     expect(r.emitter.magazine).toBeGreaterThanOrEqual(1);
     expect(r.emitter.magazine).toBeLessThanOrEqual(LIMITS.magazine[1]);
-    expect(r.emitter.rate).toBe(0.5);
+    expect(r.emitter.rate).toBeLessThanOrEqual(3 * 0.5); // rate is bought last, at most ×3
     expect(measure(r).dps).toBeGreaterThan(measure(fitToBudget(slow, budgetForRoom(8))).dps);
+  });
+
+  it('a capped gun with every price paid buys rate, at most ×3, until within ±25%', () => {
+    // A heavy flintlock at room 8: 100 damage at 0.8 shots/s is about 80 dps against a 192.5 target.
+    const flintlock = withProjectile({ damage: 100 }, withEmitter({ rate: 0.8, magazine: 1, reloadS: 3 }));
+    const r = calibrate(flintlock, budgetForRoom(8));
+    within(measure(r).dps, targetDps(budgetForRoom(8)), 0.25);
+    expect(r.projectile.damage).toBe(100);
+    // Rate only after reload and magazine are fully paid back.
+    expect(r.emitter.reloadS).toBe(LIMITS.reloadS[0]);
+    expect(r.emitter.magazine).toBe(LIMITS.magazine[1]);
+    expect(r.emitter.rate).toBeGreaterThan(0.8);
+    expect(r.emitter.rate).toBeLessThanOrEqual(3 * 0.8);
+    // A charge cannon: charge first, then reload and magazine, then rate.
+    const cannon = withProjectile({ damage: 100 }, withEmitter({ kind: 'charge', chargeS: 3, rate: 0.7, magazine: 1, reloadS: 3 }));
+    const c = calibrate(cannon, budgetForRoom(8));
+    within(measure(c).dps, targetDps(budgetForRoom(8)), 0.25);
+    expect(c.emitter.kind).toBe('charge');
+    expect(c.emitter.rate).toBeLessThanOrEqual(3 * 0.7);
+  });
+
+  it('never raises rate past ×3 of the recipe or past LIMITS, even when that leaves the gun under target', () => {
+    const crawl = withProjectile({ damage: 100 }, withEmitter({ rate: 0.2, magazine: 1, reloadS: 8 }));
+    const r = calibrate(crawl, budgetForRoom(8));
+    expect(r.emitter.rate).toBeGreaterThan(0.2);
+    expect(r.emitter.rate).toBeLessThanOrEqual(3 * 0.2 + 1e-9);
+    expect(measure(r).dps).toBeLessThan(0.75 * targetDps(budgetForRoom(8)));
+    const fast = withProjectile({ damage: 100 }, withEmitter({ rate: 12, magazine: 1, reloadS: 8 }));
+    expect(calibrate(fast, budgetForRoom(30)).emitter.rate).toBeLessThanOrEqual(LIMITS.rate[1]);
+    // An overpowered gun never has its rate touched.
+    expect(calibrate(killsEverything, 100).emitter.rate).toBe(killsEverything.emitter.rate);
+  });
+
+  it('returns the measured candidate closest to target, never a later round that came out worse', () => {
+    // "wider chaotic harpoon gun": a wide 3-shot charge spread. Paying its charge and
+    // magazine back moves when the bot fires, and it then hits nothing at all.
+    const harpoon: Recipe = {
+      ...STARTER,
+      emitter: { kind: 'charge', rate: 1, count: 3, spreadDeg: 30, magazine: 1, reloadS: 1, chargeS: 0.5, kick: 0.3, selfDamage: 0 },
+      projectile: { ...STARTER.projectile, shape: 'shard', speed: 50, size: 0.15, gravity: 0.2, lifeS: 2, damage: 25, flight: ['straight'] },
+      rules: [
+        rule('onHit', { kind: 'pull', power: 0.6, radius: 2 }),
+        rule('onHit', { kind: 'ricochet', power: 0.5 }),
+        rule('onHit', { kind: 'split', power: 0.5, count: 2 }),
+      ],
+    };
+    const target = targetDps(100);
+    const fitted = measure(fitToBudget(harpoon, 100)).dps;
+    expect(fitted).toBeGreaterThan(0);
+    const calibrated = measure(calibrate(harpoon, 100)).dps;
+    expect(Math.abs(calibrated - target)).toBeLessThanOrEqual(Math.abs(fitted - target));
+  });
+
+  it('runs the range at most 3 times (the clock it is given is read twice per run)', () => {
+    let reads = 0;
+    const clock = (): number => reads++;
+    const guns: Recipe[] = [killsEverything, runaway(), utility, STARTER,
+      withProjectile({ damage: 100 }, withEmitter({ rate: 0.8, magazine: 1, reloadS: 3 })),
+      withProjectile({ damage: 100 }, withEmitter({ kind: 'charge', chargeS: 3 }))];
+    for (const g of guns) {
+      for (const budget of [100, 275]) {
+        reads = 0;
+        calibrate(g, budget, clock);
+        expect(reads / 2).toBeGreaterThanOrEqual(1);
+        expect(reads / 2).toBeLessThanOrEqual(MAX_MEASURES);
+        expect(MAX_MEASURES).toBe(3);
+      }
+    }
   });
 
   it('calibrate brings an overpowered and an underpowered gun within ±25% of target', () => {
@@ -224,6 +292,7 @@ describe('calibrate', () => {
     calibrate(r, 100); // warm up the JIT
     expect(bestMs(() => calibrate(r, 100), 150)).toBeLessThan(150); // about 70 ms on an idle machine
     expect(bestMs(() => calibrate(killsEverything, 275), 150)).toBeLessThan(150);
+    expect(bestMs(() => calibrate(r, 275), 150)).toBeLessThan(150);
   });
 
   it('a no-damage utility gun ends with dps > 0', () => {
