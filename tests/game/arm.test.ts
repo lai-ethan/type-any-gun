@@ -32,3 +32,12 @@ describe('arm', () => {
     expect(seen).toEqual([budgetForRoom(3)]);
   });
 });
+
+describe('arm: explosives are not charged twice', () => {
+  it('"shoots bombs" at room 1 keeps a magazine of 6 or more and still lands within ±25% of the target', async () => {
+    const armed = arm(await matchRecipe('shoots bombs'), 1);
+    expect(armed.emitter.magazine).toBeGreaterThanOrEqual(6);
+    const target = targetDps(budgetForRoom(1));
+    expect(Math.abs(measure(armed).dps - target)).toBeLessThanOrEqual(0.25 * target);
+  });
+});

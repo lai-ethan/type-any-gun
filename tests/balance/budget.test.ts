@@ -380,3 +380,37 @@ group('fitToBudget', () => {
     }
   });
 });
+
+group('explosive pairs (onHit + onExpire of the same effect)', () => {
+  const boomPair = (p = 0.6, radius = 4): Rule[] => [rule('onHit', { kind: 'explode', power: p, radius }), rule('onExpire', { kind: 'explode', power: p, radius })];
+  const onHitOnly = (p = 0.6, radius = 4): Rule[] => [rule('onHit', { kind: 'explode', power: p, radius })];
+  const onExpireOnly = (p = 0.6, radius = 4): Rule[] => [rule('onExpire', { kind: 'explode', power: p, radius })];
+
+  it('a non-piercing shot either hits or expires: the pair is priced once, at the larger of the two', () => {
+    const pair = cost(withRules(boomPair()));
+    expect(pair).toBeCloseTo(Math.max(cost(withRules(onHitOnly())), cost(withRules(onExpireOnly()))), 9);
+  });
+
+  it('the larger weight wins: a wide spread that mostly misses prices the pair at onExpire', () => {
+    const wide = withEmitter({ kind: 'spread', count: 6, spreadDeg: 60 });
+    const pair = cost(withRules(boomPair(), wide));
+    expect(pair).toBeCloseTo(Math.max(cost(withRules(onHitOnly(), wide)), cost(withRules(onExpireOnly(), wide))), 9);
+    expect(pair).toBeCloseTo(cost(withRules(onExpireOnly(), wide)), 9);
+  });
+
+  it('two genuinely different rules are priced as before (summed)', () => {
+    const base = cost(STARTER);
+    const a = [rule('onHit', { kind: 'explode', power: 0.6, radius: 4 })];
+    const b = [rule('onExpire', { kind: 'explode', power: 0.6, radius: 2 })];
+    const c = [rule('onExpire', { kind: 'zone', power: 0.6, radius: 4 })];
+    expect(cost(withRules([...a, ...b])) - base).toBeCloseTo((cost(withRules(a)) - base) + (cost(withRules(b)) - base), 9);
+    expect(cost(withRules([...a, ...c])) - base).toBeCloseTo((cost(withRules(a)) - base) + (cost(withRules(c)) - base), 9);
+  });
+
+  it('a piercing shot can hit and then expire: its pair is still summed', () => {
+    const pierce = withProjectile({ flight: ['piercing'] });
+    const base = cost(pierce);
+    const pair = cost(withRules(boomPair(), pierce)) - base;
+    expect(pair).toBeCloseTo((cost(withRules(onHitOnly(), pierce)) - base) + (cost(withRules(onExpireOnly(), pierce)) - base), 9);
+  });
+});

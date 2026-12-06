@@ -89,14 +89,41 @@ function shotsCost(r: Recipe, depth: number, shotsPerS: number, spreadDeg: numbe
   const hits = spreadHits(spreadDeg);
   const shot = damagePoints(r);
   let total = shotsPerS * shot * flightMult * hits;
-  for (const rule of r.rules) {
+  const each = r.rules.map((rule) => {
     const t = TRIGGERS[rule.trigger];
-    if (t?.per !== 'shot') continue;
+    if (t?.per !== 'shot') return 0;
     // A hit or kill needs the shot to land.
     const lands = rule.trigger === 'onHit' || rule.trigger === 'onKill' ? hits : 1;
-    total += ruleCost(r, rule, depth, t.freq * shotsPerS * lands);
-  }
+    return ruleCost(r, rule, depth, t.freq * shotsPerS * lands);
+  });
+  // A shot that does not pierce either hits or expires, never both: an onHit rule and an
+  // onExpire rule with the same effect (an explosive's pair) go off once a shot, priced
+  // at the larger of the two.
+  const paired = p.flight.includes('piercing') ? [] : pairs(r.rules);
+  for (const [h, x] of paired) { total += Math.max(each[h]!, each[x]!); each[h] = 0; each[x] = 0; }
+  for (const c of each) total += c;
   return total;
+}
+
+/** Index pairs [onHit, onExpire] of rules with the same effect (kind and every parameter), each rule in one pair at most. */
+function pairs(rules: readonly Rule[]): [number, number][] {
+  const out: [number, number][] = [];
+  const used = new Set<number>();
+  for (let h = 0; h < rules.length; h++) {
+    if (rules[h]!.trigger !== 'onHit') continue;
+    for (let x = 0; x < rules.length; x++) {
+      if (used.has(x) || rules[x]!.trigger !== 'onExpire' || !sameEffect(rules[h]!.effect, rules[x]!.effect)) continue;
+      used.add(x);
+      out.push([h, x]);
+      break;
+    }
+  }
+  return out;
+}
+
+function sameEffect(a: Rule['effect'], b: Rule['effect']): boolean {
+  return a.kind === b.kind && a.power === b.power && a.radius === b.radius && a.durationS === b.durationS && a.count === b.count
+    && (a.child === b.child || JSON.stringify(a.child) === JSON.stringify(b.child));
 }
 
 /** Damage points of one shot of `r`: damage × SHOT_POINTS × (1 + size). */
