@@ -561,7 +561,7 @@ export class Screens {
     const pctOf = (into: number, need: number) => `${need > 0 ? Math.round((100 * into) / need) : 100}%`;
     track.appendChild(fill);
     bar.appendChild(track);
-    const next = el('div', 'scr-next', v.nextUnlock ? `Next: ${v.nextUnlock}` : '');
+    const next = el('div', 'scr-next', v.nextUnlock ? `Next · ${v.nextUnlock}` : '');
     if (v.reveal.length === 0) {
       for (const l of v.xp.lines) xp.appendChild(el('div', 'scr-line', `${l.label} · +${l.xp}`));
       if (v.xp.challengeXp) xp.appendChild(el('div', 'scr-line', `Achievements · +${v.xp.challengeXp}`));

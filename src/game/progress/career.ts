@@ -90,7 +90,7 @@ export interface RunReport {
   newTier: number | null;
   /** The gun's locker card set a new best. */
   lockerBest: boolean;
-  /** The record line for that best ("New best for this gun · 12400"), shown apart from the unlocks; null when none. */
+  /** The record line for that best ("GUN BEST · 12400"), shown apart from the unlocks; null when none. */
   record: string | null;
   /** The XP reveal: the run's lines then the challenges', each moving the level bar (levelUpReveal). */
   reveal: RevealStep[];
@@ -147,7 +147,7 @@ export function applyRun(save: SaveData, run: RunSummary, gun: FinishedGun, xpMu
     challenges,
     newTier: after.maxTier > before.maxTier ? after.maxTier : null,
     lockerBest: isNewBest, dailyRank,
-    record: isNewBest ? `New best for this gun · ${run.score}` : null,
+    record: isNewBest ? `GUN BEST · ${run.score}` : null,
     reveal: levelUpReveal(save.xp, [
       ...xp.lines,
       ...challenges.map((c) => ({ label: `Challenge: ${c.name}`, xp: c.xp })),

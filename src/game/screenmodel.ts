@@ -206,7 +206,7 @@ export function mapView(p: RunProgress): MapView {
   const biome = BIOME_BY_ID.get(p.map.biome);
   const b = bossFor(p.act);
   return {
-    act: p.act, title: `Act ${ROMAN[p.act]} — ${biome?.name ?? ACT_SPECS[p.act].name}`, biome: biome?.name ?? p.map.biome, biomeBlurb: biome?.blurb ?? '',
+    act: p.act, title: `Act ${ROMAN[p.act]} · ${biome?.name ?? ACT_SPECS[p.act].name}`, biome: biome?.name ?? p.map.biome, biomeBlurb: biome?.blurb ?? '',
     steps: p.map.steps.map((row) => row.map(view)),
     boss: { name: b.name, title: b.title, next: bossNext(p) },
     pips: p.health.pips, maxPips: p.health.maxPips, scrap: p.scrap, perks: perksLine(p.perks), where: whereLine(p),
@@ -373,7 +373,7 @@ export function hangarView(save: SaveData): HangarView {
   const canOc = pr.features.has('overclock');
   const check = validateLoadout(lo.chips, pr.chips, pr.slots, canOc && lo.overclock);
   return {
-    level: pr.level, into: pr.into, need: pr.need, nextUnlock: next ? `Level ${next.level}: ${next.unlock.label}` : null,
+    level: pr.level, into: pr.into, need: pr.need, nextUnlock: next ? `Level ${next.level} · ${next.unlock.label}` : null,
     chips: CHIPS.map((c) => ({
       id: c.id, name: c.name, blurb: c.blurb, cost: c.cost, equipped: lo.chips.includes(c.id), lockedUntil: pr.chips.has(c.id) ? null : chipLevel(c.id) ?? 0,
     })),
@@ -435,7 +435,7 @@ export interface RunEndView {
   levelUps: { level: number; unlocks: string[] }[];
   challenges: { name: string; xp: number; reward: string | null }[];
   newTier: string | null; lockerBest: boolean; dailyRank: string | null;
-  /** The gun's record line ("New best for this gun · 12400"), shown apart from the unlocks; null when none. */
+  /** The gun's record line ("GUN BEST · 12400"), shown apart from the unlocks; null when none. */
   record: string | null;
   /** The XP reveal, line by line (each moves the level bar and names the levels it crossed). */
   reveal: RevealStep[];
@@ -458,7 +458,7 @@ export function runEndView(report: RunReport, summary: RunSummary): RunEndView {
     // A best of nothing (a run that scored 0) is no record worth a line.
     record: typeof report.record === 'string' && !/·\s*0$/.test(report.record) ? report.record : null,
     reveal: Array.isArray(report.reveal) ? report.reveal : [],
-    nextUnlock: (() => { const n = nextUnlock(report.levelAfter); return n ? `Level ${n.level}: ${n.name}` : null; })(),
+    nextUnlock: (() => { const n = nextUnlock(report.levelAfter); return n ? `Level ${n.level} · ${n.name}` : null; })(),
   };
 }
 

@@ -50,12 +50,12 @@ export function changeRows(diff: readonly DiffLine[], max = CHANGE_ROWS_MAX): { 
     .map(({ d }) => ({ text: changeRow(d), better: d.better }));
 }
 
-/** What paid for a change: "DAMAGE 18 → 12 FOR HOMING" (every stat that went down, up to three). Empty when nothing did. */
+/** What paid for a change: "DAMAGE 18 → 12 FOR HOMING" (every stat that went down, up to three, joined by dots). Empty when nothing did. */
 export function payLine(diff: readonly DiffLine[]): string {
   const paid = diff.filter((d) => !d.better && d.to !== 'gone');
   if (paid.length === 0) return '';
   const got = diff.filter((d) => d.better).map((d) => statName(d.label)).slice(0, 2);
-  return `${paid.slice(0, 3).map(changeRow).join(', ')}${got.length ? ` FOR ${got.join(' + ')}` : ''}`;
+  return `${paid.slice(0, 3).map(changeRow).join(' · ')}${got.length ? ` FOR ${got.join(' + ')}` : ''}`;
 }
 
 /** How much the gun's words can still take before they weaken it: the base gun's share of its power, as a word. */

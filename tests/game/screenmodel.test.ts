@@ -20,7 +20,7 @@ describe('screen models', () => {
     const v0 = mapView(p);
     expect(v0.steps).toHaveLength(STEPS_PER_ACT);
     expect(v0.steps[0]!.every((n) => n.state === 'choice')).toBe(true);
-    expect(v0.title).toMatch(/^Act I — /);
+    expect(v0.title).toMatch(/^Act I · /);
     expect(v0.boss.next).toBe(false);
     const first = mapChoices(p)[0]!;
     p = chooseNode(p, first.id);
@@ -135,8 +135,8 @@ describe('screen models', () => {
   it('the run end shows no record line for a run that scored nothing', () => {
     const sum = { ...emptySummary(1, 0, null, [], 0), kills: 0, score: 0 };
     const report = applyRun(SAVE, sum, { name: 'a pistol', description: 'x' }, 1);
-    expect(runEndView({ ...report, record: 'New best for this gun · 0' }, sum).record).toBeNull();
-    expect(runEndView({ ...report, record: 'New best for this gun · 4000' }, sum).record).toMatch(/4000/);
+    expect(runEndView({ ...report, record: 'GUN BEST · 0' }, sum).record).toBeNull();
+    expect(runEndView({ ...report, record: 'GUN BEST · 4000' }, sum).record).toMatch(/4000/);
   });
 
   it('the tutorial line follows the save', () => {
