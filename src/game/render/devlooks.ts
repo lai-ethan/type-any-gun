@@ -4,7 +4,7 @@
 // __look(ms) plays for ms, pauses, hides the pause card and snaps; __gun(text) types a
 // fresh gun in the range; __range() starts a run and walks into the range.
 
-type Tag = { typeGun(t: string): Promise<{ recipe: { look: { name: string } }; via: string }>; debug: { play(on: boolean): void; frames(n: number): unknown; input(i: Record<string, unknown> | null): void } };
+type Tag = { typeGun(t: string): Promise<{ recipe: { look: { name: string } }; via: string }>; debug: { killAll(): void; run(): { phase: string }; play(on: boolean): void; frames(n: number): unknown; input(i: Record<string, unknown> | null): void } };
 const w = window as unknown as Record<string, unknown> & { __tag?: Tag };
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -56,5 +56,20 @@ w.__range = async (): Promise<string> => {
   document.dispatchEvent(new KeyboardEvent('keydown', { code: 'Backquote', key: '`', bubbles: true }));
   await wait(400);
   return a;
+};
+/** From the hangar: a pistol, the first room cleared, no change, the first perk: the act map. Returns the screen shown. */
+w.__toMap = async (): Promise<string> => {
+  const t = w.__tag!;
+  await t.typeGun('pistol').catch(() => null);
+  for (let i = 0; i < 40 && t.debug.run().phase !== 'cleared'; i++) { t.debug.killAll(); t.debug.frames(60); await wait(20); }
+  await t.typeGun('').catch(() => null);
+  for (let i = 0; i < 30 && !document.querySelector('.scr-panel'); i++) { t.debug.frames(60); await wait(20); }
+  document.querySelector<HTMLElement>('.scr-card')?.click();
+  for (let i = 0; i < 20 && !document.querySelector('.scr-p-map'); i++) { t.debug.frames(30); await wait(20); }
+  return [...document.querySelectorAll('.scr-panel')].map((p) => p.className).join(',');
+};
+/** Hides the pause card (it opens whenever the page has no focus). */
+w.__nopause = (): void => {
+  document.querySelectorAll<HTMLElement>('.scr').forEach((e) => { if (e.querySelector('.scr-p-pause')) e.style.display = 'none'; });
 };
 export {};

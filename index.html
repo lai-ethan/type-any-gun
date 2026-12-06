@@ -234,7 +234,25 @@
     .scr-card-meta { margin-top: 8px; font-size: 11px; opacity: 0.55; }
     .scr-card-foot { margin-top: 8px; font-weight: bold; color: #ffd36a; }
     .scr-card-why { margin-top: 4px; font-size: 11px; color: #ff8a7a; }
-    .scr-map { display: flex; gap: 10px; margin-top: 14px; align-items: stretch; }
+    .scr-map { display: flex; gap: 22px; margin-top: 14px; align-items: stretch; position: relative; }
+    .scr-map-links { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
+    .scr-map-col { position: relative; z-index: 1; }
+    .scr-link { fill: none; stroke-linecap: round; }
+    /* Narrow windows: the map tightens (no blurbs; the node's title says it) and scrolls sideways before it ever clips. */
+    @media (max-width: 760px) {
+      .scr-map { gap: 8px; overflow-x: auto; padding-bottom: 4px; }
+      .scr-map-col { min-width: 62px; }
+      .scr-node { padding: 6px 2px; }
+      .scr-node-label { font-size: 9px; letter-spacing: -0.02em; white-space: nowrap; }
+      .scr-node-blurb { display: none; }
+      .scr-node-glyph { font-size: 18px; }
+      .scr-panel { padding: 14px 14px; }
+      .scr-title { font-size: 19px; }
+    }
+    .scr-link.walked { stroke: #4ad86a; stroke-width: 3; }
+    .scr-link.open { stroke: #ffd23f; stroke-width: 2.5; stroke-dasharray: 6 5; }
+    .scr-link.ahead { stroke: #8a94a8; stroke-width: 1.5; opacity: 0.55; }
+    .scr-link.closed { stroke: #8a94a8; stroke-width: 1; opacity: 0.15; }
     .scr-map-col { flex: 1; display: flex; flex-direction: column; gap: 8px; justify-content: center; }
     .scr-map-step { text-align: center; font-size: 11px; opacity: 0.5; letter-spacing: 0.2em; }
     .scr-node { font: inherit; color: #f2f2f2; background: #161b26; border: 1px solid #3a4252; border-radius: 8px; padding: 8px 6px; text-align: center; cursor: pointer; position: relative; }

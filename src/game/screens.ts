@@ -9,7 +9,7 @@
 // that means something. What each screen shows comes from screenmodel.ts; what a
 // choice does is the caller's (main.ts) handler.
 
-import type { ChallengeView, DraftView, HangarView, MapView, PerkCard, RunEndView, ShopItem, WorkshopView } from './screenmodel';
+import type { ChallengeView, DraftView, HangarView, MapNodeView, MapView, PerkCard, RunEndView, ShopItem, WorkshopView } from './screenmodel';
 import { depthText } from './screenmodel';
 import type { LockerEntry } from './progress/index';
 
@@ -22,6 +22,56 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text?: stri
   if (cls) e.className = cls;
   if (text !== undefined) e.textContent = text;
   return e;
+}
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+/** A road on the act map: from a stop to the next, and how it is drawn (walked, open to take, still ahead, or no longer reachable). */
+export interface MapLink { from: string; to: string; kind: 'walked' | 'open' | 'ahead' | 'closed' }
+
+/** The roads between connected stops (the last step's stops lead to the boss). */
+export function mapLinks(v: Pick<MapView, 'steps' | 'boss'>): MapLink[] {
+  const state = new Map<string, MapNodeView['state']>();
+  for (const row of v.steps) for (const n of row) state.set(n.id, n.state);
+  const out: MapLink[] = [];
+  const last = v.steps.length - 1;
+  v.steps.forEach((row, i) => {
+    for (const n of row) {
+      const to = n.next.length > 0 ? n.next : i === last ? ['boss'] : [];
+      for (const t of to) {
+        const ts = t === 'boss' ? (v.boss.next ? 'choice' : 'open') : state.get(t);
+        if (!ts) continue;
+        const kind: MapLink['kind'] = n.state === 'done' && ts === 'done' ? 'walked'
+          : n.state === 'done' && ts === 'choice' ? 'open'
+          : n.state === 'closed' || ts === 'closed' ? 'closed' : 'ahead';
+        out.push({ from: n.id, to: t, kind });
+      }
+    }
+  });
+  return out;
+}
+
+/** Draws `links` into `svg` between the map's node buttons (by data-node), in the grid's own coordinates. */
+function drawMapLinks(grid: HTMLElement, svg: SVGSVGElement, links: readonly MapLink[]): void {
+  const g = grid.getBoundingClientRect();
+  svg.setAttribute('width', `${g.width}`);
+  svg.setAttribute('height', `${g.height}`);
+  svg.replaceChildren();
+  const at = new Map<string, DOMRect>();
+  grid.querySelectorAll<HTMLElement>('[data-node]').forEach((b) => at.set(b.dataset.node!, b.getBoundingClientRect()));
+  // Closed roads first, walked ones last, so the path reads on top.
+  const order = { closed: 0, ahead: 1, open: 2, walked: 3 } as const;
+  for (const l of [...links].sort((a, b) => order[a.kind] - order[b.kind])) {
+    const a = at.get(l.from), b = at.get(l.to);
+    if (!a || !b) continue;
+    const x1 = a.right - g.left, y1 = a.top + a.height / 2 - g.top;
+    const x2 = b.left - g.left, y2 = b.top + b.height / 2 - g.top;
+    const mx = (x1 + x2) / 2;
+    const path = document.createElementNS(SVG_NS, 'path');
+    path.setAttribute('d', `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`);
+    path.setAttribute('class', `scr-link ${l.kind}`);
+    svg.appendChild(path);
+  }
 }
 
 export type HangarTab = 'loadout' | 'locker' | 'challenges' | 'stats' | 'daily';
@@ -102,7 +152,11 @@ export class Screens {
 
   // ---------------------------------------------------------------- building blocks
 
+  private mapObserver: ResizeObserver | null = null;
+
   private open_(name: string, wide = false): HTMLDivElement {
+    this.mapObserver?.disconnect();
+    this.mapObserver = null;
     this.layer.replaceChildren();
     this.keys = {};
     this.layer.hidden = false;
@@ -175,6 +229,7 @@ export class Screens {
       for (const node of row) {
         const b = el('button', `scr-node ${node.type} ${node.state}`);
         b.type = 'button';
+        b.dataset.node = node.id;
         if (node.state === 'choice') {
           const key = `${++n}`;
           b.appendChild(el('span', 'scr-key', key));
@@ -201,9 +256,22 @@ export class Screens {
       this.keys.Enter = go;
       this.keys['1'] = go;
     } else bb.disabled = true;
+    bb.dataset.node = 'boss';
     bossCol.appendChild(bb);
     grid.appendChild(bossCol);
     panel.appendChild(grid);
+    // The roads between stops: drawn under the nodes, again whenever the map changes size.
+    const links = mapLinks(v);
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('class', 'scr-map-links');
+    grid.prepend(svg);
+    const draw = () => drawMapLinks(grid, svg, links);
+    draw();
+    this.mapObserver?.disconnect();
+    if (typeof ResizeObserver !== 'undefined') {
+      this.mapObserver = new ResizeObserver(draw);
+      this.mapObserver.observe(grid);
+    }
     panel.appendChild(el('div', 'scr-hint', v.boss.next ? 'The boss is next.' : 'Pick the next room (number keys or click).'));
     if (tip) panel.appendChild(el('div', 'scr-tip', tip));
   }
