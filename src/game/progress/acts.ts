@@ -229,10 +229,20 @@ export const WAVE_GAP_S = 7;
 export function roomThreat(o: ComposeOptions): number {
   const a = ACT_SPECS[o.act];
   const step = Math.max(0, Math.min(STEPS_PER_ACT, Math.trunc(o.step)));
-  const base = o.act === 1 && step === 1 ? Math.min(SECOND_ROOM_THREAT, a.threat0 + a.threatPerStep) : a.threat0 + a.threatPerStep * step;
+  const base = (o.act === 1 && step === 1 ? Math.min(SECOND_ROOM_THREAT, a.threat0 + a.threatPerStep) : a.threat0 + a.threatPerStep * step)
+    + (STEP_THREAT[o.act]?.[step] ?? 0);
   const t = base * NODE_THREAT[o.node] * (o.threatMul ?? 1);
   return isOpener(o) ? Math.min(OPENER_THREAT, t) : t;
 }
+
+/**
+ * Threat added at (act, step) on top of the act's slope: act I's middle rooms bite a little harder
+ * (players there coast), act III's first two rooms ease in from act II's level (the old cliff).
+ */
+export const STEP_THREAT: Readonly<Partial<Record<ActNumber, Readonly<Partial<Record<number, number>>>>>> = {
+  1: { 2: 2, 3: 2 },
+  3: { 0: -6, 1: -3 },
+};
 
 /** Act I's second step is a step up from the opener, not a wall: its base threat (15 by the act's slope) is held to this; node and run multipliers still apply. */
 export const SECOND_ROOM_THREAT = 12;

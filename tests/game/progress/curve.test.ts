@@ -101,3 +101,18 @@ describe('boss hp', () => {
     }
   });
 });
+
+describe('no cliff at act III, a little more bite in act I', () => {
+  const t = (act: 1 | 2 | 3, step: number) => roomThreat({ act, step, node: 'fight', threatMul: 1 });
+  it("act III's first room eases in: under act III's own slope, and no more than 30% over act II's last", () => {
+    expect(t(3, 0)).toBeLessThan(36);
+    expect(t(3, 0)).toBeLessThanOrEqual(t(2, 4) * 1.3);
+    expect(t(3, 1)).toBeGreaterThan(t(3, 0));
+    expect(t(3, 2)).toBe(42);
+  });
+  it("act I's middle rooms (steps 2 and 3) carry a little more than the plain slope", () => {
+    expect(t(1, 2)).toBeGreaterThan(18);
+    expect(t(1, 3)).toBeGreaterThan(21);
+    expect(t(1, 3)).toBeLessThanOrEqual(t(1, 4));
+  });
+});
