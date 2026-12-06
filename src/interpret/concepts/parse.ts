@@ -7,6 +7,9 @@ import { lookup, type Entry, type Pos } from './knowledge';
 import { infer, type InferOptions, type Reading } from './infer';
 import type { BodyPart } from './ontology';
 
+/** Words after which a noun is something the payload wears or carries, not a payload of its own. */
+const WEARING = new Set(['wearing', 'holding', 'carrying', 'riding', 'wielding']);
+
 export interface NounPhrase {
   /** The thing: the last noun of the phrase. */
   noun: Reading;
@@ -230,7 +233,8 @@ function scan(tokens: string[], out: Parsed, opts: InferOptions, butClause: bool
     if ((w === 'made' || w === 'out' || w === 'built') && (tokens[i + 1] === 'of' || tokens[i + 1] === 'from')) {
       finish(); donorMode = true; np.donorMode = true; i++; continue;
     }
-    if (w === 'with' || w === 'using') { finish(); withMode = true; np.withMode = true; continue; }
+    // What it has on it or in its hands only dresses it up: "cats wearing hats" throws cats.
+    if (w === 'with' || w === 'using' || WEARING.has(w)) { finish(); withMode = true; np.withMode = true; continue; }
     if (w === 'at' || w === 'on' || w === 'into') {
       // "throw cats at them": what follows is the target, unless it is a thing ("on fire").
       const nx = tokens[i + 1];

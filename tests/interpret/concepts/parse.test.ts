@@ -46,6 +46,13 @@ describe('parse', () => {
     expect(u.name).toBe('Cheese Sword');
   });
 
+  it('"cats wearing tiny hats": the cats are thrown, the hats are what they wear', () => {
+    for (const [t, noun] of [['a cannon that fires very angry cats wearing tiny hats', 'cats'], ['throw a dog holding a balloon', 'dog'], ['bees carrying swords', 'bees']] as const) {
+      const u = understand(t);
+      expect(u.payloads.map((p) => p.words.noun), t).toEqual([noun]);
+    }
+  });
+
   it('"X but Y": Y modifies X', () => {
     const u = understand('fart spray but it is on fire');
     expect(u.payloads[0]!.props.element).toBe('fire');
