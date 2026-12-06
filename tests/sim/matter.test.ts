@@ -137,6 +137,17 @@ describe('puddle', () => {
     expect(t.status.slip).toBeGreaterThan(0);
     expect(t.status.slow).toBeGreaterThan(0);
   });
+  it('is the colour of what made it (the payload model), else the gun\'s', () => {
+    const r = recipe([{ trigger: 'onExpire', kind: 'puddle' }, { trigger: 'onExpire', kind: 'critter' }], { model: 'blob.goo.st.a.6b4423.462c17' });
+    const s = sim(r);
+    fire(s, r, { pos: [0, 1.5, -8] }, 'onExpire');
+    expect(s.patches[0]!.color).toBe('#6b4423');
+    expect(s.critters[0]!.color).toBe('#6b4423');
+    const plain = recipe([{ trigger: 'onExpire', kind: 'puddle' }]);
+    const s2 = sim(plain);
+    fire(s2, plain, { pos: [0, 1.5, -8] }, 'onExpire');
+    expect(s2.patches[0]!.color).toBe(plain.look.primary);
+  });
   it('drops on a puddle top it up; at most MAX_PUDDLES', () => {
     const r = recipe([{ trigger: 'onExpire', kind: 'puddle', radius: 1, durationS: 5 }]);
     const s = sim(r);

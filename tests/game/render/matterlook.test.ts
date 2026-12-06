@@ -30,6 +30,26 @@ describe('matterlook', () => {
     expect(mfx.live.puddles).toBe(1);
   });
 
+  it('a patch that ends leaves the screen even when it was the last one drawn', () => {
+    const scene = new THREE.Scene();
+    const look = matterLook(scene);
+    const mfx = matterFx(scene);
+    const meshes = () => scene.children.filter((o): o is THREE.InstancedMesh => (o as THREE.InstancedMesh).isInstancedMesh);
+    look.sync({ patches: [patch(1, 'puddle'), patch(2, 'cloud', 3)], critters: [], targets: [] }, 1 / 60);
+    mfx.update(1 / 60);
+    const before = meshes().map((m) => m.instanceMatrix.version);
+    look.sync({ patches: [], critters: [], targets: [] }, 1 / 60);
+    mfx.update(1 / 60);
+    const after = meshes().map((m) => m.instanceMatrix.version);
+    // Every pool that drew a patch re-uploads its (now zeroed) matrices.
+    const m = new THREE.Matrix4();
+    for (const mesh of meshes()) {
+      for (let i = 0; i < mesh.count; i++) { mesh.getMatrixAt(i, m); expect(m.elements[0], mesh.name).toBe(0); }
+    }
+    expect(after.some((v, i) => v > before[i]!)).toBe(true);
+    expect(mfx.live).toEqual({ puddles: 0, clouds: 0 });
+  });
+
   it('draws creatures and the goo on glued enemies as models', () => {
     const scene = new THREE.Scene();
     const look = matterLook(scene);

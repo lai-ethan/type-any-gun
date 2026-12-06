@@ -106,10 +106,29 @@ describe('precedence: explicit words beat inferred ones', () => {
     }
   });
 
+  it('a hose of something wet pours a stream, not a ray; a stream of lasers stays a beam', async () => {
+    for (const t of ['a hose that sprays a stream of hot sauce', 'water hose', 'garden hose of slime', 'hose']) {
+      const r = await matchRecipe(t);
+      expect(r.emitter.kind, t).toBe('stream');
+      expect(r.look.hold, t).toBe('hose');
+      expect(r.projectile.gravity, t).toBeGreaterThan(0);
+      expect(r.look.name, t).not.toMatch(/Ray/);
+    }
+    expect(kinds(await matchRecipe('a hose that sprays a stream of hot sauce'))).toContain('burn');
+    expect((await matchRecipe('a stream of lasers')).emitter.kind).toBe('beam');
+    expect((await matchRecipe('death ray')).emitter.kind).toBe('beam');
+  });
+
   it('a typed name wins over the concept\'s', async () => {
     const r = await matchRecipe('poop launcher called the stinker');
     expect(r.look.name).toBe('The Stinker');
     expect(kinds(r)).toContain('glue');
+  });
+
+  it('a "new:" prefix is only the kind of request', async () => {
+    for (const t of ['poop launcher', 'mario bros shell launcher', 'fart spray', 'bite with my mouth']) {
+      expect((await matchDetailed(`new: ${t}`)).recipe, t).toEqual((await matchDetailed(t)).recipe);
+    }
   });
 
   it('names, notes, look and parts are deterministic', async () => {

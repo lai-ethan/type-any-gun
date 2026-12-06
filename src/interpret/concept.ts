@@ -228,6 +228,29 @@ function overlay(r: Recipe, u: Understanding, hold: boolean, upTo: number = LIMI
   return withLook(out, u, hold);
 }
 
+/** Materials a hose pours. */
+const POURED = new Set(['liquid', 'goo', 'food']);
+/**
+ * A hose (or a stream of something wet) the matcher read as a ray ("hose", "stream" are its beam words): the
+ * concept's reading, a stream that arcs and splashes, is what was meant. A stream of lasers stays a beam.
+ */
+function pours(u: Understanding, r: Recipe): boolean {
+  if (u.delivery !== 'stream' || u.hold !== 'hose' || r.emitter.kind !== 'beam') return false;
+  const material = u.payloads[u.payloads.length - 1]?.props.material;
+  return splitWords(u.words.delivery ?? '').includes('hose') || (material !== undefined && POURED.has(material));
+}
+
+/** `r` pouring the concept's stream: its emitter and how its drops fly, held as a hose, named one. */
+function asStream(r: Recipe, u: Understanding): Recipe {
+  const c = toRecipe(u);
+  return normalize({
+    ...r,
+    emitter: { ...c.emitter },
+    projectile: { ...r.projectile, speed: c.projectile.speed, gravity: c.projectile.gravity, lifeS: c.projectile.lifeS },
+    look: { ...r.look, hold: u.hold, name: r.look.name.replace(/\b(Ray|Beam|Laser)\b/, 'Hose') },
+  });
+}
+
 /** Flavour words (kept for the name only), less words the matcher reads ("now", "really"). */
 const flavourOf = (u: Understanding) => u.words.flavour.filter((w) => !knowsWord(w));
 
@@ -256,12 +279,19 @@ const dedupe = (notes: string[]) => [...new Set(notes)].filter((n) => !knowsWord
  * (on the text without the concept's words). Returns `plain` when the concept adds nothing.
  */
 export async function mergeConcept(text: string, opts: MatchOptions, plain: MatchDetail, match: MatchFn): Promise<MatchDetail> {
+  // "new: …" / "change: …" only says what kind of request it is (the matcher drops it the same way).
+  text = text.replace(/^\s*(?:new|new\s+gun|change|edit|update)\s*:\s*/i, '');
   const cut = withoutRename(text);
   const u = understand(cut);
   if (u.plain || u.confidence < MIN_CONFIDENCE) return plain;
   const owned = ownedWords(u, plain, cut);
   // A body attack leads only when its verb alone means nothing to the matcher ("kick", not "dance").
   const body = !opts.previous && bodyAttack(u, plain) && (await match(u.words.delivery!, { ...opts, guess: false })).recipe.rules.length === 0;
+  if (!opts.previous && !owned.any && !body && pours(u, plain.recipe)) {
+    const recipe = withLook(asStream(plain.recipe, u), u, true);
+    recipe.description = describe(recipe);
+    return { ...plain, recipe, defaultName: recipe.look.name, readNotes: dedupe([...plain.readNotes, ...u.notes]) };
+  }
   if (!owned.any && !body) {
     // The matcher made nothing of it but a plain gun ("heavy baby gun"): the concept's reading of the thing
     // still says what it does.
@@ -301,6 +331,7 @@ export async function mergeConcept(text: string, opts: MatchOptions, plain: Matc
     }
     // A fresh gun keeps the name the whole text gave it ("Poop Launcher", not "Launcher").
     if (!previous) recipe = normalize({ ...recipe, look: { ...recipe.look, name: renamed ? base.recipe.look.name : conceptName ? nameWith(u) : plain.recipe.look.name } });
+    if (!previous && pours(u, recipe)) recipe = withLook(asStream(recipe, u), u, true);
     recipe.description = describe(recipe);
     return {
       ...base, ...concept, recipe, archetypeFound: plain.archetypeFound, kindWord: plain.kindWord,

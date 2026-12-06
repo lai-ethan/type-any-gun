@@ -22,6 +22,7 @@
 // `matter` events name what happened for the renderer and audio (string kinds below).
 // Pure and deterministic: no randomness here at all.
 
+import { parseModel } from '../recipe/model';
 import type { Effect, Recipe } from '../recipe/schema';
 import { maxPips } from './buffs';
 import { BURN_DPS, BURN_S, EXPLODE_DAMAGE, PUSH_SPEED, dealDamage } from './effect-handlers';
@@ -293,7 +294,7 @@ function addPatch(sim: Sim, kind: PatchKind, at: Vec3, e: Effect, recipe: Recipe
     radius: kind === 'cloud' ? Math.min(CLOUD_START_R, e.radius) : e.radius,
     maxRadius: kind === 'puddle' ? e.radius * 1.5 : e.radius,
     age: 0, life: e.durationS, power: e.power, status: kind === 'cloud' ? Math.min(3, Math.max(1, Math.round(e.count))) : 0,
-    fuel: e.fuel === 1, follow, color: recipe.look.primary, tickS: 0,
+    fuel: e.fuel === 1, follow, color: matterColour(recipe), tickS: 0,
   };
   patches.push(patch);
   note(events, kind, patch.pos, e.radius);
@@ -340,6 +341,11 @@ function shatter(sim: Sim, recipe: Recipe, e: Effect, ctx: TriggerCtx, events: S
   note(events, 'shatter', ctx.pos, 1);
 }
 
+/** What a patch or creature is coloured: the payload's own first colour, else the gun's. */
+function matterColour(recipe: Recipe): string {
+  return parseModel(recipe.projectile.model)?.colours[0] ?? recipe.look.primary;
+}
+
 function addCritter(sim: Sim, recipe: Recipe, e: Effect, ctx: TriggerCtx, events: SimEvent[]): void {
   const list = sim.critters;
   if (list.length >= MAX_CRITTERS) {
@@ -349,7 +355,7 @@ function addCritter(sim: Sim, recipe: Recipe, e: Effect, ctx: TriggerCtx, events
   const st = stateOf(sim);
   const pos: Vec3 = [ctx.pos[0], floorUnder(sim, ctx.pos) + 0.3, ctx.pos[2]];
   const life = Math.min(CRITTER_S[1], Math.max(CRITTER_S[0], e.durationS > 0 ? e.durationS : 4));
-  list.push({ id: st.nextId++, pos, facing: [0, 0, 1], lifeS: life, power: e.power, model: recipe.projectile.model ?? '', color: recipe.look.primary, biteS: 0 });
+  list.push({ id: st.nextId++, pos, facing: [0, 0, 1], lifeS: life, power: e.power, model: recipe.projectile.model ?? '', color: matterColour(recipe), biteS: 0 });
   note(events, 'critter', pos);
 }
 

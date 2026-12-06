@@ -81,8 +81,9 @@ function puddleGeometry(): THREE.BufferGeometry {
   return new THREE.ShapeGeometry(shape).rotateX(-Math.PI / 2);
 }
 
-interface Slot { t: number; life: number; x: number; y: number; z: number; r: number; on: boolean }
-const slot = (): Slot => ({ t: 0, life: 1, x: 0, y: 0, z: 0, r: 1, on: false });
+/** `shown`: its matrix is drawn (so turning it off must re-upload the pool). */
+interface Slot { t: number; life: number; x: number; y: number; z: number; r: number; on: boolean; shown: boolean }
+const slot = (): Slot => ({ t: 0, life: 1, x: 0, y: 0, z: 0, r: 1, on: false, shown: false });
 
 export class MatterFx {
   private readonly shared: SharedFx;
@@ -405,9 +406,10 @@ export class MatterFx {
     let dirty = false;
     for (let i = 0; i < PUDDLES; i++) {
       const p = this.puddles[i]!;
-      if (!p.on) { this.puddleMesh.setMatrixAt(i, this.zero); continue; }
+      if (!p.on) { if (p.shown) { p.shown = false; this.puddleMesh.setMatrixAt(i, this.zero); dirty = true; } continue; }
       p.t += dt;
-      if (p.t >= p.life) { p.on = false; this.puddleMesh.setMatrixAt(i, this.zero); dirty = true; continue; }
+      if (p.t >= p.life) { p.on = false; p.shown = false; this.puddleMesh.setMatrixAt(i, this.zero); dirty = true; continue; }
+      p.shown = true;
       const grow = Math.min(1, p.t / 0.18);
       const fade = Math.min(1, (p.life - p.t) / MATTER_FADE_S);
       const k = p.r * (0.4 + 0.6 * (1 - (1 - grow) * (1 - grow))) * fade;
@@ -420,10 +422,11 @@ export class MatterFx {
     dirty = false;
     for (let i = 0; i < CLOUDS; i++) {
       const c = this.clouds[i]!;
-      if (!c.on) { for (let k = 0; k < PUFFS_PER_CLOUD; k++) this.cloudMesh.setMatrixAt(i * PUFFS_PER_CLOUD + k, this.zero); continue; }
+      if (!c.on) { if (c.shown) { c.shown = false; for (let k = 0; k < PUFFS_PER_CLOUD; k++) this.cloudMesh.setMatrixAt(i * PUFFS_PER_CLOUD + k, this.zero); dirty = true; } continue; }
       c.t += dt;
       dirty = true;
-      if (c.t >= c.life) { c.on = false; for (let k = 0; k < PUFFS_PER_CLOUD; k++) this.cloudMesh.setMatrixAt(i * PUFFS_PER_CLOUD + k, this.zero); continue; }
+      c.shown = true;
+      if (c.t >= c.life) { c.on = false; c.shown = false; for (let k = 0; k < PUFFS_PER_CLOUD; k++) this.cloudMesh.setMatrixAt(i * PUFFS_PER_CLOUD + k, this.zero); continue; }
       c.x += this.cloudVel[i * 3]! * dt; c.y += this.cloudVel[i * 3 + 1]! * dt; c.z += this.cloudVel[i * 3 + 2]! * dt;
       const grow = Math.min(1, c.t / 0.3);
       const fade = Math.min(1, (c.life - c.t) / MATTER_FADE_S);
