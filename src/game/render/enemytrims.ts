@@ -81,6 +81,8 @@ export interface Trims {
   bubble: THREE.Mesh;
   /** Marker height (pose space) it bobs about. */
   iconY: number;
+  /** The splitting marker's two halves (they drift apart), or empty. */
+  halves: THREE.Object3D[];
 }
 
 /**
@@ -91,7 +93,7 @@ export interface Trims {
  */
 export function dressTrims(P: THREE.Object3D, root: THREE.Object3D, head: THREE.Object3D | undefined, R: number, top: number,
   rank: EnemyRank | undefined, affix: Affix | undefined): Trims {
-  const out: Trims = { aura: null, icon: null, affix: affix ?? null, bubble: new THREE.Mesh(WARD_GEO, WARD_MAT), iconY: top + 0.7 };
+  const out: Trims = { aura: null, icon: null, affix: affix ?? null, bubble: new THREE.Mesh(WARD_GEO, WARD_MAT), iconY: top + 0.7, halves: [] };
   out.bubble.visible = false;
   out.bubble.scale.setScalar(R * 1.7);
   out.bubble.renderOrder = 5;
@@ -131,6 +133,8 @@ export function dressTrims(P: THREE.Object3D, root: THREE.Object3D, head: THREE.
   }
   if (affix) {
     const g = new THREE.Group();
+    // The marker animates its own parts: never merged into one mesh (robots.ts mergeStatic).
+    g.userData.noMerge = true;
     g.position.y = out.iconY;
     g.scale.setScalar(ICON_S);
     const m = AFFIX_MATS[affix];
@@ -165,7 +169,7 @@ export function dressTrims(P: THREE.Object3D, root: THREE.Object3D, head: THREE.
         box(g, m, 0.08, 0.08, 0.08, 0, 0, 0);
         break;
       case 'splitting':
-        for (const s of [-1, 1]) box(g, m, 0.13, 0.26, 0.13, s * 0.09, 0, 0);
+        for (const s of [-1, 1]) out.halves.push(box(g, m, 0.13, 0.26, 0.13, s * 0.09, 0, 0));
         break;
       case 'shielded':
         for (let i = 0; i < 4; i++) {
@@ -214,8 +218,9 @@ export function animateTrims(tr: Trims, t: number, phase: number, hp01: number, 
       break;
     case 'splitting': {
       const gap = 0.04 * Math.max(0, Math.sin(t * 3 + phase));
-      g.children[0]!.position.x = -0.09 - gap;
-      g.children[1]!.position.x = 0.09 + gap;
+      const [a, b] = tr.halves;
+      if (a) a.position.x = -0.09 - gap;
+      if (b) b.position.x = 0.09 + gap;
       break;
     }
     case 'shielded':

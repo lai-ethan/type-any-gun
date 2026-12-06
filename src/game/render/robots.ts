@@ -171,6 +171,8 @@ const TINT = {
 };
 
 interface Rig {
+  /** animate threw once for this rig (reported, then skipped quietly). */
+  broken?: boolean;
   id: number;
   kind: EnemyKind;
   /** The real kind (variant or base). */
@@ -1137,7 +1139,8 @@ export class RobotLayer {
       if (!rig) { rig = this.make(tg); this.rigs.set(tg.id, rig); }
       rig.seen = this.frame;
       this.maxHp.set(tg.id, tg.maxHp);
-      this.animate(rig, tg, dt, cam);
+      // One bad rig must never stop the frame: it is reported once and left as it was.
+      try { this.animate(rig, tg, dt, cam); } catch (err) { if (!rig.broken) { rig.broken = true; console.warn('robot animate failed', tg.kind, tg.rank, tg.affix, err); } }
     }
     let shadows = 0;
     for (const rig of this.rigs.values()) {
@@ -1708,7 +1711,7 @@ export class RobotLayer {
     const keep = new Set<THREE.Object3D>(Object.values(r.p));
     for (const f of r.flames) keep.add(f);
     const groups: THREE.Object3D[] = [];
-    r.pose.traverse((o) => { if (!(o as THREE.Mesh).isMesh) groups.push(o); });
+    r.pose.traverse((o) => { if (!(o as THREE.Mesh).isMesh && !o.userData.noMerge) groups.push(o); });
     const slots: THREE.Material[] = [r.body, r.dark, r.eye, r.glow];
     groups.forEach((g, gi) => {
       const bySlot = new Map<THREE.Material, THREE.Mesh[]>();
