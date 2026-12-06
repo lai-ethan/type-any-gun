@@ -383,7 +383,7 @@ function impulse(sim: Sim, pos: Vec3, radius: number, speed: number): void {
 function zone(sim: Sim, e: Effect, ctx: TriggerCtx): void {
   if (e.durationS <= 0 || e.power <= 0) return;
   if (sim.zones.length >= MAX_ZONES) sim.zones.shift();
-  sim.zones.push({ pos: [ctx.pos[0], ctx.pos[1], ctx.pos[2]], radius: e.radius, dps: ZONE_DPS * e.power, secondsLeft: e.durationS });
+  sim.zones.push({ pos: [ctx.pos[0], ctx.pos[1], ctx.pos[2]], radius: e.radius, dps: ZONE_DPS * e.power, secondsLeft: e.durationS, ...(e.thing ? { thing: e.thing } : {}) });
 }
 
 /** leech: credit damage × p / 500 pips; whole pips heal, never above MAX_PIPS. */

@@ -519,3 +519,189 @@ function grateTexture(): THREE.CanvasTexture {
   t.anisotropy = 4;
   return t;
 }
+
+// ---------------------------------------------------------------- areas a gun leaves, by what they are
+//
+// A zone the player's gun leaves can say what it is (Effect.thing, sim Zone.thing): a black hole, a
+// wormhole, a vortex, lava, tar, quicksand, acid (interpret/frame.ts AREA_THINGS). Each is drawn as a
+// simple shape of its own instead of the generic zone ring (fx.ts):
+//   black hole  a black sphere hovering over a flat purple accretion ring that spins, a faint violet halo
+//   wormhole    a standing ring of cyan light round a bright pale disc, turning slowly
+//   vortex      an open wire funnel, wide at the top, spinning fast in grey-blue
+//   lava        a glowing orange pool with a dark crusted rim and bubbles
+//   tar         a black pool with a brown rim
+//   quicksand   a sand-coloured pool with a darker ring sinking toward its middle
+//   acid        a bright green pool with bubbles rising and popping
+// Slots are built once (fx's MAX_ZONES); per frame only transforms, colours and opacities change.
+
+/** How an area thing is drawn (pure: tests read it). */
+export type AreaShape = 'sink' | 'portal' | 'funnel' | 'pool';
+export interface AreaStyle { shape: AreaShape; core: string; rim: string; glow: boolean; spin: number; bubbles: boolean }
+
+const AREA_STYLES: Readonly<Record<string, AreaStyle>> = {
+  'black hole': { shape: 'sink', core: '#050208', rim: '#9a4dff', glow: true, spin: 2.4, bubbles: false },
+  wormhole: { shape: 'portal', core: '#e8fbff', rim: '#3fd8ff', glow: true, spin: 0.8, bubbles: false },
+  vortex: { shape: 'funnel', core: '#9fb6c8', rim: '#e6f2ff', glow: false, spin: 6, bubbles: false },
+  lava: { shape: 'pool', core: '#ff6a12', rim: '#3a1a10', glow: true, spin: 0.15, bubbles: true },
+  tar: { shape: 'pool', core: '#0c0b0a', rim: '#3b2a1c', glow: false, spin: 0, bubbles: false },
+  quicksand: { shape: 'pool', core: '#d7b46a', rim: '#8a6a34', glow: false, spin: 0.5, bubbles: false },
+  acid: { shape: 'pool', core: '#9cff2e', rim: '#2f5a08', glow: true, spin: 0, bubbles: true },
+};
+
+/** The style of the area thing `thing`, or null when it has none of its own (the generic zone is drawn). */
+export function areaThingStyle(thing: string | undefined): AreaStyle | null {
+  return thing ? AREA_STYLES[thing.toLowerCase()] ?? null : null;
+}
+
+/** The area things this layer draws. */
+export const AREA_THING_NAMES: readonly string[] = Object.keys(AREA_STYLES);
+
+/** An area's opacity: full until its last half second, then fading out (as fx.ts's zones). */
+const areaFade = (secondsLeft: number): number => Math.max(0, Math.min(1, secondsLeft / 0.5));
+
+const BUBBLES = 5;
+
+interface AreaSlot {
+  group: THREE.Group;
+  sink: THREE.Group; portal: THREE.Group; funnel: THREE.Group; pool: THREE.Group;
+  sinkCore: THREE.Mesh; sinkRing: THREE.Mesh; sinkHalo: THREE.Mesh;
+  portalRing: THREE.Mesh; portalDisc: THREE.Mesh;
+  funnelMesh: THREE.Mesh;
+  poolCore: THREE.Mesh; poolRim: THREE.Mesh; poolRings: THREE.Mesh; bubbles: THREE.Mesh[];
+}
+
+type AreaZone = { pos: readonly number[]; radius: number; secondsLeft: number; thing?: string };
+
+/** The areas the gun leaves, drawn as what they are (see above). */
+export class AreaThingLayer {
+  private readonly slots: AreaSlot[] = [];
+  private time = 0;
+
+  constructor(scene: THREE.Scene, count: number) {
+    const sphere = new THREE.SphereGeometry(1, 20, 14);
+    const flatRing = new THREE.RingGeometry(0.45, 1, 40).rotateX(-Math.PI / 2);
+    const halo = new THREE.CircleGeometry(1, 32).rotateX(-Math.PI / 2);
+    const torus = new THREE.TorusGeometry(1, 0.1, 10, 40);
+    const disc = new THREE.CircleGeometry(0.9, 32);
+    const funnel = new THREE.CylinderGeometry(1, 0.12, 1, 24, 3, true).translate(0, 0.5, 0);
+    const pool = new THREE.CircleGeometry(1, 36).rotateX(-Math.PI / 2);
+    const rim = new THREE.RingGeometry(0.86, 1.06, 36).rotateX(-Math.PI / 2);
+    const rings = new THREE.RingGeometry(0.3, 0.42, 28).rotateX(-Math.PI / 2);
+    const bubble = new THREE.SphereGeometry(1, 8, 6);
+    const mat = (opts: THREE.MeshBasicMaterialParameters = {}): THREE.MeshBasicMaterial =>
+      new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, ...opts });
+    const glow = () => mat({ blending: THREE.AdditiveBlending });
+    for (let i = 0; i < count; i++) {
+      const group = new THREE.Group();
+      const sink = new THREE.Group();
+      const sinkCore = new THREE.Mesh(sphere, new THREE.MeshBasicMaterial({ color: 0x000000 }));
+      const sinkRing = new THREE.Mesh(flatRing, glow());
+      const sinkHalo = new THREE.Mesh(halo, glow());
+      sink.add(sinkHalo, sinkRing, sinkCore);
+      const portal = new THREE.Group();
+      const portalRing = new THREE.Mesh(torus, glow());
+      const portalDisc = new THREE.Mesh(disc, glow());
+      portal.add(portalRing, portalDisc);
+      const fun = new THREE.Group();
+      const funnelMesh = new THREE.Mesh(funnel, mat({ wireframe: true }));
+      fun.add(funnelMesh);
+      const poolG = new THREE.Group();
+      const poolCore = new THREE.Mesh(pool, mat({ polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+      const poolRim = new THREE.Mesh(rim, mat({ polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }));
+      const poolRings = new THREE.Mesh(rings, mat({ polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }));
+      const bubbles: THREE.Mesh[] = [];
+      for (let b = 0; b < BUBBLES; b++) { const x = new THREE.Mesh(bubble, mat()); bubbles.push(x); poolG.add(x); }
+      poolG.add(poolCore, poolRim, poolRings);
+      group.add(sink, portal, fun, poolG);
+      group.visible = false;
+      scene.add(group);
+      this.slots.push({ group, sink, portal, funnel: fun, pool: poolG, sinkCore, sinkRing, sinkHalo, portalRing, portalDisc, funnelMesh, poolCore, poolRim, poolRings, bubbles });
+    }
+  }
+
+  /** Draws every zone that has a thing of its own (fx.ts hides its generic ring for those); hides the rest. */
+  sync(zones: readonly AreaZone[], dt: number): void {
+    this.time += dt;
+    let k = 0;
+    for (let i = 0; i < zones.length && k < this.slots.length; i++) {
+      const z = zones[i]!;
+      const st = areaThingStyle(z.thing);
+      if (!st) continue;
+      this.draw(this.slots[k]!, st, z, i);
+      k++;
+    }
+    for (; k < this.slots.length; k++) this.slots[k]!.group.visible = false;
+  }
+
+  private draw(s: AreaSlot, st: AreaStyle, z: AreaZone, id: number): void {
+    const f = areaFade(z.secondsLeft);
+    const r = Math.max(0.4, z.radius);
+    const t = this.time;
+    s.group.visible = f > 0;
+    s.group.position.set(z.pos[0]!, 0.03, z.pos[2]!);
+    s.sink.visible = st.shape === 'sink';
+    s.portal.visible = st.shape === 'portal';
+    s.funnel.visible = st.shape === 'funnel';
+    s.pool.visible = st.shape === 'pool';
+    const set = (mesh: THREE.Mesh, colour: string, opacity: number): void => {
+      const m = mesh.material as THREE.MeshBasicMaterial;
+      m.color.set(colour);
+      m.opacity = opacity;
+    };
+    switch (st.shape) {
+      case 'sink': {
+        // Kept small enough to see past: the core is a third of the pull's reach, the ring under it.
+        const core = Math.min(1.2, r * 0.18);
+        const y = core + 0.3;
+        s.sinkCore.scale.setScalar(core * f);
+        s.sinkCore.position.y = y;
+        s.sinkRing.scale.setScalar(core * 2.6);
+        s.sinkRing.position.y = y;
+        s.sinkRing.rotation.set(0.25, t * st.spin, 0);
+        set(s.sinkRing, st.rim, 0.85 * f);
+        s.sinkHalo.scale.setScalar(r);
+        set(s.sinkHalo, st.rim, 0.1 * f);
+        break;
+      }
+      case 'portal': {
+        const h = Math.min(1.6, r * 0.4);
+        s.portalRing.scale.setScalar(h);
+        s.portalDisc.scale.setScalar(h);
+        s.portalRing.position.y = s.portalDisc.position.y = h + 0.1;
+        s.portal.rotation.y = t * st.spin + id;
+        set(s.portalRing, st.rim, 0.95 * f);
+        set(s.portalDisc, st.core, (0.4 + 0.15 * Math.sin(t * 5 + id)) * f);
+        break;
+      }
+      case 'funnel': {
+        s.funnelMesh.scale.set(r * 0.6, Math.min(3, r * 0.8), r * 0.6);
+        s.funnelMesh.rotation.y = t * st.spin + id;
+        set(s.funnelMesh, st.core, 0.6 * f);
+        break;
+      }
+      case 'pool': {
+        s.poolCore.scale.setScalar(r * 0.95);
+        s.poolRim.scale.setScalar(r * 0.95);
+        s.poolRings.scale.setScalar(r * (1.3 + 0.6 * ((t * 0.4 + id * 0.3) % 1)));
+        s.poolRings.position.y = 0.012;
+        s.poolRim.position.y = 0.006;
+        const pulse = st.glow ? 0.85 + 0.15 * Math.sin(t * 3 + id) : 1;
+        set(s.poolCore, st.core, 0.85 * f * pulse);
+        set(s.poolRim, st.rim, 0.95 * f);
+        set(s.poolRings, st.rim, (st.spin > 0 ? 0.45 : 0) * f);
+        for (let b = 0; b < s.bubbles.length; b++) {
+          const bub = s.bubbles[b]!;
+          bub.visible = st.bubbles;
+          if (!st.bubbles) continue;
+          const ph = (t * 0.8 + b / BUBBLES + id * 0.17) % 1;
+          const a = b * 2.4 + id;
+          const d = r * 0.6 * ((b * 0.37 + id * 0.11) % 1);
+          bub.position.set(Math.cos(a) * d, 0.02 + ph * 0.12, Math.sin(a) * d);
+          bub.scale.setScalar(0.04 + 0.07 * ph);
+          set(bub, st.core, (1 - ph) * 0.9 * f);
+        }
+        break;
+      }
+    }
+  }
+}

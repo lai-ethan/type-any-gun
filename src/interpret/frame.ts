@@ -265,3 +265,5 @@ const AREA_THINGS: readonly (readonly [RegExp, string])[] = [
   [/\bwormholes?\b/, 'wormhole'], [/\bvortex(?:es)?\b|\bwhirlpools?\b|\bmaelstrom\b/, 'vortex'],
   [/\blava\b|\bmagma\b/, 'lava'], [/\bquicksand\b/, 'quicksand'], [/\btar\b/, 'tar'], [/\bacid\b/, 'acid'],
 ];
+/** Every area thing the reader can name (Effect.thing), for the renderer's tests. */
+export const AREA_THING_WORDS: readonly string[] = AREA_THINGS.map(([, w]) => w);

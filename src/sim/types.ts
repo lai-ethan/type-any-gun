@@ -161,7 +161,8 @@ export interface ShotFx {
 }
 
 /** A damaging area left by the `zone` effect (Task 8). */
-export interface Zone { pos: Vec3; radius: number; dps: number; secondsLeft: number }
+/** `thing` (optional): what the area is (Effect.thing: 'black hole', 'lava'), for the renderer. */
+export interface Zone { pos: Vec3; radius: number; dps: number; secondsLeft: number; thing?: string }
 
 export interface PlayerState {
   pos: Vec3; vel: Vec3; aim: Vec3; pips: number; airborne: boolean; shieldS: number; invulnS: number;

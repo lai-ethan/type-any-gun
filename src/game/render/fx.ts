@@ -25,6 +25,7 @@
 // else here is pooled too. Nothing allocates per frame.
 
 import { HurtCue } from './hurtcue';
+import { AreaThingLayer, areaThingStyle } from './hazards';
 import { SwingArcs } from './swingarc';
 import { recipeModel } from './conceptlook';
 import { matterLook, type MatterLook, type MatterView } from './matterlook';
@@ -163,6 +164,8 @@ export class Fx {
   private readonly hurtCue: HurtCue;
   private nextNumber = 0;
   private readonly zones: ZoneLook[] = [];
+  /** Zones that say what they are (a black hole, lava): drawn as that thing (hazards.ts), not the generic ring. */
+  private readonly areaThings: AreaThingLayer;
   private zoneTime = 0;
   private zoneEmit = 0;
 
@@ -317,6 +320,7 @@ export class Fx {
       scene.add(group);
       this.zones.push({ group, ringMat, discMat, colMat, column });
     }
+    this.areaThings = new AreaThingLayer(scene, MAX_ZONES);
 
     // Fireball puffs.
     this.puffs = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1),
@@ -756,6 +760,7 @@ export class Fx {
 
   syncZones(zones: readonly Zone[], dt: number): void {
     this.matter.syncZones(zones, this.payloadMatter);
+    this.areaThings.sync(zones, Math.max(0, dt));
     if (dt > 0) { this.zoneTime += dt; this.zoneEmit += dt; }
     const n = Math.min(zones.length, MAX_ZONES);
     const pulse = 0.85 + 0.15 * Math.sin(this.zoneTime * 6);
@@ -764,7 +769,8 @@ export class Fx {
     for (let i = 0; i < MAX_ZONES; i++) {
       const zl = this.zones[i]!;
       const z = i < n ? zones[i]! : null;
-      const f = z ? zoneOpacity(z.secondsLeft) : 0;
+      // A zone that is a thing of its own (a black hole, lava) is drawn as that thing instead.
+      const f = z && !areaThingStyle(z.thing) ? zoneOpacity(z.secondsLeft) : 0;
       zl.group.visible = f > 0;
       if (!z || f <= 0) continue;
       const r = Math.max(0.3, z.radius);
