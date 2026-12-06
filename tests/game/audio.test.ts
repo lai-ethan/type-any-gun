@@ -63,7 +63,9 @@ describe('gun voices', () => {
     expect(fast.gapS).toBeLessThanOrEqual(0.03);
     const hs = fireSound(heavy, half);
     expect(lowest(hs)).toBeLessThan(60);
-    expect(longest(hs)).toBeGreaterThan(longest(fireSound(light, half)));
+    // Body and tail (the layers that start with the shot; a shell casing lands later on light guns).
+    const ring = (s: Sound) => Math.max(...s.layers.filter((l) => l.at === 0).map((l) => l.dur));
+    expect(ring(hs)).toBeGreaterThan(ring(fireSound(light, half)));
   });
 
   it('every sound character makes a short layered shot (click + body + tail) with a little random pitch', () => {
@@ -87,7 +89,7 @@ describe('gun voices', () => {
   it('a spread adds a pellet burst; a beam is only a soft tick (its hum carries it); a full charge releases bigger', () => {
     const one = fireSound(gunVoice(gun()), half);
     const spread = fireSound(gunVoice(gun({ emitter: { kind: 'spread', count: 8 } })), half);
-    expect(spread.layers.length).toBe(one.layers.length + 1);
+    expect(spread.layers.length).toBeGreaterThan(one.layers.length);
     const beam = gunVoice(gun({ emitter: { kind: 'beam', rate: 15 } }));
     const tick = fireSound(beam, half);
     expect(tick.layers.length).toBe(2);
@@ -197,7 +199,15 @@ describe('VoiceLimiter', () => {
     expect(lim.admit(low, 0, 'c')).toBe(true);
     expect(lim.admit(low, 0, 'd')).toBe(false); // 6 + 2 > 6 (three quarters of 8)
     expect(lim.admit({ ...low, priority: 2 }, 0, 'e')).toBe(true);
-    expect(lim.admit({ ...low, priority: 2 }, 0, 'f')).toBe(false);
+    // Full: a priority-2 sound steals the oldest priority-1 voice (the engine fades it out).
+    expect(lim.admit({ ...low, priority: 2 }, 0, 'f')).toBe(true);
+    expect(lim.takeStolen()).toHaveLength(1);
+    expect(lim.active(0)).toBeLessThanOrEqual(8);
+    // Two more steal the other two priority-1 voices; then nothing lower is left and the next is dropped.
+    expect(lim.admit({ ...low, priority: 2 }, 0, 'f2')).toBe(true);
+    expect(lim.admit({ ...low, priority: 2 }, 0, 'f3')).toBe(true);
+    expect(lim.takeStolen()).toHaveLength(2);
+    expect(lim.admit({ ...low, priority: 2 }, 0, 'f4')).toBe(false);
     expect(lim.admit({ ...low, priority: 3 }, 0, 'g')).toBe(true);
     // Same key within its gap: dropped (unless vital).
     const fresh = new VoiceLimiter();
