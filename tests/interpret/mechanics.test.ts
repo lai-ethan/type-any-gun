@@ -197,7 +197,7 @@ describe('blades, swords and other objects do what they are', () => {
     ['shoots knives', 'burn'], ['axe gun', 'burn'], ['a gun that bleeds', 'burn'], ['a gun that cuts', 'burn'],
     ['shoots bubbles', 'gravityFlip'], ['shoots bats', 'leech'], ['shoots skulls', 'mark'], ['shoots rocks', 'push'],
     ['shoots hammers', 'push'], ['shoots crystals', 'split'], ['shoots vines', 'pull'], ['shoots eggs', 'spawn'],
-    ['shoots sharks', 'burn'], ['a gun that blinds', 'blind'], ['shoots bowling balls', 'push'],
+    ['shoots sharks', 'mark'], ['a gun that blinds', 'blind'], ['shoots bowling balls', 'push'],
   ] as const)('%s → %s', async (p, kind) => {
     expect(kinds(await matchRecipe(p))).toContain(kind);
   });

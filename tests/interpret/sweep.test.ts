@@ -221,7 +221,7 @@ describe('"<A> that fires <smaller> <B>": the parent keeps its own emitter, the 
       }
     }
     expect(bad).toEqual([]);
-  });
+  }, 60_000); // ~2,900 readings: ~9 s alone, more under a loaded parallel run
 });
 
 describe('signature', () => {

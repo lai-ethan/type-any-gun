@@ -185,6 +185,14 @@ export const REWRITES: readonly [RegExp, string][] = [
   [/\b(?:shoots?|fires?|goes|go|curves?|bends?|turns?)\s+(?:around|round)\s+(?:corners?|walls?|cover|obstacles?)\b/gi, 'homing'],
   [/\b(?:throws?|launch(?:es)?|knocks?|tosses|sends?|flings?|yeets?)\s+(?:enemies|them|targets|people|everyone)\s+(?:up\s+)?(?:into|in)\s+the\s+air\b/gi, 'uppercut'],
   [/^\s*(?:new|new\s+gun|change|edit|update)\s*:\s*/i, ''],
+  // A companion "that attacks" is the companion, not a burn ("pet dog that attacks").
+  [/\b(pets?|dogs?|cats?|wolf|wolves|drones?|turrets?|minions?|companions?|buddy|sidekick|hounds?)\s+(?:that|which|who|to)\s+(?:attacks?|fights?|helps?(?:\s+me)?|bites?)(?:\s+(?:enemies|them|for\s+me))?\b/gi, '$1'],
+  // Calling animals to fight: a pet ("summons wolves").
+  [/\b(?:summons?|summoning|calls?|spawns?)\s+(?:a\s+|an\s+|some\s+)?(?:pack\s+of\s+)?(?:wolf|wolves|dogs?|hounds?|cats?|bears?)\b/gi, 'pet wolf'],
+  // Following the crosshair: the shots steer.
+  [/\b(?:that\s+|which\s+)?(?:follows?|tracks?|chases?)\s+(?:my|the|your)\s+(?:crosshairs?|cursor|reticle|aim)\b|\bgoes\s+where\s+(?:i|you)\s+aim\b/gi, 'homing'],
+  // Mines thrown out: a lobbed mine ("mines at range instead of at my feet").
+  [/\b(mines?|landmines?)\s+(?:at\s+(?:a\s+)?(?:range|distance)|far\s+away|i\s+can\s+throw)(?:\s+instead\s+of\s+(?:at\s+)?(?:my|your)\s+feet)?\b/gi, 'thrown sticky grenade $1'],
   [/\b(?:shoots?|fires?)\s+(?:backwards?|behind\s+(?:me|you)|both\s+ways|forwards?\s+and\s+backwards?)(?:\s+too|\s+as\s+well)?\b/gi, 'shoots backwards'],
 ];
 
@@ -396,6 +404,8 @@ const KNOWN_PREFIXES: readonly string[] = [...ARCHETYPES, ...LEXICON].flatMap((e
 /** Typo candidates: known words of four letters or more, weapon words first (a near tie goes to the weapon). */
 const TYPO_TARGETS: readonly string[] = [...new Set([...ARCHETYPES.flatMap((e) => e.phrases.flatMap((p) => p.split(' '))), ...GUN_WORDS, ...KNOWN_WORDS])]
   .filter((w) => w.length >= 4 && !/\d/.test(w) && !w.endsWith('*'));
+/** One-word weapon nouns of five letters or more: a dropped letter in one is a typo ("pistl"). */
+const WEAPON_NOUNS: ReadonlySet<string> = new Set(ARCHETYPES.flatMap((e) => e.phrases).filter((p) => !p.includes(' ') && !p.endsWith('*') && p.length >= 5));
 /**
  * Real words the concept engine knows (its knowledge base, loaded with the first reading): a typo is
  * only corrected when it is not one of these, so "cleaner" never becomes "cleaver".
@@ -715,6 +725,31 @@ let editLayer: Promise<typeof import('./edits')> | undefined;
  * The concept engine (concepts/) reads what the words MEAN as well; explicit mechanic words still win (concept.ts).
  */
 export async function matchDetailed(text: string, opts: MatchOptions = {}): Promise<MatchDetail> {
+  tidyLayer ??= import('./tidy');
+  const tidy = await tidyLayer;
+  const clean = typeof text === 'string' ? tidy.stripSlang(text) : text;
+  const d = noPhantomCharge(await readStatsLayer(clean, opts));
+  // A fresh gun gets the tidy pass (tidy.ts); an edit, and the edit layer's own fresh reading, do not.
+  if (opts.previous || opts.plainEdit || typeof clean !== 'string' || clean.trim() === '') return d;
+  try {
+    return await tidy.tidyNew(clean, d, (t) => matchDetailed(t, {}));
+  } catch {
+    return d;
+  }
+}
+let tidyLayer: Promise<typeof import('./tidy')> | undefined;
+
+/**
+ * Only a charge emitter waits on chargeS (sim.ts); any other keeps none, so no card, readback or
+ * budget line shows a wind-up the gun never has ("sniper that one shots": no 3 s charge).
+ */
+function noPhantomCharge(d: MatchDetail): MatchDetail {
+  const e = d.recipe.emitter;
+  return e.kind === 'charge' || e.chargeS === 0 ? d : { ...d, recipe: { ...d.recipe, emitter: { ...e, chargeS: 0 } } };
+}
+
+/** matchDetailed before the tidy pass: the stat edits (stats.ts), then readWhole. */
+async function readStatsLayer(text: string, opts: MatchOptions): Promise<MatchDetail> {
   if (typeof text !== 'string' || opts.plainEdit || text.trim() === '') return readWhole(text, opts);
   try {
     const { ops, rest } = readStats(text, opts.previous !== undefined);
@@ -915,7 +950,7 @@ async function matchAt(fullText: string, depth: number, previous: Recipe | undef
     if (t === BREAK || t.length < 5 || knownWord(t) || realWord(t)) continue;
     // Part of a two-word thing the knowledge base knows ("vacuum cleaner").
     if ((i > 0 && realWord(`${raw[i - 1]} ${t}`)) || (i + 1 < raw.length && realWord(`${t} ${raw[i + 1]}`))) continue;
-    const fixed = correctTypo(t, TYPO_TARGETS, KNOWN_PREFIXES);
+    const fixed = correctTypo(t, TYPO_TARGETS, KNOWN_PREFIXES, WEAPON_NOUNS);
     if (fixed !== undefined && fixed !== t) { raw[i] = fixed; typoNotes.push(`${t} → ${fixed}`); }
   }
 

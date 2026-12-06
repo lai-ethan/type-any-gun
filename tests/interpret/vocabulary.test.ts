@@ -66,7 +66,7 @@ const READS: readonly [string, Trigger, EffectKind][] = [
   ['makes me smaller', 'always', 'shrinkSelf'],
   ['glide', 'always', 'glide'],
   ['dash further', 'always', 'dashBoost'],
-  ['turret', 'onReload', 'summonTurret'],
+  ['turret', 'onRoomStart', 'summonTurret'], ['turret that deploys when I reload', 'onReload', 'summonTurret'],
   ['guardian orbs', 'always', 'summonOrbs'],
   ['leaves a decoy when i dash', 'onDash', 'summonDecoy'],
   ['blast jump', 'onExpire', 'rocketJump'],

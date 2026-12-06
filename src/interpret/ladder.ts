@@ -145,8 +145,12 @@ function typoAllowed(w: string, cand: string, d: number): boolean {
  * The known word a typo stands for: the nearest of `known` (then a prefix of `prefixes`, completed with
  * the typo's own ending) within the edit rules, or undefined. Ties go to the first found.
  */
-export function correctTypo(w: string, known: Iterable<string>, prefixes: readonly string[] = []): string | undefined {
+export function correctTypo(w: string, known: Iterable<string>, prefixes: readonly string[] = [], weapons: ReadonlySet<string> = new Set()): string | undefined {
   if (w.length < 5 || /\d/.test(w)) return undefined;
+  // A weapon noun with one letter dropped ("pistl", "rifl"): weapon nouns are few, so the short form is safe.
+  for (const cand of weapons) {
+    if (cand.length === w.length + 1 && cand[0] === w[0] && editDistance(w, cand, 1) === 1) return cand;
+  }
   const max = w.length >= 7 ? 2 : 1;
   let best: string | undefined;
   let bestD = max + 1;

@@ -246,7 +246,7 @@ function keptMods(mods: string[], out: Recipe): string[] {
 /** The thing a "make it a <thing>" clause names: its last content words, singular. */
 function thingWords(clause: string): string[] {
   const ws = words(clause.replace(MAKE, '').replace(/^(?:into|a|an|the|some|out\s+of|of|shoot|shoots|fire|fires|launch|launches|throw|throws)\s+/g, ''))
-    .filter((w) => !/^(?:a|an|the|some|of|instead|now|into|made|out|it|its|that|which|shoot|shoots|fires?|launch\w*|throws?|swarm|bunch|pile|flock|lots?|stream|continuous|instead)$/.test(w));
+    .filter((w) => !/^(?:a|an|the|some|of|instead|now|into|made|out|it|its|that|which|shoot|shoots|fires?|launch\w*|throws?|swarm|bunch|pile|flock|lots?|stream|continuous|instead|add|adds|give|put|attach|with|magazines?|mags?|clips?|ammo|rounds?)$/.test(w));
   return ws.slice(-2).map((w, i, all) => (i === all.length - 1 ? singular(w) : w));
 }
 

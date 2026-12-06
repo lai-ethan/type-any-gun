@@ -262,7 +262,7 @@ export function measure(r: Recipe, seed = DEFAULT_SEED, now: () => number = noCl
 // ---------------------------------------------------------------- calibration
 
 /** Effects whose power sets the damage they deal. */
-const DAMAGE_EFFECTS: ReadonlySet<Effect['kind']> = new Set(['explode', 'burn', 'zone']);
+const DAMAGE_EFFECTS: ReadonlySet<Effect['kind']> = new Set(['explode', 'burn', 'zone', 'critter', 'poison']);
 
 const clamp = (x: number, [lo, hi]: readonly [number, number]): number => Math.min(hi, Math.max(lo, x));
 
@@ -394,6 +394,11 @@ function cheaperPrices(r: Recipe, factor: number, rateCap: number, chargeKeep: n
  * never removed or changed. Pure and deterministic; the output is normalized
  * with a fresh description. `now` is only passed on to measure (for its `ms`).
  */
+/** Damage scaled down to within this share of the wanted factor counts as reached (see calibrate). */
+const FLOOR_SLACK = 1.05;
+/** A damage scale that left measured dps this far above what it should have marks rules that carry dps (see calibrate). */
+const CARRY_SLACK = 1.1;
+
 export function calibrate(r: Recipe, budget: number, now: () => number = noClock): Recipe {
   const bounds = boundsFor(normalize(r));
   const finish = (x: Recipe): Recipe => finishIn(withinBounds(x, bounds));
@@ -409,6 +414,7 @@ export function calibrate(r: Recipe, budget: number, now: () => number = noClock
   let runs = 1;
   let best = out;
   let bestDps = dps;
+  let carry = false;
   for (let round = 0; round < MAX_ROUNDS; round++) {
     if (off(dps) <= TOLERANCE * target) break;
     let next: Recipe;
@@ -433,9 +439,19 @@ export function calibrate(r: Recipe, budget: number, now: () => number = noClock
       exact = scaled.exact;
       // Damage hit its cap: buy the rest of the dps with cheaper prices, then rate.
       const reached = d0 > 0 ? next.projectile.damage / d0 : 1;
+      // Damage hit its floor (a fast homing swarm): the rest comes off the fire rate.
+      if (f < 1 && reached > f * FLOOR_SLACK) {
+        const rate = Math.max(LIMITS.rate[0], next.emitter.rate * (f / reached));
+        if (rate < next.emitter.rate) { next = { ...next, emitter: { ...next.emitter, rate } }; exact = false; }
+      }
       if (f > 1 && reached < f) {
         next = cheaperPrices(next, f / reached, rateCap, chargeKeep);
         exact = false;
+      }
+      // The gun's rules carry dps a damage scale does not reach (a poison, a critter): the fire rate scales them all.
+      if (carry && f < 1) {
+        const slowed = withinBounds({ ...out, emitter: { ...out.emitter, rate: Math.max(LIMITS.rate[0], out.emitter.rate * f) } }, bounds);
+        if (slowed.emitter.rate < out.emitter.rate - 1e-9) { next = slowed; exact = false; }
       }
     }
     // The own-shot floor: raised shots, the rules scaled down by what that adds (measured next).
@@ -443,8 +459,15 @@ export function calibrate(r: Recipe, budget: number, now: () => number = noClock
     if (floored !== next) { next = floored; exact = false; }
     if (!exact && runs >= MAX_MEASURES) break; // never keep a round nobody measured
     out = finish(next);
-    if (exact) dps *= f;
-    else { dps = steady(out, measure(out, DEFAULT_SEED, now).dps); runs++; }
+    // A damage scale is exact only for the gun's own shots (a poison or a critter it leaves is not scaled):
+    // measured while runs remain.
+    const before = dps;
+    if (exact && runs >= MAX_MEASURES) dps *= f;
+    else {
+      dps = steady(out, measure(out, DEFAULT_SEED, now).dps);
+      runs++;
+      if (exact && f < 1 && dps > before * f * CARRY_SLACK) carry = true;
+    }
     if (off(dps) < off(bestDps)) { best = out; bestDps = dps; }
   }
   return snap(best, bestDps, target, finish);
