@@ -160,6 +160,46 @@
     .hud-gunnote { margin-top: 3px; font-size: 12px; font-weight: bold; letter-spacing: 0.06em; color: #7ae0ff; }
     .hud-gunnote.same { color: #ffb86a; }
     .hud-readnotes { margin-top: 3px; opacity: 0.45; font-size: 11px; font-style: italic; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .hud-readnotes.under-budget { display: none; }
+    /* The budget panel: the typed sentence underlined by what each span became, the power bar, its items and an edit's diff.
+       Folded to the one-line bar in a fight; open for a few seconds after a build or edit, and while paused or typing. */
+    .hud-budget { margin-top: 5px; width: min(340px, 52vw); font-size: 11px; line-height: 1.35; }
+    .hud-budget:not(.open) { width: min(240px, 36vw); }
+    .hud-budget-head { display: flex; align-items: center; gap: 6px; }
+    .hud-budget-title { font-weight: bold; letter-spacing: 0.12em; font-size: 9px; opacity: 0.7; }
+    .hud-budget-sum { font-size: 9px; opacity: 0.6; order: 3; }
+    .hud-budget-bar { flex: 1; display: flex; height: 7px; gap: 1px; background: rgba(0, 0, 0, 0.45); border-radius: 2px; overflow: hidden; }
+    .hud-seg { min-width: 2px; }
+    .hud-seg.refund { background-image: repeating-linear-gradient(45deg, rgba(0,0,0,0.55) 0 2px, transparent 2px 4px) !important; }
+    .k-damage { --k: #ff8a5c; } .k-handling { --k: #6cc6ff; } .k-effect { --k: #c48bff; } .k-utility { --k: #7be38f; } .k-drawback { --k: #b9b9b9; } .k-look { --k: #6a7080; }
+    .hud-seg { background: var(--k); }
+    .hud-budget-said, .hud-budget-unknown, .hud-budget-items, .hud-budget-diff, .hud-budget-trade { display: none; }
+    .hud-budget.open .hud-budget-said, .hud-budget.open .hud-budget-unknown, .hud-budget.open .hud-budget-diff, .hud-budget.open .hud-budget-trade { display: block; }
+    .hud-budget.open .hud-budget-items { display: grid; }
+    .hud-budget.open { background: rgba(8, 10, 16, 0.72); border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 6px; padding: 6px 8px; }
+    .hud-budget.open .rb, .hud-budget.open .hud-budget-row .w { pointer-events: auto; }
+    .hud-budget-said { margin: 4px 0 2px; font-size: 12px; overflow-wrap: anywhere; }
+    .rb { text-decoration-line: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; cursor: help; }
+    .rb-applied { text-decoration-color: #7be38f; }
+    .rb-guess { text-decoration-color: #ffcf5a; text-decoration-style: dashed; }
+    .rb-merged { text-decoration-color: rgba(255, 255, 255, 0.35); text-decoration-style: dotted; }
+    .rb-filler { text-decoration: none; opacity: 0.55; }
+    .rb-unknown { text-decoration-color: #ff6b6b; text-decoration-style: wavy; color: #ffb0a8; }
+    .hud-budget-unknown { color: #ff9a90; font-weight: bold; }
+    .hud-budget-items { grid-template-columns: 1fr auto; column-gap: 10px; margin-top: 3px; }
+    .hud-budget-row { display: contents; }
+    .hud-budget-row .w { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; border-left: 3px solid var(--k); padding-left: 5px; }
+    .hud-budget-row .c { text-align: right; font-variant-numeric: tabular-nums; font-weight: bold; color: var(--k); }
+    .hud-budget-row.more { display: block; grid-column: 1 / -1; opacity: 0.6; }
+    .hud-budget-diff { margin-top: 4px; }
+    .hud-budget-diff .d { display: inline-block; margin-right: 8px; white-space: nowrap; font-weight: bold; }
+    .hud-budget-diff .good { color: #7be38f; } .hud-budget-diff .bad { color: #ff8a70; }
+    .hud-budget-trade { margin-top: 2px; color: #ffcf5a; font-weight: bold; }
+    @media (max-height: 640px), (max-width: 640px) { .hud-budget { font-size: 10px; } .hud-budget-said { font-size: 11px; } }
+    /* Example prompts under "Describe your gun": click to fill the box. */
+    .hud-chips { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; }
+    .hud-chip-ex { font: inherit; font-size: 12px; color: #dfe6f5; background: #1d2433; border: 1px solid #3f4a60; border-radius: 12px; padding: 3px 10px; cursor: pointer; }
+    .hud-chip-ex:hover { background: #2a3448; border-color: #7ae0ff; }
     /* Bottom centre: speed and dash. */
     .hud-move { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 4px; }
     .hud-speed { font-size: 14px; font-weight: bold; opacity: 0.85; }

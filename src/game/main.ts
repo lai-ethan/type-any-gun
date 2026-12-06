@@ -37,7 +37,7 @@ import {
 } from './hudmodel';
 import { Input, PITCH_LIMIT } from './input';
 import { NEUTRAL_BODY, PLAYER, motionOf, refillDash, resetMotion, setBody, stepPlayer, syncToSim, type BodyMods, type MoveInput } from './player';
-import { Range } from './range';
+import { Range, newGunText } from './range';
 import { ARENA_BOUNDS, BOSS_ROOM, LAYOUTS, MODIFIERS, MODIFIER_INFO, RANGE_LAYOUT, WALL_HEIGHT, freeSpot, type Layout, type RoomModifier } from './rooms';
 import {
   ARENA_TUNE, bossFor, completeTutorial, legalLoadout, loadSave, memoryStore, profileOf, setPinned, toggleChip, writeSave, applyRun,
@@ -58,7 +58,7 @@ import { Fx } from './render/fx';
 import { MultiKill, hitMarkerScale, multiKillName } from './render/feel';
 import { GunView, viewKey } from './render/gunview';
 import { setPlayerTyped } from './render/guntheme';
-import { gunNote } from './hudmodel';
+import { budgetPanel, gunNote } from './hudmodel';
 import { GameScene, type ArenaLayout } from './render/scene';
 import { ShotLayer } from './render/shots';
 import { desperationLook } from './render/flightfx';
@@ -303,8 +303,13 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   /** Answers what is being asked: in the run, the first gun or the change (restarting a dead run first). */
   function typeGun(text: string): Promise<InterpretResult> {
     // An edit the reader says changed nothing (InterpretResult.noChange) puts its reason on the gun card.
+    // The gun card's budget panel: what each word became, where the power went, and what an edit traded.
+    const before = active().sim.recipe;
+    const typed = (mode === 'range' ? newGunText(text) ?? text : text).trim();
     const said = (p: Promise<InterpretResult>) => p.then((res) => {
       if (typeof res.noChange === 'string' && res.noChange !== '') hud.setGunNote(gunNote(null, res.recipe, true, res.noChange));
+      const edit = res.budget?.items[0]?.became.startsWith('your gun before') === true;
+      if (typed !== '') hud.setBudget(budgetPanel(res, Array.from(typed).slice(0, 300).join(''), edit ? before : null, res.recipe));
       return res;
     });
     hud.cancelAsk();

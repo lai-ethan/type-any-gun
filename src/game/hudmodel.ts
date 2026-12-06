@@ -10,7 +10,9 @@
 import type { SpawnKind } from '../sim/enemies';
 import type { EnemyRank, Vec3 } from '../sim/types';
 import type { FeedItem } from '../sim/world';
-import { CHARGE_AUTO_S } from '../recipe/schema';
+import { CHARGE_AUTO_S, type Recipe } from '../recipe/schema';
+import { statDiff, tradeLine, type Budget, type BudgetKind } from '../balance/ledger';
+import type { ReadSpan, ReadStatus } from '../interpret/readback';
 
 // ---------------------------------------------------------------- kill feed
 
@@ -348,4 +350,107 @@ export function gunNote(prevIn: unknown, nextIn: unknown, edited: boolean, reaso
     return typeof s === 'number' && s > CHARGE_AUTO_S + 1e-6 ? 'hold to charge · release to fire' : 'hold to charge';
   }
   return '';
+}
+
+// ------------------------------------------------------------------ the budget panel
+
+/** What the gun card's budget panel shows (hud.ts setBudget draws it). */
+export interface BudgetPanel {
+  total: number; spent: number;
+  /** One bar segment per line item, in order; `w` is its share of the bar (0-1, summing to 1). */
+  segments: { kind: BudgetKind; w: number; words: string; refund: boolean }[];
+  /** "big magazine  +18" rows. */
+  items: { words: string; cost: string; kind: BudgetKind; became: string; base: boolean }[];
+  /** The typed sentence in pieces: spans with their status, and the text between them (status null). */
+  sentence: { text: string; status: ReadStatus | null; became: string }[];
+  /** Content words nothing read ("not understood: sings opera"). */
+  unknown: string[];
+  /** Before → after (edits only): damage, rate, mag, reload, charge, effect power. */
+  diff: { label: string; from: string; to: string; arrow: '▲' | '▼'; better: boolean }[];
+  /** "damage 18 → 12 to pay for explode" (edits only; empty when nothing was paid). */
+  trade: string;
+}
+
+const signed = (n: number): string => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '0');
+
+/**
+ * The panel for a typed gun or change: `result` is interpret()'s (readback, budget), `text` what was typed,
+ * `before`/`after` the armed guns around an edit (no diff without `before`). Null when there is nothing to show.
+ */
+export function budgetPanel(result: { readback?: readonly ReadSpan[]; budget?: Budget } | null | undefined, text: string,
+  before: Recipe | null | undefined, after: Recipe | null | undefined): BudgetPanel | null {
+  if (!result || !result.budget || !result.readback) return null;
+  const b = result.budget;
+  const items = b.items.filter((it) => it.cost !== 0 || it.base);
+  const pos = items.reduce((a, it) => a + Math.abs(it.cost), 0) || 1;
+  const segments = items.map((it) => ({ kind: it.base ? 'damage' as BudgetKind : it.kind, w: Math.abs(it.cost) / pos, words: it.words, refund: it.cost < 0 }));
+  const sentence: BudgetPanel['sentence'] = [];
+  let at = 0;
+  for (const s of result.readback) {
+    if (s.start > at) sentence.push({ text: text.slice(at, s.start), status: null, became: '' });
+    sentence.push({ text: text.slice(s.start, s.end), status: s.status, became: s.became });
+    at = s.end;
+  }
+  if (at < text.length) sentence.push({ text: text.slice(at), status: null, became: '' });
+  const diff = before && after ? statDiff(before, after).map((d) => ({ ...d, arrow: d.dir === 'up' ? '▲' as const : '▼' as const })) : [];
+  return {
+    total: b.total, spent: b.spent, segments,
+    items: items.map((it) => ({ words: it.base ? `${it.words} (base)` : it.words, cost: signed(it.cost), kind: it.base ? 'damage' : it.kind, became: it.became, base: it.base === true })),
+    sentence,
+    unknown: result.readback.filter((s) => s.status === 'unknown').map((s) => s.text),
+    diff,
+    trade: before && after ? tradeLine(statDiff(before, after)) : '',
+  };
+}
+
+/** Seconds the panel stays open after a build or an edit, before it folds to its one-line bar. */
+export const BUDGET_OPEN_S = 6;
+
+/**
+ * Example prompts for the "Describe your gun" box: three are shown at random under it (PROMPT_CHIPS_SHOWN),
+ * and clicking one fills the box. Original, from silly to serious.
+ */
+export const PROMPT_EXAMPLES: readonly string[] = [
+  'a shotgun that fires smaller shotguns',
+  'freezing bouncy minigun',
+  'a goose that honks and stuns',
+  'banana boomerang that returns and explodes',
+  'sniper with a slow reload and huge damage',
+  'pistol with faster reload and a bigger magazine',
+  'a fish made of bees',
+  'confetti cannon that heals me',
+  'lightning bow that chains between enemies',
+  'a toaster that launches flaming bread',
+  'crossbow whose bolts split into three',
+  'rapid fire laser with a tiny magazine',
+  'grenade launcher that hurts me too but hits harder',
+  'a black hole gun that pulls enemies in',
+  'homing poison darts',
+  'flamethrower that leaves burning puddles',
+  'a revolver with 6 shots and high damage',
+  'a jar of angry wasps',
+  'snowball launcher that slows enemies',
+  'a rubber duck that bounces off walls',
+  'railgun that pierces everything with a long charge',
+  'smg with less recoil and tighter spread',
+  'a cactus that shoots its spikes',
+  'a disco ball that blinds enemies',
+  'magic wand that turns enemies into sheep',
+  'a fridge that freezes what it hits',
+  'burst rifle with explosive rounds',
+  'a pet drone that zaps enemies',
+  'mines that explode when enemies step on them',
+  'a guitar that plays sound waves that knock enemies back',
+];
+export const PROMPT_CHIPS_SHOWN = 3;
+
+/** `n` distinct examples picked with `rand` (0-1; the caller's own randomness: the HUD uses Math.random). */
+export function pickExamples(rand: () => number, n = PROMPT_CHIPS_SHOWN, from: readonly string[] = PROMPT_EXAMPLES): string[] {
+  const pool = [...from];
+  const out: string[] = [];
+  while (out.length < n && pool.length > 0) {
+    const i = Math.min(pool.length - 1, Math.floor(rand() * pool.length));
+    out.push(pool.splice(i, 1)[0]!);
+  }
+  return out;
 }

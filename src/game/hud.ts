@@ -21,7 +21,7 @@
 // Every write happens only when the shown value changes (rounded to what can be seen).
 
 import { desperationPulse } from './render/flightfx';
-import { FEED_LIFE_S, KillFeed, feedText, type CrossShape, type FeedTone, type ScreenPoint, type ToastTone } from './hudmodel';
+import { BUDGET_OPEN_S, FEED_LIFE_S, KillFeed, feedText, pickExamples, type BudgetPanel, type CrossShape, type FeedTone, type ScreenPoint, type ToastTone } from './hudmodel';
 
 export interface Hud {
   /** Opens the text box with `label` and resolves with what was typed, trimmed ('' for an empty Enter; null when cancelled with Escape). */
@@ -141,6 +141,13 @@ export interface GameHud extends Hud {
   setGunNote(s: string): void;
   /** The boss died: a big BOSS DEFEATED banner that punches in and fades (Fx.onBossDown; presentation only). */
   bossDefeated(): void;
+  /**
+   * The gun card's budget panel (hudmodel.budgetPanel): the typed sentence underlined by what each span
+   * became, the segmented budget bar, its line items and, for an edit, the before → after numbers. Open for
+   * BUDGET_OPEN_S after it is set and whenever the game is paused or the text box is open; otherwise folded
+   * to the one-line bar. Null hides it.
+   */
+  setBudget(p: BudgetPanel | null): void;
 }
 
 const MAX_PIPS = 5;
@@ -250,6 +257,64 @@ export function createHud(root: HTMLElement): GameHud {
   gunNoteEl.hidden = true;
   const readNotes = div(corner, 'hud-readnotes');
   readNotes.hidden = true;
+  const budgetEl = div(corner, 'hud-budget');
+  budgetEl.hidden = true;
+  let budgetShown: BudgetPanel | null = null;
+  let budgetTimer: ReturnType<typeof setTimeout> | undefined;
+  let budgetFresh = false;
+  /** Open while fresh, paused or typing; folded to the bar otherwise. */
+  function syncBudget(): void {
+    const open = budgetFresh || !paused.hidden || !box.hidden;
+    budgetEl.classList.toggle('open', open);
+    // The panel says what the read notes said, better: they hide while it shows.
+    readNotes.classList.toggle('under-budget', budgetShown !== null);
+  }
+  function drawBudget(p: BudgetPanel): void {
+    const el = (tag: string, cls: string, txt?: string): HTMLElement => {
+      const e = document.createElement(tag);
+      e.className = cls;
+      if (txt !== undefined) e.textContent = txt;
+      return e;
+    };
+    const head = el('div', 'hud-budget-head');
+    head.append(el('span', 'hud-budget-title', 'POWER'), el('span', 'hud-budget-sum', `${p.spent}/${p.total}`));
+    const bar = el('div', 'hud-budget-bar');
+    for (const sg of p.segments) {
+      const seg = el('div', `hud-seg k-${sg.kind}${sg.refund ? ' refund' : ''}`);
+      seg.style.flexGrow = String(Math.max(0.02, sg.w));
+      seg.title = sg.words;
+      bar.appendChild(seg);
+    }
+    head.appendChild(bar);
+    const said = el('div', 'hud-budget-said');
+    for (const part of p.sentence) {
+      if (part.status === null) { said.appendChild(document.createTextNode(part.text)); continue; }
+      const sp = el('span', `rb rb-${part.status}`, part.text);
+      if (part.became) sp.title = part.became;
+      said.appendChild(sp);
+    }
+    const list = el('div', 'hud-budget-items');
+    const MAX_ROWS = 6;
+    for (const it of p.items.slice(0, MAX_ROWS)) {
+      const row = el('div', `hud-budget-row k-${it.kind}`);
+      row.title = it.became;
+      row.append(el('span', 'w', it.words), el('span', 'c', it.cost));
+      list.appendChild(row);
+    }
+    if (p.items.length > MAX_ROWS) list.appendChild(el('div', 'hud-budget-row more', `+${p.items.length - MAX_ROWS} more`));
+    const parts: HTMLElement[] = [head, said];
+    if (p.unknown.length > 0) parts.push(el('div', 'hud-budget-unknown', `not understood: ${p.unknown.join(', ')}`));
+    parts.push(list);
+    if (p.diff.length > 0) {
+      const diff = el('div', 'hud-budget-diff');
+      for (const d of p.diff.slice(0, 6)) {
+        diff.appendChild(el('span', `d ${d.better ? 'good' : 'bad'}`, `${d.label} ${d.from}→${d.to} ${d.arrow}`));
+      }
+      parts.push(diff);
+    }
+    if (p.trade) parts.push(el('div', 'hud-budget-trade', p.trade));
+    budgetEl.replaceChildren(...parts);
+  }
   const health = div(root, 'hud-health');
   const pipEls = Array.from({ length: MAX_PIPS }, () => div(health, 'hud-pip'));
   const firstChip = (): Element | null => health.querySelector('.hud-chip');
@@ -307,6 +372,22 @@ export function createHud(root: HTMLElement): GameHud {
   box.appendChild(label);
   const hint = div(box, 'hud-box-hint');
   hint.textContent = 'Enter to build · Esc to cancel';
+  // Three example prompts under "Describe your gun"; clicking one fills the box.
+  const chips = div(box, 'hud-chips');
+  chips.hidden = true;
+  function showChips(on: boolean): void {
+    chips.hidden = !on;
+    if (!on) return;
+    chips.replaceChildren(...pickExamples(Math.random).map((ex) => {
+      const c = document.createElement('button');
+      c.type = 'button';
+      c.className = 'hud-chip-ex';
+      c.textContent = ex;
+      c.addEventListener('mousedown', (e) => e.preventDefault());
+      c.addEventListener('click', () => { input.value = ex; input.focus(); });
+      return c;
+    }));
+  }
 
   let resolveAsk: ((text: string | null) => void) | null = null;
   // The banner repeats the box's label (e.g. "Room 2 cleared — type one change"): it is
@@ -322,6 +403,7 @@ export function createHud(root: HTMLElement): GameHud {
     resolveAsk = null;
     box.hidden = true;
     syncBanner();
+    syncBudget();
     input.blur();
     r(t);
   }
@@ -647,7 +729,9 @@ export function createHud(root: HTMLElement): GameHud {
       (label.firstChild as HTMLElement).textContent = t;
       input.value = '';
       box.hidden = false;
+      showChips(/^describe your gun/i.test(t));
       syncBanner();
+      syncBudget();
       input.focus();
       return new Promise<string | null>((resolve) => { resolveAsk = resolve; });
     },
@@ -696,6 +780,17 @@ export function createHud(root: HTMLElement): GameHud {
     setPaused(message) {
       paused.hidden = message === null;
       text(paused, message ?? '');
+      syncBudget();
+    },
+    setBudget(p) {
+      budgetShown = p;
+      clearTimeout(budgetTimer);
+      if (!p) { budgetEl.hidden = true; budgetFresh = false; syncBudget(); return; }
+      drawBudget(p);
+      budgetEl.hidden = false;
+      budgetFresh = true;
+      budgetTimer = setTimeout(() => { budgetFresh = false; syncBudget(); }, BUDGET_OPEN_S * 1000);
+      syncBudget();
     },
     showCard(el) {
       card.replaceChildren(el);
