@@ -88,6 +88,22 @@ function stairs(x: number, z: number, dx: number, dz: number, n: number, width =
   }
   return out;
 }
+/**
+ * A raised deck from (x0, z0) to (x1, z1), `n` steps high (n × STEP_H), with a stair run of
+ * n − 1 steps up to it, centred on side `side` ('n' = −z, 's' = +z, 'w' = −x, 'e' = +x).
+ */
+function deck(x0: number, z0: number, x1: number, z1: number, n: number, side: 'n' | 's' | 'e' | 'w', width = 2.4): AABB[] {
+  const top = box(x0, z0, x1, z1, n * STEP_H);
+  const len = 1.4;
+  const k = n - 1;
+  const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
+  const run = side === 'w' ? stairs(Math.min(x0, x1) - k * len, cz, 1, 0, k, width, len)
+    : side === 'e' ? stairs(Math.max(x0, x1) + k * len, cz, -1, 0, k, width, len)
+      : side === 'n' ? stairs(cx, Math.min(z0, z1) - k * len, 0, 1, k, width, len)
+        : stairs(cx, Math.max(z0, z1) + k * len, 0, -1, k, width, len);
+  return [top, ...run];
+}
+
 /** A floating slab (bridge, overpass) from y to y + 0.4. */
 const slab = (x0: number, z0: number, x1: number, z1: number, y: number) => box(x0, z0, x1, z1, 0.4, y);
 
@@ -184,107 +200,131 @@ export const RANGE_DUMMIES: readonly RangeDummy[] = [
 ];
 
 export const LAYOUTS: readonly Layout[] = [
-  // An open square: a stepped dais in the middle, crate clusters and four tall posts. Long sightlines.
+  // An open square: a stepped dais in the middle, crate clusters, raised east and west galleries
+  // (2.1 m, stairs) that look over it, and a clock tower closing the north end. Long sightlines.
   layout('plaza', [
     block(0, 0, 8, 8, STEP_H), block(0, 0, 4, 4, 2 * STEP_H),
-    ...sym4([crate(14, 14), crate(15.6, 14, 2 * STEP_H), crate(14, 15.6), block(20, 6, 1.4, 1.4, 4)]),
-  ], [0, 0, 24]),
+    ...sym4([crate(14, 14), crate(15.6, 14, 2 * STEP_H), crate(14, 15.6)]),
+    ...sym2([...deck(20, -9, 25, 9, 3, 'w', 3), box(24.4, -9, 25, -3, 3 * STEP_H + 0.9), box(24.4, 3, 25, 9, 3 * STEP_H + 0.9)]),
+  ], [0, 0, 24], { landmark: { kind: 'clocktower', at: [0, -23], size: [4, 4], h: 6 } }),
 
-  // Four L-walls round a cross of lanes that loop; containers in the corners to climb onto.
+  // Four L-walls round a cross of lanes that loop; containers in the corners to climb onto by
+  // stairs, a signal mast in the middle.
   layout('junction', [
     ...spin4([box(5, 5, 14, 6.2, 3), box(5, 6.2, 6.2, 14, 3)]),
     ...spin4([container(20, 20, true)]),
     ...spin4([...stairs(14.3, 20, 1, 0, 3, 2.4, 0.9)]),
-  ], [0, 0, 24]),
+  ], [0, 0, 24], { landmark: { kind: 'mast', at: [0, 0], size: [2, 2], h: 4.5 } }),
 
-  // Two towers (2.8 m, stairs) joined by a bridge the enemies pass under; cover crates below.
+  // Two towers (2.8 m, stairs) joined by a bridge the enemies pass under; cover crates below;
+  // ledges along the east and west walls; a pylon at the north end.
   layout('twin spires', [
     block(-14, 0, 5, 5, 4 * STEP_H), block(14, 0, 5, 5, 4 * STEP_H),
     ...stairs(-14, 6.7, 0, -1, 3), ...stairs(14, -6.7, 0, 1, 3),
     slab(-11.5, -1.2, 11.5, 1.2, 4 * STEP_H - 0.4),
-    ...sym4([crate(6, 9), crate(7.6, 9, 2 * STEP_H), crate(22, 16)]),
-  ], [0, 0, 24]),
+    ...sym4([crate(6, 9), crate(7.6, 9, 2 * STEP_H)]),
+    ...sym2([...deck(25, -14, 30, 14, 2, 'w', 3)]),
+  ], [0, 0, 24], { landmark: { kind: 'pylon', at: [0, -26], size: [3, 2], h: 5 } }),
 
-  // Container yard: rows of containers make lanes; crate steps lead onto them.
+  // Container yard: rows of containers make lanes; crate steps lead onto them; gangways join
+  // the inner and outer rows over the lanes; a crane over the north end.
   layout('dockyard', [
     ...sym2([container(8, -14, false), container(8, 0, false), container(8, 14, false), container(20, -7, false), container(20, 7, false)]),
     ...sym2([...stairs(13.4, 0, -1, 0, 3, 2), ...stairs(25.4, -7, -1, 0, 3, 2), crate(14, 9), crate(14, -9, 2 * STEP_H)]),
+    ...sym2([slab(9.2, -13, 18.8, -11, 2.2)]),
     block(0, 22, 2.4, 2.4, 2.6),
-  ], [0, 0, 19]), // in front of the cover block at z 22, not behind it
+  ], [0, 0, 19], { landmark: { kind: 'crane', at: [0, -25], size: [3, 3], h: 4 } }), // in front of the cover block at z 22, not behind it
 
-  // A big central keep with a lane looping round it; corner posts and low walls.
+  // A big central keep with a lane looping round it, stairs up its east and west faces to a
+  // roof with a water tower; corner posts and low walls.
   layout('ring road', [
     block(0, 0, 14, 14, 3.5),
+    ...stairs(12.6, 0, -1, 0, 4, 2.4), ...stairs(-12.6, 0, 1, 0, 4, 2.4),
     ...sym4([block(18, 18, 2, 2, 5), box(11, 18, 15, 19, 1.2), crate(18, 10)]),
-  ], [0, 0, 25]),
+  ], [0, 0, 25], { landmark: { kind: 'watertower', at: [-5.5, -5.5], size: [3, 3], h: 7 } }),
 
-  // Terraces climbing toward the north wall in three tiers; crates on the floor below.
+  // Terraces climbing toward the north wall in three tiers, an obelisk on the top one; east and
+  // west balconies (2.1 m) look back down the room; crates on the floor below.
   layout('terraces', [
     box(-24, -30, 24, -24, 3 * STEP_H), box(-18, -24, 18, -20, 2 * STEP_H), box(-12, -20, 12, -16, STEP_H),
-    ...sym2([crate(10, 4), crate(18, 10, 2 * STEP_H), block(24, -6, 2, 2, 4)]),
+    ...sym2([crate(10, 4), crate(18, 10, 2 * STEP_H), block(24, -6, 2, 2, 4), ...deck(21, 13, 27, 19, 3, 'w')]),
     crate(0, 8),
-  ], [0, 0, 24]),
+  ], [0, 0, 24], { landmark: { kind: 'obelisk', at: [0, -27], size: [2.4, 2.4], h: 5 } }),
 
-  // A forest of tall pillars in a grid: close fights, peeks round corners.
+  // A forest of tall pillars in a grid: close fights, peeks round corners; a raised dais at the
+  // crossing with a statue on it.
   layout('colonnade', [
     ...[-18, -6, 6, 18].flatMap((x) => [-18, -6, 6, 18].map((z) => block(x, z, 2, 2, 5))),
+    ...deck(-3, -3, 3, 3, 2, 's', 3), ...stairs(0, -4.4, 0, 1, 1, 3),
     ...sym2([crate(12, 0), crate(0, 12)]),
-  ], [0, 0, 25]),
+  ], [0, 0, 25], { landmark: { kind: 'statue', at: [-1.9, -1.9], size: [1.4, 1.4], h: 4 } }),
 
-  // An island dais ringed by a lava moat, with crate bridges across it.
+  // An island dais ringed by a lava moat, with crate bridges across it; corner perches (2.1 m,
+  // stairs) to shoot down from; a forge's chimneys at the north end.
   layout('caldera', [
     block(0, 0, 10, 10, STEP_H), block(0, 0, 4, 4, 2 * STEP_H),
     ...spin4([crate(0, 7.5, STEP_H, 1.6)]),
-    ...sym4([block(20, 20, 3, 3, 3)]),
+    ...sym4([...deck(19, 19, 23, 23, 3, 'w', 2.4)]),
   ], [0, 0, 24], {
     hazards: [lava(-9, -9, 9, -5), lava(-9, 5, 9, 9), lava(-9, -5, -5, 5), lava(5, -5, 9, 5)].flatMap((h) => splitAround(h, 7.5)),
+    landmark: { kind: 'forge', at: [0, -26], size: [6, 3], h: 4 },
   }),
 
-  // Lanes of spike strips between low walls; barrels to set off in the middle.
+  // Lanes of spike strips between low walls; barrels to set off in the middle; raised boardwalks
+  // along the east and west walls; a pylon beyond the north wall.
   layout('thornfield', [
     ...sym2([box(6, -20, 7, 20, 0.9), box(18, -12, 19, 12, 0.9)]),
     block(0, -22, 4, 1, 3), block(0, 22, 4, 1, 3),
+    ...sym2([...deck(25, -10, 30, 10, 2, 'w', 3)]),
   ], [3, 0, 25], { // to the side of the wall at z 22, so the view down -z is open
     hazards: [spikes(-5, -14, 5, -10), spikes(-5, 10, 5, 14), spikes(9, -3, 16, 3), spikes(-16, -3, -9, 3)],
     barrels: [[0, 0, -4], [0, 0, 4], [12, 0, -16], [-12, 0, 16]],
+    landmark: { kind: 'pylon', at: [0, -27], size: [3, 2], h: 5 },
   }),
 
-  // A canyon: two long walls split the map into three lanes with crossings; side ledges to climb.
+  // A canyon: two long walls split the map into three lanes with crossings; side ledges to climb;
+  // stairs up the east canyon wall's south end make its top a catwalk; a mast in the north.
   layout('gorge', [
-    ...sym2([box(7, -24, 8.5, -6, 4), box(7, -2, 8.5, 2, 4), box(7, 6, 8.5, 24, 4)]),
+    ...sym2([box(7, -24, 8.5, -6, 4), box(7, -2, 8.5, 2, 4)]),
+    box(-8.5, 6, -7, 24, 4), box(7, 6, 9, 24, 4), ...stairs(8, 29.6, 0, -1, 4, 2, 1.4),
     ...sym2([box(24, -20, 30, 20, 2 * STEP_H), ...stairs(24, 0, -1, 0, 1, 3)]),
     crate(0, -10), crate(0, 10, 2 * STEP_H),
-  ], [0, 0, 25], { barrels: [[0, 0, 0], [-16, 0, -12], [16, 0, 12]] }),
+  ], [0, 0, 25], { barrels: [[0, 0, 0], [-16, 0, -12], [16, 0, 12]], landmark: { kind: 'mast', at: [0, -27], size: [2, 2], h: 5 } }),
 
-  // A fort with gated walls and four corner towers reached by stairs.
+  // A fort with gated walls and four corner towers reached by stairs; a beacon pillar on the
+  // north-west tower.
   layout('bastion', [
     ...spin4([box(-10, -10.8, -2.5, -10, 2.5), box(2.5, -10.8, 10, -10, 2.5)]),
     ...sym4([block(20, 20, 4, 4, 4 * STEP_H), ...stairs(13.8, 20, 1, 0, 3)]),
     crate(0, 0, 2 * STEP_H, 2.4),
-  ], [0, 0, 25], { barrels: [[5, 0, 5], [-5, 0, -5]] }),
+  ], [0, 0, 25], { barrels: [[5, 0, 5], [-5, 0, -5]], landmark: { kind: 'beacon', at: [-21.4, -21.4], size: [1.2, 1.2], h: 5 } }),
 
-  // Scattered blocks of every height and barrels: improvised cover everywhere.
+  // Scattered blocks of every height and barrels: improvised cover everywhere; the two tallest
+  // blocks have stairs, a broken chimney stands in the north-west corner.
   layout('rubble', [
     block(-16, -14, 4, 3, 2.6), block(-4, -18, 3, 3, STEP_H), block(9, -15, 5, 2, 1.2), block(19, -6, 3, 6, 3),
     block(-20, 2, 3, 5, 3), block(-8, 0, 2, 2, 2 * STEP_H), block(6, 3, 4, 4, STEP_H), block(6, 3, 2, 2, 2 * STEP_H),
     block(-12, 14, 6, 2, 1.2), block(2, 16, 3, 3, 3), block(16, 13, 2, 2, STEP_H), block(22, 20, 3, 3, 2.6),
-  ], [0, 0, 25], { barrels: [[-10, 0, -8], [12, 0, -2], [-2, 0, 8], [14, 0, 20]] }),
+    ...stairs(11.9, -6, 1, 0, 4, 2.4), ...stairs(-12.9, 2, -1, 0, 4, 2.4),
+  ], [0, 0, 25], { barrels: [[-10, 0, -8], [12, 0, -2], [-2, 0, 8], [14, 0, 20]], landmark: { kind: 'chimney', at: [-25, -25], size: [3, 3], h: 5 } }),
 
-  // An overpass on pillars crosses the whole map; stairs at both ends, the lane below loops.
+  // An overpass on pillars crosses the whole map; stairs at both ends, the lane below loops; a
+  // pylon on the west side.
   layout('overpass', [
     slab(-3, -22, 3, 22, 4 * STEP_H - 0.4),
     ...stairs(0, -26.2, 0, 1, 3, 4), ...stairs(0, 26.2, 0, -1, 3, 4),
     ...sym2([block(2.5, -10, 1, 1, 4 * STEP_H - 0.4), block(2.5, 10, 1, 1, 4 * STEP_H - 0.4)]),
     ...sym4([block(14, 12, 6, 2, 3), crate(14, 4)]),
-  ], [10, 0, 25]),
+  ], [10, 0, 25], { landmark: { kind: 'pylon', at: [-26, 0], size: [2, 3], h: 5 } }),
 
-  // A low-walled ring arena: walls the enemies hop, the player vaults; spike strips at the four gates.
+  // A low-walled ring arena: walls the enemies hop, the player vaults; spike strips at the four
+  // gates; a statue on the centre pillar.
   layout('coliseum', [
     ...spin4([box(-9, 12, 9, 13, 0.9), box(13, 9, 14, 12, 0.9)]),
     ...spin4([block(0, 22, 4, 4, 3)]),
-    block(0, 0, 3, 3, 4),
   ], [4, 0, 8], { // beside the centre pillar's line, so the view down -z is open
     hazards: [spikes(-3, 16, 3, 18), spikes(-3, -18, 3, -16), spikes(16, -3, 18, 3), spikes(-18, -3, -16, 3)],
+    landmark: { kind: 'statue', at: [0, 0], size: [3, 3], h: 4 },
   }),
 ];
 
