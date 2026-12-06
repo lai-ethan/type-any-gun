@@ -48,7 +48,7 @@ describe('matchRecipe: brief examples', () => {
     expect(r.look.name.length).toBeGreaterThan(0);
     expect(r.projectile.shape).toBe('glyph');
     expect(r.projectile.glyph).toBe('✉️');
-    expect(r.look.name).toBe('A Gun That Shoots My Unread');
+    expect(r.look.name).toBe('Email Shooter');
     expect(r.rules.some((x) => x.effect.kind === 'spawn')).toBe(false);
   });
 
@@ -127,7 +127,8 @@ describe('matchRecipe: common prompts', () => {
     ['bullets that bounce off walls', 'bouncing'], ['orbiting orbs', 'orbiting'], ['boomerang gun', 'boomerang'],
     ['bullets that return to me', 'boomerang'], ['piercing sniper', 'piercing'], ['bullets that go through walls', 'piercing'],
   ])('%s → flight %s', async (text, flight) => {
-    expect((await matchRecipe(text)).projectile.flight).toContain(flight);
+    // Orbiting shots are satellites the gun's shots release (they circle the player and never reach far).
+    expect(allRecipes(await matchRecipe(text)).flatMap((r) => r.projectile.flight)).toContain(flight);
   });
 
   it('sizes and speeds move the numbers the right way', async () => {
@@ -301,7 +302,7 @@ describe('matchRecipe: review round 1 regressions', () => {
     expect(kinds(a)).not.toContain('spawn');
     const b = await matchRecipe('poison and fire pistol');
     expect(b.emitter.kind).toBe('single');
-    expect(b.look.name).toBe('Poison And Fire Pistol');
+    expect(b.look.name).toBe('Poison Fire Pistol');
     expect(b.rules.filter((x) => x.effect.kind === 'burn').length).toBeGreaterThanOrEqual(1);
     expect(ruleOf(b, 'burn')!.effect.durationS).toBe(3); // the poison burn, merged with the fire burn
     expect(kinds(b)).not.toContain('spawn');
@@ -382,8 +383,8 @@ describe('matchRecipe: edits', () => {
 });
 
 describe('matchRecipe: look', () => {
-  it('names the gun from its first six words in title case', async () => {
-    expect((await matchRecipe('a very big gun that shoots really fast things')).look.name).toBe('A Very Big Gun That Shoots');
+  it('names the gun with a short name: modifiers and the weapon word, filler dropped', async () => {
+    expect((await matchRecipe('a very big gun that shoots really fast things')).look.name).toBe('Big Fast Gun');
   });
 
   it('a noun with an emoji becomes the glyph', async () => {
@@ -486,7 +487,7 @@ describe('LEXICON', () => {
       for (const f of entry.apply.projectile?.flight ?? []) flights.add(f);
       if (entry.apply.emitter?.kind) emitters.add(entry.apply.emitter.kind);
     }
-    const examples = [...CONDITIONS.map((c) => c.example), 'a shotgun that fires smaller shotguns'];
+    const examples = [...CONDITIONS.map((c) => c.example), 'a shotgun that fires smaller shotguns', 'bullets that orbit me'];
     for (const text of examples) {
       for (const r of allRecipes(await matchRecipe(text))) {
         for (const rule of r.rules) { effects.add(rule.effect.kind); triggers.add(rule.trigger); }
@@ -521,8 +522,8 @@ describe('matchDetailed', () => {
     expect(d.coverage).toBeGreaterThanOrEqual(0.8);
   });
 
-  it('"fires a bubble and when it pops it releases fish that bite": coverage under 0.8', async () => {
-    const d = await matchDetailed('fires a bubble and when it pops it releases fish that bite');
+  it('"fires a glorp that bounces": coverage under 0.8', async () => {
+    const d = await matchDetailed('fires a glorp that bounces');
     expect(d.coverage).toBeLessThan(0.8);
   });
 

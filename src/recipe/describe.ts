@@ -29,14 +29,27 @@ function shotWord(count: number): string {
   return count === 1 ? 'shot' : 'shots';
 }
 
-function doing(e: Effect): string {
+/** What a spawn releases, said plainly when the child is one big shot, an orbiting shot or one emoji. */
+function spawning(e: Effect, parent: Recipe): string {
+  const c = e.child!;
+  const n = e.count;
+  if (c.emitter.count === 1 && c.projectile.size > parent.projectile.size) return n === 1 ? 'fires one big shot' : `fires ${n} big shots`;
+  if (c.projectile.flight.includes('orbiting')) return n === 1 ? 'releases a shot that circles you' : `releases ${n} shots that circle you`;
+  if (c.emitter.count === 1 && c.projectile.shape === 'glyph' && c.projectile.glyph) {
+    return n === 1 ? `releases a ${c.projectile.glyph}` : `releases ${n} ${c.projectile.glyph}`;
+  }
+  const [one, many] = CHILD_GUN[c.emitter.kind];
+  return n === 1 ? `spawns a mini ${one}` : `spawns ${n} mini ${many}`;
+}
+
+function doing(e: Effect, parent: Recipe): string {
   switch (e.kind) {
     case 'spawn': {
       if (!e.child) return e.count === 1 ? 'spawns a shot' : `spawns ${e.count} shots`;
-      const [one, many] = CHILD_GUN[e.child.emitter.kind];
-      return e.count === 1 ? `spawns a mini ${one}` : `spawns ${e.count} mini ${many}`;
+      return spawning(e, parent);
     }
     case 'explode': return 'explodes';
+
     case 'freeze': return 'freezes the target';
     case 'burn': return 'burns the target';
     case 'shock': return 'shocks nearby enemies';
@@ -63,9 +76,9 @@ function doing(e: Effect): string {
   }
 }
 
-function ruleClause(rule: Rule): string {
+function ruleClause(rule: Rule, parent: Recipe): string {
   const when = rule.trigger === 'onTimer' ? `every ${n(rule.everyS)} s` : WHEN[rule.trigger];
-  return `${when}, ${doing(rule.effect)}`;
+  return `${when}, ${doing(rule.effect, parent)}`;
 }
 
 function fireClause(r: Recipe): string {
@@ -100,7 +113,7 @@ function prices(r: Recipe): string[] {
 export function describe(r: Recipe): string {
   const p = prices(r);
   const tail = p.length > 0 ? ` Price: ${p.join(', ')}.` : '';
-  const clauses = [...new Set(r.rules.map(ruleClause))];
+  const clauses = [...new Set(r.rules.map((rule) => ruleClause(rule, r)))];
 
   let body = fireClause(r);
   let cut = false;

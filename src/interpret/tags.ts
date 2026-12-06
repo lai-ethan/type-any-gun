@@ -261,6 +261,12 @@ export function mergeTags(base: MatchDetail, tags: TagRead, previous?: Recipe): 
   const r = normalize(base.recipe);
   const editing = previous !== undefined;
 
+  // A thematic prompt's look and rule are only the matcher's fallback: what the tags read replaces them.
+  if (!editing && base.themed) {
+    if (tags.rules.length > 0 || tags.child !== 'none') r.rules = [];
+    if (tags.emitter !== 'none') Object.assign(r.look, { body: STARTER.look.body, recoil: STARTER.look.recoil, sound: STARTER.look.sound });
+  }
+
   if (!editing) {
     let untouched = base.archetypeStats ?? statsOf(normalize(STARTER));
     if (!base.archetypeFound && base.coverage < READ_POORLY && tags.emitter !== 'none') untouched = applyArchetype(r, tags.emitter);
@@ -270,7 +276,7 @@ export function mergeTags(base: MatchDetail, tags: TagRead, previous?: Recipe): 
     if (tags.name && base.defaultName !== undefined && r.look.name === base.defaultName) r.look.name = tags.name;
     // A single letter is the matcher's last-resort glyph (the first word it did not know), so an emoji replaces it.
     const letterGlyph = /^\p{L}$/u.test(r.projectile.glyph);
-    if (tags.emoji && (r.projectile.shape !== 'glyph' || letterGlyph)) {
+    if (tags.emoji && (r.projectile.shape !== 'glyph' || letterGlyph || base.themed)) {
       r.projectile.shape = 'glyph';
       r.projectile.glyph = tags.emoji;
     }

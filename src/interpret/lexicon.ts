@@ -20,7 +20,11 @@ import { EFFECTS } from '../recipe/parts';
 import type { RecipeEdit } from '../recipe/edit';
 import type { Effect, EffectKind, Emitter, Look, Projectile, Rule, Trigger } from '../recipe/schema';
 
-export interface LexiconEntry { phrases: string[]; apply: RecipeEdit }
+/**
+ * `name`: the word the namer uses for this part when the typed phrase does not read
+ * as a modifier ("never needs to reload" → "Bottomless"). See matcher.ts, shortName.
+ */
+export interface LexiconEntry { phrases: string[]; apply: RecipeEdit; name?: string }
 
 type EffectFields = Partial<Pick<Effect, 'power' | 'radius' | 'durationS' | 'count'>>;
 
@@ -38,8 +42,8 @@ function on(phrases: string[], kind: EffectKind, trigger: Trigger = 'onHit', e: 
   return { phrases, apply: { ...more, addRules: [fx(kind, trigger, e), ...(more.addRules ?? [])] } };
 }
 
-function emitter(phrases: string[], e: Partial<Emitter>, more: RecipeEdit = {}): LexiconEntry {
-  return { phrases, apply: { ...more, emitter: e } };
+function emitter(phrases: string[], e: Partial<Emitter>, more: RecipeEdit = {}, name?: string): LexiconEntry {
+  return { phrases, apply: { ...more, emitter: e }, ...(name ? { name } : {}) };
 }
 
 function projectile(phrases: string[], p: Partial<Projectile>, more: RecipeEdit = {}): LexiconEntry {
@@ -48,6 +52,11 @@ function projectile(phrases: string[], p: Partial<Projectile>, more: RecipeEdit 
 
 function look(phrases: string[], l: Partial<Look>, more: RecipeEdit = {}): LexiconEntry {
   return { phrases, apply: { ...more, look: l } };
+}
+
+/** The entry with the word the namer uses for it (see LexiconEntry.name). */
+function named(name: string, entry: LexiconEntry): LexiconEntry {
+  return { ...entry, name };
 }
 
 function colours(primary: string, secondary: string): Partial<Look> {
@@ -64,6 +73,12 @@ const HOLY = colours('#fff1b0', '#ffd23f');
 const WATER = colours('#2f8cff', '#b8e0ff');
 const BLOOD = colours('#a3001b', '#ff4d6d');
 const GOLD = colours('#ffc83d', '#8a5a00');
+
+/**
+ * Beam shots live at most 0.15 s in the sim (BEAM_LIFE_S), so a beam reaches
+ * speed × 0.15 m: 90 gives 13.5 m, past the 12 m a beam must reach.
+ */
+const BEAM_SPEED = 90;
 
 /** Weapon nouns. The first one in the text sets the gun's base, on top of STARTER. */
 export const ARCHETYPES: LexiconEntry[] = [
@@ -117,7 +132,7 @@ export const ARCHETYPES: LexiconEntry[] = [
       projectile: { size: 0.3, damage: 2, speed: 18, lifeS: 0.6 }, addRules: [fx('burn', 'onHit', { power: 0.4 })],
       look: { body: 'blocky', sound: 'whir', recoil: 'none', ...FIRE } } },
   { phrases: ['water gun', 'squirt gun', 'super soaker', 'water pistol'],
-    apply: { emitter: { kind: 'beam', rate: 10, magazine: 80, kick: 0 }, projectile: { damage: 1, speed: 30, lifeS: 0.8 },
+    apply: { emitter: { kind: 'beam', rate: 10, magazine: 80, kick: 0 }, projectile: { damage: 1, speed: 90, lifeS: 0.8 },
       addRules: [fx('push', 'onHit', { power: 0.3, radius: 1 })], look: { body: 'blocky', sound: 'whir', recoil: 'none', ...WATER } } },
   { phrases: ['slingshot', 'catapult', 'trebuchet'],
     apply: { emitter: { kind: 'thrown', rate: 1.5, magazine: 10 }, projectile: { size: 0.2, damage: 14, speed: 30, gravity: 0.8 },
@@ -139,6 +154,18 @@ export const ARCHETYPES: LexiconEntry[] = [
 
 /** Words that make a prompt "about a gun" without naming an archetype. */
 export const GUN_WORDS: readonly string[] = ['gun', 'weapon', 'firearm', 'gat', 'shooter', 'boomstick'];
+
+/**
+ * Orbit words. The sim's orbiting shots circle the player at 2.5 m and never reach
+ * anything further, so the gun's own shots still fly outward and each one releases
+ * an orbiting satellite: the matcher fills in the child (half the shot, orbiting).
+ */
+export const ORBIT: LexiconEntry = {
+  ...on(['orbit', 'orbits', 'orbiting', 'orbital', 'circle', 'circles', 'circling', 'satellite', 'satellites',
+    'spin around', 'spins around', 'spinning around', 'revolve', 'revolves', 'revolving', 'halo', 'planet', 'planets',
+    'solar system'], 'spawn', 'onFire', { count: 1 }),
+  name: 'Orbiting',
+};
 
 /** The parts lexicon. Order matters only between phrases of equal length. */
 export const LEXICON: LexiconEntry[] = [
@@ -169,12 +196,13 @@ export const LEXICON: LexiconEntry[] = [
     { power: 0.3, durationS: 1 }, { look: ICE }),
   on(['icicle', 'ice shard', 'ice spike', 'frost shard'], 'freeze', 'onHit', {}, { look: ICE, projectile: { shape: 'shard' } }),
   on(['snowball', 'snow ball'], 'freeze', 'onHit', { power: 0.3 }, { look: colours('#ffffff', '#cfefff'), projectile: { shape: 'sphere', size: 0.25 } }),
-  on(['freeze ray', 'ice beam', 'frost beam', 'cryo beam'], 'freeze', 'onHit', {}, { look: ICE, emitter: { kind: 'beam', rate: 10 } }),
+  on(['freeze ray', 'ice beam', 'frost beam', 'cryo beam'], 'freeze', 'onHit', {}, { look: ICE, emitter: { kind: 'beam', rate: 10 },
+    projectile: { speed: BEAM_SPEED } }),
 
   // ── Lightning ──────────────────────────────────────────────────────────────
   on(['lightning', 'thunder', 'electric', 'electricity', 'electrified', 'electrocute', 'electrocutes', 'shock', 'shocks',
     'shocking', 'zap', 'zaps', 'zapping', 'tesla', 'volt', 'volts', 'voltage', 'static', 'spark', 'sparky', 'sparking',
-    'thunderbolt', 'storm', 'stormy', 'thunderstorm', 'bolt', 'jolt'], 'shock', 'onHit', {}, { look: { ...LIGHTNING, sound: 'zap' } }),
+    'thunderbolt', 'lightning bolt', 'storm', 'stormy', 'thunderstorm', 'jolt'], 'shock', 'onHit', {}, { look: { ...LIGHTNING, sound: 'zap' } }),
   on(['chain lightning', 'arc lightning', 'forked lightning', 'chains between enemies'], 'shock', 'onHit', { power: 0.8, count: 5 },
     { look: { ...LIGHTNING, sound: 'zap' } }),
   on(['emp', 'electromagnetic', 'overload'], 'shock', 'onHit', { power: 0.6, radius: 6 },
@@ -183,7 +211,8 @@ export const LEXICON: LexiconEntry[] = [
     { look: { ...LIGHTNING, sound: 'zap' }, addRules: [fx('freeze', 'onHit', { power: 0.3, durationS: 1 })] }),
 
   // ── Poison, acid, gas ──────────────────────────────────────────────────────
-  on(['poison', 'poisonous', 'poisoned', 'toxic', 'toxin', 'venom', 'venomous', 'snake venom', 'deadly nightshade'], 'burn', 'onHit',
+  on(['poison', 'poisonous', 'poisoned', 'poisoning', 'toxic', 'toxin', 'toxins', 'venom', 'venomous', 'snake venom', 'deadly nightshade',
+    'poision', 'posion'], 'burn', 'onHit',
     { power: 0.5, durationS: 3 }, { look: POISON }),
   on(['acid', 'acidic', 'corrosive', 'corrode', 'corrodes', 'caustic', 'melt', 'melts', 'melting', 'dissolve', 'dissolves'], 'mark',
     'onHit', { power: 0.6 }, { look: ACID, addRules: [fx('burn', 'onHit', { power: 0.4 })] }),
@@ -211,7 +240,8 @@ export const LEXICON: LexiconEntry[] = [
   on(['heal', 'heals', 'healing', 'healer', 'health', 'medic', 'medical', 'medicine', 'regen', 'regenerate', 'regeneration', 'restore',
     'restores', 'first aid', 'bandage', 'cure', 'cures', 'potion', 'nurse', 'doctor'], 'heal', 'onHit', {}, { look: colours('#7dffb0', '#ffffff') }),
   on(['shield', 'shields', 'shielding', 'barrier', 'protect', 'protects', 'protection', 'protective', 'armor', 'armour', 'defense',
-    'defence', 'defensive', 'guard', 'guardian', 'bubble', 'force field', 'forcefield', 'block', 'blocks'], 'shield', 'onReload', {},
+    'defence', 'defensive', 'guard', 'guardian', 'bubble shield', 'shield bubble', 'force field', 'forcefield', 'block', 'blocks'], 'shield',
+  'onReload', {},
     { look: colours('#8fd3ff', '#ffffff') }),
   on(['invincible', 'invulnerable', 'immortal', 'unkillable', 'god mode'], 'shield', 'onDamaged', { power: 1 }),
 
@@ -235,15 +265,18 @@ export const LEXICON: LexiconEntry[] = [
     'floating', 'weightless', 'lift', 'lifts', 'moon', 'space', 'upside down', 'gravity flip'], 'gravityFlip', 'onHit', {},
     { look: colours('#c4b5ff', '#20104a') }),
   on(['gravity gun', 'tractor beam', 'telekinesis', 'telekinetic', 'psychic', 'the force'], 'pull', 'onHit', { power: 0.6 },
-    { emitter: { kind: 'beam', rate: 10 }, addRules: [fx('push', 'onKill', { power: 0.8 })] }),
+    { emitter: { kind: 'beam', rate: 10 }, projectile: { speed: BEAM_SPEED }, addRules: [fx('push', 'onKill', { power: 0.8 })] }),
   on(['slows', 'slowing', 'slow down', 'slows down', 'slow enemies', 'slows enemies', 'slow motion', 'slowmo', 'slo mo', 'bullet time',
     'slow time', 'slows time', 'time stop', 'stop time', 'stops time', 'freeze time', 'freezes time', 'chrono', 'chronal', 'temporal', 'matrix', 'time warp',
     'hourglass', 'clock', 'za warudo'], 'slowTime', 'onHit', {}, { look: colours('#ffe08a', '#6b4cff') }),
   on(['shrink', 'shrinks', 'shrinking', 'shrinker', 'miniaturize', 'miniaturizes', 'honey i shrunk', 'ant man', 'tiny enemies',
     'smaller enemies', 'make them small'], 'shrink', 'onHit'),
-  on(['shrink ray', 'shrinking ray', 'shrink beam'], 'shrink', 'onHit', { power: 0.8 }, { emitter: { kind: 'beam', rate: 10 } }),
+  on(['shrink ray', 'shrinking ray', 'shrink beam'], 'shrink', 'onHit', { power: 0.8 },
+    { emitter: { kind: 'beam', rate: 10 }, projectile: { speed: BEAM_SPEED } }),
   on(['grow', 'grows', 'growing', 'grower', 'expand', 'expands', 'expanding', 'inflate', 'inflates', 'inflating', 'balloon', 'swell',
-    'swells', 'snowballing', 'gets bigger'], 'grow', 'onFire'),
+    'swells', 'snowballing', 'gets bigger', 'get bigger', 'gets larger', 'get larger', 'grows bigger', 'grow bigger', 'bigger and bigger',
+    'bigger the bullet gets', 'bigger the bullets get', 'bigger the shot gets', 'bigger the shots get', 'bigger it gets', 'bigger they get'],
+  'grow', 'onFire'),
   on(['stun', 'stuns', 'stunning', 'stunned', 'paralyze', 'paralyzes', 'paralysis', 'paralyse', 'daze', 'dazes', 'dazzle', 'flashbang',
     'flash bang', 'immobilize', 'immobilizes', 'root', 'roots', 'snare', 'snares', 'net', 'nets', 'web', 'webs', 'spiderweb',
     'sticky', 'glue', 'goo', 'slime', 'trap', 'traps', 'petrify', 'petrifies', 'medusa', 'tranquilizer', 'sleep', 'sleepy'], 'freeze',
@@ -282,6 +315,8 @@ export const LEXICON: LexiconEntry[] = [
   'split', 'onHit', { count: 3 }),
   on(['ricochet', 'ricochets', 'ricocheting', 'chain', 'chains', 'chaining', 'deflect', 'deflects', 'redirect', 'redirects',
     'jumps between', 'bank shot', 'trick shot'], 'ricochet', 'onHit'),
+  { ...on(['new bullet', 'another bullet', 'extra bullet', 'new shot', 'another shot', 'extra shot', 'clone', 'clones', 'cloning',
+    'duplicate', 'duplicates', 'copy of itself', 'copies of itself'], 'spawn', 'onHit', { count: 1 }), name: 'Cloning' },
   on(['chain reaction', 'domino', 'dominoes', 'domino effect'], 'explode', 'onKill', { power: 0.5, radius: 4 }, { look: { sound: 'boom' } }),
   on(['echo', 'echoes', 'repeat', 'repeats', 'twice', 'hits twice', 'double hit'], 'split', 'onHit', { count: 2 }),
   on(['lucky', 'luck', 'fortune', 'jackpot', 'casino', 'gamble', 'gambling', 'dice', 'random', 'chaos', 'chaotic', 'unpredictable'],
@@ -316,9 +351,7 @@ export const LEXICON: LexiconEntry[] = [
     { addRules: [fx('mark', 'onHit', { power: 0.3 })] }),
   projectile(['bounc*', 'rubber', 'rubbery', 'pinball', 'springy', 'boing', 'trampoline', 'superball', 'super ball', 'bouncy ball',
     'flubber', 'pogo'], { flight: ['bouncing'] }, { look: { sound: 'thump' } }),
-  projectile(['orbit', 'orbits', 'orbiting', 'orbital', 'circle', 'circles', 'circling', 'satellite', 'satellites', 'around me',
-    'spin around', 'spins around', 'spinning around', 'revolve', 'revolves', 'revolving', 'halo', 'planet', 'planets',
-    'solar system'], { flight: ['orbiting'] }),
+  ORBIT,
   projectile(['boomerang', 'return', 'returns', 'returning', 'comes back', 'come back', 'coming back', 'back to me', 'yo yo', 'yoyo',
     'round trip', 'recall', 'recalls', 'mjolnir', 'thors hammer'], { flight: ['boomerang'] }),
   projectile(['pierc*', 'penetrat*', 'through walls', 'goes through', 'go through', 'going through', 'passes through', 'pass through',
@@ -327,6 +360,11 @@ export const LEXICON: LexiconEntry[] = [
   projectile(['straight', 'straight line', 'direct', 'linear', 'laser straight', 'no drop', 'no bullet drop'], { flight: ['straight'], gravity: 0 }),
   projectile(['saw', 'saw blade', 'sawblade', 'buzzsaw', 'buzz saw', 'circular saw', 'blade', 'blades', 'razor', 'razors', 'chakram'],
     { shape: 'disc', flight: ['piercing'] }, { look: colours('#d9d9d9', '#8a8a8a') }),
+
+  projectile(['bubble', 'bubbles', 'soap bubble', 'soap bubbles', 'bubbly'], { shape: 'sphere', size: 0.3, speed: 25 },
+    { look: { body: 'orb', sound: 'chime', recoil: 'float', primary: '#9fe8ff', secondary: '#ffffff' } }),
+  { ...projectile(['bite', 'bites', 'biting', 'chomp', 'chomps', 'chomping', 'nibble', 'nibbles', 'gnaw', 'gnaws'], { flight: ['homing'] }),
+    name: 'Biting' },
 
   // ── Shape ──────────────────────────────────────────────────────────────────
   projectile(['needle', 'needles', 'dart', 'darts', 'spike', 'spikes', 'spiky', 'thorn', 'thorns', 'thorny', 'nail', 'nails', 'quill',
@@ -350,8 +388,8 @@ export const LEXICON: LexiconEntry[] = [
   // ── Speed of shots ─────────────────────────────────────────────────────────
   projectile(['fast', 'faster', 'quick', 'quicker', 'speedy', 'swift', 'zoomy', 'zippy', 'high velocity', 'fast bullets', 'fast moving',
     'speed', 'velocity', 'bullet speed'], { speed: 100 }),
-  projectile(['supersonic', 'hypersonic', 'lightning fast', 'light speed', 'lightspeed', 'speed of light', 'instant', 'instantly',
-    'hitscan', 'ludicrous speed', 'sonic speed', 'mach'], { speed: 120 }),
+  named('Hypersonic', projectile(['supersonic', 'hypersonic', 'lightning fast', 'light speed', 'lightspeed', 'speed of light', 'instant', 'instantly',
+    'hitscan', 'ludicrous speed', 'sonic speed', 'mach'], { speed: 120 })),
   projectile(['slow', 'slower', 'sluggish', 'lazy', 'leisurely', 'snail', 'slow moving', 'crawling', 'creeping', 'drifting', 'drifts',
     'turtle'], { speed: 25 }),
   { phrases: ['heavy', 'heavyweight', 'weighty', 'dense', 'anvil', 'lead', 'iron', 'steel', 'tungsten'],
@@ -360,27 +398,27 @@ export const LEXICON: LexiconEntry[] = [
     apply: { emitter: { kick: 0.1, rate: 6 }, look: { recoil: 'float' } } },
 
   // ── Damage ─────────────────────────────────────────────────────────────────
-  projectile(['strong', 'stronger', 'strongest', 'powerful', 'more powerful', 'power', 'mighty', 'potent', 'deadly', 'lethal', 'brutal',
+  named('Mighty', projectile(['strong', 'stronger', 'strongest', 'powerful', 'more powerful', 'power', 'mighty', 'potent', 'deadly', 'lethal', 'brutal',
     'devastating', 'destructive', 'savage', 'fierce', 'high damage', 'more damage', 'big damage', 'extra damage', 'double damage',
     'hard hitting', 'heavy hitting', 'hits hard', 'painful', 'vicious', 'nasty', 'badass', 'beast', 'beastly', 'epic', 'legendary',
-    'mythic', 'killer', 'deadlier', 'damage'], { damage: 24 }),
+    'mythic', 'killer', 'deadlier', 'damage'], { damage: 24 })),
   { phrases: ['overpowered', 'op', 'broken', 'kills everything', 'kill everything', 'kills everyone', 'kill everyone', 'kills all',
     'instakill', 'insta kill', 'instant kill', 'instantly kills', 'kills instantly', 'kills in one shot', 'one shot', 'one shots',
     'one hit', 'one hit kill', 'one shot kill', 'infinite damage', 'unlimited damage', 'max damage', 'maximum damage', 'god', 'godly',
     'god tier', 'gods', 'omnipotent', 'ultimate', 'world ender', 'world destroyer', 'planet destroyer', 'destroys everything',
     'obliterate', 'obliterates', 'annihilate', 'annihilates', 'erase', 'erases', 'delete', 'deletes', 'wipes out', 'death star',
     'thanos', 'snap'],
-  apply: { emitter: { kind: 'charge', chargeS: 3 }, projectile: { damage: 100 }, look: { sound: 'boom', recoil: 'heavy' } } },
+  apply: { emitter: { kind: 'charge', chargeS: 3 }, projectile: { damage: 100 }, look: { sound: 'boom', recoil: 'heavy' } }, name: 'Godly' },
   projectile(['weak', 'weaker', 'feeble', 'puny', 'wimpy', 'pathetic', 'gentle', 'soft', 'nerf', 'nerfed', 'low damage', 'less damage',
     'tickle', 'tickles', 'foam', 'pillow', 'cotton', 'plush', 'squishy', 'cardboard', 'useless'], { damage: 6 }),
   projectile(['harmless', 'no damage', 'zero damage', 'pacifist', 'non lethal', 'nonlethal', 'peaceful', 'friendly fire'], { damage: 0 }),
 
   // ── Rate of fire ───────────────────────────────────────────────────────────
-  emitter(['rapid', 'rapid fire', 'rapidly', 'machine', 'full auto', 'fully automatic', 'automatic', 'auto', 'spray and pray',
+  named('Rapid', emitter(['rapid', 'rapid fire', 'rapidly', 'machine', 'full auto', 'fully automatic', 'automatic', 'auto', 'spray and pray',
     'bullet hose', 'fast firing', 'high fire rate', 'fast fire rate', 'fire rate', 'rate of fire', 'quick firing', 'trigger happy',
     'turbo', 'nonstop', 'non stop', 'constant', 'constantly', 'relentless', 'continuous fire', 'fires faster', 'fire faster',
     'shoots faster', 'shoot faster'], { rate: 12, magazine: 40 },
-  { look: { sound: 'whir' } }),
+  { look: { sound: 'whir' } })),
   emitter(['bullet storm', 'bullet hell', 'thousand bullets', 'million bullets', 'wall of bullets', 'insanely fast firing'],
     { rate: 20, magazine: 200 }, { look: { sound: 'whir' } }),
   emitter(['slow firing', 'slow fire rate', 'low fire rate', 'single shot', 'one at a time', 'bolt action', 'semi auto',
@@ -399,33 +437,37 @@ export const LEXICON: LexiconEntry[] = [
   { count: 8, spreadDeg: 30 }),
   emitter(['spray', 'sprays', 'scatter', 'scatters', 'scattershot', 'spread', 'spreads', 'spreading', 'fan', 'buckshot', 'birdshot',
     'pellets', 'cone'], { kind: 'spread', count: 6, spreadDeg: 25 }),
-  emitter(['wide', 'wider', 'wide spread', 'broad', 'sweeping'], { spreadDeg: 40 }),
+  // A wide cone needs several shots: one shot in a wide cone almost never hits.
+  emitter(['wide', 'wider', 'wide spread', 'broad', 'sweeping'], { count: 3, spreadDeg: 30 }),
   emitter(['accurate', 'precise', 'precision', 'pinpoint', 'sharpshooter', 'focused', 'tight', 'laser accurate', 'perfect aim',
     'deadeye', 'sniper like'], { spreadDeg: 0 }, { projectile: { speed: 80 } }),
   emitter(['360', 'all directions', 'every direction', 'all around', 'everywhere', 'nova', 'circle of bullets', 'ring of bullets',
     'radial', 'omnidirectional', 'bullet ring'], { kind: 'spread', count: 12, spreadDeg: 60 }),
 
   // ── Emitter kinds ──────────────────────────────────────────────────────────
-  emitter(['charge', 'charged', 'charging', 'charge up', 'charges up', 'charged shot', 'wind up', 'winds up', 'windup', 'build up',
+  named('Charged', emitter(['charge', 'charged', 'charging', 'charge up', 'charges up', 'charged shot', 'wind up', 'winds up', 'windup', 'build up',
     'builds up', 'power shot', 'chargeable', 'hold to charge', 'kamehameha', 'hadouken', 'spirit bomb'], { kind: 'charge', chargeS: 1.5 },
-  { projectile: { damage: 30 } }),
+  { projectile: { damage: 30 } })),
   emitter(['throw', 'throws', 'thrown', 'throwing', 'toss', 'tosses', 'tossing', 'lob', 'lobs', 'lobbed', 'lobbing', 'hurl', 'hurls',
     'arc', 'arcs', 'arcing', 'yeeted', 'bowling'], { kind: 'thrown' }, { projectile: { gravity: 1, speed: 25 } }),
   emitter(['beam', 'beams', 'ray', 'rays', 'stream', 'streams', 'streaming', 'continuous', 'hose', 'jet', 'torrent', 'death ray',
-    'light beam', 'kamehameha wave', 'lazer'], { kind: 'beam', rate: 10 }, { look: { sound: 'zap', recoil: 'none' } }),
+    'light beam', 'kamehameha wave', 'lazer'], { kind: 'beam', rate: 10 }, { projectile: { speed: BEAM_SPEED }, look: { sound: 'zap', recoil: 'none' } }),
 
   // ── Gun handling ───────────────────────────────────────────────────────────
   emitter(['big magazine', 'large magazine', 'extended mag', 'extended magazine', 'extended clip', 'drum', 'drum mag', 'lots of ammo',
     'more ammo', 'deep magazine', 'big clip', 'huge magazine'], { magazine: 60 }),
   emitter(['infinite ammo', 'unlimited ammo', 'endless ammo', 'bottomless', 'bottomless clip', 'never reloads', 'no reload',
-    'never reload', 'never runs out', 'infinite bullets', 'unlimited bullets'], { magazine: 200 }),
-  emitter(['small magazine', 'tiny magazine', 'few bullets', 'limited ammo', 'one bullet', 'single bullet', 'one round', 'last bullet'],
+    'never reload', 'never runs out', 'infinite bullets', 'unlimited bullets', 'never needs to reload', 'never has to reload',
+    'never need to reload', 'doesnt need to reload', 'dont need to reload', 'doesnt have to reload', 'no need to reload',
+    'never needs reloading', 'never reloading', 'without reloading', 'no reloading', 'no reloads'],
+  { magazine: 200, reloadS: 0.2 }, {}, 'Bottomless'),
+  emitter(['small magazine', 'tiny magazine', 'few bullets', 'limited ammo', 'one bullet', 'single bullet', 'one round'],
     { magazine: 3 }),
   emitter(['quick reload', 'fast reload', 'speedy reload', 'instant reload', 'reloads fast', 'reloads quickly', 'quick reloads',
     'speed loader', 'sleight of hand'], { reloadS: 0.4 }),
   emitter(['slow reload', 'long reload', 'reloads slowly', 'slow reloads'], { reloadS: 3 }),
-  projectile(['long range', 'far', 'far away', 'distant', 'range', 'ranged', 'extended range', 'cross map', 'across the map',
-    'telescopic', 'scope', 'scoped'], { lifeS: 4, speed: 80 }),
+  named('Ranged', projectile(['long range', 'far', 'far away', 'distant', 'range', 'ranged', 'extended range', 'cross map', 'across the map',
+    'telescopic', 'scope', 'scoped'], { lifeS: 4, speed: 80 })),
   projectile(['short range', 'close range', 'close quarters', 'melee', 'point blank', 'cqc', 'up close', 'in your face'], { lifeS: 0.4 }),
   projectile(['long lasting', 'long lived', 'persistent', 'stays', 'stays around', 'lasts forever', 'eternal', 'everlasting'], { lifeS: 6 }),
   projectile(['short lived', 'brief', 'fleeting', 'ephemeral', 'fizzle', 'fizzles'], { lifeS: 0.5 }),
@@ -485,4 +527,48 @@ export const GLYPHS: Readonly<Record<string, string>> = {
   sword: '🗡️', knife: '🔪', knives: '🔪', shoe: '👟', sock: '🧦', brick: '🧱', bat: '🦇', shark: '🦈', unicorn: '🦄', robot: '🤖',
   alien: '👽', cheese: '🧀', potato: '🥔', carrot: '🥕', tooth: '🦷', teeth: '🦷', eye: '👁️', balloon: '🎈', snowflake: '❄️',
   dinosaur: '🦖', mouse: '🐭', mice: '🐭', rat: '🐀', cow: '🐮', pig: '🐷', bear: '🐻', monkey: '🐵', penguin: '🐧',
+  bubble: '🫧',
 };
+
+/**
+ * Mood and everyday words → emoji, used only for a thematic prompt (one with no
+ * mechanical words), so "a monday morning" fires coffee but "a monday morning
+ * shotgun" stays a shotgun.
+ */
+export const THEME_GLYPHS: Readonly<Record<string, string>> = {
+  regret: '😔', regrets: '😔', sad: '😢', sadness: '😢', sorrow: '😢', tears: '😢', grief: '😢', lonely: '😢',
+  monday: '☕', mondays: '☕', morning: '☕', mornings: '☕', tea: '🍵', cup: '☕',
+  anxiety: '😰', stress: '😰', worry: '😰', panic: '😰', scared: '😱', fear: '😱',
+  tired: '😴', sleepy: '😴', boredom: '🥱', bored: '🥱', hangover: '🤕', headache: '🤕',
+  deadline: '⏰', deadlines: '⏰', alarm: '⏰', late: '⏰', homework: '📚', exam: '📝', exams: '📝', taxes: '🧾', tax: '🧾',
+  bill: '🧾', bills: '🧾', meeting: '📅', meetings: '📅', traffic: '🚗', idea: '💡', ideas: '💡', dream: '💭', dreams: '💭',
+  feeling: '💭', feelings: '💭', thought: '💭', thoughts: '💭', grandma: '👵', grandmas: '👵', cooking: '🍲', soup: '🍲',
+  anger: '😠', angry: '😠', joyless: '😐', meh: '😐', vibes: '✨', nostalgia: '📼', memories: '📼', memory: '📼',
+};
+
+/**
+ * What a thematic prompt's gun does, picked by a hash of its text: mild, safe
+ * effects only (see matcher.ts, theme).
+ */
+export const THEME_EFFECTS: readonly Rule[] = [
+  fx('push', 'onHit', { power: 0.3, radius: 2 }),
+  fx('freeze', 'onHit', { power: 0.3, durationS: 1 }),
+  fx('burn', 'onHit', { power: 0.3 }),
+  fx('mark', 'onHit', { power: 0.3 }),
+  fx('ricochet', 'onHit'),
+  fx('split', 'onHit', { count: 2 }),
+  fx('leech', 'onHit', { power: 0.3 }),
+  fx('gravityFlip', 'onHit', { power: 0.3, radius: 2 }),
+];
+
+/** Body, recoil and sound sets for a thematic prompt; none is the starter's pistol/snap/pew. */
+export const THEME_LOOKS: readonly Pick<Look, 'body' | 'recoil' | 'sound'>[] = [
+  { body: 'orb', recoil: 'float', sound: 'chime' },
+  { body: 'blocky', recoil: 'snap', sound: 'whir' },
+  { body: 'long', recoil: 'heavy', sound: 'boom' },
+  { body: 'wide', recoil: 'heavy', sound: 'thump' },
+  { body: 'pistol', recoil: 'float', sound: 'zap' },
+  { body: 'orb', recoil: 'none', sound: 'pew' },
+  { body: 'long', recoil: 'snap', sound: 'zap' },
+  { body: 'blocky', recoil: 'float', sound: 'thump' },
+];

@@ -25,7 +25,7 @@ const TAGS = {
 /** The matcher reads this one fully and finds a weapon noun. */
 const CONFIDENT = 'shotgun that freezes';
 /** The matcher reads half of this one and finds no weapon noun. */
-const ODD = 'fires a bubble and when it pops it releases fish that bite';
+const ODD = 'fires a glorp that bounces';
 /** The matcher reads none of this one. */
 const LOST = 'it is scared of the enemies and refuses to look at them';
 

@@ -12,9 +12,12 @@ import { applyEdit, type RecipeEdit } from '../recipe/edit';
 import {
   LIMITS, STARTER, normalize, type Emitter, type Flight, type Look, type Projectile, type Recipe, type Rule, type Trigger,
 } from '../recipe/schema';
-import { ARCHETYPES, GLYPHS, GUN_WORDS, LEXICON, fx, type LexiconEntry } from './lexicon';
+import {
+  ARCHETYPES, GLYPHS, GUN_WORDS, LEXICON, ORBIT, THEME_EFFECTS, THEME_GLYPHS, THEME_LOOKS, fx, type LexiconEntry,
+} from './lexicon';
+import { NAMER_WORDS, shortName, singular, type NameParts } from './name';
 
-export { LEXICON };
+export { LEXICON, NAMER_WORDS };
 
 export type Embedder = (texts: string[]) => Promise<number[][]>;
 export interface MatchOptions { previous?: Recipe; embed?: Embedder }
@@ -31,10 +34,12 @@ export interface KnobStats { damage: number; rate: number; size: number; speed: 
  *   values on STARTER, or the previous gun's in an edit).
  * - `nestingCue`: the text has a word that says shots release other things (NESTING_CUES).
  * - `defaultName`: the name the matcher gives a fresh gun from the text; absent in an edit.
+ * - `themed`: the text had nothing mechanical, so its look and its one rule are the
+ *   matcher's fallback theme (see THEME_EFFECTS); tags replace them.
  */
 export interface MatchDetail {
   recipe: Recipe; archetypeFound: boolean; coverage: number;
-  colourWord?: boolean; archetypeStats?: KnobStats; nestingCue?: boolean; defaultName?: string;
+  colourWord?: boolean; archetypeStats?: KnobStats; nestingCue?: boolean; defaultName?: string; themed?: boolean;
 }
 
 /** Words and phrases that say shots release other shots or things. */
@@ -52,11 +57,19 @@ function hasNestingCue(text: string): boolean {
 /** Characters and tokens read from the prompt; the rest is ignored. */
 const MAX_CHARS = 1000;
 const MAX_TOKENS = 200;
-const NAME_WORDS = 6;
 const EMBED_MIN_COSINE = 0.45;
 const EMBED_MAX_WORDS = 16;
 const CHILD_SCALE = 0.5;
-
+/** Beam shots live at most this long in the sim (src/sim/sim.ts BEAM_LIFE_S). */
+const BEAM_LIFE_S = 0.15;
+/** Every beam reaches at least this far: its speed is raised to BEAM_REACH_M / BEAM_LIFE_S. */
+const BEAM_REACH_M = 12.75;
+/** A gun that fires one shot at a time never has a wider cone than this. */
+const SINGLE_MAX_SPREAD_DEG = 8;
+/** An orbiting satellite lives this long. */
+const SATELLITE_LIFE_S = 3;
+/** Size of the shot a "the last bullet is huge" rule fires, when the word gives none. */
+const BIG_SHOT_SIZE = 0.45;
 /** Clause punctuation becomes this token. */
 const BREAK = '|';
 /** Prefix of the token that stands in for a spawn clause. */
@@ -138,19 +151,19 @@ export const CONDITIONS: readonly Condition[] = [
   { trigger: 'onBounce', example: 'a bouncy gun that explodes on each bounce',
     re: /\b(?:(?:when|whenever|each\s+time|every\s+time|if|after)\s+(?:it|they|the\s+\w+|a\s+\w+)\s+bounc\w*|(?:on|each|every|per|after)\s+(?:each\s+|every\s+|a\s+)?bounces?)\b/ },
   { trigger: 'onEmpty', example: 'explodes when it is empty',
-    re: /\b(?:(?:when|if|once|whenever)\s+(?:it|its|the\s+gun|the\s+magazine|my\s+magazine|the\s+mag|the\s+clip|i|im)\s+(?:is\s+|runs\s+|am\s+|run\s+|goes\s+|go\s+)?(?:empty|out\s+of\s+(?:ammo|bullets)|dry)|(?:when|if)\s+(?:empty|out\s+of\s+ammo)|out\s+of\s+ammo|on\s+empty|(?:the\s+)?last\s+(?:shot|bullet|round)\s+in\s+the\s+(?:mag|magazine|clip)|empty\s+mag\w*)\b/ },
+    re: /\b(?:(?:when|if|once|whenever)\s+(?:it|its|the\s+gun|the\s+magazine|my\s+magazine|the\s+mag|the\s+clip|i|im)\s+(?:is\s+|runs\s+|am\s+|run\s+|goes\s+|go\s+)?(?:empty|out\s+of\s+(?:ammo|bullets)|dry)|(?:when|if)\s+(?:empty|out\s+of\s+ammo)|out\s+of\s+ammo|on\s+empty|(?:the\s+)?(?:last|final)\s+(?:shot|bullet|round)(?:\s+in\s+the\s+(?:mag|magazine|clip))?|empty\s+mag\w*)\b/ },
   { trigger: 'onReload', example: 'shields me when I reload',
-    re: /\b(?:(?:on|when|while|after|whenever|as|if)\s+(?:i\s+|you\s+|it\s+)?(?:reload|reloads|reloading|reloaded))\b/ },
+    re: /\b(?:(?:on|when|while|after|whenever|as|if)\s+(?:i\s+|you\s+|it\s+)?(?:reload|reloads|reloading|reloaded)|reloading)\b/ },
   { trigger: 'onDamaged', example: 'pushes enemies away when I get hit',
-    re: /\b(?:(?:when|whenever|if|after|as)\s+(?:i|im|i\s+am)\s+(?:get\s+|gets\s+|am\s+|being\s+)?(?:hit|shot|damaged|attacked|struck)|(?:when|whenever|if)\s+i\s+take\s+(?:damage|a\s+hit)|(?:when|whenever|if)\s+(?:something|someone|an\s+enemy|enemies|they)\s+(?:hits|hurts|attacks|shoots|damages)\s+me|taking\s+damage|when\s+damaged)\b/ },
+    re: /\b(?:(?:when|whenever|if|after|as)\s+(?:i\s+(?:get|gets|am|am\s+being)|im(?:\s+being)?)\s+(?:hit|shot|damaged|attacked|struck)|(?:when|whenever|if)\s+i\s+take\s+(?:damage|a\s+hit)|(?:when|whenever|if)\s+(?:something|someone|an\s+enemy|enemies|they)\s+(?:hits|hurts|attacks|shoots|damages)\s+me|taking\s+damage|when\s+damaged)\b/ },
   { trigger: 'onExpire', example: 'a grenade that explodes when it lands',
-    re: /\b(?:(?:when|whenever|once|after|if)\s+(?:it|they|the\s+\w+|a\s+\w+|bullets?|shots?)\s+(?:lands?(?!\s+on\b)|stops?|fades?|expires?|dies|disappears?|vanish\w*|runs\s+out|ends?|hits\s+the\s+ground|hits\s+a\s+wall|misses)|on\s+(?:landing|expire|expiry)|at\s+the\s+end|after\s+(?:a\s+)?(?:while|delay|moment))\b/ },
+    re: /\b(?:(?:when|whenever|once|after|if)\s+(?:it|they|the\s+\w+|a\s+\w+|bullets?|shots?)\s+(?:lands?(?!\s+on\b)|stops?|fades?|expires?|dies|disappears?|vanish\w*|runs\s+out|ends?|hits\s+the\s+ground|hits\s+a\s+wall|misses|pops?|bursts?|breaks?)|on\s+(?:landing|expire|expiry)|at\s+the\s+end|after\s+(?:a\s+)?(?:while|delay|moment))\b/ },
   { trigger: 'onHit', example: 'a pistol, on hit it pulls enemies in',
-    re: /\b(?:on\s+(?:hit|impact|contact|touch)|upon\s+(?:hit|impact)|(?:when|whenever|if|once)\s+(?:it|they|the\s+\w+|a\s+\w+|bullets?|shots?)\s+(?:hits?|connects?|touch\w*|strikes?|lands\s+on))\b/ },
+    re: /\b(?:on\s+(?:hit|impact|contact|touch)|upon\s+(?:hit|impact)|(?:when|whenever|if|once)\s+(?:it|they|the\s+\w+|a\s+\w+|bullets?|shots?)\s+(?:hits?|connects?|touch\w*|strikes?|lands\s+on)|(?:when|whenever|if|once|every\s+time|each\s+time)\s+(?:i|you)\s+hit\s+(?:someone|something|anyone|anything|an?\s+\w+|enem\w+|them|it))\b/ },
   { trigger: 'onFire', example: 'launches me back every shot',
     re: /\b(?:(?:when|whenever|every\s+time|each\s+time|as)\s+(?:i|you)\s+(?:shoot|fire|fires|pull\s+the\s+trigger|attack)|(?:each|every|per|with\s+each|with\s+every|on\s+each|on\s+every)\s+shot|when\s+fired|on\s+shoot|on\s+firing)\b/ },
   { trigger: 'whileHeld', example: 'heals me while held',
-    re: /\b(?:while\s+(?:held|holding|i\s+hold\w*|you\s+hold\w*|the\s+trigger\s+is\s+held|firing|shooting)|(?:hold|holding)\s+(?:down\s+)?(?:the\s+)?(?:trigger|button|mouse)|when\s+held|the\s+longer\s+(?:i|you)\s+hold(?:\s+it)?|as\s+long\s+as\s+(?:i|you)\s+hold(?:\s+it)?)\b/ },
+    re: /\b(?:while\s+(?:held|holding|i\s+hold\w*|you\s+hold\w*|the\s+trigger\s+is\s+held|firing|shooting)|(?:hold|holding)\s+(?:down\s+)?(?:the\s+)?(?:trigger|button|mouse)|when\s+held|the\s+longer\s+(?:i|you)\s+hold(?:\s+(?:it|down))?(?:\s+(?:the\s+)?(?:trigger|button|mouse|fire))?|as\s+long\s+as\s+(?:i|you)\s+hold(?:\s+it)?)\b/ },
 ];
 
 // ── Tokens and phrases ───────────────────────────────────────────────────────
@@ -212,11 +225,14 @@ function isNumber(t: string): boolean {
   return /^\p{N}+(?:\.\p{N}+)?$/u.test(t) || t in NUMBER_WORDS;
 }
 
+/** The GLYPHS noun a token is ("emails" → "email"), if any. */
+function glyphNoun(t: string): string | undefined {
+  return [t, t.replace(/es$/, ''), t.replace(/s$/, ''), t.replace(/ies$/, 'y')].find((cand) => Object.hasOwn(GLYPHS, cand));
+}
+
 function glyphFor(t: string): string | undefined {
-  for (const cand of [t, t.replace(/es$/, ''), t.replace(/s$/, ''), t.replace(/ies$/, 'y')]) {
-    if (Object.hasOwn(GLYPHS, cand)) return GLYPHS[cand];
-  }
-  return undefined;
+  const noun = glyphNoun(t);
+  return noun === undefined ? undefined : GLYPHS[noun];
 }
 
 // ── Look helpers ─────────────────────────────────────────────────────────────
@@ -250,17 +266,9 @@ function hashedColours(text: string): Pick<Look, 'primary' | 'secondary'> {
   };
 }
 
-/** The first NAME_WORDS words in title case; punctuation at word edges dropped. */
-function nameFrom(text: string): string {
-  return text.slice(0, MAX_CHARS).split(/\s+/)
-    .map((w) => w.replace(/^\p{P}+|\p{P}+$/gu, ''))
-    .filter(Boolean)
-    .slice(0, NAME_WORDS)
-    .map((w) => {
-      const [first = '', ...rest] = Array.from(w);
-      return first.toUpperCase() + rest.join('').toLowerCase();
-    })
-    .join(' ');
+/** For a prompt with no words to name it from (emoji only): its first emoji, if any. */
+function emojiName(text: string): string {
+  return firstEmoji(text.slice(0, MAX_CHARS)) ?? '';
 }
 
 /** The first emoji in the text (with its variation selector), if any. */
@@ -303,7 +311,7 @@ function isIncrease(value: number, starter: number): boolean {
 // ── The matcher ──────────────────────────────────────────────────────────────
 
 interface Hit {
-  entry: LexiconEntry; archetype: boolean; seg: number; at: number;
+  entry: LexiconEntry; archetype: boolean; seg: number; at: number; len: number; typed: string[];
   negated: boolean; intensity: number; countAfter?: number;
 }
 interface SpawnClause { childText: string; count: number }
@@ -319,6 +327,49 @@ function lookBack(toks: Tok[], pos: number, limit: number): string[] {
   return out;
 }
 
+// ── Names ────────────────────────────────────────────────────────────────────
+
+/** The weapon noun as the table spells it ("shotguns" → ["shotgun"]). */
+function canonicalNoun(h: Hit): string[] {
+  const typed = h.typed.map((t, i) => ({ t, i }));
+  const ph = h.entry.phrases.find((p) => {
+    const ws = p.split(' ');
+    return ws.length === typed.length && phraseAt({ words: ws, entry: h.entry, archetype: true }, typed, 0);
+  });
+  return ph ? ph.split(' ') : h.typed;
+}
+
+/** Stands for a weapon word ("gun") as a child's noun: "a gun that shoots smaller guns" → "Gun of Guns". */
+const GUN_NOUN: LexiconEntry = { phrases: [], apply: {} };
+
+/** What the namer needs from a reading (see name.ts). */
+function nameParts(raw: string[], archetype: Hit | undefined, child: Reading['noun'], shotObject: { toks: Tok[]; verb: string } | undefined,
+  live: Hit[], kind: Emitter['kind'], themed: boolean): NameParts {
+  const inHit = (i: number): boolean => live.some((h) => !h.archetype && h.at <= i && i < h.at + h.len);
+  let thing: NameParts['thing'];
+  if (shotObject) {
+    const glyph = shotObject.toks.find((t) => glyphNoun(t.t) !== undefined);
+    const plain = shotObject.toks.find((t) => !inHit(t.i) && !STOPWORDS.has(t.t) && !isNumber(t.t) && !SMALL_ADJ.has(t.t)
+      && !QUANTIFIERS.has(t.t) && !GUN_WORDS.some((w) => wordMatches(w, t.t, true)));
+    const tok = glyph ?? plain;
+    if (tok) thing = { at: tok.i, word: glyph ? glyphNoun(tok.t)! : singular(tok.t), verb: shotObject.verb };
+  }
+  // "rockets that explode into bees": a text that starts with a thing is a launcher of it.
+  const lead = raw.findIndex((t) => t !== BREAK && !STOPWORDS.has(t));
+  if (!thing && !archetype && !themed && lead >= 0 && glyphNoun(raw[lead]!) !== undefined && !SHOOT_VERBS.has(raw[lead]!)) {
+    thing = { at: lead, word: glyphNoun(raw[lead]!)!, verb: 'launches' };
+  }
+  return {
+    toks: raw,
+    ...(archetype ? { noun: { at: archetype.at, words: canonicalNoun(archetype), entry: archetype.entry } } : {}),
+    gunWordAt: raw.findIndex((t) => GUN_WORDS.some((w) => wordMatches(w, t, true))),
+    ...(thing ? { thing } : {}),
+    ...(child ? { child } : {}),
+    hits: live.filter((h) => !h.archetype).map((h) => ({ at: h.at, len: h.len, typed: h.typed, entry: h.entry })),
+    kind,
+  };
+}
+
 /** Fresh gun or, with `previous`, a changed one. Never throws. */
 export async function matchRecipe(text: string, opts: MatchOptions = {}): Promise<Recipe> {
   return (await matchDetailed(text, opts)).recipe;
@@ -332,10 +383,10 @@ export async function matchDetailed(text: string, opts: MatchOptions = {}): Prom
     return {
       recipe: m.recipe, archetypeFound: m.archetypeFound,
       coverage: m.content === 0 ? 1 : m.understood / m.content,
-      colourWord: m.colourWord, archetypeStats: m.archetypeStats,
+      colourWord: m.colourWord, archetypeStats: m.archetypeStats, ...(m.themed ? { themed: true } : {}),
       nestingCue: hasNestingCue(t),
-      // As matchAt names a fresh gun, after normalize's trimming and cut.
-      ...(opts.previous ? {} : { defaultName: normalize({ look: { name: nameFrom(t) } }).look.name }),
+      // The name matchAt gave the fresh gun (after normalize): mergeTags replaces only this one.
+      ...(opts.previous ? {} : { defaultName: m.recipe.look.name }),
     };
   } catch {
     const recipe = normalize(opts.previous ?? { ...STARTER, look: { ...STARTER.look, ...hashedColours(String(text)) } });
@@ -373,7 +424,7 @@ async function embedHits(unknown: { tok: Tok; seg: number }[], embed: Embedder):
         if (score >= bestScore) { best = j; bestScore = score; }
       });
       if (best >= 0 && bestScore >= EMBED_MIN_COSINE) {
-        hits.push({ entry: LEXICON_PHRASES[best]!.entry, archetype: false, seg: u.seg, at: u.tok.i, negated: false, intensity: 1 });
+        hits.push({ entry: LEXICON_PHRASES[best]!.entry, archetype: false, seg: u.seg, at: u.tok.i, len: 1, typed: [u.tok.t], negated: false, intensity: 1 });
       }
     });
     return hits;
@@ -388,8 +439,16 @@ interface ChildScale { size: number; damage: number }
 /** One level's reading. `content` and `understood` count words, children included. */
 interface Reading {
   recipe: Recipe; archetypeFound: boolean; content: number; understood: number;
-  colourWord: boolean; archetypeStats: KnobStats;
+  colourWord: boolean; archetypeStats: KnobStats; themed: boolean;
+  /** The weapon noun's canonical words and entry, for a parent's name ("Shotgun of Shotguns"). */
+  noun?: { words: string[]; entry: LexiconEntry };
 }
+
+/**
+ * Triggers whose shot keeps flying, so growing it shows. Gun-level triggers (onEmpty,
+ * whileHeld, onTimer, ...) have no shot at all: grow on them does nothing in the sim.
+ */
+const GROWS: ReadonlySet<Trigger> = new Set<Trigger>(['onFire', 'onBounce']);
 
 const knobStats = (r: Recipe): KnobStats => ({
   damage: r.projectile.damage, rate: r.emitter.rate, size: r.projectile.size, speed: r.projectile.speed,
@@ -407,12 +466,16 @@ async function matchAt(text: string, depth: number, previous: Recipe | undefined
 
   // Structure: "fires [N] [smaller] X". A weapon noun in X makes it a spawned child gun;
   // otherwise N (if any) is how many shots the gun fires at once.
+  // A later verb whose object is a thing with an emoji ("fires a bubble ... releases fish") spawns it too.
   const spawns: SpawnClause[] = [];
   let shotCount: number | undefined;
   let verbAt = -1;
+  /** What the first shoot verb shoots, for the name: its tokens and the verb. */
+  let shotObject: { toks: Tok[]; verb: string } | undefined;
   for (let i = 0; i < toks.length; i++) {
     if (!SHOOT_VERBS.has(toks[i]!.t)) continue;
-    if (verbAt < 0) verbAt = toks[i]!.i;
+    const first = verbAt < 0;
+    if (first) verbAt = toks[i]!.i;
     let j = i + 1;
     let count: number | undefined;
     let countAt = -1;
@@ -424,7 +487,10 @@ async function matchAt(text: string, depth: number, previous: Recipe | undefined
     let k = j;
     while (k < toks.length && toks[k]!.t !== BREAK && !OBJECT_STOP.has(toks[k]!.t)) k++;
     const object = toks.slice(j, k);
-    if (object.length > 0 && !NOT_AN_OBJECT.has(object[0]!.t) && hasWeaponWord(object)) {
+    const isObject = object.length > 0 && !NOT_AN_OBJECT.has(object[0]!.t);
+    if (first && isObject) shotObject = { toks: object, verb: toks[i]!.t };
+    if (isObject && (hasWeaponWord(object) || (!first && object.some((o) => glyphFor(o.t) !== undefined)))) {
+      if (first) shotObject = undefined;
       // Past maxDepth the child is dropped, words and all.
       const marker: Tok[] = depth < LIMITS.maxDepth ? [{ t: `${SPAWN}${spawns.length}`, i: toks[i]!.i }] : [];
       if (depth < LIMITS.maxDepth) spawns.push({ childText: object.map((o) => o.t).join(' '), count: count ?? 1 });
@@ -458,9 +524,14 @@ async function matchAt(text: string, depth: number, previous: Recipe | undefined
       if (!m) continue;
       seg.trigger = cond.trigger;
       if (cond.everyS) seg.everyS = cond.everyS(m);
-      const start = joined.slice(0, m.index).split(' ').filter(Boolean).length;
-      const len = m[0].split(' ').filter(Boolean).length;
-      seg.toks = [...seg.toks.slice(0, start), ...seg.toks.slice(start + len)];
+      // Every phrase of the winning condition is its words ("when the mag is empty the last bullet ...").
+      for (let found: RegExpExecArray | null = m, n = 0; found && n < 4; n++) {
+        const at = seg.toks.map((t) => t.t).join(' ');
+        const start = at.slice(0, found.index).split(' ').filter(Boolean).length;
+        const len = found[0].split(' ').filter(Boolean).length;
+        seg.toks = [...seg.toks.slice(0, start), ...seg.toks.slice(start + len)];
+        found = cond.re.exec(seg.toks.map((t) => t.t).join(' '));
+      }
       break;
     }
     seg.used = seg.toks.map(() => false);
@@ -479,7 +550,8 @@ async function matchAt(text: string, depth: number, previous: Recipe | undefined
         }
         const back = lookBack(seg.toks, pos, 2);
         const hit: Hit = {
-          entry: ph.entry, archetype: ph.archetype, seg: s, at: seg.toks[pos]!.i,
+          entry: ph.entry, archetype: ph.archetype, seg: s, at: seg.toks[pos]!.i, len: ph.words.length,
+          typed: seg.toks.slice(pos, pos + ph.words.length).map((t) => t.t),
           negated: back.some((w) => NEGATIONS.has(w)),
           intensity: INTENSIFIERS.has(back[0] ?? '') ? 2 : DIMINISHERS.has(back[0] ?? '') ? 0.5 : 1,
         };
@@ -554,6 +626,23 @@ async function matchAt(text: string, depth: number, previous: Recipe | undefined
     r.everyS = seg.everyS ?? r.everyS;
     rules.push(r);
   };
+  // "The last bullet is huge": a bigger shot under a condition. Where the shot keeps flying
+  // it grows; elsewhere the condition fires one big shot (its child is filled in below).
+  const bigShots: { rule: Rule; size: number; intensity: number }[] = [];
+  const bigShot = (trigger: Trigger, everyS: number | undefined, size: number, intensity: number): void => {
+    if (GROWS.has(trigger) || trigger === 'whileHeld') {
+      // whileHeld has no shot to grow: "the longer I hold, the bigger the bullet" grows each shot fired.
+      const r = fx('grow', trigger === 'whileHeld' ? 'onFire' : trigger, { power: clamp01(0.6 * intensity) });
+      rules.push(r);
+      return;
+    }
+    const r = fx('spawn', trigger, { count: 1 });
+    if (everyS !== undefined) r.everyS = everyS;
+    rules.push(r);
+    bigShots.push({ rule: r, size, intensity });
+  };
+  /** Orbit rules: each shot releases a satellite whose child is filled in below. */
+  const satellites: Rule[] = [];
 
   for (const hit of hits) {
     if (hit.archetype) continue;
@@ -584,6 +673,10 @@ async function matchAt(text: string, depth: number, previous: Recipe | undefined
         boost('damageBoost', seg, v >= LIMITS.damage[1] ? 1 : 0.5 * hit.intensity);
         continue;
       }
+      if (k === 'size' && seg.trigger && seg.trigger !== 'onHit' && isIncrease(v, STARTER.projectile.size)) {
+        bigShot(seg.trigger, seg.everyS, v, hit.intensity);
+        continue;
+      }
       proj[k] = mergeStat(proj[k], v, STARTER.projectile[k], PROJECTILE_LIMITS[k], false, hit.intensity);
     }
     Object.assign(lookPatch, a.look);
@@ -592,6 +685,12 @@ async function matchAt(text: string, depth: number, previous: Recipe | undefined
       if (seg.trigger) { r.trigger = seg.trigger; r.everyS = seg.everyS ?? r.everyS; }
       r.effect.power = clamp01(r.effect.power * hit.intensity);
       if (hit.countAfter !== undefined) r.effect.count = hit.countAfter;
+      // grow needs a shot that keeps flying; on any other trigger it becomes a big shot (see bigShot).
+      if (r.effect.kind === 'grow' && !GROWS.has(r.trigger)) {
+        bigShot(r.trigger, seg.everyS, BIG_SHOT_SIZE, hit.intensity);
+        continue;
+      }
+      if (hit.entry === ORBIT && r.effect.kind === 'spawn') satellites.push(r);
       rules.push(r);
     }
   }
@@ -599,6 +698,16 @@ async function matchAt(text: string, depth: number, previous: Recipe | undefined
   if (rules.some((r) => r.trigger === 'onBounce')) flights.add('bouncing');
   if (flights.size > 1) flights.delete('straight');
   proj.flight = flights.size > 0 ? [...flights] : ['straight'];
+  // Reach: a beam always reaches BEAM_REACH_M; one shot at a time never goes in a wide cone.
+  if (emitter.kind === 'beam') proj.speed = Math.min(LIMITS.speed[1], Math.max(proj.speed, BEAM_REACH_M / BEAM_LIFE_S));
+  if (emitter.count === 1 && emitter.kind !== 'spread') emitter.spreadDeg = Math.min(emitter.spreadDeg, SINGLE_MAX_SPREAD_DEG);
+
+  // A thematic prompt ("regret", "a monday morning"): words, but no weapon word, no shoot verb and
+  // nothing mechanical. Its look and one mild effect come from a hash of its text.
+  const themed = depth === 1 && !previous && !archetype && live.length === 0 && spawns.length === 0
+    && shotCount === undefined && verbAt < 0 && content.length > 0 && !toks.some((t) => GUN_WORDS.some((w) => wordMatches(w, t.t, true)));
+  const textHash = hash(text.trim().toLowerCase());
+  if (themed) rules.push(structuredClone(THEME_EFFECTS[(textHash >>> 19) % THEME_EFFECTS.length]!));
 
   // One rule per trigger and effect; an edit does not re-add what the gun already has.
   const kept = base.rules.filter((_, i) => !removeRuleIndexes.has(i));
@@ -615,19 +724,33 @@ async function matchAt(text: string, depth: number, previous: Recipe | undefined
     addRules.push(r);
   }
 
-  // Look: fresh guns are named and coloured from the text; an edit keeps its name.
-  const look: Partial<Look> = previous ? { ...lookPatch } : { ...hashedColours(text), ...lookPatch };
-  const name = nameFrom(text);
-  if (!previous && name) look.name = name;
+  // Look: fresh guns are coloured from the text (unless the weapon noun has its own colours); an edit keeps its look.
+  const ownColours = archetype?.entry.apply.look?.primary !== undefined;
+  const look: Partial<Look> = previous || ownColours ? { ...lookPatch } : { ...hashedColours(text), ...lookPatch };
+  if (themed) Object.assign(look, THEME_LOOKS[(textHash >>> 9) % THEME_LOOKS.length]);
 
   const glyphTok = [...toks.filter((t) => t.i >= verbAt), ...toks]
     .find((t) => !archetypeWords.has(t.i) && glyphFor(t.t) !== undefined);
+  const themeTok = themed ? content.find((c) => Object.hasOwn(THEME_GLYPHS, c.tok.t)) : undefined;
   const emoji = firstEmoji(text.slice(0, MAX_CHARS));
-  if (glyphTok) { proj.shape = 'glyph'; proj.glyph = glyphFor(glyphTok.t)!; } else if (emoji) { proj.shape = 'glyph'; proj.glyph = emoji; } else if (!previous && archetypeWords.size === 0
-    && !toks.some((t) => GUN_WORDS.some((w) => wordMatches(w, t.t, true)))) {
+  if (glyphTok) { proj.shape = 'glyph'; proj.glyph = glyphFor(glyphTok.t)!; } else if (emoji) { proj.shape = 'glyph'; proj.glyph = emoji; } else if (themeTok) {
+    proj.shape = 'glyph'; proj.glyph = THEME_GLYPHS[themeTok.tok.t]!;
+  } else if (!previous && archetypeWords.size === 0 && !toks.some((t) => GUN_WORDS.some((w) => wordMatches(w, t.t, true)))) {
     // No noun and no weapon word: the first word nothing understood becomes the glyph.
     const first = content[0];
     if (first) { proj.shape = 'glyph'; proj.glyph = (Array.from(first.tok.t)[0] ?? '').toUpperCase(); }
+  }
+
+  // Children made from this gun's final shot: big shots and orbiting satellites.
+  const own = (projectile: Partial<Projectile>): Recipe => normalize({
+    ...base, rules: [], look: { ...base.look, ...look }, emitter: { ...emitter, kind: 'single', count: 1, spreadDeg: 0 },
+    projectile: { ...proj, ...projectile },
+  });
+  for (const b of bigShots) {
+    b.rule.effect.child = own({ size: mergeStat(proj.size, b.size, STARTER.projectile.size, LIMITS.size, false, b.intensity) });
+  }
+  for (const r of satellites) {
+    r.effect.child = own({ size: proj.size * CHILD_SCALE, damage: proj.damage * CHILD_SCALE, lifeS: SATELLITE_LIFE_S, flight: ['orbiting'] });
   }
 
   const edit: RecipeEdit = { emitter, projectile: proj, addRules, removeRuleIndexes: [...removeRuleIndexes], look };
@@ -638,6 +761,7 @@ async function matchAt(text: string, depth: number, previous: Recipe | undefined
   // Spawned child guns: built from their own words, half the parent's shot size and damage.
   let contentWords = contentTotal;
   let understood = contentTotal - notUnderstood;
+  let childNoun: Reading['noun'];
   for (const [n, clause] of spawns.entries()) {
     const segIndex = segments.findIndex((s) => s.toks.some((t) => t.t === `${SPAWN}${n}`));
     const seg = segments[segIndex];
@@ -647,13 +771,23 @@ async function matchAt(text: string, depth: number, previous: Recipe | undefined
       { size: out.projectile.size * CHILD_SCALE, damage: out.projectile.damage * CHILD_SCALE });
     contentWords += reading.content;
     understood += reading.understood;
+    childNoun ??= reading.noun;
     const rule = fx('spawn', seg?.trigger ?? 'onHit', { count: clause.count });
     rule.effect.child = reading.recipe;
     if (seg?.everyS) rule.everyS = seg.everyS;
     out = applyEdit(out, { addRules: [rule] });
   }
+
+  // Name: a fresh gun gets a short name from what was read; an edit keeps its own.
+  const gunWord = raw.find((t) => GUN_WORDS.some((w) => wordMatches(w, t, true)));
+  if (!previous) {
+    const name = shortName(nameParts(raw, archetype, childNoun, shotObject, live, emitter.kind, themed)) || emojiName(text);
+    if (name) out = applyEdit(out, { look: { name } });
+  }
   return {
     recipe: normalize(out), archetypeFound: archetype !== undefined, content: contentWords, understood,
-    colourWord: lookPatch.primary !== undefined, archetypeStats,
+    colourWord: lookPatch.primary !== undefined, archetypeStats, themed,
+    ...(archetype ? { noun: { words: canonicalNoun(archetype), entry: archetype.entry } }
+      : gunWord ? { noun: { words: [singular(gunWord)], entry: GUN_NOUN } } : childNoun ? { noun: childNoun } : {}),
   };
 }

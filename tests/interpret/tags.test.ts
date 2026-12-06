@@ -133,7 +133,7 @@ describe('mergeTags', () => {
   });
 
   it('the tags emitter is used only with no weapon noun and coverage under 0.5', async () => {
-    const low = await at('fires a bubble', 0.2);
+    const low = await at('fires a zorp', 0.2);
     expect(low.archetypeFound).toBe(false);
     const r = mergeTags(low, tags({ emitter: 'spread' }));
     expect(r.emitter.kind).toBe('spread');
@@ -141,7 +141,7 @@ describe('mergeTags', () => {
     expect(r.look.body).toBe('wide');
     expect(mergeTags(low, tags({ emitter: 'none' })).emitter.kind).toBe(low.recipe.emitter.kind);
     for (const coverage of [0.5, 0.6]) {
-      const mid = await at('fires a bubble', coverage);
+      const mid = await at('fires a zorp', coverage);
       expect(mergeTags(mid, tags({ emitter: 'beam' })).emitter).toEqual(mid.recipe.emitter);
     }
   });
@@ -226,7 +226,7 @@ describe('mergeTags', () => {
   });
 
   it('a child effect kind adds an onHit spawn of 3 small shots that carry that effect', async () => {
-    const base = await at('fires a bubble', 0.2);
+    const base = await at('fires a zorp', 0.2);
     const r = mergeTags(base, tags({ child: 'leech' }));
     const spawn = r.rules.find((x) => x.effect.kind === 'spawn')!;
     expect(spawn.trigger).toBe('onHit');
@@ -269,7 +269,7 @@ describe('mergeTags', () => {
 
   it('the tags name is used only when the gun still has the matcher\'s default name', async () => {
     const base = await matchDetailed('fires a zorp');
-    expect(base.defaultName).toBe('Fires A Zorp');
+    expect(base.defaultName).toBe('Zorp Blaster');
     const renamed = { ...base, recipe: normalize({ ...base.recipe, look: { ...base.recipe.look, name: 'My Gun' } }) };
     expect(mergeTags(renamed, tags({ name: 'Bubble Trouble' })).look.name).toBe('My Gun');
     const unknown: MatchDetail = { recipe: base.recipe, archetypeFound: false, coverage: 0 };
@@ -301,7 +301,7 @@ describe('mergeTags', () => {
   });
 
   it('output is normalized with its description regenerated, inputs untouched', async () => {
-    const base = await at('fires a bubble', 0.2);
+    const base = await at('fires a zorp', 0.2);
     const before = JSON.stringify(base);
     const r = mergeTags(base, tags({
       emitter: 'thrown', flights: ['bouncing'], rules: [{ when: 'onExpire', do: 'explode' }], child: 'freeze',
