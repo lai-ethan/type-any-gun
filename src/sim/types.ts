@@ -25,7 +25,18 @@ export interface Target {
   variant?: EnemyVariant;
   /** Elite (bigger, faster, tinted) or mini-boss; absent for a normal enemy. */
   rank?: EnemyRank;
+  /** An elite's affix (enemies.ts AFFIX_*): its extra behaviour. */
+  affix?: Affix;
+  /** Sim time of the last damage taken (regenerating waits for a quiet spell). */
+  hurtAt?: number;
+  /** A warding ally's one-hit ward: the next player hit is absorbed (blocked). */
+  ward?: boolean;
+  /** A challenge room's carrier (it flees; the renderer marks it with a beacon). */
+  carrier?: boolean;
 }
+
+/** Elite affixes (the progression layer's acts.ts AFFIXES describe them). */
+export type Affix = 'hasted' | 'armored' | 'volatile' | 'regenerating' | 'warding';
 
 /**
  * True for what a gun's seeking effects may pick as a target: real enemies and
@@ -72,6 +83,8 @@ export interface EnemyAI {
   alerted?: boolean;
   /** Seconds this enemy has been in contact with the player without a break (contact wind-up). */
   contactS: number;
+  /** warding affix: seconds until it wards its allies again. */
+  wardS?: number;
   /**
    * Action state (enemies.ts ACT_*): 0 idle; 1 telling (wind-up before a lunge, dash
    * or sniper shot, visible to the renderer); 2 acting (lunging / dashing); 3 dazed.

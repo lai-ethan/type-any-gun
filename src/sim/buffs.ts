@@ -4,7 +4,7 @@
 // reads, rebuilt from it every step. Stacking: a refresh keeps the longer time and the
 // stronger power; every buff has a cap (BUFF_CAPS). Pure and deterministic.
 
-import { MAX_PIPS } from './effect-handlers';
+import { tuneOf } from './world';
 import type { Sim } from './sim';
 import { freshPerks, neutralMods, type Perks, type PlayerMods } from './types';
 
@@ -97,7 +97,7 @@ export function perksOf(sim: Sim): Perks {
 
 /** Most pips the player may have: MAX_PIPS plus maxPipUp's bonus. */
 export function maxPips(sim: Sim): number {
-  return MAX_PIPS + (sim.player.perks?.bonusPips ?? 0);
+  return tuneOf(sim).maxPips + (sim.player.perks?.bonusPips ?? 0);
 }
 
 /** The sim player's PlayerMods (created on first use). */

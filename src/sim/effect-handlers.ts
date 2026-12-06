@@ -22,6 +22,7 @@ import { maxPips } from './buffs';
 import { runExtraEffect } from './extra-effects';
 import { FLIGHT_AIRDROP } from './flight';
 import { EYE_HEIGHT, type Sim } from './sim';
+import { tuneOf } from './world';
 import { isEnemyTarget, type Shot, type ShotFx, type SimEvent, type Target, type TriggerCtx, type Vec3 } from './types';
 
 export const EXPLODE_DAMAGE = 40;
@@ -92,6 +93,9 @@ export function dealDamage(sim: Sim, tg: Target, amount: number, events: SimEven
 
 /** Runs one effect of `recipe` for the event `ctx`. Depth and budget checks are the caller's (effects.ts). */
 export function runEffect(sim: Sim, recipe: Recipe, e: Effect, ctx: TriggerCtx, events: SimEvent[]): void {
+  // The run's effect power and radius (RunTune), applied at fire time: the recipe keeps its typed numbers.
+  const tune = tuneOf(sim);
+  if (tune.effectPowerMul !== 1 || tune.effectRadiusMul !== 1) e = { ...e, power: e.power * tune.effectPowerMul, radius: e.radius * tune.effectRadiusMul };
   const p = e.power;
   switch (e.kind) {
     case 'spawn': emit(events, e.kind, ctx.pos, 0); spawn(sim, recipe, e, ctx, events); return;

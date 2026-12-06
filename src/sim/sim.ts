@@ -23,11 +23,12 @@ import { stepCompanions } from './companions';
 import { sweepSphereAABBInto, sweepSphereExit, sweepSphereSphere } from './collide';
 import { MAX_PIPS, dealDamage } from './effect-handlers';
 import { afterStep, fireTrigger, stepStatuses, targetDamageTaken } from './effects';
-import { PLAYER_INVULN_S, blockShot, critMultiplier, headHit, headZone, hitPlayer, shieldBlocks, stepEnemies, sweepPlayerShot } from './enemies';
+import { ARMORED_TAKEN, PLAYER_INVULN_S, blockShot, critMultiplier, headHit, headZone, hitPlayer, shieldBlocks, stepEnemies, sweepPlayerShot } from './enemies';
 import {
   FLIGHT_AIRDROP, FLIGHT_ORBITING, canHitTarget, flightHitTarget, flightHitWall, ignoresSolids, ignoresWalls, initFlight, stepFlight,
 } from './flight';
 import { makeRng, type Rng } from './rng';
+import { tuneOf } from './world';
 import type { AABB, FireInput, Orb, PlayerState, Shot, ShotFate, SimEvent, Target, TriggerCtx, Vec3, Zone } from './types';
 
 export const DT = 1 / 60;
@@ -148,6 +149,8 @@ export class Sim {
     { recipe: null, onTimer: [], whileHeld: 0, lowHealth: 0, airborne: 0, state: {} };
   /** Aiming down sights this step (FireInput.ads): a scoped gun (emitter.zoom) tightens its spread. */
   ads = false;
+  /** Extra copies the next trigger pull fires (a run perk's echo; spent by that pull). */
+  echoShots = 0;
   /** Akimbo (emitter.hands 2): which hand fires next (0 right, 1 left). */
   private hand = 0;
 
@@ -189,6 +192,13 @@ export class Sim {
     this.rng = makeRng(cfg.seed);
     this.recipe = normalize(STARTER);
     this.resetGun();
+  }
+
+  /** Rounds in a full magazine: the emitter's magazine × the run's magazineMul (RunTune), rounded, at least 1. */
+  get magazine(): number {
+    const m = tuneOf(this).magazineMul;
+    const base = this.recipe.emitter.magazine;
+    return m === 1 ? base : Math.max(1, Math.round(base * m));
   }
 
   /** Equips a gun: normalizes it and resets ammo, reload, burst and charge. Live shots keep flying. */
@@ -458,9 +468,17 @@ export class Sim {
     // Shots not aimed at a point (circling the player, falling from the sky) never crit.
     // (The flags are read here, not at module level: flight.ts and this module import each other.)
     const crit = !s.hostile && (s.flightFlags & (FLIGHT_ORBITING | FLIGHT_AIRDROP)) === 0 && headHit(tg, s.pos, s.radius);
-    const critMul = crit ? critMultiplier(tg) * (1 + (s.recipe.emitter.critBonus ?? 0) * CRIT_BONUS_SHARE) : 1;
-    const damage = s.damage * (s.hostile ? 1 : this.damageBoostMult * this.playerDamageMult()) * targetDamageTaken(tg) * critMul;
-    tg.hp -= damage;
+    // A ward (warding affix) takes the whole of the next player hit.
+    if (tg.ward && !s.hostile) {
+      tg.ward = false;
+      events.push({ t: 'blocked', target: tg.id, pos: [s.pos[0], s.pos[1], s.pos[2]] });
+      return;
+    }
+    const tune = tuneOf(this);
+    const critMul = crit ? critMultiplier(tg) * tune.critMul * (1 + (s.recipe.emitter.critBonus ?? 0) * CRIT_BONUS_SHARE) : 1;
+    const damage = s.damage * (s.hostile ? 1 : this.damageBoostMult * this.playerDamageMult() * tune.damageMul) * targetDamageTaken(tg) * critMul;
+    tg.hp -= tg.affix === 'armored' && !crit ? damage * ARMORED_TAKEN : damage;
+    tg.hurtAt = this.time;
     const i = s.hitIds.indexOf(tg.id);
     if (i < 0) {
       s.hitIds.push(tg.id);
@@ -503,7 +521,7 @@ export class Sim {
 
   private resetGun(): void {
     const e = this.recipe.emitter;
-    this.ammo = e.magazine;
+    this.ammo = this.magazine;
     this.reloadLeft = 0;
     this.cooldown = 0;
     this.burstLeft = 0;
@@ -520,9 +538,9 @@ export class Sim {
       this.reloadLeft -= DT;
       if (this.reloadLeft <= EPS) {
         this.reloadLeft = 0;
-        this.ammo = e.magazine;
+        this.ammo = this.magazine;
       }
-    } else if (input.reload && this.ammo < e.magazine) {
+    } else if (input.reload && this.ammo < this.magazine) {
       this.startReload(events);
     }
 
@@ -568,14 +586,16 @@ export class Sim {
     const e = this.recipe.emitter;
     // The infinite-ammo pickup: rounds are not spent while it runs.
     if (!active(this, 'infiniteAmmo')) this.ammo--;
-    this.cooldown += 1 / (e.rate * this.rateBoostMult * this.desperationFactor() * ((e.hands ?? 1) > 1 ? AKIMBO_RATE : 1));
+    this.cooldown += 1 / (e.rate * tuneOf(this).fireRateMul * this.rateBoostMult * this.desperationFactor() * ((e.hands ?? 1) > 1 ? AKIMBO_RATE : 1));
     this.pullStarts = true;
     if (e.kind === 'burst') {
       this.launch(1, events);
       this.burstLeft = e.count - 1;
       this.burstTimer = BURST_GAP_S;
     } else {
-      this.launch(e.count, events);
+      const echo = this.echoShots;
+      this.echoShots = 0;
+      this.launch(e.count + echo, events);
     }
     if (e.selfDamage > 0) {
       this.selfDamageOwed += e.selfDamage;
@@ -595,7 +615,7 @@ export class Sim {
 
   private startReload(events: SimEvent[]): void {
     // reloadBoost: up to half the reload time while it runs.
-    const s = this.recipe.emitter.reloadS * (1 - 0.5 * power(this, 'reload'));
+    const s = (this.recipe.emitter.reloadS / tuneOf(this).reloadSpeedMul) * (1 - 0.5 * power(this, 'reload'));
     this.reloadLeft = s;
     this.charging = false;
     if (this.recipe.emitter.kind === 'charge') this.chargeLeft = this.recipe.emitter.chargeS;
@@ -624,7 +644,9 @@ export class Sim {
     const hurt = this.desperationFactor();
     const aim = this.assistedAim();
     // A scope held up (FireInput.ads) tightens the spread by its zoom.
-    const spread = this.ads && (e.zoom ?? 1) > 1 ? e.spreadDeg / e.zoom! : e.spreadDeg;
+    const tune = tuneOf(this);
+    const spread = (this.ads && (e.zoom ?? 1) > 1 ? e.spreadDeg / e.zoom! : e.spreadDeg) * tune.spreadMul;
+    const fast = tune.shotSpeedMul;
     const muzzle = this.muzzlePos();
     if ((e.hands ?? 1) > 1) {
       // Akimbo: the hands take turns, AKIMBO_SIDE_M either side of the eye line.
@@ -643,6 +665,7 @@ export class Sim {
       this.spreadDir(aim, spread, this.dir);
       const shot = this.spawnShot(r, muzzle, this.dir, 1, false, events, i, n);
       shot.damage *= hurt;
+      if (fast !== 1) { shot.vel[0] *= fast; shot.vel[1] *= fast; shot.vel[2] *= fast; }
       lead ??= shot;
       this.trigger(r, 'onFire', shot.pos, this.dir, 1, events, undefined, shot);
       if ((e.rear ?? 0) > 0) {
@@ -656,7 +679,7 @@ export class Sim {
     if (first && lead && r.rules.length > 0) {
       const at = lead.pos;
       this.trigger(r, 'everyNthShot', at, aim, 1, events, undefined, lead);
-      if (this.ammo === e.magazine - 1) this.trigger(r, 'onFirstShot', at, aim, 1, events, undefined, lead);
+      if (this.ammo === this.magazine - 1) this.trigger(r, 'onFirstShot', at, aim, 1, events, undefined, lead);
       if (this.ammo === 0) this.trigger(r, 'onLastShot', at, aim, 1, events, undefined, lead);
     }
   }

@@ -33,10 +33,10 @@ import { flightHitWall } from './flight';
 import { DT, type Sim } from './sim';
 import { sweepSphereSphere } from './collide';
 import { NAV_BAND_TOP, NAV_MIN_S, NAV_REFRESH_S, buildGrid, floorAt, navStep, nodeOf, pathClear, refreshField, sightClear, surfaceLine, type NavMove } from './nav';
-import { addDrop, worldOf, type Drop, type DropKind, type Hazard, type SimMods, type Telegraph, type World } from './world';
+import { addDrop, tellOf, tuneOf, worldOf, type Drop, type PendingSpawn, type DropKind, type Hazard, type SimMods, type Telegraph, type World } from './world';
 import { active, buff, buffsOf, maxPips, perksOf, power as buffPower } from './buffs';
 import { decoyPoint } from './companions';
-import type { EnemyAI, EnemyRank, EnemyVariant, Shot, ShotFate, SimEvent, Target, Vec3 } from './types';
+import type { Affix, EnemyAI, EnemyRank, EnemyVariant, Shot, ShotFate, SimEvent, Target, Vec3 } from './types';
 
 export type BaseKind = Exclude<Target['kind'], 'dummy'>;
 /** Every kind that can be spawned: the base kinds and the variants. */
@@ -235,7 +235,7 @@ export const BOSS_PHASE_RING = 24;
 export const BOSS_SPAWN_S = 9;
 export const BOSS_SPAWN_COUNT = 4;
 /** A boss does not spawn more swarm while this many are alive. */
-export const BOSS_SWARM_CAP = 24;
+export const BOSS_SWARM_CAP = 16;
 /** A boss does not spawn (and splitters do not split) while this many enemies are alive. */
 export const MAX_ENEMIES = 64;
 /** Shield enemies block shots arriving within 60° of their facing. */
@@ -374,8 +374,10 @@ export function unitsOf(kind: SpawnKind): number {
  * A telegraphed spawn: a `spawn` warning shows at `pos` for `delayS` (enemy
  * time), then spawnEnemy runs. Counted by pendingUnits until it arrives.
  */
-export function queueSpawn(sim: Sim, kind: SpawnKind, pos: Vec3, room: number, delayS = SPAWN_TELL_S, rank?: EnemyRank): void {
-  worldOf(sim).spawns.push({ kind, pos: [pos[0], pos[1], pos[2]], room, rank, leftS: delayS, units: unitsOf(kind) });
+export function queueSpawn(sim: Sim, kind: SpawnKind, pos: Vec3, room: number, delayS = SPAWN_TELL_S, rank?: EnemyRank, affix?: Affix): void {
+  const s: PendingSpawn = { kind, pos: [pos[0], pos[1], pos[2]], room, rank, leftS: delayS, units: unitsOf(kind) };
+  if (affix) s.affix = affix;
+  worldOf(sim).spawns.push(s);
 }
 
 /** Enemies still to come from what is already under way: telegraphed spawns and dead splitters about to split. */
@@ -432,7 +434,8 @@ function spawnOne(sim: Sim, kind: SpawnKind, x: number, floor: number, z: number
   const rk = rank ? RANKS[rank] : null;
   const r = Math.max(1, room);
   const radius = st.radius * (rk?.radius ?? 1);
-  const hp = st.hp * (1 + HP_PER_ROOM * (r - 1)) * (rk?.hp ?? 1);
+  const tune = tuneOf(sim);
+  const hp = st.hp * (1 + HP_PER_ROOM * (r - 1)) * (rk?.hp ?? 1) * tune.enemyHpMul * (kind === 'boss' ? tune.bossHpMul : 1);
   const hover = Math.max(st.height, radius + 0.1);
   // Facing the player from the start.
   const p = sim.player.pos;
@@ -452,7 +455,8 @@ function newAI(sim: Sim, kind: SpawnKind, room: number, rank: EnemyRank | undefi
   const rk = rank ? RANKS[rank] : null;
   const ai: EnemyAI = {
     room, fireS: 0, spawnS: 0, strafe: 1, bursts: 0, recoilS: 0, safeX: NaN, safeZ: NaN, contactS: 0,
-    act: ACT_IDLE, actS: 0, actX: 0, actY: 0, actZ: 0, phase: 1, hover, speedMul: rk?.speed ?? 1, fireMul: (rk?.fire ?? 1) * (1 + FIRE_PER_ROOM * (room - 1)),
+    act: ACT_IDLE, actS: 0, actX: 0, actY: 0, actZ: 0, phase: 1, hover,
+    speedMul: (rk?.speed ?? 1) * tuneOf(sim).enemySpeedMul, fireMul: (rk?.fire ?? 1) * (1 + FIRE_PER_ROOM * (room - 1)) * tuneOf(sim).enemyFireRateMul,
   };
   // Staggered so a pack does not act in step: the room's own seeded stream only.
   const rng = worldOf(sim).rng;
@@ -521,6 +525,7 @@ export function stepEnemies(sim: Sim, events: SimEvent[]): void {
       s.leftS -= edt;
       if (s.leftS <= EPS) {
         const first = spawnEnemy(sim, s.kind as SpawnKind, s.pos, s.room, s.rank);
+        if (s.affix) applyAffix(sim, first, s.affix);
         enemies += s.units;
         for (let id = first; id < first + s.units; id++) {
           const t = sim.targets.find((x) => x.id === id);
@@ -706,6 +711,7 @@ function stepEnemy(sim: Sim, w: World, t: Target, edt: number, events: SimEvent[
     return;
   }
   const dt = edt;
+  if (t.affix) stepAffix(sim, w, t, dt);
   if (leaping(t)) { stepLeap(t, dt); return; }
   const charmed = t.status.charm! > 0;
   // Scared or turned into a critter: runs from the player and never attacks.
@@ -783,8 +789,8 @@ function stepEnemy(sim: Sim, w: World, t: Target, edt: number, events: SimEvent[
           ai.fireS -= dt;
           if (d > reach) goToPlayer();
           if (ai.fireS <= 0 && d < LUNGE_RANGE && d > reach + 0.5 && sameLevel(t, pl) && pathClear(sim.cfg.solids, pos[0], pos[2], pl[0], pl[2], t.radius, feetOf(t))) {
-            ai.act = ACT_TELL; ai.actS = LUNGE_TELL_S; ai.actX = ux; ai.actZ = uz;
-            events.push({ t: 'enemyWindup', target: t.id, kind, s: LUNGE_TELL_S });
+            ai.act = ACT_TELL; ai.actS = tellOf(w.tune, LUNGE_TELL_S); ai.actX = ux; ai.actZ = uz;
+            events.push({ t: 'enemyWindup', target: t.id, kind, s: ai.actS });
           }
         }
         break;
@@ -806,8 +812,8 @@ function stepEnemy(sim: Sim, w: World, t: Target, edt: number, events: SimEvent[
           ai.fireS -= dt;
           if (d > reach) goToPlayer();
           if (ai.fireS <= 0 && d < CHARGE_RANGE && d > 4 && sameLevel(t, pl) && pathClear(sim.cfg.solids, pos[0], pos[2], pl[0], pl[2], t.radius, feetOf(t))) {
-            ai.act = ACT_TELL; ai.actS = CHARGE_TELL_S; ai.actX = ux; ai.actZ = uz;
-            events.push({ t: 'enemyWindup', target: t.id, kind, s: CHARGE_TELL_S });
+            ai.act = ACT_TELL; ai.actS = tellOf(w.tune, CHARGE_TELL_S); ai.actX = ux; ai.actZ = uz;
+            events.push({ t: 'enemyWindup', target: t.id, kind, s: ai.actS });
           }
         }
         break;
@@ -869,8 +875,8 @@ function stepEnemy(sim: Sim, w: World, t: Target, edt: number, events: SimEvent[
           band(SNIPER_MIN, SNIPER_MAX, seen);
           ai.fireS -= dt;
           if (ai.fireS <= 0 && seen && d <= SNIPER_MAX + 6) {
-            ai.act = ACT_TELL; ai.actS = SNIPER_TELL_S;
-            events.push({ t: 'enemyWindup', target: t.id, kind, s: SNIPER_TELL_S });
+            ai.act = ACT_TELL; ai.actS = tellOf(w.tune, SNIPER_TELL_S);
+            events.push({ t: 'enemyWindup', target: t.id, kind, s: ai.actS });
             ai.actX = pl[0]; ai.actY = pl[1] + AIM_HEIGHT; ai.actZ = pl[2];
           }
         }
@@ -1178,6 +1184,9 @@ export function blockShot(sim: Sim, s: Shot, tg: Target, events: SimEvent[]): Sh
 /** Adds an orb at (x, y, z) with velocity (vx, vy, vz); false at the cap. */
 function spawnOrb(sim: Sim, x: number, y: number, z: number, vx: number, vy: number, vz: number, radius = ORB_RADIUS, gravity?: number, blast?: number): boolean {
   if (sim.orbs.length >= MAX_ORBS) return false;
+  // The run's orbSpeedMul (RunTune) on straight orbs; a shell's arc is aimed at its landing point and keeps its speed.
+  const k = gravity === undefined ? tuneOf(sim).orbSpeedMul : 1;
+  if (k !== 1) { vx *= k; vy *= k; vz *= k; }
   const o = { id: sim.nextOrbId++, pos: [x, y, z] as Vec3, vel: [vx, vy, vz] as Vec3, radius, age: 0 };
   sim.orbs.push(gravity === undefined ? o : { ...o, gravity, blast });
   return true;
@@ -1333,7 +1342,10 @@ function spawnSwarm(sim: Sim, t: Target, ai: EnemyAI): number {
     alive++;
     if (o.kind === 'swarm') swarm++;
   }
-  const n = Math.min(BOSS_SPAWN_COUNT, MAX_ENEMIES - alive, BOSS_SWARM_CAP - swarm);
+  const w = worldOf(sim);
+  // The run's room cap (RunTune.summonBudget): a boss room never sends more than its unit cap in all.
+  const n = Math.max(0, Math.min(BOSS_SPAWN_COUNT, MAX_ENEMIES - alive, BOSS_SWARM_CAP - swarm, w.tune.summonBudget));
+  w.tune.summonBudget -= n;
   const r = t.radius + 1;
   const floor = t.pos[1] - (ai.hover ?? ENEMY_STATS.boss.height);
   for (let i = 0; i < n; i++) {
@@ -1342,6 +1354,47 @@ function spawnSwarm(sim: Sim, t: Target, ai: EnemyAI): number {
   }
   ai.bursts++;
   return Math.max(0, n);
+}
+
+// ---------------------------------------------------------------- affixes
+
+/** hasted: moves and winds up this much faster. */
+export const HASTED_MUL = 1.25;
+/** armored: takes this share of a hit that misses its weak point. */
+export const ARMORED_TAKEN = 0.7;
+/** volatile: on death a blast of this radius after this fuse (hurts the player, not enemies). */
+export const VOLATILE_RADIUS = 3.5;
+export const VOLATILE_FUSE_S = 0.8;
+/** regenerating: heals this share of max hp a second once it has not been hit for REGEN_QUIET_S. */
+export const REGEN_PER_S = 0.02;
+export const REGEN_QUIET_S = 2;
+/** warding: every WARD_EVERY_S gives allies within WARD_RADIUS a one-hit ward. */
+export const WARD_EVERY_S = 8;
+export const WARD_RADIUS = 6;
+
+/** Gives target `id` its affix (an elite from a room plan). */
+export function applyAffix(sim: Sim, id: number, affix: Affix): void {
+  const t = sim.targets.find((x) => x.id === id);
+  if (!t || !t.ai) return;
+  t.affix = affix;
+  if (affix === 'hasted') { t.ai.speedMul = (t.ai.speedMul ?? 1) * HASTED_MUL; t.ai.fireMul = (t.ai.fireMul ?? 1) * HASTED_MUL; }
+  if (affix === 'warding') t.ai.wardS = WARD_EVERY_S / 2;
+}
+
+function stepAffix(sim: Sim, w: World, t: Target, dt: number): void {
+  if (t.affix === 'regenerating' && sim.time - (t.hurtAt ?? -Infinity) >= REGEN_QUIET_S) {
+    t.hp = Math.min(t.maxHp, t.hp + t.maxHp * REGEN_PER_S * dt);
+  } else if (t.affix === 'warding' && t.ai) {
+    t.ai.wardS = (t.ai.wardS ?? WARD_EVERY_S) - dt;
+    if (t.ai.wardS <= 0) {
+      t.ai.wardS += WARD_EVERY_S;
+      for (const o of sim.targets) {
+        if (o === t || !o.alive || o.kind === 'dummy') continue;
+        if (Math.hypot(o.pos[0] - t.pos[0], o.pos[2] - t.pos[2]) <= WARD_RADIUS) o.ward = true;
+      }
+      w.feed.push({ t: 'heal', pos: [t.pos[0], t.pos[1], t.pos[2]], kind: 'ward' });
+    }
+  }
 }
 
 // ---------------------------------------------------------------- deaths
@@ -1370,6 +1423,7 @@ function onDeath(sim: Sim, w: World, t: Target, living: number, events: SimEvent
   if (w.mods.explosive && kind !== 'swarm' && kind !== 'splitling') {
     w.blasts.push({ pos: [pos[0], pos[1], pos[2]], radius: EXPLODE_RADIUS, leftS: EXPLODE_FUSE_S, damage: 0 });
   }
+  if (t.affix === 'volatile') w.blasts.push({ pos: [pos[0], pos[1], pos[2]], radius: VOLATILE_RADIUS, leftS: VOLATILE_FUSE_S, damage: 0 });
   deathEffects(sim, w, t, events);
   let drop: DropKind | null = null;
   let second: DropKind | null = null;
@@ -1392,7 +1446,7 @@ function randomPowerup(w: World): DropKind {
 /** How much more often enemies drop pickups: the room's dropChance × the luck buff. */
 function dropFactor(sim: Sim, w: World): number {
   const luck = active(sim, 'luck') ? 1 + (LUCK_MAX - 1) * buffPower(sim, 'luck') : 1;
-  return Math.max(0, w.mods.dropChance) * luck;
+  return Math.max(0, w.mods.dropChance) * w.tune.dropChanceMul * luck;
 }
 
 /** A normal enemy's drop: a pip, overcharge or another powerup by chance (× dropFactor), or nothing. */
@@ -1820,7 +1874,7 @@ export function applyPickup(sim: Sim, kind: DropKind, events: SimEvent[] | null)
       sim.rateBoostS = Math.max(sim.rateBoostS, PICKUP_S);
       sim.rateBoostMult = Math.max(sim.rateBoostMult, 1.6);
       return 1;
-    case 'ammo': buff(sim, 'infiniteAmmo', PICKUP_S, 1); sim.ammo = sim.recipe.emitter.magazine; return 1;
+    case 'ammo': buff(sim, 'infiniteAmmo', PICKUP_S, 1); sim.ammo = sim.magazine; return 1;
     case 'magnet': buff(sim, 'magnet', PICKUP_LONG_S, 1); return 1;
     case 'star': pl.invulnS = Math.max(pl.invulnS, STAR_S); return 1;
     case 'slow':

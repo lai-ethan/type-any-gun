@@ -104,7 +104,7 @@ export function runExtraEffect(sim: Sim, _recipe: Recipe, e: Effect, ctx: Trigge
     case 'dashReset': emit(events, e, ctx.pos, 0); modsOf(sim).dashResets++; return true;
     case 'ammoRefill': {
       emit(events, e, ctx.pos, 0);
-      const mag = sim.recipe.emitter.magazine;
+      const mag = sim.magazine;
       sim.ammo = Math.min(mag, sim.ammo + Math.max(1, Math.round(p * mag)));
       // A refill that fills the magazine ends a reload in progress.
       if (sim.ammo >= mag && sim.reloadLeft > 0) sim.reloadLeft = 1e-6;

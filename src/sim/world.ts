@@ -13,7 +13,7 @@
 import { makeRng, type Rng } from './rng';
 import type { NavGrid } from './nav';
 import type { Sim } from './sim';
-import type { EnemyRank, Vec3 } from './types';
+import type { Affix, EnemyRank, Vec3 } from './types';
 
 export type HazardKind = 'lava' | 'spikes';
 /** A floor rectangle in xz (y = 0). */
@@ -60,7 +60,7 @@ export interface FeedItem { t: 'pickup' | 'blast' | 'split' | 'phase' | 'heal' |
 /** A blast waiting on its fuse: hurts the player within `radius`, and enemies too if `damage` > 0. */
 export interface Blast { pos: Vec3; radius: number; leftS: number; damage: number }
 
-export interface PendingSpawn { kind: string; pos: Vec3; room: number; rank?: EnemyRank; leftS: number; units: number }
+export interface PendingSpawn { kind: string; pos: Vec3; room: number; rank?: EnemyRank; affix?: Affix; leftS: number; units: number }
 
 /** What the room's modifiers change inside the sim (the run sets these). */
 export interface SimMods {
@@ -79,7 +79,42 @@ export interface SimMods {
   harmless: boolean;
 }
 
+/**
+ * The run's progression numbers the sim honours (the game folds its RunMods into
+ * these; neutral = the game as it was). Gun numbers apply at fire time on top of
+ * the calibrated recipe, never written back into it.
+ */
+export interface RunTune {
+  /** Most pips the player may hold (pickups and heals stop here); perks' bonusPips add to it. */
+  maxPips: number;
+  damageMul: number; fireRateMul: number; reloadSpeedMul: number; magazineMul: number; critMul: number;
+  spreadMul: number; shotSpeedMul: number; effectPowerMul: number; effectRadiusMul: number;
+  enemyHpMul: number; bossHpMul: number; enemySpeedMul: number; enemyFireRateMul: number; orbSpeedMul: number;
+  /** Every enemy and boss wind-up × this, never below TELL_MIN_S. */
+  telegraphMul: number;
+  dropChanceMul: number;
+  /** Enemies the room may still add past its plan (boss summons): the run keeps a room at its unit cap. Infinity = no cap. */
+  summonBudget: number;
+}
+
+export const NEUTRAL_TUNE: Readonly<RunTune> = Object.freeze({
+  maxPips: 5, damageMul: 1, fireRateMul: 1, reloadSpeedMul: 1, magazineMul: 1, critMul: 1, spreadMul: 1, shotSpeedMul: 1,
+  effectPowerMul: 1, effectRadiusMul: 1, enemyHpMul: 1, bossHpMul: 1, enemySpeedMul: 1, enemyFireRateMul: 1, orbSpeedMul: 1,
+  telegraphMul: 1, dropChanceMul: 1, summonBudget: Infinity,
+});
+
+/** No wind-up is ever shorter than this, whatever the tune (the progression layer's accessibility floor). */
+export const TELL_MIN_S = 0.35;
+
+/** A wind-up of `baseS` under the tune: × telegraphMul, floored at TELL_MIN_S (a base already shorter stays as it is). */
+export function tellOf(t: Pick<RunTune, 'telegraphMul'>, baseS: number): number {
+  if (t.telegraphMul === 1) return baseS;
+  return Math.max(Math.min(baseS, TELL_MIN_S), baseS * t.telegraphMul);
+}
+
 export interface World {
+  /** Progression numbers (RunTune); the run writes them after each room's setup. */
+  tune: RunTune;
   hazards: Hazard[];
   drops: Drop[];
   blasts: Blast[];
@@ -116,10 +151,16 @@ export function addDrop(w: World, kind: DropKind, pos: Vec3, placed = false): Dr
   return d;
 }
 
+/** The sim's RunTune (shorthand for worldOf(sim).tune). */
+export function tuneOf(sim: Sim): RunTune {
+  return worldOf(sim).tune;
+}
+
 export function worldOf(sim: Sim): World {
   let w = worlds.get(sim);
   if (!w) {
     w = {
+      tune: { ...NEUTRAL_TUNE },
       hazards: [], drops: [], blasts: [], spawns: [], telegraphs: [], feed: [],
       mods: { enemySpeed: 1, explosive: false, lift: 0, harmless: false, dropChance: 1 },
       spikesUp: false, spent: new Set(), handled: new Set(), due: [], tellPool: [], tellTo: [],
