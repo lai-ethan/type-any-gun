@@ -651,6 +651,7 @@ export class GameScene {
     this.sky.position.copy(this.camera.position);
     if (this.clouds) this.clouds.rotation.y += dt * 0.004;
     this.dioramas.animate(dt);
+    this.targets.robots.setView(this.camera.fov, this.renderer.domElement.clientHeight || window.innerHeight);
     this.targets.sync(targets, dt, this.camera.position);
     this.orbs.sync(orbs, dt);
     this.shieldFlash.update(dt);

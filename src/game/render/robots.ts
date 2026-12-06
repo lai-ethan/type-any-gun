@@ -201,6 +201,12 @@ interface Rig {
   baseOpacity: number[];
   baseTransparent: boolean[];
   fade: number;
+  /** The rig's height (m) at scale 1, measured once built (the far-size floor, ENEMY_MIN_PX). */
+  hm: number;
+  /** The far-size growth applied this frame (1 = none). */
+  grow: number;
+  /** How far (m) the root is raised this frame so a grown walker's feet stay on the floor (0 for fliers). */
+  lift: number;
   seen: number;
   phase: number;
   walk: number;
@@ -675,6 +681,34 @@ const BEAMS = 16;
 
 /** Past this distance (m) a robot gets a far marker: a small diamond over its head, never a speck. */
 export const FAR_MARK_M = 24;
+/** No robot is drawn under this many CSS px tall, however far (measured: debug.measure enemies[].px). */
+export const ENEMY_MIN_PX = 18;
+/** A boss is never drawn under this share of the view's height. */
+export const BOSS_MIN_FRAC = 0.075;
+/** How much a far robot may be drawn bigger than it is (a boss less: it is big already). */
+export const FAR_GROW_MAX = 5;
+export const BOSS_GROW_MAX = 3;
+
+/**
+ * The scale a robot `hm` m tall at `dist` m is drawn at so it stays at least ENEMY_MIN_PX
+ * (a boss BOSS_MIN_FRAC of the view) tall on a view `heightPx` tall with tan(half FOV) `tan`: 1 when it already is.
+ */
+export function farGrow(hm: number, dist: number, boss: boolean, tan: number, heightPx: number): number {
+  if (!(hm > 0) || !(dist > 0)) return 1;
+  const px = (hm / (2 * dist * tan)) * heightPx;
+  const want = boss ? BOSS_MIN_FRAC * heightPx : ENEMY_MIN_PX;
+  return Math.max(1, Math.min(boss ? BOSS_GROW_MAX : FAR_GROW_MAX, want / Math.max(1e-3, px)));
+}
+
+/** Robots closer than NEAR_FADE_M (surface to eye) fade to NEAR_FADE_MIN at NEAR_GONE_M: never a wall over the view. */
+export const NEAR_FADE_M = 1.5;
+export const NEAR_GONE_M = 0.25;
+export const NEAR_FADE_MIN = 0.12;
+export function nearCameraFade(surface: number): number {
+  if (surface >= NEAR_FADE_M) return 1;
+  const u = Math.max(0, Math.min(1, (surface - NEAR_GONE_M) / (NEAR_FADE_M - NEAR_GONE_M)));
+  return NEAR_FADE_MIN + (1 - NEAR_FADE_MIN) * u * u * (3 - 2 * u);
+}
 /** The boss is marked from this near (m). */
 export const FAR_MARK_BOSS_M = 16;
 /** A far marker's size as an angle (rad, size / distance): about 0.9° wide; the boss's 2.6 times that. */
@@ -772,6 +806,14 @@ export class RobotLayer {
   }
 
   get count(): number { return this.rigs.size; }
+
+  /** tan(half the vertical FOV) and the view's height in CSS px, for the far-size floor (the scene sets them each frame). */
+  private viewTan = Math.tan((80 * Math.PI) / 360);
+  private viewPx = 720;
+  setView(fovDeg: number, heightPx: number): void {
+    this.viewTan = Math.tan((fovDeg * Math.PI) / 360);
+    this.viewPx = Math.max(200, heightPx);
+  }
 
   /** Every drawn robot's root, for debug.measure (render/measure.ts). */
   measureRoots(out: { id: number; kind: string; root: THREE.Object3D }[]): void {
@@ -916,7 +958,7 @@ export class RobotLayer {
       id: tg.id, kind, real, rank: tg.rank ?? '', root, yaw, pose, body, dark, eye, glow, plate,
       baseBody: new THREE.Color(col.body), baseEye: new THREE.Color(col.eye), baseGlow: new THREE.Color(col.glow),
       p: {}, legs: [], knees: [], flames: [], ice, mark,
-      mats: [], baseOpacity: [], baseTransparent: [], fade: 1,
+      mats: [], baseOpacity: [], baseTransparent: [], fade: 1, hm: 0, grow: 1, lift: 0,
       seen: 0, phase: (tg.id * 1.73) % (Math.PI * 2), walk: 0, time: 0, flash: 0, plateFlash: 0,
       squash: new Spring(260, 12), tilt: new Spring(90, 10), recoil: new Spring(200, 16),
       facing: Math.atan2(tg.facing[0], tg.facing[2]), spawnT: 0, dying: -1, burnAcc: 0,
@@ -961,6 +1003,7 @@ export class RobotLayer {
     r.mats = [body, dark, eye, glow, ...(plate ? [plate] : []), ...r.mats];
     r.baseOpacity = r.mats.map((m) => m.opacity);
     r.baseTransparent = r.mats.map((m) => m.transparent);
+    r.hm = Math.max(0.3, new THREE.Box3().setFromObject(pose).getSize(this.v).y / Math.max(1e-3, root.scale.y));
     this.scene.add(root);
     if (tg.id >= 0) this.spawnBeam(tg);
     return r;
@@ -1213,7 +1256,7 @@ export class RobotLayer {
       if (rig.dying >= 0) this.animateDeath(rig, dt);
       if (shadows < MAX_ENEMIES * 2 && rig.root.parent) {
         const st = ENEMY_STATS[rig.real];
-        const ground = rig.root.position.y - rig.hover;
+        const ground = rig.root.position.y - rig.lift - rig.hover;
         const s = st.radius * 2.2 * rig.root.scale.x;
         this.v.set(rig.root.position.x, Math.max(this.floorY, ground) + 0.015, rig.root.position.z);
         this.s.set(s, 1, s);
@@ -1272,8 +1315,14 @@ export class RobotLayer {
     r.spawnT = Math.min(SPAWN_S, r.spawnT + dt);
     const pop = easeOutBack(r.spawnT / SPAWN_S);
     const sizeScale = tg.radius / stats.radius;
-    const scale = sizeScale * Math.max(0.01, pop);
-    r.root.position.set(tg.pos[0], tg.pos[1], tg.pos[2]);
+    // Far away the robot is drawn bigger, never under ENEMY_MIN_PX tall (a boss: BOSS_MIN_FRAC of the view). A walker
+    // keeps its feet down; a flier grows about its centre, so it stays over its hit sphere (measured: lifting a far
+    // swarm by its growth put centre-mass shots 1.2 m over a 0.25 m sphere at 40 m).
+    const centreDist = Math.hypot(tg.pos[0] - cam.x, tg.pos[1] - cam.y, tg.pos[2] - cam.z);
+    r.grow = farGrow(r.hm * sizeScale, centreDist, boss, this.viewTan, this.viewPx);
+    const scale = sizeScale * r.grow * Math.max(0.01, pop);
+    r.lift = GAITS[r.real] ? (r.grow - 1) * (ai?.hover ?? stats.height) * sizeScale : 0;
+    r.root.position.set(tg.pos[0], tg.pos[1] + r.lift, tg.pos[2]);
     // A walker on a lava pool stands in it: its feet sink to the lava surface (hazards.LAVA_DROP).
     const wade = GAITS[r.real] && tg.pos[1] - (ai?.hover ?? stats.height) < this.floorY + 0.05 && overLava(tg.pos[0], tg.pos[2]) ? LAVA_DROP : 0;
     r.sink += (wade - r.sink) * Math.min(1, dt * 10);
@@ -1294,7 +1343,7 @@ export class RobotLayer {
     r.lastFacing = r.facing;
 
     const surface = Math.hypot(tg.pos[0] - cam.x, tg.pos[1] - cam.y, tg.pos[2] - cam.z) - tg.radius;
-    this.applyFade(r, closeFade(surface));
+    this.applyFade(r, Math.min(closeFade(surface), nearCameraFade(surface)));
     const camDist = surface + tg.radius;
     // Far away: an outline a few pixels thick (shells grown by a fixed screen width) and a glow lift.
     const far = enemyFar01(camDist);
