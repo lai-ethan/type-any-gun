@@ -36,7 +36,7 @@ import {
   modelStatusLine, reloadProgress, screenPoint, toastFor, type ModelState, type ScreenPoint,
 } from './hudmodel';
 import { Input, PITCH_LIMIT } from './input';
-import { PLAYER, motionOf, resetMotion, stepPlayer, syncToSim, type MoveInput } from './player';
+import { NEUTRAL_BODY, PLAYER, motionOf, refillDash, resetMotion, setBody, stepPlayer, syncToSim, type BodyMods, type MoveInput } from './player';
 import { Range } from './range';
 import { ARENA_BOUNDS, BOSS_ROOM, LAYOUTS, MODIFIERS, MODIFIER_INFO, RANGE_LAYOUT, WALL_HEIGHT, type Layout, type RoomModifier } from './rooms';
 import { bossFor } from './progress/index';
@@ -166,6 +166,9 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   // The run has the HUD first; a build finishing in the inactive mode leaves the HUD alone.
   range.setActive(false);
   const active = (): Run | Range => (mode === 'run' ? run : range);
+  /** The BodyMods last given to setBody. */
+  let shownBody: BodyMods | null = null;
+  run.hooks.sink.dashRefill = (n) => refillDash(me, n);
   const dead = () => mode === 'run' && run.state.phase === 'dead';
 
   /** The player, camera and arena move into `sim`'s world (a new room, or switching run ↔ range). */
@@ -381,8 +384,12 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     const cur = active();
     const sim = cur.sim;
     const { move, fire } = stepInput();
+    // The run's body (chips and perks); the range is the plain body.
+    const want = mode === 'run' ? run.body : NEUTRAL_BODY;
+    if (want !== shownBody) { shownBody = want; setBody(me, want); }
     stepPlayer(me, move, cur.layout.solids, ARENA_BOUNDS, DT);
     const moveEvents = motionOf(me).events;
+    if (mode === 'run') for (const ev of moveEvents) if (ev.t === 'dash' || ev.t === 'jump' || ev.t === 'land' || ev.t === 'slide') run.onMove(ev.t);
     audio.onMove(moveEvents);
     for (const ev of moveEvents) if (ev.t === 'land') camFeel.land(ev.impact);
     // Position, velocity, aim, airborne, and the dash's moment of invulnerability.

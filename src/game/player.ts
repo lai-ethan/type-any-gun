@@ -161,6 +161,8 @@ export interface PlayerMotion {
   jetFuel: number;
   /** The PlayerMods.dashResets count last seen: a change ends the dash cooldown. */
   dashResetsSeen: number;
+  /** Dashes stored now (BodyMods.dashCharges at most); dashCooldown recharges the next one. */
+  dashCharges: number;
   /** True while the jetpack thrusts or the player glides (renderer and sound). */
   flying: boolean;
 
@@ -196,12 +198,52 @@ export interface PlayerMotion {
 
 const motions = new WeakMap<PlayerState, PlayerMotion>();
 
+/**
+ * The run's share of the body (progress/mods.ts RunMods: chips and perks), kept for the
+ * whole run beside the player (a new room's resetMotion keeps it). Neutral = today's body.
+ */
+export interface BodyMods {
+  speedMul: number; jumpMul: number;
+  /** Extra air jumps on top of the gun's (PlayerMods.airJumps). */
+  airJumps: number;
+  /** Dashes stored; each recharges on the (scaled) cooldown, one at a time. */
+  dashCharges: number;
+  dashCooldownMul: number;
+  /** Scales the dash's invulnerable window (PLAYER.dashGraceS). */
+  dashGraceMul: number;
+}
+export const NEUTRAL_BODY: Readonly<BodyMods> = Object.freeze({ speedMul: 1, jumpMul: 1, airJumps: 0, dashCharges: 1, dashCooldownMul: 1, dashGraceMul: 1 });
+const bodies = new WeakMap<PlayerState, BodyMods>();
+
+/** Sets the run's body mods on `p` (a fresh run, a perk, a chip); stored dashes are topped up to a new higher count. */
+export function setBody(p: PlayerState, b: BodyMods): void {
+  const before = bodies.get(p) ?? NEUTRAL_BODY;
+  bodies.set(p, { ...b });
+  const mo = motionOf(p);
+  const max = Math.max(1, Math.round(b.dashCharges));
+  if (max > Math.max(1, Math.round(before.dashCharges))) mo.dashCharges = Math.min(max, mo.dashCharges + max - Math.max(1, Math.round(before.dashCharges)));
+  mo.dashCharges = Math.min(mo.dashCharges, max);
+}
+
+/** The body mods on `p` (neutral until setBody). */
+export function bodyOfPlayer(p: PlayerState): Readonly<BodyMods> {
+  return bodies.get(p) ?? NEUTRAL_BODY;
+}
+
+/** Gives back `n` stored dashes (a perk hook), up to the body's count. */
+export function refillDash(p: PlayerState, n: number): void {
+  const mo = motionOf(p);
+  const max = Math.max(1, Math.round(bodyOfPlayer(p).dashCharges));
+  mo.dashCharges = Math.min(max, mo.dashCharges + Math.max(1, Math.round(n)));
+  if (mo.dashCharges >= max) mo.dashCooldown = 0;
+}
+
 function newMotion(): PlayerMotion {
   return {
     coyote: 0, jumpBuffer: 0, jumpHeld: false, jumpRising: false,
     dashLeft: 0, dashCooldown: 0, dashDx: 0, dashDz: 0, dashEntry: 0, dashGraceS: 0,
     sliding: false, slideS: 0, slideBoostCooldown: 0, bobPhase: 0,
-    airJumpsUsed: 0, jetFuel: PLAYER.jetFuelS, dashResetsSeen: 0, flying: false,
+    airJumpsUsed: 0, jetFuel: PLAYER.jetFuelS, dashResetsSeen: 0, dashCharges: 1, flying: false,
     speed01: 0, hSpeed: 0, fovKick: 0, dashT: 0, dashReady01: 1, landImpulse: 0, strafeTilt: 0,
     bob: 0, bobSide: 0, crouch: 0, stepSmooth: 0, eyeOffset: 0, events: [],
   };
@@ -217,9 +259,11 @@ export function motionOf(p: PlayerState): PlayerMotion {
   return m;
 }
 
-/** Forgets timers and momentum (a new room). */
+/** Forgets timers and momentum (a new room); every stored dash is ready. */
 export function resetMotion(p: PlayerState): void {
-  motions.set(p, newMotion());
+  const m = newMotion();
+  m.dashCharges = Math.max(1, Math.round(bodyOfPlayer(p).dashCharges));
+  motions.set(p, m);
 }
 
 /**
@@ -365,12 +409,26 @@ export function stepPlayer(p: PlayerState, m: MoveInput, solids: readonly AABB[]
   const P = PLAYER;
   // The gun's and the pickups' movement mods (src/sim/buffs.ts), read from the sim through syncToSim.
   const M = p.mods ?? NEUTRAL;
-  const runSpeed = P.speed * M.speedMul;
-  const maxSpeed = P.maxSpeed * M.speedMul;
-  const jumpSpeed = P.jumpSpeed * M.jumpMul;
+  // The run's body (chips and perks), on top of the gun's and the pickups' mods.
+  const B = bodyOfPlayer(p);
+  const speedMul = M.speedMul * B.speedMul;
+  const runSpeed = P.speed * speedMul;
+  const maxSpeed = P.maxSpeed * speedMul;
+  const jumpSpeed = P.jumpSpeed * M.jumpMul * B.jumpMul;
+  const maxCharges = Math.max(1, Math.round(B.dashCharges));
+  const dashCooldownS = P.dashCooldownS * B.dashCooldownMul;
   const gravity = P.gravity * M.gravityMul;
-  if (M.dashResets !== mo.dashResetsSeen) { mo.dashResetsSeen = M.dashResets; mo.dashCooldown = 0; }
-  mo.dashCooldown = Math.max(0, mo.dashCooldown - dt);
+  if (M.dashResets !== mo.dashResetsSeen) { mo.dashResetsSeen = M.dashResets; mo.dashCooldown = 0; mo.dashCharges = maxCharges; }
+  // Stored dashes recharge one at a time on the cooldown.
+  if (mo.dashCharges < maxCharges) {
+    mo.dashCooldown = Math.max(0, mo.dashCooldown - dt);
+    if (mo.dashCooldown <= 0) {
+      mo.dashCharges++;
+      if (mo.dashCharges < maxCharges) mo.dashCooldown = dashCooldownS;
+    }
+  } else {
+    mo.dashCooldown = 0;
+  }
   mo.dashGraceS = Math.max(0, mo.dashGraceS - dt);
   mo.slideBoostCooldown = Math.max(0, mo.slideBoostCooldown - dt);
   mo.jumpBuffer = Math.max(0, mo.jumpBuffer - dt);
@@ -405,7 +463,7 @@ export function stepPlayer(p: PlayerState, m: MoveInput, solids: readonly AABB[]
   if (pressed) mo.jumpBuffer = P.jumpBufferS;
   let jumped = false;
   // An air jump (double jump): a fresh press in the air, past coyote time, with jumps left.
-  const airJump = pressed && !grounded && mo.coyote <= 0 && mo.airJumpsUsed < M.airJumps;
+  const airJump = pressed && !grounded && mo.coyote <= 0 && mo.airJumpsUsed < M.airJumps + B.airJumps;
   if ((mo.jumpBuffer > 0 && (grounded || mo.coyote > 0) && p.vel[1] <= jumpSpeed) || airJump) {
     if (airJump) mo.airJumpsUsed++;
     p.vel[1] = jumpSpeed;
@@ -428,13 +486,14 @@ export function stepPlayer(p: PlayerState, m: MoveInput, solids: readonly AABB[]
   if (p.vel[1] <= 0) mo.jumpRising = false;
 
   // ---- dash
-  if (m.dash && mo.dashCooldown <= 0) {
+  if (m.dash && mo.dashCharges > 0) {
     if (len > EPS) { mo.dashDx = wx / len; mo.dashDz = wz / len; }
     else { mo.dashDx = -sy; mo.dashDz = -cy; }
     mo.dashLeft = P.dashS;
     mo.dashEntry = Math.hypot(p.vel[0], p.vel[2]);
-    mo.dashCooldown = P.dashCooldownS;
-    mo.dashGraceS = P.dashGraceS;
+    if (mo.dashCharges >= maxCharges) mo.dashCooldown = dashCooldownS;
+    mo.dashCharges--;
+    mo.dashGraceS = P.dashGraceS * B.dashGraceMul;
     if (!grounded && p.vel[1] < 0) p.vel[1] = 0; // a moment of hang in the air
     ev.push({ t: 'dash' });
   }
@@ -458,7 +517,7 @@ export function stepPlayer(p: PlayerState, m: MoveInput, solids: readonly AABB[]
   }
 
   // ---- horizontal velocity
-  const topSpeed = (crouch && !mo.sliding ? P.crouchSpeed : P.speed) * M.speedMul;
+  const topSpeed = (crouch && !mo.sliding ? P.crouchSpeed : P.speed) * speedMul;
   const tx = wx * topSpeed;
   const tz = wz * topSpeed;
   if (grounded) {
@@ -570,7 +629,7 @@ export function stepPlayer(p: PlayerState, m: MoveInput, solids: readonly AABB[]
   mo.speed01 = clamp01(hs / P.speed);
   const over = clamp01((hs - P.speed) / (P.maxSpeed - P.speed));
   mo.dashT = mo.dashLeft > EPS ? 1 - mo.dashLeft / P.dashS : 0;
-  mo.dashReady01 = 1 - mo.dashCooldown / P.dashCooldownS;
+  mo.dashReady01 = mo.dashCharges >= maxCharges ? 1 : (mo.dashCharges + 1 - mo.dashCooldown / dashCooldownS) / maxCharges;
   mo.fovKick = ease(mo.fovKick, P.fovKickDeg * Math.max(over, mo.dashT > 0 ? 0.7 : 0, mo.speed01 * 0.25), 8, dt);
   mo.landImpulse *= Math.exp(-7 * dt);
   mo.strafeTilt = ease(mo.strafeTilt, P.strafeTiltRad * Math.max(-1, Math.min(1, m.right)) * (0.4 + 0.6 * mo.speed01), 10, dt);

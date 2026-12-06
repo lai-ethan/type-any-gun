@@ -35,14 +35,15 @@ import type { EnemyRank, SimEvent, Target, Vec3 } from '../sim/types';
 import { NEUTRAL_TUNE, PICKUP_KINDS, addDrop, worldOf, type DropKind, type RunTune } from '../sim/world';
 import { armFor, type Calibrator } from './arm';
 import type { Hud } from './hud';
-import { PLAYER } from './player';
+import { PLAYER, type BodyMods } from './player';
+export type { BodyMods } from './player';
 import {
   ACT_SPECS, BIOME_BY_ID, MAX_ROOM_UNITS, OBJECTIVES, STEPS_PER_ACT, bossFor, changesAllowed, chooseNode as chooseNodeP, clearRoom, comboScrap,
   die as dieP, earn, emptySummary, endsRoomOnWin, enterBoss as enterBossP, killScrap, leaveCache as leaveCacheP, leaveWorkshop as leaveWorkshopP,
   mapChoices, modsForGun, objectiveLine, pickPerk as pickPerkP, rerollOffer, restAt, roomSetup, setGun, setPips, skipDraft, spendChanges, startObjective,
-  startRun, stepObjective, tally, buy as buyP, bossNext, composeRoom, subRng, generateActMap, nodeById,
+  startRun, stepObjective, tally, buy as buyP, bossNext, composeRoom, subRng, generateActMap, nodeById, applyDelta, clampMods,
   type ActNumber, type GunTags, type ObjectiveEvent, type ObjectiveState, type RestChoice, type RoomSetup, type RunMods, type RunProgress,
-  type RunStart, type RunSummary, type TallyEvent, type WorkshopBuy, type NodeType,
+  type RunStart, type RunSummary, type TallyEvent, type WorkshopBuy, type NodeType, type ModDelta,
 } from './progress/index';
 import {
   LIVE_CAP, actModifiers, doubled, entryUnits, hash01, layoutNamed, pickSpawn, spawnCalls, unitsPerSpawn, LAYOUTS,
@@ -198,8 +199,7 @@ export function tuneFor(m: RunMods, maxPips: number, bossHpMul = 1): RunTune {
   };
 }
 
-/** The body's share of RunMods, for player.ts (main.ts and the bot merge it into PlayerMods). */
-export interface BodyMods { speedMul: number; jumpMul: number; airJumps: number; dashCharges: number; dashCooldownMul: number; dashGraceMul: number }
+/** The body's share of RunMods, for player.ts setBody (main.ts and the bot apply Run.body when it changes). */
 export const bodyOf = (m: RunMods): BodyMods => ({
   speedMul: m.speedMul, jumpMul: m.jumpMul, airJumps: m.airJumps, dashCharges: m.dashCharges, dashCooldownMul: m.dashCooldownMul, dashGraceMul: m.dashGraceMul,
 });
@@ -216,6 +216,8 @@ export class Run {
   summary!: RunSummary;
   /** progress.mods with the gun in hand's synergies (what the sim and the body honour). */
   mods!: RunMods;
+  /** bodyOf(mods): a new object whenever the mods are refreshed (main.ts and the bot pass it to setBody). */
+  body!: BodyMods;
   /** The perks' and chips' event hooks, on the sim's rng. */
   readonly hooks = new HookRunner();
   private readonly deps: RunDeps;
@@ -483,7 +485,8 @@ export class Run {
           if (e.pips === 1) this.hooks.fire('lowHealth', this.sim, events);
         }
         this.progress = setPips(this.progress, e.pips);
-        if (e.pips <= 0) { this.die(); return; }
+        // A spare life (a perk's revive) brings the player back in the same step: not a death.
+        if (e.pips <= 0 && !events.some((x) => x.t === 'revive')) { this.die(); return; }
       } else if (e.t === 'playerHurt' && e.absorbed) {
         this.hooks.fire('shieldBreak', this.sim, events);
       } else if (e.t === 'revive' || e.t === 'pickup') {
@@ -722,6 +725,7 @@ export class Run {
   /** progress.mods with the gun's synergies; the sim's tune follows. */
   private refreshMods(): void {
     this.mods = modsForGun(this.progress.mods, gunTags(this.typed));
+    this.body = bodyOf(this.mods);
     if (this.sim) this.applyTune();
   }
 
@@ -1091,6 +1095,17 @@ export class Run {
   /** The carrier target, if it is alive (the renderer marks it). */
   carrierTarget(): Target | null {
     return this.sim.targets.find((t) => t.id === this.carrier && t.alive) ?? null;
+  }
+
+  /**
+   * Adds `delta` to the run's mods as if a perk gave it (clamped like any fold), for
+   * window.__tag.debug and checks. A later perk pick refolds from the perks and drops it.
+   */
+  debugMods(delta: ModDelta): void {
+    const mods = { ...this.progress.mods, hooks: [...this.progress.mods.hooks], synergies: [...this.progress.mods.synergies] };
+    applyDelta(mods, delta);
+    this.progress = { ...this.progress, mods: clampMods(mods) };
+    this.refreshMods();
   }
 
   /** The act's spec (name) for the screens. */

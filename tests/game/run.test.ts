@@ -196,13 +196,13 @@ describe('Run: one room and the screens after it', () => {
 
   it('a start bonus opens its draft before the first room; the gun is asked for after it', async () => {
     const r = rig();
-    await r.run.start(SEED, 0, { startBonus: 'perk' });
-    if (r.run.progress.phase === 'draft') {
-      expect(r.run.state.phase).toBe('between');
-      expect(r.run.screen()).toBe('draft');
-      r.run.pickPerk(r.run.progress.draft!.offers[0]!);
-      toNextRoom(r.run);
-    }
+    await r.run.start(SEED, 0, { startBonus: 'head-start' });
+    expect(r.run.progress.phase).toBe('draft');
+    expect(r.run.state.phase).toBe('between');
+    expect(r.run.screen()).toBe('draft');
+    expect(r.asks).toEqual([]);
+    r.run.pickPerk(r.run.progress.draft!.offers[0]!);
+    toNextRoom(r.run);
     expect(r.run.state.phase).toBe('typing');
     expect(r.run.state.room).toBe(1);
     expect(r.asks.at(-1)).toBe('Describe your gun');

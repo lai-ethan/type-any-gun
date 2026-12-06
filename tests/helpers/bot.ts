@@ -18,7 +18,7 @@
 
 import { Run } from '../../src/game/run';
 import { changesAllowed, mapChoices, priceOf, cannotBuy, PERK_BY_ID, type NodeType } from '../../src/game/progress/index';
-import { resetMotion, stepPlayer, syncToSim, PLAYER, type MoveInput } from '../../src/game/player';
+import { motionOf, refillDash, resetMotion, setBody, stepPlayer, syncToSim, PLAYER, type BodyMods, type MoveInput } from '../../src/game/player';
 import { ARENA_BOUNDS } from '../../src/game/rooms';
 import { DT, EYE_HEIGHT } from '../../src/sim/sim';
 import type { AABB, FireInput, PlayerState, Target, Vec3 } from '../../src/sim/types';
@@ -130,6 +130,8 @@ export async function playRun(gun: string, seed: number, opts: BotOptions = {}):
     memo.goal = null; memo.age = 0;
   };
 
+  let body: BodyMods | null = null;
+  run.hooks.sink.dashRefill = (n) => refillDash(me, n);
   try {
     await run.start(seed, 0);
     await run.answer(gun);
@@ -179,7 +181,10 @@ export async function playRun(gun: string, seed: number, opts: BotOptions = {}):
       yaw = aimYaw; pitch = aimPitch;
       move.yaw = yaw; move.pitch = pitch;
       fireWasDown = fire.held;
+      // The run's body (chips and perks) as main.ts applies it.
+      if (body !== run.body) { body = run.body; setBody(me, body); }
       stepPlayer(me, move, run.layout.solids, ARENA_BOUNDS, DT);
+      for (const e of motionOf(me).events) if (e.t === 'dash' || e.t === 'jump' || e.t === 'land' || e.t === 'slide') run.onMove(e.t);
       const sp = sim.player;
       syncToSim(me, sp);
       const pipsBefore = sp.pips;
