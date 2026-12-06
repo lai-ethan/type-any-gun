@@ -15,6 +15,7 @@
 // Everything is pooled.
 
 import * as THREE from 'three';
+import { PickupLayer } from './pickups3d';
 import type { Telegraph, World } from '../../sim/world';
 
 const DROPS = 24;
@@ -34,6 +35,8 @@ const BOX = new THREE.BoxGeometry(1, 1, 1);
 export class MarksLayer {
   private readonly drops: { g: THREE.Group; pip: THREE.Object3D; over: THREE.Object3D; glow: THREE.Mesh }[] = [];
   private readonly pipGlow: THREE.MeshBasicMaterial;
+  /** The pickups themselves, as part models by kind (pickups3d.ts); the glow discs stay here. */
+  private readonly pickups: PickupLayer;
   private readonly overGlow: THREE.MeshBasicMaterial;
   private readonly rings: { m: THREE.Mesh; mat: THREE.MeshBasicMaterial }[] = [];
   private readonly lines: { m: THREE.Mesh; mat: THREE.MeshBasicMaterial }[] = [];
@@ -60,6 +63,7 @@ export class MarksLayer {
       polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
     });
     this.pipGlow = glowMat(0xff3a4a);
+    this.pickups = new PickupLayer(scene, DROPS);
     this.overGlow = glowMat(0xffc030);
     const ringGeo = new THREE.RingGeometry(0.85, 1, 32).rotateX(-Math.PI / 2);
     for (let i = 0; i < DROPS; i++) {
@@ -130,10 +134,10 @@ export class MarksLayer {
     for (let i = 0; i < DROPS; i++) {
       const d = this.drops[i]!;
       const dr = i < drops.length ? drops[i]! : null;
-      d.g.visible = d.glow.visible = !!dr;
+      // The old cross / gem meshes stay hidden: PickupLayer draws the pickup by its kind.
+      d.g.visible = false;
+      d.glow.visible = !!dr;
       if (!dr) continue;
-      d.pip.visible = dr.kind === 'pip';
-      d.over.visible = dr.kind !== 'pip';
       const bob = Math.sin(this.time * 3 + dr.id);
       d.g.position.set(dr.pos[0], dr.pos[1] + 0.6 + bob * 0.12, dr.pos[2]);
       d.g.rotation.y = this.time * 2.5 + dr.id;
@@ -141,8 +145,9 @@ export class MarksLayer {
       d.glow.position.set(dr.pos[0], dr.pos[1] + 0.01, dr.pos[2]);
       d.glow.scale.setScalar(1 - bob * 0.08); // a touch wider as the pickup dips
       // Blink in the last 3 s of its life (DROP_LIFE_S is 15).
-      if (dr.ageS > 12) d.g.visible = d.glow.visible = Math.sin(this.time * 20) > 0;
+      if (dr.ageS > 12) d.glow.visible = Math.sin(this.time * 20) > 0;
     }
+    this.pickups.sync(drops, dt);
 
     // Warnings.
     this.ri = 0; this.li = 0; this.di = 0;

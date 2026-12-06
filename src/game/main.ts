@@ -33,7 +33,7 @@ import { cardElement } from './card';
 import { createHud, emptyFrame } from './hud';
 import {
   ARROW_ENEMIES, adsZoomStep, buffLine, comboMilestone, coneRadiusPx, coolHeat, crosshairGap, crosshairShape, fireHeat, hurtAngle, killLine, lobLandingNdcY,
-  modelStatusLine, reloadProgress, screenPoint, toastFor, zoomedFov, type ModelState, type ScreenPoint,
+  modelStatusLine, reloadProgress, screenPoint, toastFor, type ModelState, type ScreenPoint,
 } from './hudmodel';
 import { Input, PITCH_LIMIT } from './input';
 import { PLAYER, motionOf, resetMotion, stepPlayer, syncToSim, type MoveInput } from './player';
@@ -46,7 +46,7 @@ import { Fx } from './render/fx';
 import { MultiKill, hitMarkerScale, multiKillName } from './render/feel';
 import { GunView } from './render/gunview';
 import { gunLayout } from './render/gunparts';
-import { FOV, GameScene, type ArenaLayout } from './render/scene';
+import { GameScene, type ArenaLayout } from './render/scene';
 import { ShotLayer } from './render/shots';
 import { desperationLook } from './render/flightfx';
 import { CamFeel } from './render/camfeel';
@@ -107,6 +107,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   const input = new Input(canvas, () => !paused());
   /** The view's zoom from aiming down sights (1 = none). */
   let adsZoom = 1;
+  const auraFeet = new THREE.Vector3();
 
   // The gun in hand, by its part layout: a new room (or a scaled copy of the same gun)
   // keeps it in hand instead of throwing it away and flying the same parts back in.
@@ -122,7 +123,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     if (key !== shownKey || apart) gun.build(r.look, r.emitter, r);
     shownKey = key;
     apart = false;
-    fx.setGun(r.look, r.emitter, gun.muzzle, r.projectile.speed);
+    fx.setGun(r.look, r.emitter, gun.muzzle, r.projectile.speed, r);
   };
   // The gun comes apart while it is rebuilt (the model takes seconds, the matcher none).
   const assemble = () => {
@@ -543,14 +544,20 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     view.setFovKick(Math.max(mo.fovKick, camFeel.fov));
     // Aiming down sights with a scoped gun (Emitter.zoom) narrows the view on top of the speed kick.
     adsZoom = adsZoomStep(adsZoom, input.ads && !dead(), sim.recipe.emitter.zoom, dt);
-    const fovNow = zoomedFov(FOV, Math.max(0, Math.min(20, Math.max(mo.fovKick, camFeel.fov))), adsZoom);
-    if (Math.abs(view.camera.fov - fovNow) > 0.01) { view.camera.fov = fovNow; view.camera.updateProjectionMatrix(); }
+    view.setZoom(adsZoom);
     // Running buffs and boosts, seconds left.
     const timers: { name: string; s: number }[] = activeBuffs(sim);
     if (sim.damageBoostS > 0) timers.push({ name: 'damage', s: sim.damageBoostS });
     if (sim.rateBoostS > 0) timers.push({ name: 'rapid', s: sim.rateBoostS });
     if (sim.player.shieldS > 0) timers.push({ name: 'shield', s: sim.player.shieldS });
     hud.setBuffs(buffLine(timers));
+    // Buff auras: speed lines at the feet, a shield bubble, a glow on the gun.
+    auraFeet.set(me.pos[0], me.pos[1], me.pos[2]);
+    view.setAuras(dt, {
+      speed: timers.some((t) => t.name === 'speed') ? 1 : 0,
+      shield: sim.player.shieldS > 0 || sim.player.invulnS > 0 ? 1 : 0,
+      damage: sim.damageBoostS > 0 ? 1 : 0,
+    }, auraFeet, dead() ? null : gun.muzzle);
     speedLines.update(dt, dead() ? 0 : camFeel.lines, mo.hSpeed, Math.tan((view.camera.fov * Math.PI) / 360), view.camera.aspect);
     view.setDarkness(mode === 'run' && run.state.modifiers.includes('darkness'));
     updateArrows(eye, input.yaw, input.pitch);

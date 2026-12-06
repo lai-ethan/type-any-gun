@@ -26,6 +26,11 @@ import { RobotLayer } from './robots';
 import { enemyOutline, layoutSeed, roomTheme, type RoomTheme } from './theme';
 import { buildWorld, floorGeometry, FLOOR_TILE, type WorldBuild } from './world';
 import { HazardLayer } from './hazards';
+import { setLavaRects } from './impactpool';
+import { impactFx } from './impacts';
+import { matterFx } from './matterfx';
+import { BuffAuras, type AuraState } from './pickups3d';
+import './holdfamilies';
 
 /** Draws the sim's live shots each frame (ShotLayer). */
 export interface ShotDrawer { sync(shots: Shot[]): void }
@@ -325,6 +330,9 @@ export class GameScene {
   private built: WorldBuild | null = null;
   private floorY = 0;
   private fovKick = 0;
+  /** Aiming-down-sights zoom (1 = none): the view's FOV is (FOV + kick) / zoom. */
+  private zoom = 1;
+  private auras: BuffAuras | null = null;
   private warmed = false;
   private dark = false;
   /** The palette in use. */
@@ -456,6 +464,10 @@ export class GameScene {
     this.hazards.setArena(layout.solids, layout.bounds.min[1]);
     this.hazards.clear();
     this.targets.robots.floorY = layout.bounds.min[1];
+    // A new room: no lava yet (render() picks the new pools up), old marks, puddles and clouds gone.
+    setLavaRects([]);
+    impactFx(this.scene).clear();
+    matterFx(this.scene).clear();
   }
 
   resize(): void {
@@ -531,8 +543,28 @@ export class GameScene {
     const k = Number.isFinite(deg) ? Math.max(0, Math.min(20, deg)) : 0;
     if (Math.abs(k - this.fovKick) < 0.01) return;
     this.fovKick = k;
-    this.camera.fov = FOV + k;
+    this.applyFov();
+  }
+
+  /** Aiming-down-sights zoom (Emitter.zoom eased by the caller): 1 = none, 4 = a quarter of the FOV. */
+  setZoom(zoom: number): void {
+    const z = Number.isFinite(zoom) ? Math.max(1, Math.min(8, zoom)) : 1;
+    if (Math.abs(z - this.zoom) < 1e-3) return;
+    this.zoom = z;
+    this.applyFov();
+  }
+
+  private applyFov(): void {
+    const fov = (FOV + this.fovKick) / this.zoom;
+    if (Math.abs(this.camera.fov - fov) < 0.01) return;
+    this.camera.fov = fov;
     this.camera.updateProjectionMatrix();
+  }
+
+  /** The player's buff auras this frame (pickups3d.ts): speed lines at `feet`, a shield bubble, a glow on the gun's `muzzle`. */
+  setAuras(dt: number, st: AuraState, feet: THREE.Vector3, muzzle: THREE.Object3D | null): void {
+    this.auras ??= new BuffAuras(this.scene, this.camera);
+    this.auras.update(dt, st, feet, muzzle);
   }
 
   /**
@@ -553,7 +585,10 @@ export class GameScene {
     this.camera.rotation.set(pitch, yaw, roll);
     if (this.dark) this.lamps[1]!.position.set(eye[0], eye[1] + 0.6, eye[2]);
     this.marks.sync(world, dt);
-    if (this.hazards.sync(world, dt) && this.built) {
+    const lavaChanged = this.hazards.sync(world, dt);
+    // Impacts and puddles skip the lava pools (impactpool.overLava); robots wade into them.
+    if (lavaChanged) setLavaRects(this.hazards.lavaRects);
+    if (lavaChanged && this.built) {
       // Cut the floor round the lava pits (or close it again).
       const w = this.built;
       w.floor.geometry.dispose();
