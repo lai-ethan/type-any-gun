@@ -20,6 +20,7 @@ import {
 import { SYNONYMS, buildIndex, correctTypo, guessFor, readWord, stems } from './ladder';
 import { CLASS_BOUNDS } from '../balance/classes';
 import { NAMER_WORDS, shortName, singular, type NameParts } from './name';
+import { applyStats, readStats, type StatChange } from './stats';
 
 export { LEXICON, NAMER_WORDS };
 
@@ -67,6 +68,8 @@ export interface MatchDetail {
   noChange?: string;
   /** A made-up word seeded the gun (concept.ts seeded, seeded.ts): its delivery is the word's, not a firing word's. */
   seeded?: string;
+  /** Stat edits read before the rest ("faster reload": stats.ts), in the order typed, and what each changed. */
+  statChanges?: StatChange[];
 }
 
 /** Words and phrases that say shots release other shots or things. */
@@ -712,6 +715,38 @@ let editLayer: Promise<typeof import('./edits')> | undefined;
  * The concept engine (concepts/) reads what the words MEAN as well; explicit mechanic words still win (concept.ts).
  */
 export async function matchDetailed(text: string, opts: MatchOptions = {}): Promise<MatchDetail> {
+  if (typeof text !== 'string' || opts.plainEdit || text.trim() === '') return readWhole(text, opts);
+  try {
+    const { ops, rest } = readStats(text, opts.previous !== undefined);
+    if (ops.length === 0) return readWhole(text, opts);
+    const restText = onlyFiller(rest) ? '' : rest;
+    const prev = opts.previous ? normalize(opts.previous) : undefined;
+    const base: MatchDetail = restText !== '' ? await readWhole(restText, opts)
+      : prev ? { recipe: prev, archetypeFound: false, coverage: 1, unreadWords: [], readNotes: [], readParts: true }
+        : await readWhole('', opts);
+    const { recipe, changes } = applyStats(base.recipe, ops);
+    if (prev) recipe.undo = prev;
+    const key = (r: Recipe) => JSON.stringify([r.emitter, r.projectile, r.rules, { ...r.look, name: '' }]);
+    const same = prev !== undefined && key(recipe) === key(prev);
+    const { noChange: _n, ...rest2 } = base;
+    return {
+      ...rest2, recipe, statChanges: changes, readParts: true,
+      ...(same ? { noChange: `no change: ${changes.map((c) => c.text).join('; ')}` } : {}),
+    };
+  } catch {
+    return readWhole(text, opts);
+  }
+}
+
+/** Only words that say "change it" are left ("make it", "and", "with"). */
+function onlyFiller(rest: string): boolean {
+  return rest.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter(Boolean)
+    .every((w) => STAT_FILLER.has(w));
+}
+const STAT_FILLER = words('make it the its a an and with but also please pls now then so give have gun weapon to be should i want can you could lets let me my this that is are has more just and its');
+
+/** matchDetailed without the stat edits (stats.ts): the edit layer, then the lexicon and concept reading. */
+async function readWhole(text: string, opts: MatchOptions): Promise<MatchDetail> {
   if (opts.previous && !opts.plainEdit && typeof text === 'string' && text.trim() !== '') {
     try {
       editLayer ??= import('./edits');
