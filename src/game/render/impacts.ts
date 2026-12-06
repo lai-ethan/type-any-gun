@@ -156,6 +156,7 @@ export class ImpactFx {
     }
     // A hexagonal ripple: a thin ring of six sides, and a faint fill.
     const ringGeo = new THREE.RingGeometry(0.78, 1, 6, 1).rotateZ(Math.PI / 6);
+    ringGeo.userData.fill = 1 - 0.78 * 0.78;
     for (let i = 0; i < RIPPLES; i++) {
       const mat = new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
       const mesh = new THREE.Mesh(ringGeo, mat);

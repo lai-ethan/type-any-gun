@@ -56,8 +56,7 @@ import { debugSpawn, grantSave, overrideInput, resetSaveData, type DebugInput, t
 import { Audio as GunAudio } from './render/audio';
 import { Fx } from './render/fx';
 import { MultiKill, hitMarkerScale, multiKillName } from './render/feel';
-import { GunView } from './render/gunview';
-import { gunLayout } from './render/gunparts';
+import { GunView, viewKey } from './render/gunview';
 import { GameScene, type ArenaLayout } from './render/scene';
 import { ShotLayer } from './render/shots';
 import { desperationLook } from './render/flightfx';
@@ -158,7 +157,8 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   const showModel = () => hud.setModelStatus(modelStatusLine(modelState, gunIn));
   const showGun = (r: Recipe) => {
     if (!gunIn) { gunIn = true; showModel(); }
-    const key = JSON.stringify(gunLayout(r.look, r.emitter));
+    // Keyed by everything the view shows (family, payload theme, colours): an edit always rebuilds the hand.
+    const key = viewKey(r);
     if (key !== shownKey || apart) gun.build(r.look, r.emitter, r);
     shownKey = key;
     apart = false;
@@ -811,6 +811,8 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     if (om.pad) beacons.add(om.pad, 0x6ad8ff, PAD_RADIUS, om.on);
     if (mode === 'run' && run.spring) beacons.add(run.spring, 0x5aff9a, ARENA_TUNE.springRadiusM);
     beacons.end(dt);
+    // No effect, nor a pile of them, may blind the player (glare.ts).
+    fx.guardGlare(dt);
     // Robots animate on the effects' clock: a kill's hit-stop slows them too.
     view.render(eye, yaw, pitch, sim.targets, dt * fx.timeScale, sim.orbs, camFeel.roll, worldOf(sim));
   }

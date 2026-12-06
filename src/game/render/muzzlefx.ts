@@ -15,6 +15,16 @@
 import * as THREE from 'three';
 import type { GunFamily } from './gunfamily';
 import type { SharedFx } from './particles';
+import { flashMaxSize } from './glare';
+
+/**
+ * Flash size factor for a gun firing `rate` shots/s: full up to 4/s, then shrinking with the
+ * square root of the rate (a bullet hose flickers small, it does not strobe the screen), never under 0.4.
+ */
+export function flashRateScale(rate: number): number {
+  return rate > 4 ? Math.max(0.4, Math.sqrt(4 / rate)) : 1;
+}
+
 
 export type FlashShape = 'star' | 'cone' | 'brake' | 'ring' | 'bloom' | 'backblast' | 'none';
 export type Casing = 'brass' | 'big' | 'hull' | 'none';
@@ -128,10 +138,10 @@ export class MuzzleFx {
   }
 
   /** The gun now in hand: its muzzle, family, colour and kick. */
-  setGun(muzzle: THREE.Object3D, family: GunFamily, secondary: THREE.Color, kick: number, count: number): void {
+  setGun(muzzle: THREE.Object3D, family: GunFamily, secondary: THREE.Color, kick: number, count: number, rate = 1): void {
     if (muzzle !== this.muzzle) { muzzle.add(this.group); this.muzzle = muzzle; }
     this.style = muzzleStyle(family);
-    this.size = (0.13 + 0.12 * kick + 0.006 * Math.min(8, count)) * this.style.size;
+    this.size = (0.13 + 0.12 * kick + 0.006 * Math.min(8, count)) * this.style.size * flashRateScale(rate);
     this.hot.color.copy(secondary).lerp(this.c.setRGB(1, 0.95, 0.8), 0.5);
     this.fireMat.color.copy(secondary).lerp(this.c.setRGB(1, 0.75, 0.35), 0.55);
     this.glow.color.copy(secondary).lerp(this.c.setRGB(1, 1, 1), 0.25);
@@ -146,6 +156,32 @@ export class MuzzleFx {
     this.ring.visible = f === 'ring' || f === 'brake';
     this.bloom.visible = f === 'bloom' || f === 'ring';
     this.heat = 0;
+  }
+
+  /** Marks the flash shapes as effects for the glare guard (they are under the camera, so not found by a scene scan). */
+  markEffects(): void {
+    for (const o of this.group.children) o.userData.fx = true;
+  }
+
+  private readonly cam = new THREE.Vector3();
+  private readonly box = new THREE.Box3();
+  private readonly sphere = new THREE.Sphere();
+  /** Factor (≤ 1) that keeps the flash at group scale `s` within GLARE.flashCover of the screen. */
+  private coverClamp(s: number): number {
+    const cam = this.camera as THREE.PerspectiveCamera;
+    if (!cam.isPerspectiveCamera || !this.muzzle) return 1;
+    this.group.updateWorldMatrix(true, true);
+    // The visible shapes' world bounds (cone and prongs reach forward, the ring races out).
+    this.box.makeEmpty();
+    for (const o of this.group.children) if (o.visible) this.box.expandByObject(o);
+    if (this.box.isEmpty()) return 1;
+    this.box.getBoundingSphere(this.sphere);
+    cam.getWorldPosition(this.cam);
+    // Seen from the eye, a shape reaching along the view is about as wide as its cross-section: use the
+    // sphere's radius at its nearest depth (conservative).
+    const depth = Math.max(0.05, this.sphere.center.distanceTo(this.cam) - this.sphere.radius * 0.5);
+    const most = flashMaxSize(depth, cam.fov / (cam.zoom || 1), cam.aspect || 1) / 2;
+    return this.sphere.radius > most && s > 0 ? most / this.sphere.radius : 1;
   }
 
   /** A shot leaves the gun. */
@@ -222,7 +258,10 @@ export class MuzzleFx {
       if (u >= 1) this.group.visible = false;
       else {
         const k = 1 - u;
-        const s = this.size * (0.85 + 0.3 * Math.random()) * (0.6 + 0.6 * k);
+        let s = this.size * (0.85 + 0.3 * Math.random()) * (0.6 + 0.6 * k);
+        this.group.scale.setScalar(s);
+        // Never more than GLARE.flashCover of the screen, however close the muzzle sits to the eye.
+        s *= this.coverClamp(s);
         this.group.scale.setScalar(s);
         this.hot.opacity = k;
         this.fireMat.opacity = 0.95 * k;

@@ -10,19 +10,30 @@
 import type { Emitter, Look, Recipe } from '../../recipe/schema';
 import { familyForEmitterKind, gunFamily, type GunFamily } from './gunfamily';
 
-export type PartShape = 'box' | 'cyl' | 'ring' | 'ball';
+/** cone: a cone pointing +y (radius, height, radius); blob: a rounder ball (one subdivision more), for soft padded shapes. */
+export type PartShape = 'box' | 'cyl' | 'ring' | 'ball' | 'cone' | 'blob';
 /**
  * primary / secondary: the look's colours (toned toward gunmetal); glow: the accent, emissive; dark: gunmetal;
  * metal: bare steel detail; white: bone white (teeth, laces), whatever the gun's colours.
  */
-export type PartPaint = 'primary' | 'secondary' | 'glow' | 'dark' | 'metal' | 'white';
+export type PartPaint = 'primary' | 'secondary' | 'glow' | 'dark' | 'metal' | 'white'
+  /** The payload's own colours (guntheme.ts): main, accent, detail, as they are (not toned to gunmetal); black for pupils and stripes. */
+  | 'main' | 'accent' | 'detail' | 'black'
+  /** Toasted bread (a toaster's slices). */
+  | 'bread';
 /**
  * What a part does in the animations: `mag` drops out and back in on reload;
  * `slide` snaps back on each shot; `snap` jumps up and forward on each shot (a jaw biting);
  * `thrust` shoots forward and up on each shot (a kick, a punch); `payload` stands in for what the hand
  * holds (GunView swaps in the payload's own model when it has one). Others just ride the gun.
  */
-export type PartRole = 'mag' | 'slide' | 'snap' | 'thrust' | 'payload';
+export type PartRole = 'mag' | 'slide' | 'snap' | 'thrust' | 'payload'
+  /**
+   * Theme roles (guntheme.ts): `pop` jumps up out of a slot on each shot (toast), `flap` flutters (wings),
+   * `crawl` walks round the body (bees on a hive), `bob` floats up and down (bubbles), `loaded` is the
+   * payload sitting in the muzzle (it leaves on each shot and slides back in).
+   */
+  | 'pop' | 'flap' | 'crawl' | 'bob' | 'loaded';
 
 export interface PartSpec {
   shape: PartShape;

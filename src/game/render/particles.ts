@@ -24,6 +24,7 @@ attribute vec3 aColor;
 attribute float aAlpha;
 uniform float uScale;
 uniform float uMaxPx;
+uniform float uGlare;
 varying vec3 vColor;
 varying float vAlpha;
 void main() {
@@ -31,7 +32,8 @@ void main() {
   gl_Position = projectionMatrix * mv;
   gl_PointSize = min(uMaxPx, aSize * uScale / max(0.05, -mv.z));
   vColor = aColor;
-  vAlpha = aAlpha;
+  // Faded out near the eye (glare.ts GLARE.nearGoneM .. nearFadeM): a puff at the camera is never a wall.
+  vAlpha = aAlpha * uGlare * smoothstep(0.35, 1.5, -mv.z);
 }`;
 const ADD_FRAG = /* glsl */ `
 varying vec3 vColor;
@@ -102,7 +104,7 @@ export class Particles {
     geo.setAttribute('aSize', this.attrs[2]!);
     geo.setAttribute('aAlpha', this.attrs[3]!);
     this.mat = new THREE.ShaderMaterial({
-      vertexShader: POINT_VERT, fragmentShader: smoke ? SMOKE_FRAG : ADD_FRAG, uniforms: { uScale: { value: 500 }, uMaxPx: { value: 60 } },
+      vertexShader: POINT_VERT, fragmentShader: smoke ? SMOKE_FRAG : ADD_FRAG, uniforms: { uScale: { value: 500 }, uMaxPx: { value: 60 }, uGlare: { value: 1 } },
       transparent: true, depthWrite: false, blending: smoke ? THREE.NormalBlending : THREE.AdditiveBlending,
     });
     const points = new THREE.Points(geo, this.mat);

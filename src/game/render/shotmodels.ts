@@ -159,12 +159,12 @@ export function modelExtent(m: ShotModel): number {
 // ---------------------------------------------------------------- draw size and motion
 
 /** A themed shot is drawn at least this big (m of model radius)... */
-export const MODEL_MIN_M = 0.3;
+export const MODEL_MIN_M = 0.38;
 /** ... this many times its hit radius... */
 export const MODEL_PER_RADIUS = 2.6;
 /** ... and never smaller on screen than this (radians of radius) out to MODEL_BOOST_MAX × its size. */
-export const MODEL_MIN_ANGLE = 0.014;
-export const MODEL_BOOST_MAX = 2;
+export const MODEL_MIN_ANGLE = 0.03;
+export const MODEL_BOOST_MAX = 4;
 /** Never drawn bigger than this, m (a huge shot is still its hit size). */
 export const MODEL_MAX_M = 2.4;
 

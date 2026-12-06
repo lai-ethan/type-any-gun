@@ -33,7 +33,9 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Emitter, Look, Recipe } from '../../recipe/schema';
 import type { SimEvent } from '../../sim/types';
-import { armLayout, gunLayout, type PartSpec } from './gunparts';
+import { armLayout, familyDef, gunLayout, type PartSpec } from './gunparts';
+import { gunTheme, themeLayout, viewSignature, type Finish, type GunTheme } from './guntheme';
+import { buildPayloadModel } from './payloadmodel';
 import { gunFamily, type GunFamily } from './gunfamily';
 import { HELD_PAYLOAD } from './holdfamilies';
 import { recipeModel } from './conceptlook';
@@ -57,7 +59,16 @@ const ANCHOR = new THREE.Vector3(...VIEW_ANCHOR);
 const ANCHOR_TURN = new THREE.Euler(...VIEW_TURN);
 const ANCHOR_SCALE = VIEW_SCALE;
 /** Arm paints: glove, cuff, sleeve (the same for every gun). */
-const ARM_PAINT: Record<PartSpec['paint'], number> = { dark: 0x1c1f24, secondary: 0x4a5462, primary: 0x323944, glow: 0x55606e, metal: 0x6a717c, white: 0xf2efe4 };
+const ARM_PAINT: Record<PartSpec['paint'], number> = {
+  dark: 0x1c1f24, secondary: 0x4a5462, primary: 0x323944, glow: 0x55606e, metal: 0x6a717c, white: 0xf2efe4,
+  main: 0x323944, accent: 0x4a5462, detail: 0x6a717c, black: 0x111114, bread: 0xd8a050,
+};
+/** How each finish takes light: roughness, metalness, and an emissive share of the colour. */
+const FINISH_MAT: Record<Finish, { rough: number; metal: number; glow: number }> = {
+  metal: { rough: 0.35, metal: 0.3, glow: 0.06 }, matte: { rough: 0.9, metal: 0, glow: 0 }, gloss: { rough: 0.35, metal: 0, glow: 0 },
+  wet: { rough: 0.12, metal: 0.05, glow: 0.04 }, glass: { rough: 0.08, metal: 0.1, glow: 0.12 }, glow: { rough: 0.6, metal: 0, glow: 0.45 },
+  fuzzy: { rough: 1, metal: 0, glow: 0 },
+};
 /**
  * What the gun reads of the player's movement (a subset of player.ts PlayerMotion).
  * `bobPhase` (player.ts: π per footstep) ties the gun's bob to the feet.
@@ -92,6 +103,8 @@ const GEO: Record<PartSpec['shape'], THREE.BufferGeometry> = {
   cyl: new THREE.CylinderGeometry(1, 1, 1, 8),
   ring: new THREE.TorusGeometry(1, 0.16, 4, 12),
   ball: new THREE.IcosahedronGeometry(1, 0),
+  cone: new THREE.ConeGeometry(1, 1, 6),
+  blob: new THREE.IcosahedronGeometry(1, 1),
 };
 const DARK = 0x2a2d34;
 
@@ -112,6 +125,8 @@ interface Part {
   /** Per-part phase for the hover wobble while assembling. */
   phase: number;
   role: PartSpec['role'];
+  /** Rest scale (the theme roles scale from it). */
+  baseScale: THREE.Vector3;
 }
 
 /** The size a held payload is drawn at, m (models fit the unit sphere). */
@@ -146,6 +161,18 @@ function rand(a: number, b: number): number {
   return a + Math.random() * (b - a);
 }
 
+/**
+ * What the view would show for a recipe (guntheme.viewSignature over the themed layout): main.ts
+ * rebuilds the gun whenever it changes, so an edit's new name, payload, colours or family always
+ * reaches the hand.
+ */
+export function viewKey(r: Pick<Recipe, 'look' | 'emitter' | 'rules'> & Partial<Pick<Recipe, 'projectile'>>): string {
+  const family = gunFamily(r.look, r.emitter, r);
+  const theme = gunTheme(r);
+  const layout = themeLayout(gunLayout(r.look, r.emitter, r, family), family, familyDef(family).hold.grip, theme);
+  return `${viewSignature(family, theme, layout)}|${r.look.primary}|${r.look.secondary}|${r.look.recoil}|${r.emitter.kind}|${r.emitter.rate}`;
+}
+
 export class GunView implements GunDrawer {
   /** Muzzle point, a child of the moving gun; Fx hangs the flash and light here. */
   readonly muzzle = new THREE.Object3D();
@@ -167,6 +194,11 @@ export class GunView implements GunDrawer {
   private despRate = 1;
 
   private feel = FEEL.snap;
+  /** The theme the gun in hand was built with, and its view signature (guntheme.ts). */
+  theme: GunTheme | null = null;
+  signature = '';
+  /** Seconds since the last shot left the muzzle (the loaded payload slides back in). */
+  private sinceFire = 10;
   /** The weapon family on screen (gunfamily.ts). */
   family: GunFamily = 'pistol';
   /** Inspect (after a while idle) and dry-fire clicks; `inspectW` eases the inspect out when interrupted. */
@@ -333,8 +365,16 @@ export class GunView implements GunDrawer {
     this.miscAnim.stop();
     this.idleS = 0;
 
-    // Paints: the look's colours toned toward gunmetal (no toy plastic), the accent from the element (gunmats.ts).
-    const pal = gunMaterialColors(colorOf(look.primary), colorOf(look.secondary), accentOf(recipe, colorOf(look.secondary)));
+    // The theme (guntheme.ts): the payload's colours, finish, stretch, signature parts and loaded payload.
+    const full = { look, emitter, ...(recipe ?? {}) };
+    const theme = gunTheme(full);
+    this.theme = theme;
+    // Paints: the look's colours toned toward gunmetal (no toy plastic), the accent from the element (gunmats.ts);
+    // a payload's theme paints the body in the payload's own colours and finish.
+    const pal = gunMaterialColors(colorOf(look.primary), colorOf(look.secondary), accentOf(recipe, colorOf(theme.derived ? look.secondary : theme.colours[1])));
+    const fin = FINISH_MAT[theme.finish];
+    const tc = theme.colours.map((c) => colorOf(c).clone());
+    const themed = !theme.derived;
     const mat = (paint: PartSpec['paint']): THREE.MeshStandardMaterial => {
       switch (paint) {
         case 'primary': return new THREE.MeshStandardMaterial({ color: pal.primary, flatShading: true, roughness: 0.5, metalness: 0.35 });
@@ -342,7 +382,21 @@ export class GunView implements GunDrawer {
         case 'glow': return new THREE.MeshStandardMaterial({ color: pal.accent, emissive: pal.accent, emissiveIntensity: 0.9, flatShading: true });
         case 'metal': return new THREE.MeshStandardMaterial({ color: pal.metal, flatShading: true, roughness: 0.28, metalness: 0.8 });
         case 'white': return new THREE.MeshStandardMaterial({ color: 0xf4f1e6, emissive: 0x2a2822, flatShading: true, roughness: 0.3, metalness: 0 });
-        default: return new THREE.MeshStandardMaterial({ color: DARK, flatShading: true, roughness: 0.35, metalness: 0.6 });
+        case 'black': return new THREE.MeshStandardMaterial({ color: 0x141418, flatShading: true, roughness: 0.4, metalness: 0.1 });
+        case 'bread': return new THREE.MeshStandardMaterial({ color: 0xd8a050, emissive: 0x3a2008, flatShading: true, roughness: 0.95, metalness: 0 });
+        case 'main': case 'accent': case 'detail': {
+          const c = tc[paint === 'main' ? 0 : paint === 'accent' ? 1 : 2]!;
+          return new THREE.MeshStandardMaterial({
+            color: c, emissive: c, emissiveIntensity: fin.glow + 0.06, flatShading: true, roughness: fin.rough, metalness: fin.metal,
+          });
+        }
+        default:
+          // Dark parts (grips, rails) of a themed gun are the payload's main colour in shadow, not gunmetal.
+          if (themed) {
+            const c = tc[0]!.clone().multiplyScalar(0.42).lerp(colorOf('#2a2d34'), 0.25);
+            return new THREE.MeshStandardMaterial({ color: c, flatShading: true, roughness: Math.max(0.35, fin.rough), metalness: fin.metal * 0.6 });
+          }
+          return new THREE.MeshStandardMaterial({ color: DARK, flatShading: true, roughness: 0.35, metalness: 0.6 });
       }
     };
     const byPaint = new Map<PartSpec['paint'], THREE.MeshStandardMaterial>();
@@ -352,47 +406,57 @@ export class GunView implements GunDrawer {
       return m;
     };
     this.glow = paint('glow');
-    this.mats = [...byPaint.values()];
     this.chargeMat.color.copy(pal.accent);
 
     this.holdWith(look, emitter, recipe, pal.accent);
-    const layout = gunLayout(look, emitter, recipe, this.family);
+    const layout = themeLayout(gunLayout(look, emitter, recipe, this.family), this.family, familyDef(this.family).hold.grip, theme);
+    this.signature = viewSignature(this.family, theme, layout);
     this.rig.scale.setScalar(layout.scale);
     this.muzzle.position.set(...layout.muzzle);
-    // Bare hands hold the payload itself: its own model in place of the stand-in.
-    const held = this.family === 'hands' && recipe?.projectile ? recipeModel({ projectile: recipe.projectile, look }) : null;
-    const specs = held ? layout.parts.filter((p) => p.role !== 'payload') : layout.parts;
+    // The payload's own model: held in bare hands, sitting in the muzzle, crawling over the body.
+    const own = recipe?.projectile ? recipeModel({ projectile: recipe.projectile, look }) : null;
+    const payload = own && !(own.parts.length <= 4 && !own.matter && recipe?.projectile?.shape !== 'glyph') ? own : buildPayloadModel(theme.desc);
+    const throwsIt = this.family === 'thrown' && themed;
+    const held = this.family === 'hands' || throwsIt ? payload : null;
+    // Bare hands drop the stand-in; a themed throw holds the thing itself instead of a grenade.
+    const specs = throwsIt ? layout.parts.filter((p) => p.role === 'crawl') : held ? layout.parts.filter((p) => p.role !== 'payload') : layout.parts;
     const n = specs.length + (held ? 1 : 0);
+    const away = (): [THREE.Vector3, THREE.Quaternion] => [
+      new THREE.Vector3(rand(-0.2, 0.9), rand(-1.1, -0.6), rand(0.1, 0.6)),
+      new THREE.Quaternion().setFromEuler(new THREE.Euler(rand(-3, 3), rand(-3, 3), rand(-3, 3))),
+    ];
     this.parts = specs.map((spec, i) => {
-      const mesh = new THREE.Mesh(GEO[spec.shape], paint(spec.paint));
-      mesh.scale.set(...spec.size);
+      const model = spec.role === 'loaded' || spec.role === 'crawl';
+      const mesh = model ? heldMesh(payload) : new THREE.Mesh(GEO[spec.shape], paint(spec.paint));
+      if (model) mesh.scale.setScalar(spec.size[0]);
+      else mesh.scale.set(...spec.size);
       const restPos = new THREE.Vector3(...spec.pos);
       const restQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(...spec.rot));
       // Off-screen: below, to the right and behind the view, tumbled.
-      const awayPos = new THREE.Vector3(rand(-0.2, 0.9), rand(-1.1, -0.6), rand(0.1, 0.6));
-      const awayQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(rand(-3, 3), rand(-3, 3), rand(-3, 3)));
+      const [awayPos, awayQuat] = away();
       mesh.position.copy(awayPos);
       mesh.quaternion.copy(awayQuat);
       this.rig.add(mesh);
       return {
         mesh, restPos, restQuat, awayPos, awayQuat, p: new Spring(PART_K, PART_C),
         delay: n > 1 ? (FLY_IN_STAGGER_S * i) / (n - 1) : 0, spin: spec.spin, spinAngle: 0,
-        spinAxis: spec.shape === 'ring' ? Z_AXIS : Y_AXIS, phase: rand(0, Math.PI * 2), role: spec.role,
+        spinAxis: spec.shape === 'ring' ? Z_AXIS : Y_AXIS, phase: rand(0, Math.PI * 2), role: spec.role, baseScale: mesh.scale.clone(),
       };
     });
     if (held) {
       const mesh = heldMesh(held);
-      const restPos = new THREE.Vector3(...HELD_PAYLOAD);
+      if (throwsIt) mesh.scale.setScalar(HELD_SIZE * 0.9);
+      const restPos = throwsIt ? new THREE.Vector3(0, 0, -0.02) : new THREE.Vector3(...HELD_PAYLOAD);
       const restQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.3, -0.6, 0));
-      const awayPos = new THREE.Vector3(rand(-0.2, 0.9), rand(-1.1, -0.6), rand(0.1, 0.6));
-      const awayQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(rand(-3, 3), rand(-3, 3), rand(-3, 3)));
+      const [awayPos, awayQuat] = away();
       mesh.position.copy(awayPos);
       this.rig.add(mesh);
       this.parts.push({
         mesh, restPos, restQuat, awayPos, awayQuat, p: new Spring(PART_K, PART_C), delay: FLY_IN_STAGGER_S,
-        spin: 0.8, spinAngle: 0, spinAxis: Y_AXIS, phase: rand(0, Math.PI * 2), role: 'payload',
+        spin: 0.8, spinAngle: 0, spinAxis: Y_AXIS, phase: rand(0, Math.PI * 2), role: 'payload', baseScale: mesh.scale.clone(),
       });
     }
+    this.mats = [...byPaint.values()];
     for (const part of this.parts) part.p.target = 1;
   }
 
@@ -454,6 +518,7 @@ export class GunView implements GunDrawer {
     switch (e.t) {
       case 'fire': {
         this.interruptIdle();
+        this.sinceFire = 0;
         const f = this.feel;
         if (f.back === 0) {
           const clip0 = fireClip(this.style);
@@ -558,6 +623,7 @@ export class GunView implements GunDrawer {
     if (!this.miscAnim.playing) { this.inspectW = 1; this.inspectFading = false; }
     // Automatic climb and beam heat.
     this.sinceShot += dt;
+    this.sinceFire += dt;
     this.climb = climbRecover(this.climb, dt, this.sinceShot);
     const beaming = this.style === 'beam' && this.sinceShot < 0.15;
     this.heat = beaming ? Math.min(1, this.heat + dt / 2.5) : Math.max(0, this.heat - dt / 1.2);
@@ -667,7 +733,29 @@ export class GunView implements GunDrawer {
         if (part.role === 'snap') { part.mesh.position.y += Math.min(0.06, s * 1.5); part.mesh.position.z -= Math.min(0.03, s * 0.6); }
         else { part.mesh.position.z -= Math.min(0.14, s * 3); part.mesh.position.y += Math.min(0.04, s * 0.8); }
       }
-      if (part.spin !== 0) {
+      if (part.role === 'pop') {
+        // Toast: jumps up out of its slot on each shot and drops back.
+        const t = this.sinceFire;
+        part.mesh.position.y += t < 0.35 ? Math.sin(Math.PI * Math.min(1, t / 0.35)) * 0.05 : 0;
+      } else if (part.role === 'flap') {
+        part.mesh.quaternion.multiply(this.q.setFromAxisAngle(Z_AXIS, Math.sin(this.time * 26 + part.phase) * 0.35));
+      } else if (part.role === 'bob') {
+        part.mesh.position.y += Math.sin(this.time * 3 + part.phase) * 0.006;
+      } else if (part.role === 'crawl') {
+        // A live payload walks laps round the body.
+        const a = this.time * part.spin + part.phase;
+        part.mesh.position.x += Math.sin(a) * 0.03;
+        part.mesh.position.z += Math.cos(a) * 0.05;
+        part.mesh.quaternion.multiply(this.q.setFromAxisAngle(Y_AXIS, a + Math.PI / 2));
+      } else if (part.role === 'loaded') {
+        // The loaded payload leaves with each shot and slides back into the muzzle.
+        const back = Math.min(0.12, 0.6 / Math.max(1, this.rate));
+        const k = this.sinceFire < back ? 0 : Math.min(1, (this.sinceFire - back) / 0.12);
+        part.mesh.scale.copy(part.baseScale).multiplyScalar(Math.max(0.001, k));
+        part.mesh.position.z += (1 - k) * 0.04;
+        part.mesh.quaternion.multiply(this.q.setFromAxisAngle(Y_AXIS, this.time * 0.8));
+      }
+      if (part.spin !== 0 && part.role !== 'crawl') {
         part.spinAngle += part.spin * dt * (1 + 4 * this.charge);
         part.mesh.quaternion.multiply(this.q.setFromAxisAngle(part.spinAxis, part.spinAngle));
       }

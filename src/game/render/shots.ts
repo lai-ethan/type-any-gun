@@ -46,7 +46,7 @@ import {
 } from './projectile';
 import { impactFx, type ImpactFx } from './impacts';
 import { matterFx, type MatterFx } from './matterfx';
-import { recipeModel } from './conceptlook';
+import { shotPayloadModel } from './conceptlook';
 
 const Y_UP = new THREE.Vector3(0, 1, 0);
 const CAP = LIMITS.maxLive;
@@ -55,6 +55,22 @@ const HOSTILE_STREAK = '#ff9a30';
 /** A gun shot at least this fast (m/s) draws a long, bright bullet streak. */
 const FAST_TRACER = 60;
 
+
+/** A model shot's halo: at least this big on screen (radians of radius), from this far from the eye (m). */
+const HALO_MIN_ANGLE = 0.016;
+const HALO_NEAR_M = 2.5;
+
+const playerLooks = new WeakMap<object, ShotLook>();
+/** A player's shot look: a plain plasma ball is drawn as the gun's payload model instead. */
+function playerLookOf(r: Shot['recipe']): ShotLook {
+  let l = playerLooks.get(r);
+  if (!l) {
+    const base = shotLookOf(r);
+    l = base.style === 'plasma' && r.emitter.kind !== 'beam' ? { style: 'glyph', trail: base.trail } : base;
+    playerLooks.set(r, l);
+  }
+  return l;
+}
 
 /** One instanced mesh per drawn piece, capacity CAP; hidden while empty. */
 function instanced(scene: THREE.Scene, geo: THREE.BufferGeometry, mat: THREE.Material, order = 0): THREE.InstancedMesh {
@@ -66,6 +82,8 @@ function instanced(scene: THREE.Scene, geo: THREE.BufferGeometry, mat: THREE.Mat
   mesh.visible = false;
   mesh.frustumCulled = false;
   mesh.renderOrder = order;
+  // Measured by the glare guard, but drawn right out of the barrel (no near-camera fade).
+  mesh.userData.noNearFade = true;
   scene.add(mesh);
   return mesh;
 }
@@ -406,7 +424,8 @@ export class ShotLayer implements ShotDrawer {
       const s = shots[i]!;
       if (s.dead) continue;
       const r = s.recipe;
-      const look = shotLookOf(r);
+      // A player's plain ball is drawn as its payload (a slug, a pellet, a bolt, a drop: shotPayloadModel), never a bare sphere.
+      const look = s.hostile ? shotLookOf(r) : playerLookOf(r);
       const color = this.c.copy(colorOf(s.hostile ? HOSTILE : r.look.primary));
       const second = this.c2.copy(colorOf(s.hostile ? HOSTILE_STREAK : r.look.secondary));
       const vx = s.vel[0], vy = s.vel[1], vz = s.vel[2];
@@ -612,7 +631,8 @@ export class ShotLayer implements ShotDrawer {
 
       // A curling flight or a themed model leaves a ribbon along the path it really took;
       // everything else a straight tracer.
-      const curls = !s.hostile && ((flags & FLIGHT_CURLS) !== 0 || look.style === 'glyph');
+      // A fast bullet-like model keeps its straight hot tracer; slower models curl a ribbon behind them.
+      const curls = !s.hostile && ((flags & FLIGHT_CURLS) !== 0 || (look.style === 'glyph' && speed < FAST_TRACER));
       if (curls) this.ribbonFor(k, rad, model, color, speed);
 
       // Tracer: from the shot back along its path (back toward the barrel while it leaves the gun),
@@ -633,6 +653,8 @@ export class ShotLayer implements ShotDrawer {
           this.back.copy(this.dir).negate();
         }
         if (len > 0.03) {
+          // A payload's streak is in its own colour.
+          if (model?.trail && model.trail !== 'p' && !s.hostile) second.copy(colorOf(model.trail));
           this.view.copy(this.p).sub(this.eye);
           const vd = this.view.length();
           const endOn = endOnWidth(vd > 1e-4 ? this.back.dot(this.view) / vd : 1, vd);
@@ -706,7 +728,7 @@ export class ShotLayer implements ShotDrawer {
   /** The themed model for a shot's recipe (cached per recipe). */
   private modelFor(s: Shot): ShotModel {
     let m = modelOf.get(s.recipe);
-    if (!m) { m = recipeModel(s.recipe) ?? shotModelFor(s.recipe.projectile.glyph); modelOf.set(s.recipe, m); }
+    if (!m) { m = s.hostile ? shotModelFor(s.recipe.projectile.glyph) : shotPayloadModel(s.recipe); modelOf.set(s.recipe, m); }
     return m;
   }
 
@@ -792,6 +814,15 @@ export class ShotLayer implements ShotDrawer {
     this.m.compose(this.p2, this.q, this.sc);
     if (this.sqOn) this.squash();
     this.models.add(model, this.m, color, 1, headPulse(this.time, s.id, 3));
+    // A soft halo in the payload's colour, never under HALO_MIN_ANGLE on screen: a thin or dark payload
+    // (a loaf end-on, a stone) still reads at 10-30 m. Not right at the eye, where it would bloom.
+    if (eyeDist > HALO_NEAR_M) {
+      const hr = Math.max(R * 0.7, HALO_MIN_ANGLE * eyeDist);
+      this.sc.set(hr, hr, hr);
+      this.m.compose(this.p2, this.q, this.sc);
+      const tc = model.trail && model.trail !== 'p' ? this.trailC.copy(colorOf(model.trail)) : this.trailC.copy(color);
+      this.put(this.plasmaGlow, tc.multiplyScalar(Math.min(1, (eyeDist - HALO_NEAR_M) / 4) * 0.55));
+    }
     if (model.matter) this.matter.trail(this.p, this.dir, speed, model.matter, R);
   }
 

@@ -40,6 +40,7 @@ import { gunFamily } from './gunfamily';
 import { impactFx, type ImpactFx } from './impacts';
 import { overLava } from './impactpool';
 import { MuzzleFx } from './muzzlefx';
+import { GlareGuard, markEffects } from './glare';
 import { matterFx, type MatterFx } from './matterfx';
 import type { ModelMatter } from './shotmodels';
 
@@ -227,6 +228,8 @@ export class Fx {
     this.muzzleFx = new MuzzleFx(this.shared, camera, this.light);
 
     const ringGeo = new THREE.RingGeometry(0.82, 1, 48).rotateX(-Math.PI / 2);
+    // A thin band: about a third of its bounding disc (glare.ts reads geometry.userData.fill).
+    ringGeo.userData.fill = 1 - 0.82 * 0.82;
     const shellGeo = new THREE.IcosahedronGeometry(1, 2);
     for (let i = 0; i < RINGS; i++) {
       const mat = new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
@@ -247,6 +250,8 @@ export class Fx {
       tex.colorSpace = THREE.SRGBColorSpace;
       const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false });
       const sprite = new THREE.Sprite(mat);
+      // Text on a clear card: its glyphs fill about a third of it.
+      sprite.userData.glareFill = 0.35;
       sprite.renderOrder = 20;
       sprite.visible = false;
       scene.add(sprite);
@@ -255,6 +260,7 @@ export class Fx {
 
     // Zones: one per possible zone (the sim keeps at most MAX_ZONES), shown by syncZones.
     const zoneRingGeo = new THREE.RingGeometry(0.92, 1, 48).rotateX(-Math.PI / 2);
+    zoneRingGeo.userData.fill = 1 - 0.92 * 0.92;
     const zoneDiscGeo = new THREE.CircleGeometry(1, 40).rotateX(-Math.PI / 2);
     const columnGeo = new THREE.CylinderGeometry(1, 1, 1, 24, 1, true).translate(0, 0.5, 0);
     const columnTex = canvasTexture((c, s) => {
@@ -431,6 +437,15 @@ export class Fx {
       onResize();
       window.addEventListener('resize', onResize);
     }
+    // Glare (glare.ts): every effect fades near the eye and is measured each frame; the flash is measured too.
+    markEffects(scene, camera);
+    this.muzzleFx.markEffects();
+  }
+
+  /** Holds the screen to the glare limits (glare.ts): call once a frame after every effect has updated. */
+  readonly glare = new GlareGuard();
+  guardGlare(dt: number): void {
+    if (this.camera instanceof THREE.PerspectiveCamera) this.glare.apply(this.scene, this.camera, dt);
   }
 
   /** The gun now in hand: colours for sparks, its kick, and the muzzle to flash at. */
@@ -448,7 +463,7 @@ export class Fx {
     this.light.color.copy(colorOf(look.secondary)).lerp(colorOf('#ffd8a0'), 0.4);
     // Beams barely flash; big kickers flash big.
     this.flashSize = emitter.kind === 'beam' ? 0.07 : 0.1 + 0.26 * emitter.kick + 0.012 * Math.min(8, emitter.count);
-    this.muzzleFx.setGun(muzzle, gunFamily(look, emitter, recipe), colorOf(look.secondary), emitter.kick, emitter.count);
+    this.muzzleFx.setGun(muzzle, gunFamily(look, emitter, recipe), colorOf(look.secondary), emitter.kick, emitter.count, emitter.rate);
   }
 
   /** Render time scale: below 1 during a kill's hit-stop (effects, robots and the gun play slowed). The sim is never slowed. */

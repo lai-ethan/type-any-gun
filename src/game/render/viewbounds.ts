@@ -29,7 +29,8 @@ function halfExtents(p: PartSpec, out: THREE.Vector3): THREE.Vector3 {
     case 'box': return out.set(a / 2, b / 2, c / 2);
     case 'cyl': return out.set(a, b / 2, c); // radius, half length (along y), radius
     case 'ring': return out.set(a * 1.16, b * 1.16, c * 0.16); // torus about z, tube 0.16
-    case 'ball': return out.set(a, b, c);
+    case 'ball': case 'blob': return out.set(a, b, c);
+    case 'cone': return out.set(a, b / 2, c);
   }
 }
 
