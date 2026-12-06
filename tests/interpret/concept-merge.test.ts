@@ -56,6 +56,21 @@ describe("the owner's four examples, through the matcher", () => {
   });
 });
 
+describe('attacks made with the body', () => {
+  it('"kick them" is a melee kick in a boot that knocks them down; a mechanic typed with it stays', async () => {
+    const r = await matchRecipe('kick them');
+    expect(r.emitter.kind).toBe('melee');
+    expect(has(r, 'knockDown', 'onHit')).toBe(true);
+    expect(r.look.hold).toBe('boot');
+    expect(kinds(await matchRecipe('kick that freezes'))).toEqual(expect.arrayContaining(['knockDown', 'freeze']));
+  });
+
+  it('a verb the matcher already reads as a mechanic stays the matcher\'s', async () => {
+    expect((await matchRecipe('makes enemies dance')).look.name).toBe('Dance Gun');
+    expect(kinds(await matchRecipe('shout at them'))).toContain('fear');
+  });
+});
+
 describe('precedence: explicit words beat inferred ones', () => {
   it('a weapon noun keeps how it fires; the payload adds what it does', async () => {
     const plain = await matchLexicon('shotgun that shoots cats');

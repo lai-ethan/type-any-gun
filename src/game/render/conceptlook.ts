@@ -1,0 +1,85 @@
+// What the concept engine put on a recipe, drawn: the payload's model descriptor
+// (recipe/model.ts, projectile.model) becomes a procedural payload model
+// (payloadmodel.ts), and the look's trail and impact flavours ride on that model's
+// matter so matterfx.ts can draw them (stink wisps, drips, confetti, hearts...).
+//
+// A hand-made glyph model still wins over a descriptor (a 🐱 keeps its cat), but
+// takes the descriptor's matter when it has none of its own. Models are cached by
+// what they are made from, so the same gun always gets the same model object
+// (ModelLayer keys its meshes by model).
+
+import { parseModel, type ModelSpec } from '../../recipe/model';
+import type { ImpactKind, Recipe, TrailKind } from '../../recipe/schema';
+import type { Landing } from './matterfx';
+import { registerPayload, type PayloadDesc } from './payloadmodel';
+import { findShotModel, shotModelFor, type ModelMatter, type ShotModel } from './shotmodels';
+
+/** How each impact flavour lands (matterfx.ts landings). */
+export const IMPACT_LANDING: Record<ImpactKind, Landing> = {
+  splat: 'puddle', splash: 'puddle', shatter: 'shatter', puff: 'cloud', bonk: 'bonk', slice: 'sparks', scorch: 'embers',
+  zap: 'flare', blast: 'flare', crunch: 'crumbs', poof: 'poof', pop: 'confetti', ring: 'bonk', squish: 'stick',
+};
+
+/** Trail flavours matterfx draws on its own (the rest come from the shot's style trail). */
+export const FLAVOUR_TRAILS: readonly TrailKind[] = ['drips', 'stink', 'sparkle', 'bubbles', 'confetti', 'leaves', 'feathers', 'dust', 'hearts', 'notes'];
+
+function hash(s: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+  return h >>> 0;
+}
+
+/** The payload description for a model spec. */
+export function payloadDescOf(spec: ModelSpec, seedKey = ''): PayloadDesc {
+  return {
+    shape: spec.shape, material: spec.material, ...(spec.surface ? { surface: spec.surface } : {}),
+    colours: [...spec.colours], alive: spec.alive, seed: hash(seedKey),
+  };
+}
+
+const byDescriptor = new Map<string, ShotModel | null>();
+
+/** The model for a descriptor string (registered under it), or null when it is not one. */
+export function descriptorModel(s: string | undefined): ShotModel | null {
+  if (!s) return null;
+  let m = byDescriptor.get(s);
+  if (m === undefined) {
+    const spec = parseModel(s);
+    m = spec ? registerPayload(`model:${s}`, payloadDescOf(spec, s)) : null;
+    byDescriptor.set(s, m);
+  }
+  return m;
+}
+
+/** True when the recipe's shot is drawn as a model (a glyph or a model descriptor). */
+export function drawsModel(r: Pick<Recipe, 'projectile'>): boolean {
+  return r.projectile.shape === 'glyph' || parseModel(r.projectile.model) !== null;
+}
+
+const derived = new Map<string, ShotModel>();
+
+/**
+ * The model a recipe's shots are drawn as: a hand-made glyph model, else its descriptor's, else the
+ * glyph fallback; null when the recipe draws no model. The look's trail and impact flavours ride on
+ * the model's matter (`flavour`, `landing`).
+ */
+export function recipeModel(r: Pick<Recipe, 'projectile'> & { look?: Partial<Pick<Recipe['look'], 'trail' | 'impact' | 'primary' | 'secondary'>> }): ShotModel | null {
+  const p = r.projectile;
+  const desc = descriptorModel(p.model);
+  const glyph = p.shape === 'glyph' && p.glyph ? p.glyph : '';
+  const own = glyph ? findShotModel(glyph) : undefined;
+  const base = own ?? desc ?? (glyph ? shotModelFor(glyph) : null);
+  if (!base) return null;
+  const trail = r.look?.trail && FLAVOUR_TRAILS.includes(r.look.trail) ? r.look.trail : undefined;
+  const landing = r.look?.impact ? IMPACT_LANDING[r.look.impact] : undefined;
+  const matter = base.matter ?? desc?.matter;
+  if (!trail && !landing && matter === base.matter) return base;
+  const key = `${glyph}|${p.model ?? ''}|${trail ?? ''}|${landing ?? ''}|${matter ? '' : `${r.look?.primary}${r.look?.secondary}`}`;
+  let m = derived.get(key);
+  if (!m) {
+    const own: ModelMatter = matter ?? { material: 'stone', surface: null, colours: [r.look?.primary ?? '#cccccc', r.look?.secondary ?? '#888888', '#ffffff'], alive: false };
+    m = { ...base, matter: { ...own, ...(trail ? { flavour: trail } : {}), ...(landing ? { landing } : {}) } };
+    derived.set(key, m);
+  }
+  return m;
+}

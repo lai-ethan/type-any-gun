@@ -744,6 +744,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     multi.step(dt);
     fx.update(dt);
     fx.syncZones(active().sim.zones, dt * fx.timeScale);
+    fx.syncMatter(active().sim, dt * fx.timeScale);
     const sim = active().sim;
     audio.frame(dt, { sim, phase: phase(), room: mode === 'run' ? themeRoom() : 0, enemies: mode === 'run' ? run.enemiesLeft() : 0, charge01: chargeFraction(), speed: motionOf(me).hSpeed, combo: mode === 'run' ? run.state.combo : 0 });
   }

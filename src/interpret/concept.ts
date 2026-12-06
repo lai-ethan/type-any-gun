@@ -119,8 +119,18 @@ function ownedWords(u: Understanding, d: MatchDetail, text: string): Owned {
 }
 
 /** The concept leads (its delivery is the gun) rather than only adding its payload. */
-function leads(u: Understanding, d: MatchDetail, owned: Owned): boolean {
-  if (owned.body) return true;
+/**
+ * An attack made with the body and nothing thrown ("kick them", "headbutt", "shout at them"): the
+ * matcher has no body to hold, the concept does.
+ */
+function bodyAttack(u: Understanding, d: MatchDetail): boolean {
+  return !d.archetypeFound && u.deliveryFrom === 'verb' && BODY_ATTACKS.has(u.delivery ?? '')
+    && !!u.body && !!u.words.delivery && u.payloads.length === 0 && u.confidence >= 0.9;
+}
+const BODY_ATTACKS = new Set(['kick', 'punch', 'bite', 'slam', 'shout']);
+
+function leads(u: Understanding, d: MatchDetail, owned: Owned, body: boolean): boolean {
+  if (owned.body || body) return true;
   if (d.archetypeFound || !owned.main) return false;
   // A delivery word the matcher read ("spray", "thunderstorm") stays the matcher's.
   const heard = new Set((d.heard?.words ?? []).map(norm));
@@ -228,13 +238,15 @@ export async function mergeConcept(text: string, opts: MatchOptions, plain: Matc
   const u = understand(cut);
   if (u.plain || u.confidence < MIN_CONFIDENCE) return plain;
   const owned = ownedWords(u, plain, cut);
-  if (!owned.any) return plain;
+  // A body attack leads only when its verb alone means nothing to the matcher ("kick", not "dance").
+  const body = !opts.previous && bodyAttack(u, plain) && (await match(u.words.delivery!, { ...opts, guess: false })).recipe.rules.length === 0;
+  if (!owned.any && !body) return plain;
   const renamed = cut !== text;
   const previous = opts.previous;
   const concept = { coverage: Math.max(plain.coverage, u.confidence), themed: undefined, readParts: true };
 
   // An edit, or a weapon noun the matcher keeps: the matcher's gun plus the concept's payload.
-  if (previous || !leads(u, plain, owned)) {
+  if (previous || !leads(u, plain, owned, body)) {
     const rest = residual(text, owned.tokens);
     const base = blank(rest) ? (previous ? { ...plain, recipe: normalize(previous) } : plain) : await match(rest, opts);
     const head = u.words.delivery !== undefined ? norm(u.words.delivery) : '';

@@ -52,6 +52,10 @@ export interface ModelMatter {
   surface: string | null;
   colours: readonly [string, string, string];
   alive: boolean;
+  /** A trail flavour the look asked for (conceptlook.ts FLAVOUR_TRAILS), drawn besides the material's own. */
+  flavour?: string;
+  /** How it lands when the look names an impact (matterfx.ts Landing), instead of by its material. */
+  landing?: string;
 }
 
 export interface ShotModel {

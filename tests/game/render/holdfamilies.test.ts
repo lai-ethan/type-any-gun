@@ -29,7 +29,8 @@ describe('hold families beyond guns', () => {
     expect(pick('poop launcher')).toBe('launcher');
     expect(familyForHold('teeth')).toBe('mouth');
     expect(familyForHold('sprayer')).toBe('spray');
-    expect(familyForHold('launcher')).toBeUndefined();
+    expect(familyForHold('launcher')).toBe('launcher');
+    expect(familyForHold('gun')).toBeUndefined();
   });
 
   for (const family of [...Object.keys(HOLD_FAMILIES), 'fist', 'hammer', 'saw']) {

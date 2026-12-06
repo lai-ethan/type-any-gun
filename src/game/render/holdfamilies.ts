@@ -14,7 +14,7 @@
 // Pure data: importing this file registers them.
 
 import type { Emitter } from '../../recipe/schema';
-import { registerFamilyWords } from './gunfamily';
+import { registerFamilyWords, registerHoldFamily } from './gunfamily';
 import { familyDef, registerGunFamily, type FamilyDef, type GunLayout, type PartPaint, type PartSpec } from './gunparts';
 
 const HALF_PI = Math.PI / 2;
@@ -62,15 +62,15 @@ function hose(_e: Emitter): GunLayout {
 }
 
 /**
- * Bare hands: the payload itself in the grip hand (a stand-in ball here; GunView may draw the payload's
- * own model at the muzzle point, see HELD_PAYLOAD), ready to throw.
+ * Bare hands: the payload itself in the grip hand (stand-in `payload` parts here; GunView swaps in the
+ * payload's own model at HELD_PAYLOAD when the recipe has one), ready to throw.
  */
 function hands(_e: Emitter): GunLayout {
   return {
     parts: [
-      part('ball', [0.05, 0.05, 0.05], [0, 0.03, -0.04], 'primary'), // the held thing
-      part('ball', [0.03, 0.03, 0.03], [0.02, 0.06, -0.06], 'secondary'),
-      part('box', [0.012, 0.012, 0.012], [-0.02, 0.07, -0.06], 'glow'),
+      part('ball', [0.05, 0.05, 0.05], [0, 0.03, -0.04], 'primary', [0, 0, 0], 'payload'), // the held thing
+      part('ball', [0.03, 0.03, 0.03], [0.02, 0.06, -0.06], 'secondary', [0, 0, 0], 'payload'),
+      part('box', [0.012, 0.012, 0.012], [-0.02, 0.07, -0.06], 'glow', [0, 0, 0], 'payload'),
     ],
     muzzle: [0, 0.03, -0.04],
     scale: 1,
@@ -83,7 +83,7 @@ export const HELD_PAYLOAD: readonly [number, number, number] = [0, 0.03, -0.04];
 /**
  * Mouth: no weapon, a lower jaw along the bottom edge of the view, centred on the crosshair (the
  * gun frame hangs right of centre, so the jaw is shifted left), with a row of teeth and two fangs.
- * The teeth are bright (`glow`) `slide` parts: they snap back on every bite.
+ * The teeth are bone white; the whole jaw is `snap` parts: it jumps up and forward on every bite.
  */
 function mouth(_e: Emitter): GunLayout {
   const cx = -0.23; // gun frame → screen centre
@@ -95,13 +95,13 @@ function mouth(_e: Emitter): GunLayout {
   for (let i = 0; i < 6; i++) {
     const dx = (i - 2.5) * 0.045;
     const fang = i === 1 || i === 4;
-    teeth.push(part('box', [0.03, fang ? 0.05 : 0.032, 0.026], at(dx, -0.045 + (fang ? 0.01 : 0), -0.115 + Math.abs(i - 2.5) * 0.012), 'glow', level, 'slide'));
+    teeth.push(part('box', [0.03, fang ? 0.05 : 0.032, 0.026], at(dx, -0.045 + (fang ? 0.01 : 0), -0.115 + Math.abs(i - 2.5) * 0.012), 'white', level, 'snap'));
   }
   return {
     parts: [
-      part('box', [0.32, 0.05, 0.1], at(0, -0.1, -0.085), 'secondary', level), // gum line
-      part('box', [0.34, 0.06, 0.12], at(0, -0.15, -0.075), 'dark', level), // jaw bone
-      part('box', [0.3, 0.012, 0.09], at(0, -0.073, -0.085), 'primary', level), // tongue
+      part('box', [0.32, 0.05, 0.1], at(0, -0.1, -0.085), 'secondary', level, 'snap'), // gum line
+      part('box', [0.34, 0.06, 0.12], at(0, -0.15, -0.075), 'dark', level, 'snap'), // jaw bone
+      part('box', [0.3, 0.012, 0.09], at(0, -0.073, -0.085), 'primary', level, 'snap'), // tongue
       ...teeth,
     ],
     muzzle: at(0, -0.04, -0.14),
@@ -109,15 +109,15 @@ function mouth(_e: Emitter): GunLayout {
   };
 }
 
-/** Foot: a chunky boot rising into view from the bottom edge, toe forward. */
+/** Foot: a chunky boot rising into view from the bottom edge, toe forward; it kicks out on every shot. */
 function foot(_e: Emitter): GunLayout {
   return {
     parts: [
-      part('box', [0.1, 0.06, 0.18], [0, -0.06, -0.06], 'primary', [0, 0, 0], 'slide'), // toe and vamp
-      part('box', [0.11, 0.025, 0.2], [0, -0.1, -0.06], 'dark', [0, 0, 0], 'slide'), // sole
-      part('box', [0.1, 0.12, 0.08], [0, -0.03, 0.05], 'primary'), // ankle
-      part('box', [0.104, 0.02, 0.1], [0, -0.03, -0.02], 'glow'), // laces strip
-      part('box', [0.09, 0.2, 0.08], [0, -0.17, 0.07], 'secondary', [-0.3, 0, 0]), // shin off the bottom
+      part('box', [0.1, 0.06, 0.18], [0, -0.06, -0.06], 'primary', [0, 0, 0], 'thrust'), // toe and vamp
+      part('box', [0.11, 0.025, 0.2], [0, -0.1, -0.06], 'dark', [0, 0, 0], 'thrust'), // sole
+      part('box', [0.1, 0.12, 0.08], [0, -0.03, 0.05], 'primary', [0, 0, 0], 'thrust'), // ankle
+      part('box', [0.104, 0.02, 0.1], [0, -0.03, -0.02], 'white', [0, 0, 0], 'thrust'), // laces strip
+      part('box', [0.09, 0.2, 0.08], [0, -0.17, 0.07], 'secondary', [-0.3, 0, 0], 'thrust'), // shin off the bottom
     ],
     muzzle: [0, -0.06, -0.16],
     scale: 1,
@@ -135,7 +135,7 @@ export const HOLD_FAMILIES: Record<string, FamilyDef> = {
 
 /** Name words that pick each hold family (checked before the gun families' words). */
 export const HOLD_WORDS: Record<string, RegExp> = {
-  mouth: /\b(bite|bites|biting|mouth|teeth|tooth|jaws?|chomp|chomps|fangs?|munch)\b/i,
+  mouth: /\b(bite|bites|biting|mouth|teeth|tooth|jaws?|chomp|chomps|fangs?|munch|shout|shouts|scream|screams|yell|yells|roar|roars|burp|burps|lick|licks|spit|spits)\b/i,
   foot: /\b(kick|kicks|kicking|foot|feet|boot|boots|stomp)\b/i,
   fist: /\b(punch|punches|punching|fist|fists|glove|gloves|knuckles?|boxing|uppercut)\b/i,
   spray: /\b(spray|sprays|sprayer|aerosol|spray ?can|fart|farts|mist|deodorant|perfume)\b/i,
@@ -145,7 +145,7 @@ export const HOLD_WORDS: Record<string, RegExp> = {
 
 /** The concept engine's holds (interpret/concepts/ontology.ts Hold) and the family each shows. */
 export const HOLD_FAMILY: Record<string, string> = {
-  sprayer: 'spray', hose: 'hose', hands: 'hands', held: 'hands', teeth: 'mouth', glove: 'fist', boot: 'foot',
+  sprayer: 'spray', hose: 'hose', hands: 'hands', held: 'hands', teeth: 'mouth', glove: 'fist', boot: 'foot', launcher: 'launcher',
 };
 
 /** The family for a concept hold (undefined: let the gun families decide). */
@@ -155,4 +155,7 @@ export function familyForHold(hold: string): string | undefined {
 
 for (const [name, def] of Object.entries(HOLD_FAMILIES)) registerGunFamily(name, def);
 for (const [name, re] of Object.entries(HOLD_WORDS)) registerFamilyWords(name, re);
-for (const [hold, fam] of Object.entries(HOLD_FAMILY)) if (hold !== fam) registerGunFamily(hold, familyDef(fam));
+for (const [hold, fam] of Object.entries(HOLD_FAMILY)) {
+  if (hold !== fam) registerGunFamily(hold, familyDef(fam));
+  registerHoldFamily(hold, fam);
+}

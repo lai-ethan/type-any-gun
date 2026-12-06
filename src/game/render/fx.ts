@@ -24,6 +24,8 @@
 // Particles and chunks are the scene's shared pools (particles.ts); everything
 // else here is pooled too. Nothing allocates per frame.
 
+import { recipeModel } from './conceptlook';
+import { matterLook, type MatterLook, type MatterView } from './matterlook';
 import * as THREE from 'three';
 import type { EffectKind, Emitter, Look, Recipe } from '../../recipe/schema';
 import type { AABB, SimEvent, Vec3, Zone } from '../../sim/types';
@@ -39,7 +41,7 @@ import { impactFx, type ImpactFx } from './impacts';
 import { overLava } from './impactpool';
 import { MuzzleFx } from './muzzlefx';
 import { matterFx, type MatterFx } from './matterfx';
-import { shotModelFor, type ModelMatter } from './shotmodels';
+import type { ModelMatter } from './shotmodels';
 
 const RINGS = 24;
 const NUMBERS = 24;
@@ -193,6 +195,8 @@ export class Fx {
   readonly impacts: ImpactFx;
   /** Trails, landings and zone puddles / clouds by what the payload is made of (matterfx.ts). */
   readonly matter: MatterFx;
+  /** The sim's matter parts and the matter events (matterlook.ts). */
+  readonly matterLook: MatterLook;
   private payloadMatter: ModelMatter | null = null;
   private readonly muzzleFx: MuzzleFx;
 
@@ -219,6 +223,7 @@ export class Fx {
     this.smoke = this.shared.smoke;
     this.impacts = impactFx(scene);
     this.matter = matterFx(scene);
+    this.matterLook = matterLook(scene);
     this.muzzleFx = new MuzzleFx(this.shared, camera, this.light);
 
     const ringGeo = new THREE.RingGeometry(0.82, 1, 48).rotateX(-Math.PI / 2);
@@ -430,7 +435,7 @@ export class Fx {
 
   /** The gun now in hand: colours for sparks, its kick, and the muzzle to flash at. */
   setGun(look: Look, emitter: Emitter, muzzle: THREE.Object3D, shotSpeed = 60, recipe?: Pick<Recipe, 'rules'> & Partial<Pick<Recipe, 'projectile'>>): void {
-    this.payloadMatter = recipe?.projectile?.glyph ? shotModelFor(recipe.projectile.glyph).matter ?? null : null;
+    this.payloadMatter = recipe?.projectile ? recipeModel({ projectile: recipe.projectile, look })?.matter ?? null : null;
     this.look = look;
     this.emitter = emitter;
     this.shotSpeed = shotSpeed;
@@ -503,6 +508,9 @@ export class Fx {
         break;
       case 'effect':
         this.effect(e.kind, e.pos, e.radius);
+        break;
+      case 'matter':
+        this.matterLook.onEvent(e);
         break;
       case 'playerHurt':
         this.trauma = Math.min(1, this.trauma + 0.5);
@@ -620,6 +628,11 @@ export class Fx {
    * Each live zone, every frame for its whole duration: a pulsing ground ring and
    * disc, a faint glowing column and rising motes; fades over its last 0.5 s.
    */
+  /** The sim's matter parts (puddles, clouds, stink rings, creatures, glue), every frame (matterlook.ts). */
+  syncMatter(sim: MatterView, dt: number): void {
+    this.matterLook.sync(sim, dt);
+  }
+
   syncZones(zones: readonly Zone[], dt: number): void {
     this.matter.syncZones(zones, this.payloadMatter);
     if (dt > 0) { this.zoneTime += dt; this.zoneEmit += dt; }

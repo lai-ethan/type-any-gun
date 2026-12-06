@@ -221,6 +221,7 @@ export function compose(input: ComposeInput): Composed {
     case 'shout':
       wave = true;
       note('shape:wave', 'delivery:shout', 'a widening wave of sound sweeps through and shoves everyone');
+      addRule({ trigger: 'onHit', kinds: ['push'], power: 0.4, radius: 2, prio: 2, from: 'delivery:shout', note: 'and shoves everyone back' });
       break;
     case 'summon': {
       const chain = input.chain ?? [];

@@ -20,9 +20,10 @@
 // nukes), dust (vortex), or none.
 
 import type { EffectKind, Recipe } from '../../recipe/schema';
+import { parseModel } from '../../recipe/model';
 
 export type ShotStyle = 'glyph' | 'beam' | 'mine' | 'nuke' | 'meteor' | 'bomb' | 'rocket' | 'vortex' | 'bubble' | 'drone'
-  | 'blade' | 'crystal' | 'block' | 'plasma';
+  | 'blade' | 'crystal' | 'block' | 'plasma' | 'wave';
 export type ShotTrail = 'none' | 'fire' | 'frost' | 'spark' | 'smoke' | 'fuse' | 'dust';
 
 export interface ShotLook { style: ShotStyle; trail: ShotTrail }
@@ -56,7 +57,11 @@ export function shotLook(r: Recipe): ShotLook {
   const falls = p.gravity > 0 || thrown || p.speed < ROCKET_MIN_SPEED;
   let style: ShotStyle;
   if (p.shape === 'glyph') style = 'glyph';
+  // A wave (a shout, a sound blast) is a widening ring, whatever it carries.
+  else if (p.shape === 'wave') style = 'wave';
   else if (r.emitter.kind === 'beam') style = 'beam';
+  // A payload the concept engine described (recipe/model.ts) flies as its own model.
+  else if (parseModel(p.model)) style = 'glyph';
   else if (p.flight.includes('sticky')) style = 'mine';
   else if (explodes && falls && (blastRadius(r) >= NUKE_RADIUS || p.size >= NUKE_SIZE)) style = 'nuke';
   else if (explodes && fx.has('burn') && p.gravity > 0 && !thrown) style = 'meteor';

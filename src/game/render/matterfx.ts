@@ -10,8 +10,10 @@
 //   fire           embers;   metal: sparks;  stone: grit;  wood: splinters;  paper: confetti;  energy: a flare
 //
 // Puddles and gas clouds are pooled instanced meshes tinted per instance; the first
-// ZONE_SLOTS of each are kept for the sim's zones (syncZones), the rest recycle
-// oldest-first for impacts. Nothing allocates per frame. Lava swallows puddles.
+// ZONE_SLOTS of each are kept for the sim's zones (syncZones), the next ones for the
+// sim's matter patches (patchPuddle / patchCloud, sim/matter.ts MAX_PUDDLES and
+// MAX_CLOUDS), the rest recycle oldest-first for impacts. Nothing allocates per
+// frame. Lava swallows puddles.
 
 import * as THREE from 'three';
 import type { Vec3, Zone } from '../../sim/types';
@@ -20,12 +22,16 @@ import { overLava } from './impactpool';
 import { impactFx } from './impacts';
 import { sharedFx, type SharedFx } from './particles';
 import type { ModelMatter } from './shotmodels';
+import { MAX_CLOUDS, MAX_PUDDLES } from '../../sim/matter';
 
-/** Instances per pool; the first ZONE_SLOTS are the zones'. */
-export const PUDDLES = 40;
-export const CLOUDS = 20;
-export const PUFFS_PER_CLOUD = 6;
+/** Instances per pool; the first ZONE_SLOTS are the zones', the next MAX_PUDDLES / MAX_CLOUDS the patches'. */
 export const ZONE_SLOTS = 8;
+export const PUDDLES = 40 + MAX_PUDDLES;
+export const CLOUDS = 20 + MAX_CLOUDS;
+export const PUFFS_PER_CLOUD = 6;
+/** The first slot impacts recycle from. */
+const FREE_PUDDLE = ZONE_SLOTS + MAX_PUDDLES;
+const FREE_CLOUD = ZONE_SLOTS + MAX_CLOUDS;
 /** Seconds a landed puddle / popped cloud lingers, and its fade at the end. */
 export const PUDDLE_S = 6;
 export const CLOUD_S = 3;
@@ -37,7 +43,10 @@ function rand(a: number, b: number): number { return a + Math.random() * (b - a)
 
 /** How a material lands: what a pooled impact does for it (pure, for checks). */
 export type Landing = 'puddle' | 'cloud' | 'shatter' | 'bonk' | 'stick' | 'crumbs' | 'poof' | 'embers' | 'sparks' | 'grit' | 'splinters' | 'confetti' | 'flare';
-export function landingOf(m: Pick<ModelMatter, 'material' | 'surface' | 'alive'>): Landing {
+const LANDINGS: readonly string[] = ['puddle', 'cloud', 'shatter', 'bonk', 'stick', 'crumbs', 'poof', 'embers', 'sparks', 'grit', 'splinters', 'confetti', 'flare'];
+export function landingOf(m: Pick<ModelMatter, 'material' | 'surface' | 'alive' | 'landing'>): Landing {
+  // The look's impact (conceptlook.ts IMPACT_LANDING) wins over the material.
+  if (m.landing && LANDINGS.includes(m.landing)) return m.landing as Landing;
   switch (m.material) {
     case 'goo': case 'liquid': return 'puddle';
     case 'gas': return 'cloud';
@@ -83,8 +92,8 @@ export class MatterFx {
   private readonly clouds = Array.from({ length: CLOUDS }, slot);
   private readonly cloudVel = new Float32Array(CLOUDS * 3);
   private readonly puffOff = new Float32Array(CLOUDS * PUFFS_PER_CLOUD * 4);
-  private nextPuddle = ZONE_SLOTS;
-  private nextCloud = ZONE_SLOTS;
+  private nextPuddle = FREE_PUDDLE;
+  private nextCloud = FREE_CLOUD;
   private budget = TRAIL_BUDGET;
   private time = 0;
   private readonly m = new THREE.Matrix4();
@@ -131,7 +140,7 @@ export class MatterFx {
     const fy = a ? floorBelow(a.solids as never, pos[0]!, pos[1]! + 0.05, pos[2]!, a.bounds.min[1]!) : 0;
     if (pos[1]! - fy > 3 || overLava(pos[0]!, pos[2]!)) return;
     const i = at >= 0 ? at : this.nextPuddle;
-    if (at < 0) this.nextPuddle = this.nextPuddle + 1 >= PUDDLES ? ZONE_SLOTS : this.nextPuddle + 1;
+    if (at < 0) this.nextPuddle = this.nextPuddle + 1 >= PUDDLES ? FREE_PUDDLE : this.nextPuddle + 1;
     const p = this.puddles[i]!;
     p.on = true; p.t = 0; p.life = life; p.x = pos[0]!; p.y = fy + 0.015; p.z = pos[2]!; p.r = r;
     this.puddleMesh.setColorAt(i, col);
@@ -141,7 +150,7 @@ export class MatterFx {
   /** A gas cloud of radius `r` at `pos`, drifting up and with the air. Slot -1 = the oldest. */
   cloud(pos: readonly number[], r: number, col: THREE.Color, life = CLOUD_S, at = -1): void {
     const i = at >= 0 ? at : this.nextCloud;
-    if (at < 0) this.nextCloud = this.nextCloud + 1 >= CLOUDS ? ZONE_SLOTS : this.nextCloud + 1;
+    if (at < 0) this.nextCloud = this.nextCloud + 1 >= CLOUDS ? FREE_CLOUD : this.nextCloud + 1;
     const c = this.clouds[i]!;
     c.on = true; c.t = 0; c.life = life; c.x = pos[0]!; c.y = pos[1]!; c.z = pos[2]!; c.r = r;
     this.cloudVel[i * 3] = rand(-0.25, 0.25); this.cloudVel[i * 3 + 1] = rand(0.1, 0.3); this.cloudVel[i * 3 + 2] = rand(-0.25, 0.25);
@@ -234,6 +243,7 @@ export class MatterFx {
   /** One frame of a payload's flight trail at `p` going `dir` at `speed` m/s (budgeted across shots). */
   trail(p: THREE.Vector3, dir: THREE.Vector3, speed: number, matter: ModelMatter, size: number): void {
     if (this.budget <= 0) return;
+    if (matter.flavour) this.flavour(p, dir, matter, size);
     const fx = this.shared;
     const back = Math.min(2, speed * 0.05);
     const x = p.x - dir.x * size * 0.8, y = p.y - dir.y * size * 0.8, z = p.z - dir.z * size * 0.8;
@@ -267,6 +277,79 @@ export class MatterFx {
   }
 
   /**
+   * The look's trail flavour (conceptlook.ts FLAVOUR_TRAILS) behind a payload: stink wisps and a fly,
+   * drips, sparkles, bubbles, confetti, leaves, feathers, dust, hearts, notes. Budgeted with trail().
+   */
+  private flavour(p: THREE.Vector3, dir: THREE.Vector3, matter: ModelMatter, size: number): void {
+    const fx = this.shared;
+    const x = p.x - dir.x * size, y = p.y - dir.y * size, z = p.z - dir.z * size;
+    const r = Math.random();
+    switch (matter.flavour) {
+      case 'stink':
+        // Green-brown wisps that curl up, now and then a buzzing speck.
+        if (r < 0.35) {
+          this.c.set(matter.colours[0]).lerp(this.c1.setRGB(0.55, 0.62, 0.2), 0.6);
+          fx.smoke.spawn(x, y, z, rand(-0.3, 0.3), rand(0.5, 0.9), rand(-0.3, 0.3), this.c, rand(0.7, 1.1), size * 0.35, -0.2, 1.2, 3);
+          this.budget--;
+        } else if (r < 0.42) {
+          this.c.setRGB(0.08, 0.08, 0.06);
+          fx.sparks.spawn(x + rand(-0.3, 0.3), y + rand(0, 0.3), z + rand(-0.3, 0.3), rand(-2, 2), rand(-1, 1.5), rand(-2, 2), this.c, 0.5, 0.03, 0, 2);
+          this.budget--;
+        }
+        break;
+      case 'drips':
+        if (r < 0.4) { this.c.set(matter.colours[0]); fx.sparks.spawn(x, y - size * 0.5, z, rand(-0.2, 0.2), -0.4, rand(-0.2, 0.2), this.c, 0.7, 0.05, 9, 0.5, 0); this.budget--; }
+        break;
+      case 'sparkle':
+        if (r < 0.4) { this.c.setRGB(1, 1, 0.85); fx.sparks.spawn(x + rand(-0.2, 0.2), y + rand(-0.2, 0.2), z + rand(-0.2, 0.2), 0, 0.2, 0, this.c, 0.35, 0.05, 0, 3); this.budget--; }
+        break;
+      case 'bubbles':
+        if (r < 0.3) { this.c.setRGB(0.75, 0.9, 1); fx.smoke.spawn(x, y, z, rand(-0.3, 0.3), rand(0.4, 0.8), rand(-0.3, 0.3), this.c, rand(0.5, 0.8), size * 0.18, 0, 1, 1); this.budget--; }
+        break;
+      case 'confetti':
+        if (r < 0.35) {
+          this.c.setHSL(Math.random(), 0.85, 0.6);
+          fx.chunks.spawn(x, y, z, rand(-1, 1), rand(0, 1.2), rand(-1, 1), 0.05, 0.005, 0.035, this.c, rand(0.7, 1.1));
+          this.budget--;
+        }
+        break;
+      case 'leaves':
+      case 'feathers':
+        if (r < 0.2) {
+          if (matter.flavour === 'leaves') this.c.setRGB(0.35, 0.6, 0.2); else this.c.set(matter.colours[2]);
+          fx.chunks.spawn(x, y, z, rand(-0.6, 0.6), rand(-0.2, 0.4), rand(-0.6, 0.6), 0.05, 0.006, 0.03, this.c, rand(0.8, 1.3));
+          this.budget--;
+        }
+        break;
+      case 'dust':
+        if (r < 0.3) { this.c.setRGB(0.72, 0.66, 0.55); fx.smoke.spawn(x, y, z, rand(-0.4, 0.4), 0.3, rand(-0.4, 0.4), this.c, 0.6, size * 0.3, -0.3, 1.5, 2); this.budget--; }
+        break;
+      case 'hearts':
+        // Pink pairs side by side that float up (a heart's two lobes).
+        if (r < 0.25) {
+          this.c.setRGB(1, 0.35, 0.6);
+          const vy = rand(0.8, 1.2);
+          fx.sparks.spawn(x - 0.04, y, z, 0, vy, 0, this.c, 0.6, 0.07, -0.5, 1.5);
+          fx.sparks.spawn(x + 0.04, y, z, 0, vy, 0, this.c, 0.6, 0.07, -0.5, 1.5);
+          this.budget -= 2;
+        }
+        break;
+      case 'notes':
+        // Dark note heads that bob up on a little stem of spark.
+        if (r < 0.2) {
+          this.c.set(matter.colours[1]).multiplyScalar(0.4);
+          fx.chunks.spawn(x, y, z, rand(-0.4, 0.4), rand(1, 1.6), rand(-0.4, 0.4), 0.045, 0.035, 0.02, this.c, rand(0.6, 0.9));
+          this.c1.setRGB(1, 1, 0.9);
+          fx.sparks.spawn(x + 0.03, y + 0.06, z, 0, rand(1, 1.6), 0, this.c1, 0.4, 0.025, -1, 1.5);
+          this.budget -= 2;
+        }
+        break;
+      default:
+        break;
+    }
+  }
+
+  /**
    * The sim's zones as puddles (goo, liquid, sticky) or gas clouds (gas), in the payload's
    * colours, besides fx.ts's zone rings. `matter` null hides them. Call once a frame.
    */
@@ -289,6 +372,31 @@ export class MatterFx {
         pud.on = false;
       }
     }
+  }
+
+  /**
+   * Patch puddle `i` (0..MAX_PUDDLES-1) this frame: `d` m across under `pos`, `left` s still to go; null
+   * hides it. It grows in when it appears and fades over its last MATTER_FADE_S.
+   */
+  patchPuddle(i: number, pos: readonly number[] | null, d = 1, col?: THREE.Color, left = 1): void {
+    const k = ZONE_SLOTS + i;
+    const p = this.puddles[k]!;
+    if (!pos) { p.on = false; return; }
+    if (!p.on) this.puddle(pos, d, col ?? this.c.setRGB(1, 1, 1), left + 1, k);
+    if (!p.on) return; // over lava or high in the air
+    p.r = d; p.x = pos[0]!; p.z = pos[2]!;
+    p.life = p.t + Math.max(0, left);
+  }
+
+  /** Patch cloud `i` (0..MAX_CLOUDS-1) this frame: radius `r` at `pos`, `left` s still to go; null hides it. */
+  patchCloud(i: number, pos: readonly number[] | null, r = 1, col?: THREE.Color, left = 1): void {
+    const k = ZONE_SLOTS + i;
+    const c = this.clouds[k]!;
+    if (!pos) { c.on = false; return; }
+    if (!c.on) this.cloud(pos, r, col ?? this.c.setRGB(1, 1, 1), left + 1, k);
+    c.x = pos[0]!; c.y = pos[1]!; c.z = pos[2]!; c.r = r * 0.85;
+    c.life = c.t + Math.max(0, left);
+    this.cloudVel[k * 3] = this.cloudVel[k * 3 + 1] = this.cloudVel[k * 3 + 2] = 0;
   }
 
   update(dt: number): void {

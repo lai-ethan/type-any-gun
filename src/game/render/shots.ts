@@ -46,7 +46,9 @@ import {
 } from './projectile';
 import { impactFx, type ImpactFx } from './impacts';
 import { matterFx, type MatterFx } from './matterfx';
+import { recipeModel } from './conceptlook';
 
+const Y_UP = new THREE.Vector3(0, 1, 0);
 const CAP = LIMITS.maxLive;
 const HOSTILE = '#ff3030';
 const HOSTILE_STREAK = '#ff9a30';
@@ -430,6 +432,18 @@ export class ShotLayer implements ShotDrawer {
         case 'glyph':
           this.drawModel(s, model!, rad, eyeDist, speed, flags, color);
           break;
+        case 'wave': {
+          // A shout or a sound blast: two glowing rings across the flight, widening as the wave does.
+          this.q.setFromUnitVectors(Y_UP, this.dir);
+          for (let w = 0; w < 2; w++) {
+            const k = rad * (1 - 0.3 * w) * (1 + 0.06 * Math.sin(this.time * 30 + w * 2 + s.id));
+            this.p2.copy(this.p).addScaledVector(this.dir, -rad * 0.35 * w);
+            this.sc.set(k, k * 0.6, k);
+            this.m.compose(this.p2, this.q, this.sc);
+            this.put(this.bladeGlow, w ? this.white.copy(color).multiplyScalar(0.6) : this.white.setRGB(1, 1, 1).lerp(color, 0.4));
+          }
+          break;
+        }
         case 'plasma':
         case 'beam': {
           // Core: near-white, stretched along the flight by speed; glow: the shot colour, bigger, pulsing.
@@ -692,7 +706,7 @@ export class ShotLayer implements ShotDrawer {
   /** The themed model for a shot's recipe (cached per recipe). */
   private modelFor(s: Shot): ShotModel {
     let m = modelOf.get(s.recipe);
-    if (!m) { m = shotModelFor(s.recipe.projectile.glyph); modelOf.set(s.recipe, m); }
+    if (!m) { m = recipeModel(s.recipe) ?? shotModelFor(s.recipe.projectile.glyph); modelOf.set(s.recipe, m); }
     return m;
   }
 

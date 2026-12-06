@@ -11,13 +11,18 @@ import type { Emitter, Look, Recipe } from '../../recipe/schema';
 import { familyForEmitterKind, gunFamily, type GunFamily } from './gunfamily';
 
 export type PartShape = 'box' | 'cyl' | 'ring' | 'ball';
-/** primary / secondary: the look's colours (toned toward gunmetal); glow: the accent, emissive; dark: gunmetal; metal: bare steel detail. */
-export type PartPaint = 'primary' | 'secondary' | 'glow' | 'dark' | 'metal';
+/**
+ * primary / secondary: the look's colours (toned toward gunmetal); glow: the accent, emissive; dark: gunmetal;
+ * metal: bare steel detail; white: bone white (teeth, laces), whatever the gun's colours.
+ */
+export type PartPaint = 'primary' | 'secondary' | 'glow' | 'dark' | 'metal' | 'white';
 /**
  * What a part does in the animations: `mag` drops out and back in on reload;
- * `slide` snaps back on each shot. Others just ride the gun.
+ * `slide` snaps back on each shot; `snap` jumps up and forward on each shot (a jaw biting);
+ * `thrust` shoots forward and up on each shot (a kick, a punch); `payload` stands in for what the hand
+ * holds (GunView swaps in the payload's own model when it has one). Others just ride the gun.
  */
-export type PartRole = 'mag' | 'slide';
+export type PartRole = 'mag' | 'slide' | 'snap' | 'thrust' | 'payload';
 
 export interface PartSpec {
   shape: PartShape;
@@ -394,16 +399,20 @@ function saw(_e: Emitter): GunLayout {
   };
 }
 
-/** Fist: a big padded glove on the end of a sleeve, knuckles forward (the glove is the hand). */
+/**
+ * Fist: one big padded boxing glove on the end of a sleeve, knuckles forward (the glove is the hand).
+ * Rounded and overlapping so it reads as a single glove: the mitt, the knuckle roll and the thumb are
+ * one colour and merge into each other, the cuff hugs the mitt's back. The glove punches out on a hit.
+ */
 function fist(_e: Emitter): GunLayout {
+  const T = 'thrust' as const;
   return {
     parts: [
-      part('box', [0.1, 0.09, 0.11], [0, 0, -0.04], 'primary'), // fist
-      part('box', [0.104, 0.05, 0.03], [0, 0.012, -0.1], 'primary', [0, 0, 0], 0, 'slide'), // knuckle pad
-      part('box', [0.03, 0.05, 0.06], [-0.055, -0.005, -0.04], 'primary', [0, 0.2, 0]), // thumb
-      part('box', [0.106, 0.012, 0.09], [0, 0.046, -0.04], 'glow'), // stitched seam
-      part('box', [0.09, 0.08, 0.06], [0, -0.01, 0.04], 'secondary'), // cuff
-      part('box', [0.02, 0.06, 0.004], [0.0, 0.0, 0.072], 'metal'), // laces
+      part('ball', [0.058, 0.05, 0.068], [0, 0, -0.045], 'primary', [0, 0, 0], 0, T), // mitt
+      part('ball', [0.056, 0.04, 0.032], [0, 0.012, -0.095], 'primary', [0, 0, 0], 0, T), // knuckle roll
+      part('ball', [0.022, 0.032, 0.046], [-0.048, -0.012, -0.05], 'primary', [0, 0.25, 0.3], 0, T), // thumb, tucked along the side
+      part('cyl', [0.05, 0.05, 0.046], [0, -0.006, 0.03], 'secondary', [Math.PI / 2, 0, 0], 0, T), // cuff
+      part('box', [0.016, 0.04, 0.004], [0, 0.02, 0.012], 'white', [0.5, 0, 0], 0, T), // laces
       part('box', [0.08, 0.08, 0.2], [0.01, -0.09, 0.12], 'dark', [-0.9, 0, 0]), // sleeve down off the bottom edge
     ],
     muzzle: [0, 0.01, -0.12],

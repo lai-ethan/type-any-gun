@@ -70,9 +70,19 @@ export function explosive(r: Pick<Recipe, 'rules'> | undefined): boolean {
     && (x.trigger === 'onHit' || x.trigger === 'onExpire' || x.trigger === 'onBounce'));
 }
 
-/** The weapon family for a gun: name words first, then what it does, then the look's body. */
-export function gunFamily(look: Pick<Look, 'body'> & Partial<Pick<Look, 'name'>>, e: Pick<Emitter, 'kind' | 'rate' | 'kick' | 'count'>,
+const HOLD_FAMILIES = new Map<string, GunFamily>();
+/** A concept hold (Look.hold) and the family it is drawn as (holdfamilies.ts registers them). */
+export function registerHoldFamily(hold: string, family: GunFamily): void {
+  HOLD_FAMILIES.set(hold, family);
+}
+
+/** The weapon family for a gun: the concept's hold first, then name words, then what it does, then the look's body. */
+export function gunFamily(look: Pick<Look, 'body'> & Partial<Pick<Look, 'name' | 'hold'>>, e: Pick<Emitter, 'kind' | 'rate' | 'kick' | 'count'>,
   recipe?: Pick<Recipe, 'rules'>): GunFamily {
+  const held = look.hold ? HOLD_FAMILIES.get(look.hold) : undefined;
+  // Bare hands that hit rather than throw are a fist.
+  if (held === 'hands' && e.kind === 'melee') return 'fist';
+  if (held) return held;
   const name = look.name ?? '';
   for (const [fam, re] of WORD_FAMILY) if (re.test(name)) return fam;
   // A melee body (a hammer, a fist, a chainsaw, a blade) is what is held, whatever it emits.

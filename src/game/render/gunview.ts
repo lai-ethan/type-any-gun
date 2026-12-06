@@ -30,10 +30,15 @@
 // those parts out and flies the new gun's parts in from off-screen.
 
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Emitter, Look, Recipe } from '../../recipe/schema';
 import type { SimEvent } from '../../sim/types';
 import { armLayout, gunLayout, type PartSpec } from './gunparts';
 import { gunFamily, type GunFamily } from './gunfamily';
+import { HELD_PAYLOAD } from './holdfamilies';
+import { recipeModel } from './conceptlook';
+import { modelGeometries } from './shotmesh';
+import type { ShotModel } from './shotmodels';
 import { accentOf, gunMaterialColors } from './gunmats';
 import { VIEW_ANCHOR, VIEW_SCALE, VIEW_TURN } from './viewbounds';
 import { colorOf, type GunDrawer } from './scene';
@@ -52,7 +57,7 @@ const ANCHOR = new THREE.Vector3(...VIEW_ANCHOR);
 const ANCHOR_TURN = new THREE.Euler(...VIEW_TURN);
 const ANCHOR_SCALE = VIEW_SCALE;
 /** Arm paints: glove, cuff, sleeve (the same for every gun). */
-const ARM_PAINT: Record<PartSpec['paint'], number> = { dark: 0x1c1f24, secondary: 0x4a5462, primary: 0x323944, glow: 0x55606e, metal: 0x6a717c };
+const ARM_PAINT: Record<PartSpec['paint'], number> = { dark: 0x1c1f24, secondary: 0x4a5462, primary: 0x323944, glow: 0x55606e, metal: 0x6a717c, white: 0xf2efe4 };
 /**
  * What the gun reads of the player's movement (a subset of player.ts PlayerMotion).
  * `bobPhase` (player.ts: π per footstep) ties the gun's bob to the feet.
@@ -107,6 +112,24 @@ interface Part {
   /** Per-part phase for the hover wobble while assembling. */
   phase: number;
   role: PartSpec['role'];
+}
+
+/** The size a held payload is drawn at, m (models fit the unit sphere). */
+export const HELD_SIZE = 0.06;
+const heldGeo = new WeakMap<ShotModel, THREE.BufferGeometry>();
+let heldMat: THREE.MeshLambertMaterial | null = null;
+/** A payload model as one mesh for the hand (lit and glow parts together; geometry cached per model). */
+function heldMesh(m: ShotModel): THREE.Mesh {
+  let g = heldGeo.get(m);
+  if (!g) {
+    const { lit, glow } = modelGeometries(m);
+    g = lit && glow ? mergeGeometries([lit, glow]) ?? lit : lit ?? glow ?? new THREE.SphereGeometry(1, 8, 6);
+    heldGeo.set(m, g);
+  }
+  heldMat ??= new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, emissive: 0x111111 });
+  const mesh = new THREE.Mesh(g, heldMat);
+  mesh.scale.setScalar(HELD_SIZE);
+  return mesh;
 }
 
 interface Thrown { mesh: THREE.Mesh; vel: THREE.Vector3; axis: THREE.Vector3; rate: number; left: number }
@@ -286,7 +309,7 @@ export class GunView implements GunDrawer {
    * Builds the gun in view. `recipe` (optional) lets the rules pick the family (an
    * exploding shot is a launcher) and the accent (an element's colour).
    */
-  build(look: Look, emitter: Emitter, recipe?: Pick<Recipe, 'rules'>): void {
+  build(look: Look, emitter: Emitter, recipe?: Pick<Recipe, 'rules'> & Partial<Pick<Recipe, 'projectile'>>): void {
     this.throwOut();
     this.family = gunFamily(look, emitter, recipe);
     this.assembleS = 0;
@@ -318,6 +341,7 @@ export class GunView implements GunDrawer {
         case 'secondary': return new THREE.MeshStandardMaterial({ color: pal.secondary, flatShading: true, roughness: 0.4, metalness: 0.4 });
         case 'glow': return new THREE.MeshStandardMaterial({ color: pal.accent, emissive: pal.accent, emissiveIntensity: 0.9, flatShading: true });
         case 'metal': return new THREE.MeshStandardMaterial({ color: pal.metal, flatShading: true, roughness: 0.28, metalness: 0.8 });
+        case 'white': return new THREE.MeshStandardMaterial({ color: 0xf4f1e6, emissive: 0x2a2822, flatShading: true, roughness: 0.3, metalness: 0 });
         default: return new THREE.MeshStandardMaterial({ color: DARK, flatShading: true, roughness: 0.35, metalness: 0.6 });
       }
     };
@@ -335,8 +359,11 @@ export class GunView implements GunDrawer {
     const layout = gunLayout(look, emitter, recipe, this.family);
     this.rig.scale.setScalar(layout.scale);
     this.muzzle.position.set(...layout.muzzle);
-    const n = layout.parts.length;
-    this.parts = layout.parts.map((spec, i) => {
+    // Bare hands hold the payload itself: its own model in place of the stand-in.
+    const held = this.family === 'hands' && recipe?.projectile ? recipeModel({ projectile: recipe.projectile, look }) : null;
+    const specs = held ? layout.parts.filter((p) => p.role !== 'payload') : layout.parts;
+    const n = specs.length + (held ? 1 : 0);
+    this.parts = specs.map((spec, i) => {
       const mesh = new THREE.Mesh(GEO[spec.shape], paint(spec.paint));
       mesh.scale.set(...spec.size);
       const restPos = new THREE.Vector3(...spec.pos);
@@ -353,6 +380,19 @@ export class GunView implements GunDrawer {
         spinAxis: spec.shape === 'ring' ? Z_AXIS : Y_AXIS, phase: rand(0, Math.PI * 2), role: spec.role,
       };
     });
+    if (held) {
+      const mesh = heldMesh(held);
+      const restPos = new THREE.Vector3(...HELD_PAYLOAD);
+      const restQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.3, -0.6, 0));
+      const awayPos = new THREE.Vector3(rand(-0.2, 0.9), rand(-1.1, -0.6), rand(0.1, 0.6));
+      const awayQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(rand(-3, 3), rand(-3, 3), rand(-3, 3)));
+      mesh.position.copy(awayPos);
+      this.rig.add(mesh);
+      this.parts.push({
+        mesh, restPos, restQuat, awayPos, awayQuat, p: new Spring(PART_K, PART_C), delay: FLY_IN_STAGGER_S,
+        spin: 0.8, spinAngle: 0, spinAxis: Y_AXIS, phase: rand(0, Math.PI * 2), role: 'payload',
+      });
+    }
     for (const part of this.parts) part.p.target = 1;
   }
 
@@ -621,6 +661,12 @@ export class GunView implements GunDrawer {
       }
       if (part.role === 'slide') part.mesh.position.z += Math.min(0.05, Math.max(0, this.slide.x * 0.25) + this.pumpX * 0.045);
       else if (part.role === 'mag') part.mesh.position.y += this.mag.x * 0.3 + this.magX;
+      else if (part.role === 'snap' || part.role === 'thrust') {
+        // A bite closes the jaw up and forward; a kick or a punch drives out ahead and a little up.
+        const s = Math.max(0, this.slide.x);
+        if (part.role === 'snap') { part.mesh.position.y += Math.min(0.06, s * 1.5); part.mesh.position.z -= Math.min(0.03, s * 0.6); }
+        else { part.mesh.position.z -= Math.min(0.14, s * 3); part.mesh.position.y += Math.min(0.04, s * 0.8); }
+      }
       if (part.spin !== 0) {
         part.spinAngle += part.spin * dt * (1 + 4 * this.charge);
         part.mesh.quaternion.multiply(this.q.setFromAxisAngle(part.spinAxis, part.spinAngle));
