@@ -1339,7 +1339,8 @@ export class RobotLayer {
     const yaw = Math.atan2(dx, dz);
     const w = BAR_W * Math.max(1, d / 14);
     const h = BAR_H * Math.max(1, d / 14);
-    const y = p.y + r.hm * r.root.scale.x + 0.22 + h;
+    // The root stands at the hit centre (hover over the ground): the bar goes just over the rig's own top.
+    const y = p.y - r.hover + r.hm * r.root.scale.x + 0.22 + h;
     const frac = Math.max(0, Math.min(1, tg.hp / tg.maxHp));
     this.q.setFromAxisAngle(Y_AXIS, yaw);
     this.v.set(p.x, y, p.z);
