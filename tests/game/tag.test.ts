@@ -54,3 +54,27 @@ describe('debug.spawn', () => {
     expect(() => debugSpawn(fresh(), 'chaser', 0, 0, 1, 'legendary')).toThrow(/unknown rank: legendary/);
   });
 });
+
+import { grantSave, resetSaveData } from '../../src/game/tag';
+import { freshSave, profileOf, startRun, grantPerk, PERKS } from '../../src/game/progress/index';
+
+describe('debug grants', () => {
+  it('grantSave adds XP, lifts to a level, and unlocks + equips a chip', () => {
+    const s = freshSave();
+    expect(grantSave(s, { xp: 50 }).xp).toBe(s.xp + 50);
+    expect(profileOf(grantSave(s, { level: 6 })).level).toBe(6);
+    const c = grantSave(s, { chip: 'buffer' });
+    expect(profileOf(c).level).toBeGreaterThanOrEqual(4);
+    expect(c.loadout.chips).toContain('buffer');
+    expect(() => grantSave(s, { chip: 'nope' })).toThrow();
+    expect(resetSaveData()).toEqual(freshSave());
+  });
+
+  it('grantPerk stacks one perk up to its max and refolds the mods', () => {
+    const perk = PERKS[0]!;
+    let p = startRun({ seed: 1 });
+    for (let i = 0; i < perk.maxStacks + 2; i++) p = grantPerk(p, perk.id);
+    expect(p.perks[perk.id]).toBe(perk.maxStacks);
+    expect(() => grantPerk(p, 'nope')).toThrow();
+  });
+});

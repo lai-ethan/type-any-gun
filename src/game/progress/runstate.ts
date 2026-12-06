@@ -236,6 +236,14 @@ function refold(p: RunProgress, perks: Record<string, number>): RunProgress {
   return { ...p, perks, mods, health, rerolls: p.rerolls + extraRerolls };
 }
 
+/** Adds one stack of perk `id` outside a draft (window.__tag.debug.grant), up to its max stacks. */
+export function grantPerk(p: RunProgress, id: string): RunProgress {
+  const perk = PERK_BY_ID.get(id);
+  if (!perk) throw new Error(`unknown perk ${id}`);
+  const n = Math.min(perk.maxStacks, (p.perks[id] ?? 0) + 1);
+  return refold(p, { ...p.perks, [id]: n });
+}
+
 /** Takes perk `id` from the open draft. */
 export function pickPerk(p: RunProgress, id: string): RunProgress {
   if (p.phase !== 'draft' || !p.draft) throw new Error('no draft open');

@@ -8,6 +8,32 @@ import type { EnemyRank, FireInput } from '../sim/types';
 import type { MoveInput } from './player';
 import { DUMMY_HP, DUMMY_RADIUS } from './range';
 import type { RunState } from './run';
+import { CHIP_BY_ID, UNLOCK_TRACK, freshSave, legalLoadout, profileOf, xpForLevel, type NodeType, type SaveData } from './progress/index';
+
+/** debug.grant: what to give. xp/level/chip go to the save; scrap/perk to the run in progress. */
+export interface Grant { xp?: number; scrap?: number; perk?: string; chip?: string; level?: number }
+
+/**
+ * The save after a grant: `xp` added, at least `level`'s XP, and `chip` unlocked (the
+ * level that unlocks it) and equipped if it fits. Pure (main.ts writes it).
+ */
+export function grantSave(save: SaveData, g: Grant): SaveData {
+  let xp = save.xp + Math.max(0, Math.round(g.xp ?? 0));
+  if (g.level !== undefined) xp = Math.max(xp, xpForLevel(Math.max(1, Math.round(g.level))));
+  let out: SaveData = { ...save, xp };
+  if (g.chip !== undefined) {
+    if (!CHIP_BY_ID.has(g.chip)) throw new Error(`unknown chip: ${g.chip}`);
+    let lv = 0;
+    for (const [l, us] of Object.entries(UNLOCK_TRACK)) if (us.some((u) => u.kind === 'chip' && u.id === g.chip)) lv = Number(l);
+    if (lv > 0) out = { ...out, xp: Math.max(out.xp, xpForLevel(lv)) };
+    if (profileOf(out).chips.has(g.chip) && !out.loadout.chips.includes(g.chip)) out = { ...out, loadout: { ...out.loadout, chips: [...out.loadout.chips, g.chip] } };
+    out = { ...out, loadout: legalLoadout(out) };
+  }
+  return out;
+}
+
+/** debug.resetSave: a fresh save. */
+export const resetSaveData = (): SaveData => freshSave();
 
 export type Mode = 'run' | 'range';
 export interface DebugInput { fwd: number; right: number; jump: boolean; dash: boolean; crouch: boolean; /** Same as crouch. */ slide: boolean; fire: boolean; reload: boolean; yaw: number; pitch: number }
@@ -24,6 +50,10 @@ export interface Tag {
   state(): {
     room: number; pips: number; live: number; phase: string; mode: Mode; enemies: number;
     score: number; combo: number; bestCombo: number; modifiers: string[];
+    /** The progression: act 1–3, step 0–4 (5 = the boss), the node being played (null on a screen), scrap, perks (id → stacks), pilot level. */
+    act: number; step: number; node: string | null; scrap: number; perks: Record<string, number>; level: number;
+    /** The screen up ('hangar', 'map', 'draft', 'workshop', 'rest', 'cache', 'pause', 'end', or ''). */
+    screen: string;
   };
   /** For automated checks; no effect unless called. */
   debug: {
@@ -59,6 +89,14 @@ export interface Tag {
     die(): void;
     /** Draws every living enemy's weak point (the sim's head zone) as a wire sphere, to check against the robots' heads. */
     headZones(on: boolean): void;
+    /** Gives XP / a pilot level / a chip (to the save, written) and scrap / a perk (to the run in progress). */
+    grant(g: Grant): void;
+    /** Jumps the run to a node of `type` in the current act (a combat room starts; a cache, workshop or rest opens its screen). */
+    node(type: NodeType, step?: number): void;
+    /** Starts act `act`'s boss now (keeps the gun and pips). */
+    boss(act: 1 | 2 | 3): void;
+    /** Replaces the save with a fresh one (written) and goes back to the hangar. */
+    resetSave(): void;
   };
 }
 
