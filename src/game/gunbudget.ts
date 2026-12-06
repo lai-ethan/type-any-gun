@@ -10,9 +10,9 @@
 //   ledger   composeBudget of each edit onto the gun before it, so every costly word keeps its row.
 // Pure: no DOM, no clock.
 
-import { composeBudget, rescale, type Budget } from '../balance/ledger';
+import { composeBudget, rescale, withoutReplaced, type Budget } from '../balance/ledger';
 import { boundsFor } from '../balance/classes';
-import { CHARGE_DAMAGE_MAX, LIMITS, normalize, type Recipe } from '../recipe/schema';
+import { CHARGE_DAMAGE_MAX, LIMITS, UNDO_DEPTH, normalize, type Recipe } from '../recipe/schema';
 import type { StatKey } from '../interpret/stats';
 
 /** Budget each edit grants (a share of the gun's budget). */
@@ -134,10 +134,32 @@ export function pinsAfter(old: Pins | null | undefined, before: Recipe | null | 
  * tuning) its words take their share and the gun before keeps the rest, so an edit that costs no more than its
  * tuning leaves every earlier row where it was. Budgets are kept at BUDGET_TOTAL × tuningMul; the panel rescales.
  */
-export function nextLedger(prev: Budget | null, result: Budget | undefined, edit: boolean, total: number): Budget | null {
-  if (!result) return edit && prev ? rescale(prev, Math.round(total)) : null;
+export function nextLedger(prev: Budget | null, result: Budget | undefined, edit: boolean, total: number, replaced: readonly string[] = []): Budget | null {
+  if (!result) return edit && prev ? rescale(withoutReplaced(prev, replaced), Math.round(total)) : null;
   const at = rescale(result, Math.round(total));
-  return edit ? composeBudget(prev, at) : at;
+  return edit ? composeBudget(prev, at, replaced) : at;
+}
+
+/** interpret() read the text as "undo" and went back to the gun before the last change (edits.ts). */
+export function wasUndo(result: { readNotes: readonly string[] }): boolean {
+  return result.readNotes.includes('undid the last change');
+}
+
+/**
+ * The gun states an "undo" can go back to, newest last (at most UNDO_DEPTH, as Recipe.undo keeps): each one
+ * is the gun exactly as it was armed and priced before an edit, so undo restores it rather than re-deriving it.
+ */
+export class GunHistory<T> {
+  private states: T[] = [];
+  push(s: T): void {
+    this.states.push(s);
+    if (this.states.length > UNDO_DEPTH) this.states.shift();
+  }
+  pop(): T | undefined { return this.states.pop(); }
+  /** The newest state, left in place. */
+  peek(): T | undefined { return this.states[this.states.length - 1]; }
+  clear(): void { this.states = []; }
+  get size(): number { return this.states.length; }
 }
 
 /** A ledger shown at `total` (the room's budget × tuning, in display points). */

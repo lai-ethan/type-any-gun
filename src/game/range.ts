@@ -15,7 +15,7 @@ import { RANGE_ROOM, armFor } from './arm';
 import { BUDGET_TOTAL, type Budget } from '../balance/ledger';
 import { budgetForRoom } from '../balance/budget';
 import { calibrate } from '../balance/range';
-import { applyPins, ledgerAt, nextLedger, pinsAfter, tuningMul, typedChargeS, type Pins } from './gunbudget';
+import { GunHistory, applyPins, ledgerAt, nextLedger, pinsAfter, tuningMul, typedChargeS, wasUndo, type Pins } from './gunbudget';
 import { budgetPanel } from './hudmodel';
 import type { Hud } from './hud';
 import { PLAYER } from './player';
@@ -64,6 +64,8 @@ export class Range {
   private shown: { result: InterpretResult; text: string; before: Recipe | null; after: Recipe; tuning: number } | null = null;
   private edits = 0;
   private pins: Pins = {};
+  /** The gun as it was armed and priced before each edit: what "undo" restores. */
+  private readonly history = new GunHistory<{ armed: Recipe; ledger: Budget | null; edits: number; pins: Pins }>();
   private readonly deps: RangeDeps;
   /** Home spot (and path) by dummy id, and the sim time each dead one was first seen dead. */
   private readonly homes = new Map<number, RangeDummy>();
@@ -101,6 +103,7 @@ export class Range {
     this.shown = null;
     this.edits = 0;
     this.pins = {};
+    this.history.clear();
     const p = this.sim.player;
     p.pos = [...this.layout.playerStart];
     p.vel = [0, 0, 0];
@@ -173,6 +176,20 @@ export class Range {
       // Priced as room 1, with the gun's tuning; the asked numbers kept (gunbudget.ts).
       const edit = previous !== undefined;
       const before = edit ? this.sim.recipe : null;
+      // "undo": the gun exactly as it was armed and priced before the last change.
+      const undo = edit && wasUndo(result) ? this.history.pop() : undefined;
+      if (undo) {
+        this.sim.setRecipe(undo.armed);
+        built = true;
+        this.ledger = undo.ledger;
+        this.edits = undo.edits;
+        this.pins = undo.pins;
+        this.shown = { result, text: gunText, before, after: this.sim.recipe, tuning: 0 };
+        this.prompts.push(gunText);
+        this.deps.on?.onGun?.(this.sim.recipe);
+        return { ...result, recipe: this.sim.recipe };
+      }
+      const prior = { armed: this.sim.recipe, ledger: this.ledger, edits: this.edits, pins: this.pins };
       const edits = edit ? this.edits + 1 : 0;
       const oldPins = edit ? this.pins : {};
       const charge = typedChargeS(gunText);
@@ -181,7 +198,9 @@ export class Range {
       const pins = pinsAfter(oldPins, before, armAt(oldPins), asked);
       this.sim.setRecipe(armAt(pins));
       built = true;
-      this.ledger = nextLedger(edit ? this.ledger : null, result.budget, edit && this.ledger !== null, BUDGET_TOTAL * tuningMul(edits));
+      if (edit) this.history.push(prior);
+      else this.history.clear();
+      this.ledger = nextLedger(edit ? this.ledger : null, result.budget, edit && this.ledger !== null, BUDGET_TOTAL * tuningMul(edits), result.replaced ?? []);
       this.edits = edits;
       this.pins = pins;
       this.shown = { result, text: gunText, before, after: this.sim.recipe, tuning: edit ? tuningMul(edits) - tuningMul(edits - 1) : 0 };

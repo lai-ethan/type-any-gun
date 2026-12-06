@@ -167,8 +167,9 @@ export function priceItems(gun: Recipe, base: { words: string; became: string },
  * every costly word the player has typed keeps its own row ("shotgun (base)", "huge", "infinite ammo", then the
  * edit's own words). Rows with the same words are summed. Without `prev` the edit's budget is returned as it is.
  */
-export function composeBudget(prev: Budget | null | undefined, edit: Budget): Budget {
+export function composeBudget(prevIn: Budget | null | undefined, edit: Budget, replaced: readonly string[] = []): Budget {
   const baseAt = edit.items.findIndex((it) => it.base);
+  const prev = prevIn ? withoutReplaced(prevIn, replaced) : prevIn;
   if (!prev || prev.items.length === 0 || baseAt < 0) return edit;
   const slice = edit.items[baseAt]!.cost;
   const pTotal = prev.items.reduce((a, it) => a + it.cost, 0);
@@ -183,6 +184,33 @@ export function composeBudget(prev: Budget | null | undefined, edit: Budget): Bu
   const total = edit.total;
   for (const it of rows) it.share = Math.min(1, Math.abs(it.cost) / total);
   return { total, spent: Math.min(total, rows.reduce((a, it) => a + it.cost, 0)), items: rows };
+}
+
+/** A word's stem for matching an idea to the words that bought it ("bees" ~ "bee", "explosions" ~ "explosive"). */
+const stem = (w: string): string => w.toLowerCase().replace(/[^a-z]/g, '').replace(/ing$/, '').replace(/s$/, '').slice(0, 4);
+
+/** The row's words name one of `ideas` (what an edit replaced: "revolver", "bees", "homing"). */
+export function rowNames(words: string, ideas: readonly string[]): boolean {
+  const ws = words.split(/[\s-]+/).map(stem).filter((w) => w.length >= 3);
+  return ideas.some((idea) => idea.split(/[\s-]+/).map(stem).filter((w) => w.length >= 3).some((x) => ws.includes(x)));
+}
+
+/**
+ * `b` without the rows of ideas an edit replaced (interpret()'s `replaced`): their cost is not shown as a
+ * stale row; composeBudget hands it to the rows that are left. A base row that went is
+ * renamed "the gun before"; when every row went the edit's own base row stands for the gun before.
+ */
+export function withoutReplaced(b: Budget, replaced: readonly string[]): Budget {
+  if (replaced.length === 0) return b;
+  const items = b.items.filter((it) => !rowNames(it.words, replaced));
+  if (items.length === b.items.length) return b;
+  // The base gun went ("make it a crossbow" on a revolver): what the rest of the gun before kept is its
+  // plain base, not the old weapon's name.
+  const oldBase = b.items.find((it) => it.base);
+  if (items.length > 0 && oldBase && !items.some((it) => it.base)) {
+    items.unshift({ ...oldBase, words: 'the gun before', became: 'what your gun kept from before this change' });
+  }
+  return { total: b.total, spent: Math.min(b.total, items.reduce((a, it) => a + it.cost, 0)), items };
 }
 
 /** The budget at another total (a later act's bigger budget): every item scaled, still summing to it. */

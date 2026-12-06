@@ -36,7 +36,7 @@ import { bossBrain } from '../sim/bosses';
 import { NEUTRAL_TUNE, PICKUP_KINDS, addDrop, worldOf, type DropKind, type RunTune } from '../sim/world';
 import { armFor, type Calibrator } from './arm';
 import { BUDGET_TOTAL, type Budget } from '../balance/ledger';
-import { applyPins, ledgerAt, nextLedger, pinsAfter, tuningMul, typedChargeS, type Pins } from './gunbudget';
+import { GunHistory, applyPins, ledgerAt, nextLedger, pinsAfter, tuningMul, typedChargeS, wasUndo, type Pins } from './gunbudget';
 import { budgetPanel } from './hudmodel';
 import type { Hud } from './hud';
 import type { BodyMods } from './player';
@@ -355,6 +355,11 @@ export function lavaEdge(w: number): Telegraph[] {
   return [line([x0, y, z0], [x0, y, z1]), line([x1, y, z0], [x1, y, z1]), line([x0, y, z0], [x1, y, z0]), line([x0, y, z1], [x1, y, z1])];
 }
 
+/** The gun before an edit, as the run held it: what "undo" restores. */
+interface RunGunState {
+  typed: Recipe; armed: Recipe; roomBudget: number; ledger: Budget | null; pins: Pins; boost: EditBoost; edits: number;
+}
+
 export class Run {
   state: RunState;
   sim!: Sim;
@@ -382,6 +387,8 @@ export class Run {
   private pins: Pins = {};
   /** The shot's damage × this over calibration, so an edit never makes the gun weaker (EDIT_DAMAGE_FLOOR); 1 until one needed it. */
   private boost: EditBoost = NO_BOOST;
+  /** The gun as it was armed and priced before each edit, so "undo" puts back exactly that (newest last). */
+  private readonly history = new GunHistory<RunGunState>();
   /** The typed gun as interpreted, before calibration: each room arms it at its own budget. */
   private typed: Recipe = normalize(STARTER);
   /** A gun has been typed this run (the starter is held until then). */
@@ -445,6 +452,7 @@ export class Run {
     this.edits = 0;
     this.pins = {};
     this.boost = NO_BOOST;
+    this.history.clear();
     if (this.active) this.deps.hud.setBudget(null);
     this.begin(seed, opts);
     if (this.progress.phase === 'room') this.enterCombat(true);
@@ -533,6 +541,7 @@ export class Run {
     const edits = t === '' ? this.edits : edit ? this.edits + 1 : 0;
     let pins: Pins = this.pins;
     let boost: EditBoost = t === '' || edit ? this.boost : NO_BOOST;
+    let undo: RunGunState | undefined;
     try {
       result = t === '' ? { recipe: current, via: 'matcher', ms: 0, coverage: 1, modelMs: null, unreadWords: [], readNotes: [] }
         : await (this.deps.interpret ?? interpretText)(t, from === 'typing' ? undefined : current, this.deps.interpretDeps);
@@ -543,10 +552,16 @@ export class Run {
         const asked = [...(result.asked ?? []), ...(charge !== undefined ? [{ stat: 'charge' as const, factor: 1, set: charge }] : [])];
         pins = pinsAfter(oldPins, edit ? before : null, first, asked);
       }
-      recipe = this.armAt(result.recipe, edits, pins, boost);
+      // "undo": the gun exactly as it was armed and priced before the last change, not a re-reading of it.
+      undo = t !== '' && edit && wasUndo(result) ? this.history.peek() : undefined;
+      if (undo) {
+        pins = undo.pins;
+        boost = undo.boost;
+        recipe = undo.roomBudget === this.roomBudget() ? undo.armed : this.armAt(undo.typed, undo.edits, undo.pins, undo.boost);
+      } else recipe = this.armAt(result.recipe, edits, pins, boost);
       // An edit never makes the gun feel weaker: when what it added was paid for out of the shot's damage,
       // the shot gets its punch back (editBoost; the run's boosts all told stop at EDIT_BOOST_MAX).
-      if (t !== '' && edit && before) {
+      if (!undo && t !== '' && edit && before) {
         const more = editBoost(before, recipe);
         const eff = effectBoost(before, recipe);
         if (more > 1 || Object.keys(eff).length > 0) {
@@ -570,11 +585,25 @@ export class Run {
     if (gen !== this.generation || this.state.phase !== 'building') return { ...result, recipe };
 
     this.pending = null;
-    if (t !== '') {
+    if (t !== '' && undo) {
+      this.history.pop();
+      this.edits = undo.edits;
+      this.pins = undo.pins;
+      this.boost = undo.boost;
+      this.ledger = undo.ledger;
+      this.shown = { result, text: t, before, after: recipe, tuning: 0 };
+      this.state.prompts.push(t);
+      this.typed = undo.typed;
+      this.tally({ t: 'prompt', text: t, act: this.progress.act, first: false });
+    } else if (t !== '') {
+      if (!edit) this.history.clear();
+      else if (this.gunTyped) {
+        this.history.push({ typed: this.typed, armed: this.sim.recipe, roomBudget: this.roomBudget(), ledger: this.ledger, pins: this.pins, boost: this.boost, edits: this.edits });
+      }
       this.edits = edits;
       this.pins = pins;
       this.boost = boost;
-      this.ledger = nextLedger(this.ledger, result.budget, edit && this.ledger !== null, BUDGET_TOTAL * tuningMul(edits));
+      this.ledger = nextLedger(this.ledger, result.budget, edit && this.ledger !== null, BUDGET_TOTAL * tuningMul(edits), result.replaced ?? []);
       this.shown = { result, text: t, before: edit ? before : null, after: recipe, tuning: edit ? tuningMul(edits) - tuningMul(edits - 1) : 0 };
       this.state.prompts.push(t);
       this.typed = result.recipe;
