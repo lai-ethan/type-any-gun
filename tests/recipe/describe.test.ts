@@ -29,6 +29,32 @@ function worstCase(offset: number): Recipe {
   };
 }
 
+group('describe: spawn children said plainly', () => {
+  const spawnOf = (child: Recipe, count = 1): Recipe => ({
+    ...STARTER, rules: [{ trigger: 'onEmpty', effect: { kind: 'spawn', power: 0.5, radius: 0, durationS: 0, count, child }, everyS: 1 }],
+  });
+  const shot = (p: Partial<Recipe['projectile']>): Recipe => ({ ...STARTER, projectile: { ...STARTER.projectile, ...p } });
+
+  it('a child that is one shot bigger than the parent\'s is a big shot', () => {
+    expect(describe(spawnOf(shot({ size: 0.6 })))).toBe('Fires single shots; when empty, fires one big shot.');
+    expect(describe(spawnOf(shot({ size: 0.6 }), 2))).toBe('Fires single shots; when empty, fires 2 big shots.');
+  });
+
+  it('an orbiting child circles you', () => {
+    expect(describe(spawnOf(shot({ size: 0.07, flight: ['orbiting'] })))).toBe('Fires single shots; when empty, releases a shot that circles you.');
+    expect(describe(spawnOf(shot({ size: 0.07, flight: ['orbiting'] }), 3))).toBe('Fires single shots; when empty, releases 3 shots that circle you.');
+  });
+
+  it('a single emoji child is named by its emoji', () => {
+    expect(describe(spawnOf(shot({ size: 0.07, shape: 'glyph', glyph: '🐟' })))).toBe('Fires single shots; when empty, releases a 🐟.');
+    expect(describe(spawnOf(shot({ size: 0.07, shape: 'glyph', glyph: '🐟' }), 3))).toBe('Fires single shots; when empty, releases 3 🐟.');
+  });
+
+  it('any other child is still a mini gun', () => {
+    expect(describe(spawnOf(shot({ size: 0.07 })))).toBe('Fires single shots; when empty, spawns a mini pistol.');
+  });
+});
+
 group('describe', () => {
   it('names the shape of fire and the main effect', () => {
     const d = describe(shotgunOfShotguns);

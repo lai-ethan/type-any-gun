@@ -12,6 +12,7 @@ import { applyEdit, type RecipeEdit } from '../recipe/edit';
 import {
   LIMITS, STARTER, normalize, type Emitter, type Flight, type Look, type Projectile, type Recipe, type Rule, type Trigger,
 } from '../recipe/schema';
+import { BEAM_LIFE_S } from '../sim/sim';
 import {
   ARCHETYPES, GLYPHS, GUN_WORDS, LEXICON, ORBIT, THEME_EFFECTS, THEME_GLYPHS, THEME_LOOKS, fx, type LexiconEntry,
 } from './lexicon';
@@ -60,8 +61,6 @@ const MAX_TOKENS = 200;
 const EMBED_MIN_COSINE = 0.45;
 const EMBED_MAX_WORDS = 16;
 const CHILD_SCALE = 0.5;
-/** Beam shots live at most this long in the sim (src/sim/sim.ts BEAM_LIFE_S). */
-const BEAM_LIFE_S = 0.15;
 /** Every beam reaches at least this far: its speed is raised to BEAM_REACH_M / BEAM_LIFE_S. */
 const BEAM_REACH_M = 12.75;
 /** A gun that fires one shot at a time never has a wider cone than this. */
@@ -153,7 +152,7 @@ export const CONDITIONS: readonly Condition[] = [
   { trigger: 'onEmpty', example: 'explodes when it is empty',
     re: /\b(?:(?:when|if|once|whenever)\s+(?:it|its|the\s+gun|the\s+magazine|my\s+magazine|the\s+mag|the\s+clip|i|im)\s+(?:is\s+|runs\s+|am\s+|run\s+|goes\s+|go\s+)?(?:empty|out\s+of\s+(?:ammo|bullets)|dry)|(?:when|if)\s+(?:empty|out\s+of\s+ammo)|out\s+of\s+ammo|on\s+empty|(?:the\s+)?(?:last|final)\s+(?:shot|bullet|round)(?:\s+in\s+the\s+(?:mag|magazine|clip))?|empty\s+mag\w*)\b/ },
   { trigger: 'onReload', example: 'shields me when I reload',
-    re: /\b(?:(?:on|when|while|after|whenever|as|if)\s+(?:i\s+|you\s+|it\s+)?(?:reload|reloads|reloading|reloaded)|reloading)\b/ },
+    re: /\b(?:(?:on|when|while|after|whenever|as|if)\s+(?:i\s+|you\s+|it\s+)?(?:reload|reloads|reloading|reloaded)|(?<!\b(?:without|no|never|needs|need|stop|stops)\s)reloading)\b/ },
   { trigger: 'onDamaged', example: 'pushes enemies away when I get hit',
     re: /\b(?:(?:when|whenever|if|after|as)\s+(?:i\s+(?:get|gets|am|am\s+being)|im(?:\s+being)?)\s+(?:hit|shot|damaged|attacked|struck)|(?:when|whenever|if)\s+i\s+take\s+(?:damage|a\s+hit)|(?:when|whenever|if)\s+(?:something|someone|an\s+enemy|enemies|they)\s+(?:hits|hurts|attacks|shoots|damages)\s+me|taking\s+damage|when\s+damaged)\b/ },
   { trigger: 'onExpire', example: 'a grenade that explodes when it lands',
@@ -698,9 +697,12 @@ async function matchAt(text: string, depth: number, previous: Recipe | undefined
   if (rules.some((r) => r.trigger === 'onBounce')) flights.add('bouncing');
   if (flights.size > 1) flights.delete('straight');
   proj.flight = flights.size > 0 ? [...flights] : ['straight'];
-  // Reach: a beam always reaches BEAM_REACH_M; one shot at a time never goes in a wide cone.
-  if (emitter.kind === 'beam') proj.speed = Math.min(LIMITS.speed[1], Math.max(proj.speed, BEAM_REACH_M / BEAM_LIFE_S));
-  if (emitter.count === 1 && emitter.kind !== 'spread') emitter.spreadDeg = Math.min(emitter.spreadDeg, SINGLE_MAX_SPREAD_DEG);
+  // Reach: a beam always reaches BEAM_REACH_M; one shot at a time never goes in a wide cone. In an
+  // edit only when the edit's own words changed the emitter (an unrelated edit leaves the gun alone).
+  const emitterTouched = !previous || emitter.kind !== base.emitter.kind || emitter.count !== base.emitter.count
+    || emitter.spreadDeg !== base.emitter.spreadDeg || proj.speed !== base.projectile.speed;
+  if (emitterTouched && emitter.kind === 'beam') proj.speed = Math.min(LIMITS.speed[1], Math.max(proj.speed, BEAM_REACH_M / BEAM_LIFE_S));
+  if (emitterTouched && emitter.count === 1 && emitter.kind !== 'spread') emitter.spreadDeg = Math.min(emitter.spreadDeg, SINGLE_MAX_SPREAD_DEG);
 
   // A thematic prompt ("regret", "a monday morning"): words, but no weapon word, no shoot verb and
   // nothing mechanical. Its look and one mild effect come from a hash of its text.

@@ -5,8 +5,9 @@ import { describe as group, expect, it } from 'vitest';
 import { calibrate, measure } from '../../src/balance/range';
 import { NAMER_WORDS, matchDetailed, matchRecipe, tokenize } from '../../src/interpret/matcher';
 import { describe } from '../../src/recipe/describe';
-import { LIMITS, STARTER, type Recipe, type Rule } from '../../src/recipe/schema';
-import { BEAM_LIFE_S } from '../../src/sim/sim';
+import { LIMITS, STARTER, normalize, type Recipe, type Rule } from '../../src/recipe/schema';
+import { BEAM_LIFE_S, Sim } from '../../src/sim/sim';
+import type { FireInput, SimEvent } from '../../src/sim/types';
 import { GATE_PROMPTS } from '../fixtures/prompts';
 
 const has = (r: Recipe, trigger: string, kind: string): Rule | undefined =>
@@ -15,6 +16,14 @@ const has = (r: Recipe, trigger: string, kind: string): Rule | undefined =>
 group('A: the matcher reads these prompts', () => {
   it('A1 a minigun that never needs to reload: biggest magazine, quickest reload, no rule', async () => {
     const r = await matchRecipe('a minigun that never needs to reload');
+    expect(r.emitter.magazine).toBe(LIMITS.magazine[1]);
+    expect(r.emitter.reloadS).toBe(LIMITS.reloadS[0]);
+    expect(r.rules).toEqual([]);
+  });
+
+  it.each(['a minigun without reloading', 'a pistol with no reloading', 'never reloading smg', 'a gun that never needs reloading',
+    'a rifle that doesnt need to reload'])('A1 variant %s: biggest magazine, quickest reload, no rule', async (text) => {
+    const r = await matchRecipe(text);
     expect(r.emitter.magazine).toBe(LIMITS.magazine[1]);
     expect(r.emitter.reloadS).toBe(LIMITS.reloadS[0]);
     expect(r.rules).toEqual([]);
@@ -170,6 +179,99 @@ group('A: readings found while doing A1-A8', () => {
     expect(r.look.body).toBe('wide');
     expect(r.projectile.glyph).toBe('💧');
     expect(r.look.name).toBe('Sorrow Spray');
+  });
+});
+
+group('edits leave an untouched emitter alone', () => {
+  it('an unrelated edit does not clamp spread or raise beam speed on a hand-built gun', async () => {
+    const wide = normalize({ ...STARTER, emitter: { ...STARTER.emitter, kind: 'single', count: 1, spreadDeg: 30 } });
+    const slowBeam = normalize({ ...STARTER, emitter: { ...STARTER.emitter, kind: 'beam', rate: 10 }, projectile: { ...STARTER.projectile, speed: 20 } });
+    for (const previous of [wide, slowBeam]) {
+      const r = await matchRecipe('make it red', { previous });
+      expect(r.emitter).toEqual(previous.emitter);
+      expect(r.projectile).toEqual(previous.projectile);
+    }
+  });
+
+  it('an edit that changes the emitter still gets the reach and cone rules', async () => {
+    const plain = normalize(STARTER);
+    expect((await matchRecipe('make it a beam', { previous: plain })).projectile.speed * BEAM_LIFE_S).toBeGreaterThanOrEqual(12);
+  });
+});
+
+group('big shots and satellites in the real sim', () => {
+  const HOLD: FireInput = { held: true, pressed: false, reload: false };
+  const PRESS: FireInput = { held: true, pressed: true, reload: false };
+  const IDLE: FireInput = { held: false, pressed: false, reload: false };
+  const RELOAD: FireInput = { held: false, pressed: false, reload: true };
+
+  function armed(r: Recipe): Sim {
+    const s = new Sim({ seed: 1, bounds: { min: [-100, 0, -100], max: [100, 30, 100] }, solids: [] });
+    s.setRecipe(r);
+    s.addTarget({ kind: 'dummy', pos: [0, 1.6, -8], hp: 1e6, radius: 1.5 });
+    return s;
+  }
+  const big = (s: Sim, size: number): number => s.shots.filter((x) => !x.dead && x.recipe.projectile.size >= size - 1e-9).length;
+
+  it('A3: emptying the magazine fires the big shot, and it lands', async () => {
+    const r = await matchRecipe('when the mag is empty the last bullet is huge');
+    const size = has(r, 'onEmpty', 'spawn')!.effect.child!.projectile.size;
+    const s = armed(r);
+    const dummy = s.targets[0]!.id;
+    let emptyAt = -1;
+    const events: SimEvent[] = [];
+    for (let i = 0; i < 600 && emptyAt < 0; i++) {
+      const ev = s.step(i === 0 ? PRESS : HOLD);
+      events.push(...ev);
+      if (ev.some((e) => e.t === 'empty')) {
+        emptyAt = i;
+        expect(ev.some((e) => e.t === 'effect' && e.kind === 'spawn')).toBe(true);
+      }
+    }
+    expect(emptyAt).toBeGreaterThan(0);
+    expect(big(s, size)).toBe(1);
+    const bigShot = s.shots.find((x) => !x.dead && x.recipe.projectile.size >= size - 1e-9)!;
+    // Let it fly the 8 m into the dummy: it hits and is used up.
+    for (let i = 0; i < 60 && !bigShot.dead; i++) s.step(IDLE);
+    expect(bigShot.hitIds).toContain(dummy);
+    expect(bigShot.dead).toBe(true);
+  });
+
+  it.each([
+    ['every 2 seconds the bullet is huge', 'onTimer'],
+    ['when i reload the bullet is giant', 'onReload'],
+  ] as const)('bigShot on a non-hit trigger (%s → %s spawn) fires in the sim', async (text, trigger) => {
+    const r = await matchRecipe(text);
+    const rule = has(r, trigger, 'spawn');
+    expect(rule).toBeDefined();
+    const size = rule!.effect.child!.projectile.size;
+    expect(size).toBeGreaterThan(r.projectile.size);
+    const s = armed(r);
+    let seen = 0;
+    // Fire a couple of shots first so a reload is allowed.
+    for (let i = 0; i < 180; i++) {
+      s.step(i === 0 ? PRESS : trigger === 'onReload' && i === 30 ? RELOAD : IDLE);
+      seen = Math.max(seen, big(s, size));
+    }
+    expect(seen).toBeGreaterThan(0);
+  });
+
+  it('A8: a rate-10 orbit gun held for 5 s stays far under the live-shot cap', async () => {
+    const base = await matchRecipe('bullets that orbit me');
+    const r = normalize({ ...base, emitter: { ...base.emitter, rate: 10, magazine: 200 } });
+    const s = armed(r);
+    let maxLive = 0;
+    let culls = 0;
+    for (let i = 0; i < 300; i++) {
+      const ev = s.step(i === 0 ? PRESS : HOLD);
+      culls += ev.filter((e) => e.t === 'cull').length;
+      maxLive = Math.max(maxLive, s.liveShots);
+    }
+    // About 10 shots/s × 2 s plus 10 satellites/s × 3 s.
+    expect(maxLive).toBeLessThanOrEqual(60);
+    expect(maxLive).toBeLessThan(LIMITS.maxLive);
+    expect(culls).toBe(0);
+    expect(s.shots.some((x) => !x.dead && x.recipe.projectile.flight.includes('orbiting'))).toBe(true);
   });
 });
 
