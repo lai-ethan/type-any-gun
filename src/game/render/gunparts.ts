@@ -33,7 +33,9 @@ export type PartRole = 'mag' | 'slide' | 'snap' | 'thrust' | 'payload'
    * `crawl` walks round the body (bees on a hive), `bob` floats up and down (bubbles), `loaded` is the
    * payload sitting in the muzzle (it leaves on each shot and slides back in).
    */
-  | 'pop' | 'flap' | 'crawl' | 'bob' | 'loaded';
+  | 'pop' | 'flap' | 'crawl' | 'bob' | 'loaded'
+  /** Body clips (holdfamilies.ts): `bite` is the upper jaw that comes down as the lower `snap` comes up; `butt` is a forehead that rears back and slams forward. */
+  | 'bite' | 'butt';
 
 export interface PartSpec {
   shape: PartShape;

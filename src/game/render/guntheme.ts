@@ -317,7 +317,6 @@ export function loadedSize(family: GunFamily): number {
     case 'launcher': case 'heavy': return 0.05;
     case 'shotgun': case 'orb': case 'rail': case 'sniper': case 'rifle': return 0.034;
     case 'pistol': case 'smg': case 'spray': case 'hose': case 'beam': return 0.03;
-    case 'trap': return 0.06;
     default: return 0;
   }
 }
@@ -600,7 +599,9 @@ function shellParts(shape: PayloadShape, b: Box3, muzzle: readonly [number, numb
 export function themeLayout(layout: GunLayout, family: GunFamily, grip: readonly [number, number, number], theme: GunTheme): GunLayout {
   const body = BODY_FAMILIES.has(family);
   const melee = MELEE_FAMILIES.has(family);
-  const stretch = body || melee || family === 'hands' ? [1, 1, 1] as const : theme.stretch;
+  // Hands and a trap hold the thing itself: never stretched, shelled or dressed.
+  const holds = family === 'hands' || family === 'trap';
+  const stretch = body || melee || holds ? [1, 1, 1] as const : theme.stretch;
   const [sx, sy, sz] = stretch;
   const g = grip;
   const at = (p: readonly [number, number, number]): [number, number, number] => [g[0] + (p[0] - g[0]) * sx, g[1] + (p[1] - g[1]) * sy, g[2] + (p[2] - g[2]) * sz];
@@ -614,7 +615,7 @@ export function themeLayout(layout: GunLayout, family: GunFamily, grip: readonly
   // A payload's theme wraps the gun's upper body in a shell shaped like the payload (a toaster's box,
   // a loaf, a blob, a creature's body): the family keeps the grip, hands and muzzle; the payload is the gun.
   let box = bodyBox(parts);
-  if (!theme.derived && !body && !melee && family !== 'hands' && family !== 'thrown') {
+  if (!theme.derived && !body && !melee && !holds && family !== 'thrown') {
     const upper = bodyBox(parts.filter((p) => p.pos[1] > g[1] + 0.045 * sy));
     const shell = shellParts(theme.desc.shape, upper, muzzle, r);
     // The gun's own upper parts inside the shell go (their corners would poke through it).
@@ -627,13 +628,13 @@ export function themeLayout(layout: GunLayout, family: GunFamily, grip: readonly
     box = shell.box;
     if (shell.muzzle) muzzle = shell.muzzle;
   }
-  if (theme.parts.length > 0 && family !== 'hands') {
+  if (theme.parts.length > 0 && !holds) {
     for (const k of theme.parts) parts.push(...sigParts(k, box, r));
   }
   const ls = loadedSize(family);
   if (ls > 0) parts.push(part('ball', [ls, ls, ls], [muzzle[0], muzzle[1], muzzle[2] - ls * 0.35], 'main', [0, 0, 0], 'loaded'));
   // A live payload crawls over the body (bees on a hive).
-  if ((theme.desc.alive || theme.desc.shape === 'creature') && !body && family !== 'hands') {
+  if ((theme.desc.alive || theme.desc.shape === 'creature') && !body && !holds) {
     const box = bodyBox(parts);
     for (let i = 0; i < 2; i++) parts.push(part('ball', [0.022, 0.022, 0.022], [box.x0, box.y1, box.z0 + (box.z1 - box.z0) * (0.3 + 0.4 * i)], 'main', [0, 0, 0], 'crawl', 0.6 + i * 0.5));
   }

@@ -9,6 +9,8 @@
 //   fist    (gunparts.ts, a melee body) a big padded glove: picked here by its words too
 //   mouth   no gun at all: a lower jaw with teeth along the bottom edge that snaps on a bite
 //   foot    a boot rising from the bottom edge, for kicks
+//   head    a helmet rim and brow along the top edge, for headbutts
+//   trap    a hand from below holding the trap out, ready to set it down
 //
 // Same gun-space conventions as gunparts.ts (metres, grip near the origin, -z forward).
 // Pure data: importing this file registers them.
@@ -97,6 +99,13 @@ function mouth(_e: Emitter): GunLayout {
     const fang = i === 1 || i === 4;
     teeth.push(part('box', [0.03, fang ? 0.05 : 0.032, 0.026], at(dx, -0.045 + (fang ? 0.01 : 0), -0.115 + Math.abs(i - 2.5) * 0.012), 'white', level, 'snap'));
   }
+  // The upper teeth hang just out of view above the lower ones and come down to meet them on each bite.
+  for (let i = 0; i < 5; i++) {
+    const dx = (i - 2) * 0.05;
+    const fang = i === 1 || i === 3;
+    teeth.push(part('box', [0.034, fang ? 0.06 : 0.036, 0.026], at(dx, 0.07 - (fang ? 0.012 : 0), -0.125 + Math.abs(i - 2) * 0.012), 'white', level, 'bite'));
+  }
+  teeth.push(part('box', [0.3, 0.04, 0.1], at(0, 0.1, -0.1), 'secondary', level, 'bite')); // upper gum
   return {
     parts: [
       part('box', [0.32, 0.05, 0.1], at(0, -0.1, -0.085), 'secondary', level, 'snap'), // gum line
@@ -124,6 +133,49 @@ function foot(_e: Emitter): GunLayout {
   };
 }
 
+/**
+ * Head: a headbutt has no weapon either: the rim of a helmet (or a brow) across the top edge of
+ * the view, centred on the crosshair, that rears up and slams forward on every butt.
+ */
+function head(_e: Emitter): GunLayout {
+  const cx = -0.23;
+  const level: [number, number, number] = [-0.04, -0.15, -0.06];
+  const at = (dx: number, y: number, z: number): [number, number, number] => [cx + dx, y - 0.06 * dx, z + 0.15 * dx];
+  return {
+    parts: [
+      part('box', [0.42, 0.05, 0.14], at(0, 0.2, -0.12), 'primary', level, 'butt'), // brow of the helmet
+      part('box', [0.44, 0.022, 0.15], at(0, 0.172, -0.125), 'dark', level, 'butt'), // rim
+      part('box', [0.1, 0.012, 0.152], at(0, 0.165, -0.125), 'glow', level, 'butt'), // rim stripe
+      part('box', [0.05, 0.05, 0.06], at(-0.2, 0.19, -0.1), 'secondary', level, 'butt'), // ear guard
+      part('box', [0.05, 0.05, 0.06], at(0.2, 0.19, -0.1), 'secondary', level, 'butt'),
+    ],
+    muzzle: at(0, 0.1, -0.22),
+    scale: 1,
+  };
+}
+
+/**
+ * Trap: held out in the grip hand, palm up, about to be set down: a round base plate, two
+ * toothed jaws standing open and a trigger plate in the middle (a mine is the same plate with a
+ * dome; the payload's own model, when it has one, takes the base's place in GunView).
+ */
+function trap(_e: Emitter): GunLayout {
+  const parts: PartSpec[] = [
+    part('cyl', [0.07, 0.014, 0.07], [0, 0.012, -0.05], 'dark'), // base plate
+    part('cyl', [0.03, 0.01, 0.03], [0, 0.024, -0.05], 'glow'), // trigger plate
+    part('box', [0.012, 0.008, 0.15], [0, 0.016, -0.05], 'metal'), // spring bar
+  ];
+  for (const side of [-1, 1]) {
+    // Each jaw: a half-ring stood open, teeth along its edge.
+    parts.push(part('ring', [0.068, 0.068, 0.068], [side * 0.012, 0.03, -0.05], 'primary', [0, HALF_PI, side * 0.9]));
+    for (let i = 0; i < 4; i++) {
+      const a = -0.9 + i * 0.6;
+      parts.push(part('cone', [0.008, 0.02, 0.008], [side * (0.03 + 0.05 * Math.cos(side * 0.9)), 0.03 + 0.05 * Math.cos(a), -0.05 + 0.06 * Math.sin(a)], 'white', [0, 0, -side * 0.9]));
+    }
+  }
+  return { parts, muzzle: [0, 0.03, -0.08], scale: 1 };
+}
+
 /** The hold families and their holds (hands hidden where the model is itself the hand, foot or mouth). */
 export const HOLD_FAMILIES: Record<string, FamilyDef> = {
   spray: { layout: spray, hold: { grip: [0, -0.05, 0.0], off: [-0.04, -0.2, 0.1], offPose: 'flat', offHidden: true }, shows: ['spread', 'beam', 'single', 'burst', 'charge', 'thrown'] },
@@ -131,10 +183,14 @@ export const HOLD_FAMILIES: Record<string, FamilyDef> = {
   hands: { layout: hands, hold: { grip: [0, -0.01, -0.01], off: [-0.04, -0.2, 0.1], offPose: 'flat', offHidden: true }, shows: ['spread', 'beam', 'single', 'burst', 'charge', 'thrown'] },
   mouth: { layout: mouth, hold: { grip: [0, 0, 0], off: [-0.04, -0.2, 0.1], offPose: 'flat', offHidden: true, gripHidden: true }, shows: ['spread', 'beam', 'single', 'burst', 'charge', 'thrown'] },
   foot: { layout: foot, hold: { grip: [0, 0, 0], off: [-0.04, -0.2, 0.1], offPose: 'flat', offHidden: true, gripHidden: true }, shows: ['spread', 'beam', 'single', 'burst', 'charge', 'thrown'] },
+  head: { layout: head, hold: { grip: [0, 0, 0], off: [-0.04, -0.2, 0.1], offPose: 'flat', offHidden: true, gripHidden: true }, shows: ['spread', 'beam', 'single', 'burst', 'charge', 'thrown'] },
+  trap: { layout: trap, hold: { grip: [0, -0.02, -0.03], off: [-0.04, -0.2, 0.1], offPose: 'flat', offHidden: true }, shows: ['spread', 'beam', 'single', 'burst', 'charge', 'thrown'] },
 };
 
 /** Name words that pick each hold family (checked before the gun families' words). */
 export const HOLD_WORDS: Record<string, RegExp> = {
+  head: /\b(head ?butts?|head ?butting|forehead|skull ?bash|helmet ?bash|ram ?head)\b/i,
+  trap: /\b(traps?|snares?|bear ?traps?|land ?mines?|mines|minelayer|mine ?layer|caltrops?|tripwires?)\b/i,
   mouth: /\b(bite|bites|biting|mouth|teeth|tooth|jaws?|chomp|chomps|fangs?|munch|shout|shouts|scream|screams|yell|yells|roar|roars|burp|burps|lick|licks|spit|spits)\b/i,
   foot: /\b(kick|kicks|kicking|foot|feet|boot|boots|stomp)\b/i,
   fist: /\b(punch|punches|punching|fist|fists|glove|gloves|knuckles?|boxing|uppercut)\b/i,
@@ -145,7 +201,7 @@ export const HOLD_WORDS: Record<string, RegExp> = {
 
 /** The concept engine's holds (interpret/concepts/ontology.ts Hold) and the family each shows. */
 export const HOLD_FAMILY: Record<string, string> = {
-  sprayer: 'spray', hose: 'hose', hands: 'hands', held: 'hands', teeth: 'mouth', glove: 'fist', boot: 'foot', launcher: 'launcher', cannon: 'launcher',
+  sprayer: 'spray', hose: 'hose', hands: 'hands', held: 'hands', teeth: 'mouth', head: 'head', trap: 'trap', glove: 'fist', boot: 'foot', launcher: 'launcher', cannon: 'launcher',
 };
 
 /** The family for a concept hold (undefined: let the gun families decide). */

@@ -149,6 +149,7 @@ function heldMesh(m: ShotModel): THREE.Mesh {
 
 interface Thrown { mesh: THREE.Mesh; vel: THREE.Vector3; axis: THREE.Vector3; rate: number; left: number }
 
+const X_AXIS = new THREE.Vector3(1, 0, 0);
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
 
@@ -166,6 +167,33 @@ function rand(a: number, b: number): number {
  * rebuilds the gun whenever it changes, so an edit's new name, payload, colours or family always
  * reaches the hand.
  */
+/** A bite's jaw closure (0 open, 1 shut) at `t` s after the bite: shut in 0.06 s, held, open by 0.24 s. */
+export function biteClip(t: number): number {
+  if (t < 0 || t >= 0.24) return 0;
+  if (t < 0.06) return t / 0.06;
+  if (t < 0.1) return 1;
+  const k = (t - 0.1) / 0.14;
+  return 1 - k * k * (3 - 2 * k);
+}
+
+/** A kick's (or punch's) reach forward, lift and toe-up pitch at `t` s: a short wind-up back, out by 0.12 s, home by 0.38 s. */
+export function kickClip(t: number): [number, number, number] {
+  if (t < 0 || t >= 0.38) return [0, 0, 0];
+  if (t < 0.04) { const k = t / 0.04; return [-0.03 * k, -0.01 * k, -0.1 * k]; }
+  if (t < 0.12) { const k = (t - 0.04) / 0.08; const e = 1 - (1 - k) * (1 - k); return [-0.03 + 0.2 * e, -0.01 + 0.07 * e, -0.1 + 0.45 * e]; }
+  const k = (t - 0.12) / 0.26; const e = k * k * (3 - 2 * k);
+  return [0.17 * (1 - e), 0.06 * (1 - e), 0.35 * (1 - e)];
+}
+
+/** A headbutt's forward and vertical move at `t` s: rears up and back for 0.1 s, slams forward and down by 0.18 s, recovers by 0.45 s. */
+export function buttClip(t: number): [number, number] {
+  if (t < 0 || t >= 0.45) return [0, 0];
+  if (t < 0.1) { const k = t / 0.1; return [-0.04 * k, 0.03 * k]; }
+  if (t < 0.18) { const k = (t - 0.1) / 0.08; return [-0.04 + 0.16 * k, 0.03 - 0.09 * k]; }
+  const k = (t - 0.18) / 0.27; const e = k * k * (3 - 2 * k);
+  return [0.12 * (1 - e), -0.06 * (1 - e)];
+}
+
 export function viewKey(r: Pick<Recipe, 'look' | 'emitter' | 'rules'> & Partial<Pick<Recipe, 'projectile'>>): string {
   const family = gunFamily(r.look, r.emitter, r);
   const theme = gunTheme(r);
@@ -727,11 +755,22 @@ export class GunView implements GunDrawer {
       }
       if (part.role === 'slide') part.mesh.position.z += Math.min(0.05, Math.max(0, this.slide.x * 0.25) + this.pumpX * 0.045);
       else if (part.role === 'mag') part.mesh.position.y += this.mag.x * 0.3 + this.magX;
-      else if (part.role === 'snap' || part.role === 'thrust') {
-        // A bite closes the jaw up and forward; a kick or a punch drives out ahead and a little up.
-        const s = Math.max(0, this.slide.x);
-        if (part.role === 'snap') { part.mesh.position.y += Math.min(0.06, s * 1.5); part.mesh.position.z -= Math.min(0.03, s * 0.6); }
-        else { part.mesh.position.z -= Math.min(0.14, s * 3); part.mesh.position.y += Math.min(0.04, s * 0.8); }
+      else if (part.role === 'snap' || part.role === 'bite') {
+        // A bite: both jaws clamp shut fast and spring back open (biteClip).
+        const c = biteClip(this.sinceFire);
+        if (part.role === 'snap') { part.mesh.position.y += 0.075 * c; part.mesh.position.z -= 0.03 * c; }
+        else { part.mesh.position.y -= 0.075 * c; part.mesh.position.z -= 0.03 * c; }
+      } else if (part.role === 'thrust') {
+        // A kick or a punch: drawn back, driven out ahead and up, brought home (kickClip).
+        const [z, y, pitch] = kickClip(this.sinceFire);
+        part.mesh.position.z -= z;
+        part.mesh.position.y += y;
+        if (pitch !== 0) part.mesh.quaternion.premultiply(this.q.setFromAxisAngle(X_AXIS, pitch));
+      } else if (part.role === 'butt') {
+        // A headbutt: the forehead rears up, then slams forward and down into view (buttClip).
+        const [z, y] = buttClip(this.sinceFire);
+        part.mesh.position.z -= z;
+        part.mesh.position.y += y;
       }
       if (part.role === 'pop') {
         // Toast: jumps up out of its slot on each shot and drops back.
