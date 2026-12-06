@@ -78,7 +78,8 @@ function long(e: Emitter): GunLayout {
   const mag = Math.min(0.13, 0.05 + e.magazine * 0.002);
   return {
     parts: [
-      part('box', [0.05, 0.1, 0.2], [0, -0.03, 0.21], 'primary'), // stock
+      // Stock: short and low, so its butt stays off the bottom of the view rather than across it.
+      part('box', [0.045, 0.08, 0.1], [0, -0.055, 0.13], 'primary'),
       part('box', [0.07, 0.09, 0.28], [0, 0, -0.02], 'primary'), // receiver
       part('box', [0.074, 0.016, 0.22], [0, 0.03, -0.02], 'glow'), // side glow strip
       part('box', [0.058, 0.058, 0.18], [0, -0.005, -0.24], 'secondary'), // handguard
@@ -90,7 +91,7 @@ function long(e: Emitter): GunLayout {
       ...(e.magazine > 3 ? [part('box', [0.04, mag, 0.055], [0, -0.045 - mag / 2, -0.05], 'secondary', [0.15, 0, 0], 0, 'mag')] : []),
     ],
     muzzle: [0, 0.012, -0.62],
-    scale: 1,
+    scale: 0.9,
   };
 }
 
@@ -118,8 +119,8 @@ function wide(e: Emitter): GunLayout {
   const w = span + 0.07;
   return {
     parts: [
-      part('box', [0.1, 0.09, 0.26], [0, 0, 0.02], 'primary'), // receiver
-      part('box', [0.104, 0.016, 0.16], [0, 0.0, 0.03], 'glow'), // glow band
+      part('box', [0.1, 0.09, 0.2], [0, 0, 0], 'primary'), // receiver
+      part('box', [0.104, 0.016, 0.14], [0, 0.0, 0.01], 'glow'), // glow band
       part('box', [w, 0.03, 0.06], [0, by - 0.01, -0.06], 'primary'), // breech block under the barrels
       ...barrels,
       // Vented heat shield over the barrels: three slats with gaps.
@@ -134,7 +135,7 @@ function wide(e: Emitter): GunLayout {
       ...[0, 1, 2, 3].map((i) => part('box', [0.014, 0.034, 0.018], [0.07, 0.0, 0.015 - i * 0.024], 'glow')),
     ],
     muzzle: [0, by, muzzleZ - 0.02],
-    scale: 1.05,
+    scale: 0.9,
   };
 }
 
@@ -215,4 +216,72 @@ export function gunLayout(look: Look, emitter: Emitter): GunLayout {
   const base = (BODIES[look.body] ?? pistol)(emitter);
   base.parts.push(...extras(emitter, base.muzzle));
   return base;
+}
+
+// ------------------------------------------------------------------ arms
+
+/** Where the hands hold a gun of each body, in gun space: the grip hand, and the off hand (foregrip, pump or brace). */
+const HOLDS: Record<Look['body'], { grip: [number, number, number]; off: [number, number, number] }> = {
+  pistol: { grip: [0, -0.085, 0.05], off: [-0.03, -0.11, 0.035] },
+  long: { grip: [0, -0.095, 0.1], off: [0, -0.05, -0.24] },
+  wide: { grip: [0, -0.1, 0.09], off: [0, -0.07, -0.2] },
+  orb: { grip: [0, -0.09, 0.03], off: [-0.07, -0.07, -0.06] },
+  blocky: { grip: [0, -0.11, 0.05], off: [0, -0.07, -0.15] },
+};
+
+/** Euler XYZ (radians) turning +z onto the unit direction `d`. */
+export function eulerToward(d: readonly [number, number, number]): [number, number, number] {
+  const sp = -d[1];
+  const cp = Math.sqrt(Math.max(0, 1 - sp * sp));
+  const sy = cp > 1e-6 ? d[0] / cp : 0, cy = cp > 1e-6 ? d[2] / cp : 1;
+  return [Math.atan2(sp, cy * cp), Math.asin(Math.max(-1, Math.min(1, sy * cp))), Math.atan2(-sy * sp, cy)];
+}
+
+function unit(x: number, y: number, z: number): [number, number, number] {
+  const l = Math.hypot(x, y, z);
+  return [x / l, y / l, z / l];
+}
+
+/** Grip forearm: back toward the camera, down and out to the right, off the bottom of the view. */
+export const GRIP_ARM_DIR = unit(0.12, -0.95, 0.3);
+/** Off forearm: down, back and in from the left. */
+export const OFF_ARM_DIR = unit(-0.3, -0.85, 0.55);
+const FOREARM = 0.32;
+
+export interface ArmLayout {
+  /** The grip hand and its forearm, relative to `grip`. */
+  grip: [number, number, number];
+  gripParts: PartSpec[];
+  /** The off hand and its forearm, relative to `off` (moved by the clips). */
+  off: [number, number, number];
+  offParts: PartSpec[];
+  /** Where the magazine sits (the off hand reaches for it on reload). */
+  mag: [number, number, number];
+}
+
+/** A blocky glove (palm, fingers wrapped over, thumb) and a sleeved forearm running along `dir`, at the origin. */
+function arm(dir: [number, number, number], side: number): PartSpec[] {
+  const rot = eulerToward(dir);
+  const at = (k: number): [number, number, number] => [dir[0] * k, dir[1] * k, dir[2] * k];
+  return [
+    part('box', [0.068, 0.07, 0.08], [0, 0, 0], 'dark'), // palm round the grip
+    part('box', [0.072, 0.03, 0.05], [0, 0.03, -0.03], 'dark'), // fingers over the front
+    part('box', [0.024, 0.024, 0.05], [-0.04 * side, 0.025, -0.02], 'dark', [0, 0.3 * side, 0]), // thumb
+    part('box', [0.07, 0.065, 0.06], at(0.07), 'secondary', rot), // cuff
+    part('box', [0.078, 0.078, FOREARM], at(0.07 + FOREARM / 2), 'primary', rot), // sleeve
+  ];
+}
+
+/** The arms that hold a gun of this body (gun space; GunView paints them as gloves and sleeves). */
+export function armLayout(look: Look, emitter: Emitter): ArmLayout {
+  const h = HOLDS[look.body] ?? HOLDS.pistol;
+  const layout = gunLayout(look, emitter);
+  const magPart = layout.parts.find((p) => p.role === 'mag');
+  const mag: [number, number, number] = magPart ? [magPart.pos[0], magPart.pos[1] - 0.03, magPart.pos[2]] : [h.grip[0], h.grip[1] - 0.08, h.grip[2]];
+  return { grip: h.grip, gripParts: arm(GRIP_ARM_DIR, 1), off: h.off, offParts: arm(OFF_ARM_DIR, -1), mag };
+}
+
+/** Arm parts placed at a hand position (for bounds checks): `parts` shifted by `at`. */
+export function placed(parts: readonly PartSpec[], at: readonly [number, number, number]): PartSpec[] {
+  return parts.map((p) => ({ ...p, pos: [p.pos[0] + at[0], p.pos[1] + at[1], p.pos[2] + at[2]] }));
 }

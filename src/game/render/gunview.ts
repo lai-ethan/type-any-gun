@@ -19,6 +19,9 @@
 //   - a landing dip, an airborne lag, a dash lean, a sprint pose and a low canted
 //     slide pose (setMotion, from the player's motion; the eye's own bob and dip are main.ts's);
 //   - a charge shake and glow that grow while a charge gun is held (setCharge);
+//   - blocky arms (gunparts.ts armLayout): a gloved grip hand and sleeved forearm on
+//     the grip, and an off hand on the foregrip or pump that rides the pump and bolt
+//     and reaches down to the magazine through a reload (a thrown gun leaves the grip hand);
 //   - desperation (setDesperation): the gun runs hot as health goes, its glow parts
 //     pulsing faster, a red heat aura at the muzzle, a tremor, and its shot
 //     clips played faster with the fire rate it gains.
@@ -29,7 +32,8 @@
 import * as THREE from 'three';
 import type { Emitter, Look } from '../../recipe/schema';
 import type { SimEvent } from '../../sim/types';
-import { gunLayout, type PartSpec } from './gunparts';
+import { armLayout, gunLayout, type PartSpec } from './gunparts';
+import { VIEW_ANCHOR, VIEW_SCALE, VIEW_TURN } from './viewbounds';
 import { colorOf, type GunDrawer } from './scene';
 import { Spring } from './spring';
 import { ClipPlayer } from './curve';
@@ -40,16 +44,12 @@ import {
 
 export { Spring } from './spring';
 
-/** Where the gun's grip sits in camera space: low and right, clear of the crosshair. */
-const ANCHOR = new THREE.Vector3(0.16, -0.165, -0.4);
-/**
- * How the gun is turned in view (radians, XYZ): yawed left so its barrel points in
- * toward the crosshair and its left side shows (not a slab seen dead-on from
- * behind), pitched up a touch and rolled a little.
- */
-const ANCHOR_TURN = new THREE.Euler(0.04, 0.15, 0.06);
-/** The gun's size in view (1 = the parts' metres). */
-const ANCHOR_SCALE = 0.74;
+/** Where the gun's grip sits in camera space, how it is turned and its size (viewbounds.ts, which checks the fit). */
+const ANCHOR = new THREE.Vector3(...VIEW_ANCHOR);
+const ANCHOR_TURN = new THREE.Euler(...VIEW_TURN);
+const ANCHOR_SCALE = VIEW_SCALE;
+/** Arm paints: glove, cuff, sleeve (the same for every gun). */
+const ARM_PAINT: Record<PartSpec['paint'], number> = { dark: 0x22252b, secondary: 0x55606e, primary: 0x3a414d, glow: 0x55606e };
 /** What the gun reads of the player's movement (a subset of player.ts PlayerMotion). */
 export interface GunMotion { landImpulse: number; dashT: number; crouch: number; bobSide: number; sliding?: boolean }
 /** Walking speed (player.ts PLAYER.speed): past it on the ground the gun takes its sprint pose. */
@@ -202,6 +202,12 @@ export class GunView implements GunDrawer {
 
   private readonly q = new THREE.Quaternion();
   private readonly e = new THREE.Euler();
+  // Arms: built once; the hands move to each gun's holds.
+  private readonly gripArm = new THREE.Group();
+  private readonly offArm = new THREE.Group();
+  private readonly offHome = new THREE.Vector3();
+  private readonly magAt = new THREE.Vector3();
+  private armsBuilt = false;
   /** Scratch for movePose (no per-frame allocation). */
   private readonly pose = { sprint: 0, slide: 0 };
   /** A channel's value summed over the fire, reload and equip clips (bound once, not per frame). */
@@ -219,7 +225,37 @@ export class GunView implements GunDrawer {
     this.despOrb = new THREE.Mesh(GEO.ball, this.despMat);
     this.despOrb.visible = false;
     this.muzzle.add(this.despOrb);
+    this.rig.add(this.gripArm, this.offArm);
     camera.add(this.anchor);
+  }
+
+  /** Places the hands for a gun (building the arm meshes the first time). */
+  private holdWith(look: Look, emitter: Emitter): void {
+    const a = armLayout(look, emitter);
+    if (!this.armsBuilt) {
+      this.armsBuilt = true;
+      const mats = new Map<PartSpec['paint'], THREE.MeshStandardMaterial>();
+      const mat = (p: PartSpec['paint']) => {
+        let m = mats.get(p);
+        if (!m) { m = new THREE.MeshStandardMaterial({ color: ARM_PAINT[p], flatShading: true, roughness: 0.8, metalness: 0.05 }); mats.set(p, m); }
+        return m;
+      };
+      const add = (g: THREE.Group, parts: readonly PartSpec[]) => {
+        for (const spec of parts) {
+          const mesh = new THREE.Mesh(GEO[spec.shape], mat(spec.paint));
+          mesh.scale.set(...spec.size);
+          mesh.position.set(...spec.pos);
+          mesh.rotation.set(...spec.rot);
+          g.add(mesh);
+        }
+      };
+      add(this.gripArm, a.gripParts);
+      add(this.offArm, a.offParts);
+    }
+    this.gripArm.position.set(...a.grip);
+    this.offHome.set(...a.off);
+    this.offArm.position.copy(this.offHome);
+    this.magAt.set(...a.mag);
   }
 
   build(look: Look, emitter: Emitter): void {
@@ -263,6 +299,7 @@ export class GunView implements GunDrawer {
     this.mats = [...byPaint.values()];
     this.chargeMat.color.copy(secondary);
 
+    this.holdWith(look, emitter);
     const layout = gunLayout(look, emitter);
     this.rig.scale.setScalar(layout.scale);
     this.muzzle.position.set(...layout.muzzle);
@@ -482,6 +519,13 @@ export class GunView implements GunDrawer {
     );
     this.pumpX = ch('pump');
     this.magX = ch('mag');
+    // Off hand: rides the pump or bolt, and reaches down to the magazine and back through a reload.
+    const reach = this.reloadS > 0 ? Math.sin(Math.PI * Math.min(1, this.reloadT / this.reloadS)) : 0;
+    this.offArm.position.lerpVectors(this.offHome, this.magAt, Math.min(1, reach * 1.4));
+    this.offArm.position.y += reach * (this.mag.x * 0.3 + this.magX);
+    this.offArm.position.z += this.pumpX * 0.045 + Math.max(0, this.slide.x * 0.1) * (this.style === 'pump' ? 1 : 0);
+    // A thrown gun: the off hand drops away while the throwing hand winds and throws.
+    this.offArm.visible = this.style !== 'throw' || lower < 0.5;
 
     this.updateParts(dt);
     this.updateThrown(dt);
