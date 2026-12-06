@@ -245,7 +245,7 @@ export function renderCard(s: RunState): HTMLCanvasElement {
  * The card as shown on death: the canvas (scaled to fit the window), the restart
  * hint and a "Save card" button that downloads the canvas as a PNG.
  */
-export function cardElement(s: RunState): HTMLElement {
+export function cardElement(s: RunState, withHint = true): HTMLElement {
   const root = document.createElement('div');
   root.className = 'death-card';
   const canvas = renderCard(s);
@@ -255,7 +255,7 @@ export function cardElement(s: RunState): HTMLElement {
   const row = document.createElement('div');
   row.className = 'death-card-row';
   const hint = document.createElement('span');
-  hint.textContent = RESTART_HINT;
+  hint.textContent = withHint ? RESTART_HINT : '';
   const save = document.createElement('button');
   save.type = 'button';
   save.textContent = 'Save card';

@@ -1,0 +1,461 @@
+// The screens over the arena, plain DOM in the HUD's style (styles in index.html,
+// `.scr-*`): the hangar between runs, and between rooms the act map, the perk draft
+// (shown while a change builds), the workshop, the rest and the cache; the pause
+// panel with the volume sliders; the run-end sequence and the victory screen. Plus
+// three small HUD lines: the challenge objective, the tutorial prompt and a toast.
+//
+// Every screen works with the mouse and the keyboard: number keys pick the
+// numbered options, letters are shown on their buttons, Escape goes back where
+// that means something. What each screen shows comes from screenmodel.ts; what a
+// choice does is the caller's (main.ts) handler.
+
+import type { ChallengeView, DraftView, HangarView, MapView, PerkCard, RunEndView, ShopItem, WorkshopView } from './screenmodel';
+import { depthText } from './screenmodel';
+import type { LockerEntry } from './progress/index';
+
+export interface ScreenSound { click(): void; back(): void; perk(): void; levelUp(): void }
+
+type Keys = Record<string, () => void>;
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text?: string): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+export type HangarTab = 'loadout' | 'locker' | 'challenges' | 'stats' | 'daily';
+
+export interface HangarHandlers {
+  start(): void; daily(): void; tab(t: HangarTab): void; chip(id: string): void; overclock(): void; bonus(id: string | null): void; tier(n: number): void;
+  play(entry: LockerEntry): void; pin(entry: LockerEntry): void;
+}
+export interface HangarExtras {
+  tab: HangarTab; error: string | null; locker: readonly LockerEntry[]; challenges: readonly ChallengeView[]; stats: readonly [string, string][];
+  daily: { date: string; twist: string; blurb: string; board: { score: number; depth: string; gun: string }[] } | null;
+  newBadges: Partial<Record<HangarTab, boolean>>;
+}
+
+export class Screens {
+  private readonly layer: HTMLDivElement;
+  private readonly objectiveEl: HTMLDivElement;
+  private readonly tutorialEl: HTMLDivElement;
+  private readonly toastEl: HTMLDivElement;
+  private keys: Keys = {};
+  private toastT = 0;
+  /** What is shown ('' when nothing). */
+  shown = '';
+
+  constructor(root: HTMLElement, private readonly sound: ScreenSound) {
+    this.layer = el('div', 'scr');
+    this.layer.hidden = true;
+    this.objectiveEl = el('div', 'scr-objective');
+    this.objectiveEl.hidden = true;
+    this.tutorialEl = el('div', 'scr-tutorial');
+    this.tutorialEl.hidden = true;
+    this.toastEl = el('div', 'scr-toast');
+    this.toastEl.hidden = true;
+    root.append(this.layer, this.objectiveEl, this.tutorialEl, this.toastEl);
+    // Keys while a screen is up (the text box stops its own key events first).
+    window.addEventListener('keydown', (e) => {
+      if (this.layer.hidden || e.repeat) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' && (t as HTMLInputElement).type === 'text')) return;
+      const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+      const f = this.keys[k];
+      if (f) { e.preventDefault(); e.stopPropagation(); f(); }
+    }, { capture: true });
+  }
+
+  get open(): boolean { return !this.layer.hidden; }
+
+  /** True for a click on the dim backdrop around a panel (the pause panel resumes on it). */
+  isBackdrop(t: EventTarget | null): boolean { return t === this.layer; }
+
+  hide(): void {
+    this.layer.hidden = true;
+    this.layer.replaceChildren();
+    this.keys = {};
+    this.shown = '';
+  }
+
+  /** One line over the HUD: the room's objective and its progress (null hides it). */
+  objective(text: string | null, status: 'active' | 'won' | 'failed' = 'active'): void {
+    this.objectiveEl.hidden = text === null;
+    if (text !== null && this.objectiveEl.textContent !== text) this.objectiveEl.textContent = text;
+    this.objectiveEl.className = `scr-objective ${status}`;
+  }
+
+  /** The tutorial line under the crosshair (null hides it). */
+  tutorial(text: string | null): void {
+    this.tutorialEl.hidden = text === null;
+    if (text !== null && this.tutorialEl.textContent !== text) this.tutorialEl.textContent = text;
+  }
+
+  /** A short notice at the top (a save problem), for a few seconds. */
+  toast(text: string, seconds = 5): void {
+    this.toastEl.textContent = text;
+    this.toastEl.hidden = false;
+    clearTimeout(this.toastT);
+    this.toastT = window.setTimeout(() => { this.toastEl.hidden = true; }, seconds * 1000);
+  }
+
+  // ---------------------------------------------------------------- building blocks
+
+  private open_(name: string, wide = false): HTMLDivElement {
+    this.layer.replaceChildren();
+    this.keys = {};
+    this.layer.hidden = false;
+    this.shown = name;
+    const panel = el('div', `scr-panel scr-p-${name}${wide ? ' wide' : ''}`);
+    this.layer.appendChild(panel);
+    return panel;
+  }
+
+  /** A button with an optional key (shown on it); `back` plays the back cue instead of the click. */
+  private button(label: string, f: () => void, opts: { key?: string; cls?: string; disabled?: string | null; back?: boolean; quiet?: boolean } = {}): HTMLButtonElement {
+    const b = el('button', `scr-btn ${opts.cls ?? ''}`);
+    b.type = 'button';
+    if (opts.key) b.appendChild(el('span', 'scr-key', opts.key.length === 1 ? opts.key.toUpperCase() : opts.key));
+    b.appendChild(document.createTextNode(label));
+    const go = () => {
+      if (b.disabled) return;
+      if (!opts.quiet) { if (opts.back) this.sound.back(); else this.sound.click(); }
+      f();
+    };
+    if (opts.disabled) { b.disabled = true; b.title = opts.disabled; }
+    b.addEventListener('click', (e) => { e.stopPropagation(); go(); });
+    if (opts.key) this.keys[opts.key.length === 1 ? opts.key.toLowerCase() : opts.key] = go;
+    return b;
+  }
+
+  private card(c: PerkCard, key: string, f: () => void, foot?: string, disabled?: string | null): HTMLElement {
+    const b = el('button', `scr-card${c.defining ? ' defining' : ''}`);
+    b.type = 'button';
+    b.style.setProperty('--rarity', c.color);
+    b.appendChild(el('span', 'scr-key', key));
+    b.appendChild(el('div', 'scr-card-rarity', c.rarity.toUpperCase() + (c.defining ? ' · BUILD' : '')));
+    b.appendChild(el('div', 'scr-card-name', c.name));
+    b.appendChild(el('div', 'scr-card-blurb', c.blurb));
+    const meta = [c.category, c.stacks ? `owned ${c.stacks}` : '', c.feeds ? `feeds ${c.feeds}` : ''].filter(Boolean).join(' · ');
+    b.appendChild(el('div', 'scr-card-meta', meta));
+    if (foot) b.appendChild(el('div', 'scr-card-foot', foot));
+    const go = () => { if (!b.disabled) f(); };
+    if (disabled) { b.disabled = true; b.title = disabled; b.appendChild(el('div', 'scr-card-why', disabled)); }
+    b.addEventListener('click', (e) => { e.stopPropagation(); go(); });
+    this.keys[key] = go;
+    return b;
+  }
+
+  private head(panel: HTMLElement, title: string, sub?: string): void {
+    panel.appendChild(el('div', 'scr-title', title));
+    if (sub) panel.appendChild(el('div', 'scr-sub', sub));
+  }
+
+  private stats(panel: HTMLElement, pips: number, maxPips: number, scrap: number, extra = ''): void {
+    const row = el('div', 'scr-stats');
+    const p = el('span', 'scr-pips');
+    for (let i = 0; i < maxPips; i++) p.appendChild(el('i', i < pips ? 'on' : ''));
+    row.append(p, el('span', 'scr-scrap', `${scrap} scrap`));
+    if (extra) row.appendChild(el('span', 'scr-extra', extra));
+    panel.appendChild(row);
+  }
+
+  // ---------------------------------------------------------------- between rooms
+
+  map(v: MapView, h: { pick(id: string): void; boss(): void }, tip: string | null): void {
+    const panel = this.open_('map', true);
+    this.head(panel, v.title, v.biomeBlurb);
+    this.stats(panel, v.pips, v.maxPips, v.scrap, v.perks);
+    const grid = el('div', 'scr-map');
+    let n = 0;
+    v.steps.forEach((row, i) => {
+      const col = el('div', 'scr-map-col');
+      col.appendChild(el('div', 'scr-map-step', `${i + 1}`));
+      for (const node of row) {
+        const b = el('button', `scr-node ${node.type} ${node.state}`);
+        b.type = 'button';
+        if (node.state === 'choice') {
+          const key = `${++n}`;
+          b.appendChild(el('span', 'scr-key', key));
+          const go = () => { this.sound.click(); h.pick(node.id); };
+          b.addEventListener('click', (e) => { e.stopPropagation(); go(); });
+          this.keys[key] = go;
+        } else b.disabled = true;
+        b.append(el('div', 'scr-node-glyph', node.glyph), el('div', 'scr-node-label', node.label));
+        b.title = node.blurb;
+        if (node.state === 'choice') b.appendChild(el('div', 'scr-node-blurb', node.blurb));
+        col.appendChild(b);
+      }
+      grid.appendChild(col);
+    });
+    const bossCol = el('div', 'scr-map-col boss');
+    bossCol.appendChild(el('div', 'scr-map-step', 'BOSS'));
+    const bb = el('button', `scr-node boss ${v.boss.next ? 'choice' : 'open'}`);
+    bb.type = 'button';
+    bb.append(el('div', 'scr-node-glyph', '♛'), el('div', 'scr-node-label', v.boss.name), el('div', 'scr-node-blurb', v.boss.title));
+    if (v.boss.next) {
+      bb.prepend(el('span', 'scr-key', 'Enter'));
+      const go = () => { this.sound.click(); h.boss(); };
+      bb.addEventListener('click', (e) => { e.stopPropagation(); go(); });
+      this.keys.Enter = go;
+      this.keys['1'] = go;
+    } else bb.disabled = true;
+    bossCol.appendChild(bb);
+    grid.appendChild(bossCol);
+    panel.appendChild(grid);
+    panel.appendChild(el('div', 'scr-hint', v.boss.next ? 'The boss is next.' : 'Pick the next room (number keys or click).'));
+    if (tip) panel.appendChild(el('div', 'scr-tip', tip));
+  }
+
+  draft(v: DraftView, h: { pick(id: string): void; reroll(): void; skip(): void }, building: boolean, tip: string | null): void {
+    const panel = this.open_('draft', true);
+    this.head(panel, v.header, building ? 'Your change is building…' : 'It lasts the whole run.');
+    const row = el('div', 'scr-cards');
+    v.cards.forEach((c, i) => row.appendChild(this.card(c, `${i + 1}`, () => { this.sound.perk(); h.pick(c.id); })));
+    panel.appendChild(row);
+    const btns = el('div', 'scr-row');
+    btns.appendChild(this.button(`Reroll (${v.rerolls} free)`, h.reroll, { key: 'r', disabled: v.rerolls > 0 ? null : 'No free rerolls' }));
+    btns.appendChild(this.button(`Skip (+${v.skipScrap} scrap)`, h.skip, { key: 's', back: true }));
+    panel.appendChild(btns);
+    if (tip) panel.appendChild(el('div', 'scr-tip', tip));
+  }
+
+  workshop(v: WorkshopView, h: { buy(i: ShopItem): void; leave(): void }, tip: string | null): void {
+    const panel = this.open_('workshop', true);
+    this.head(panel, 'Workshop', 'Spend scrap. Prices rise each act.');
+    this.stats(panel, v.pips, v.maxPips, v.scrap);
+    const shelf = el('div', 'scr-cards');
+    let n = 0;
+    for (const it of v.items) if (it.card) shelf.appendChild(this.card(it.card, `${++n}`, () => h.buy(it), `${it.price} scrap`, it.why));
+    panel.appendChild(shelf);
+    const svc = el('div', 'scr-row');
+    for (const it of v.items) {
+      if (it.card) continue;
+      svc.appendChild(this.button(`${it.label} · ${it.price}`, () => h.buy(it), { key: `${++n}`, disabled: it.why, cls: 'svc' }));
+    }
+    panel.appendChild(svc);
+    const out = el('div', 'scr-row');
+    out.appendChild(this.button('Leave', h.leave, { key: 'Escape', back: true }));
+    this.keys.Enter = this.keys.Escape!;
+    panel.appendChild(out);
+    if (tip) panel.appendChild(el('div', 'scr-tip', tip));
+  }
+
+  rest(v: { heal: number; pips: number; maxPips: number; scrap: number }, h: { heal(): void; fortify(): void }): void {
+    const panel = this.open_('rest');
+    this.head(panel, 'Rest', 'A quiet room. Take one.');
+    this.stats(panel, v.pips, v.maxPips, v.scrap);
+    const row = el('div', 'scr-row big');
+    row.appendChild(this.button(`Patch up · +${v.heal} pips`, h.heal, { key: '1', disabled: v.pips >= v.maxPips ? 'Already full' : null }));
+    row.appendChild(this.button('Reinforce · +1 max pip', h.fortify, { key: '2' }));
+    panel.appendChild(row);
+  }
+
+  cache(v: { scrap: number; perk: string | null }, h: { leave(): void }): void {
+    const panel = this.open_('cache');
+    this.head(panel, 'Cache', v.perk ? `+${v.scrap} scrap, and a ${v.perk}-or-better perk` : `+${v.scrap} scrap`);
+    const row = el('div', 'scr-row');
+    row.appendChild(this.button(v.perk ? 'Open the perk' : 'Back to the map', h.leave, { key: 'Enter' }));
+    this.keys['1'] = this.keys.Enter!;
+    panel.appendChild(row);
+  }
+
+  // ---------------------------------------------------------------- pause
+
+  pause(d: {
+    depth: string; scrap: number; perks: string; prompts: readonly string[]; objective: string | null;
+    volume: { master: number; music: number; sfx: number; muted: boolean };
+  }, h: { resume(): void; abandon(): void; volume(ch: 'master' | 'music' | 'sfx', v: number): void; mute(): void; range(): void }): void {
+    const panel = this.open_('pause');
+    this.head(panel, 'Paused', `${d.depth} · ${d.scrap} scrap`);
+    if (d.objective) panel.appendChild(el('div', 'scr-sub', d.objective));
+    const perks = el('div', 'scr-perks', d.perks ? `Perks: ${d.perks}` : 'No perks yet');
+    panel.appendChild(perks);
+    if (d.prompts.length) {
+      const list = el('div', 'scr-prompts');
+      d.prompts.forEach((p, i) => list.appendChild(el('div', '', i === 0 ? `“${p}”` : `+ ${p}`)));
+      panel.appendChild(list);
+    }
+    const vol = el('div', 'scr-volume');
+    for (const ch of ['master', 'music', 'sfx'] as const) {
+      const lab = el('label', 'scr-slider');
+      lab.appendChild(el('span', '', ch === 'sfx' ? 'Effects' : ch[0]!.toUpperCase() + ch.slice(1)));
+      const r = el('input');
+      r.type = 'range'; r.min = '0'; r.max = '100'; r.value = `${Math.round(d.volume[ch] * 100)}`;
+      r.addEventListener('input', () => h.volume(ch, Number(r.value) / 100));
+      r.addEventListener('pointerdown', (e) => e.stopPropagation());
+      r.addEventListener('mousedown', (e) => e.stopPropagation());
+      lab.appendChild(r);
+      vol.appendChild(lab);
+    }
+    panel.appendChild(vol);
+    const row = el('div', 'scr-row');
+    row.appendChild(this.button('Resume', h.resume, { key: 'Enter', quiet: true }));
+    row.appendChild(this.button(d.volume.muted ? 'Unmute' : 'Mute', h.mute, { key: 'm' }));
+    row.appendChild(this.button('Practice range', h.range, { key: '`', quiet: true }));
+    row.appendChild(this.button('Abandon run', h.abandon, { key: 'q', back: true }));
+    panel.appendChild(row);
+    panel.appendChild(el('div', 'scr-hint', 'Click the arena or press Enter to play'));
+  }
+
+  // ---------------------------------------------------------------- run end
+
+  runEnd(v: RunEndView, card: HTMLElement | null, h: { again(): void; hangar(): void }): void {
+    const panel = this.open_(v.title === 'Victory' ? 'victory' : 'runend', true);
+    this.head(panel, v.title, `${v.depth} · ${v.score} points · ${v.kills} kills`);
+    if (card) { const c = el('div', 'scr-cardimg'); c.appendChild(card); panel.appendChild(c); }
+    const cols = el('div', 'scr-cols');
+    const xp = el('div', 'scr-box');
+    xp.appendChild(el('div', 'scr-box-title', `+${v.xp.total + v.xp.challengeXp} XP`));
+    for (const l of v.xp.lines) xp.appendChild(el('div', 'scr-line', `${l.label} · +${l.xp}`));
+    if (v.xp.challengeXp) xp.appendChild(el('div', 'scr-line', `Challenges · +${v.xp.challengeXp}`));
+    const bar = el('div', 'scr-level');
+    bar.appendChild(el('div', 'scr-level-label', `Level ${v.level.after}`));
+    const track = el('div', 'scr-bar');
+    const fill = el('div', 'scr-bar-fill');
+    fill.style.width = `${v.level.need > 0 ? Math.round((100 * v.level.into) / v.level.need) : 100}%`;
+    track.appendChild(fill);
+    bar.appendChild(track);
+    xp.appendChild(bar);
+    cols.appendChild(xp);
+    const news = el('div', 'scr-box');
+    const items: string[] = [];
+    for (const u of v.levelUps) items.push(`LEVEL ${u.level}${u.unlocks.length ? ` — ${u.unlocks.join(', ')}` : ''}`);
+    for (const c of v.challenges) items.push(`Challenge: ${c.name} (+${c.xp} XP${c.reward ? `, ${c.reward}` : ''})`);
+    if (v.newTier) items.push(v.newTier);
+    if (v.lockerBest) items.push('New best for this gun');
+    if (v.dailyRank) items.push(v.dailyRank);
+    if (items.length) {
+      news.appendChild(el('div', 'scr-box-title', 'Unlocked'));
+      for (const t of items) news.appendChild(el('div', 'scr-line hot', t));
+      cols.appendChild(news);
+    }
+    panel.appendChild(cols);
+    const row = el('div', 'scr-row');
+    row.appendChild(this.button('New run', h.again, { key: 'Enter' }));
+    row.appendChild(this.button('Hangar', h.hangar, { key: 'h', back: true }));
+    panel.appendChild(row);
+    if (v.levelUps.length) this.sound.levelUp();
+  }
+
+  // ---------------------------------------------------------------- hangar
+
+  hangar(v: HangarView, x: HangarExtras, h: HangarHandlers, tip: string | null): void {
+    const panel = this.open_('hangar', true);
+    const top = el('div', 'scr-hangar-top');
+    top.appendChild(el('div', 'scr-title', 'TYPE ANY GUN'));
+    const lv = el('div', 'scr-level');
+    lv.appendChild(el('div', 'scr-level-label', `Pilot level ${v.level}${v.nextUnlock ? ` · next: ${v.nextUnlock}` : ''}`));
+    const track = el('div', 'scr-bar');
+    const fill = el('div', 'scr-bar-fill');
+    fill.style.width = `${v.need > 0 ? Math.round((100 * v.into) / v.need) : 100}%`;
+    track.appendChild(fill);
+    lv.appendChild(track);
+    lv.appendChild(el('div', 'scr-hint', v.need > 0 ? `${v.into} / ${v.need} XP` : 'Max level'));
+    top.appendChild(lv);
+    const go = el('div', 'scr-go');
+    go.appendChild(this.button('Start run', h.start, { key: 'Enter', cls: 'go' }));
+    top.appendChild(go);
+    panel.appendChild(top);
+
+    const tabs = el('div', 'scr-tabs');
+    const tabList: [HangarTab, string, boolean][] = [
+      ['loadout', 'Loadout', true], ['locker', 'Locker', v.features.locker], ['challenges', 'Challenges', v.features.challenges],
+      ['stats', 'Stats', true], ['daily', 'Daily', v.features.daily],
+    ];
+    tabList.forEach(([t, label, ok], i) => {
+      const b = this.button(label + (x.newBadges[t] ? ' •' : ''), () => h.tab(t), { key: `F${i + 1}`, cls: `tab${x.tab === t ? ' on' : ''}`, disabled: ok ? null : 'Unlocks with pilot level' });
+      tabs.appendChild(b);
+    });
+    // Tabs also cycle with Tab.
+    const open = tabList.filter(([, , ok]) => ok).map(([t]) => t);
+    this.keys.Tab = () => { this.sound.click(); h.tab(open[(open.indexOf(x.tab) + 1) % open.length]!); };
+    panel.appendChild(tabs);
+
+    const body = el('div', 'scr-tab-body');
+    if (x.tab === 'loadout') this.loadoutTab(body, v, x, h);
+    else if (x.tab === 'locker') this.lockerTab(body, x.locker, h);
+    else if (x.tab === 'challenges') this.challengesTab(body, x.challenges);
+    else if (x.tab === 'stats') {
+      const g = el('div', 'scr-statgrid');
+      for (const [k, val] of x.stats) g.append(el('div', 'k', k), el('div', 'v', val));
+      body.appendChild(g);
+    } else if (x.tab === 'daily' && x.daily) {
+      body.appendChild(el('div', 'scr-box-title', `Daily ${x.daily.date} · ${x.daily.twist}`));
+      body.appendChild(el('div', 'scr-sub', `${x.daily.blurb}. Tier 0, the same seed for everyone today.`));
+      const list = el('div', 'scr-board');
+      if (!x.daily.board.length) list.appendChild(el('div', 'scr-hint', 'No runs today yet.'));
+      x.daily.board.forEach((e, i) => list.appendChild(el('div', 'scr-line', `${i + 1}. ${e.score} · ${e.depth} · ${e.gun}`)));
+      body.appendChild(list);
+      body.appendChild(this.button('Play the daily', h.daily, { key: 'd' }));
+    }
+    panel.appendChild(body);
+    if (x.error) panel.insertBefore(el('div', 'scr-error', x.error), tabs);
+    if (tip) panel.appendChild(el('div', 'scr-tip', tip));
+  }
+
+  private loadoutTab(body: HTMLElement, v: HangarView, x: HangarExtras, h: HangarHandlers): void {
+    const meter = el('div', 'scr-slots');
+    meter.appendChild(el('span', '', 'Chips '));
+    for (let i = 0; i < Math.max(v.slots, v.used); i++) meter.appendChild(el('i', `${i < v.used ? 'on' : ''}${i >= v.slots ? ' over' : ''}`));
+    meter.appendChild(el('span', '', ` ${v.used} / ${v.slots} slots`));
+    if (v.overclock.available) meter.appendChild(this.button(v.overclock.on ? 'Overclock ON' : 'Overclock', h.overclock, { key: 'o', cls: 'small' }));
+    body.appendChild(meter);
+    const grid = el('div', 'scr-chips');
+    for (const c of v.chips) {
+      const b = el('button', `scr-chip${c.equipped ? ' on' : ''}${c.lockedUntil !== null ? ' locked' : ''}`);
+      b.type = 'button';
+      b.append(el('div', 'scr-chip-name', c.name), el('div', 'scr-chip-cost', '▮'.repeat(c.cost)), el('div', 'scr-chip-blurb', c.lockedUntil === null ? c.blurb : c.lockedUntil === 0 ? 'A challenge reward' : `Level ${c.lockedUntil}`));
+      if (c.lockedUntil !== null) b.disabled = true;
+      b.addEventListener('click', (e) => { e.stopPropagation(); if (c.equipped) this.sound.back(); else this.sound.click(); h.chip(c.id); });
+      grid.appendChild(b);
+    }
+    body.appendChild(grid);
+    const cols = el('div', 'scr-cols');
+    const bonus = el('div', 'scr-box');
+    bonus.appendChild(el('div', 'scr-box-title', 'Start bonus'));
+    for (const b of v.bonuses) {
+      const btn = this.button(b.name, () => h.bonus(b.id), { cls: `opt${b.on ? ' on' : ''}` });
+      btn.title = b.blurb;
+      bonus.appendChild(btn);
+    }
+    const tiers = el('div', 'scr-box');
+    tiers.appendChild(el('div', 'scr-box-title', 'Tier'));
+    for (const t of v.tiers) {
+      const btn = this.button(`${t.level} · ${t.name}`, () => h.tier(t.level), { cls: `opt${t.on ? ' on' : ''}`, disabled: t.locked ? 'Win the tier below first' : null });
+      btn.title = t.twists.join('\n') || t.twist;
+      tiers.appendChild(btn);
+    }
+    const on = v.tiers.find((t) => t.on);
+    if (on && on.twists.length) tiers.appendChild(el('div', 'scr-hint', on.twists.join(' · ')));
+    cols.append(bonus, tiers);
+    body.appendChild(cols);
+    void x;
+  }
+
+  private lockerTab(body: HTMLElement, locker: readonly LockerEntry[], h: HangarHandlers): void {
+    if (!locker.length) { body.appendChild(el('div', 'scr-hint', 'Guns you finish a run with are kept here.')); return; }
+    const list = el('div', 'scr-locker');
+    for (const e of locker) {
+      const row = el('div', `scr-locker-row${e.pinned ? ' pinned' : ''}`);
+      row.append(el('div', 'name', e.name), el('div', 'prompts', e.prompts.join(' → ')),
+        el('div', 'meta', `best ${e.bestScore} · ${depthText(e.bestDepth)} · ${e.runs} runs${e.wins ? ` · ${e.wins} wins` : ''}`));
+      row.appendChild(this.button(e.pinned ? 'Unpin' : 'Pin', () => h.pin(e), { cls: 'small' }));
+      row.appendChild(this.button('Play', () => h.play(e), { cls: 'small' }));
+      list.appendChild(row);
+    }
+    body.appendChild(list);
+  }
+
+  private challengesTab(body: HTMLElement, cs: readonly ChallengeView[]): void {
+    const list = el('div', 'scr-challenges');
+    for (const c of cs) {
+      const row = el('div', `scr-challenge${c.done ? ' done' : ''}`);
+      row.append(el('div', 'name', `${c.done ? '✓ ' : ''}${c.name}`), el('div', 'desc', c.desc),
+        el('div', 'meta', [`${c.xp} XP`, c.reward ? `unlocks ${c.reward}` : '', c.progress ?? ''].filter(Boolean).join(' · ')));
+      list.appendChild(row);
+    }
+    body.appendChild(list);
+  }
+}

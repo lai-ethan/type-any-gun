@@ -392,6 +392,17 @@ describe('Run: rooms from the progression', () => {
     if (r.run.state.objective!.kind === 'holdPad') expect(r.run.pad).not.toBeNull();
   });
 
+  it('depth and the HUD label follow progress on screens too: a workshop at step 4, then the map with the boss next', async () => {
+    const r = rig();
+    await reach(r, 1);
+    r.run.debugJump(1, 'workshop', 4);
+    expect(r.run.depth()).toEqual({ act: 1, step: 4 });
+    expect(r.run.roomLabel()).toMatch(/^ACT I · 5\/5 · /);
+    r.run.debugJump(1, 'boss');
+    expect(r.run.depth().step).toBe(5);
+    expect(r.run.roomLabel()).toMatch(/BOSS/);
+  });
+
   it('a Buffer chip starts each room with a shield charge', async () => {
     const r = rig();
     await r.run.start(SEED, 0, { chips: ['buffer'] });
@@ -427,6 +438,20 @@ describe('Run: rooms from the progression', () => {
     await next(r.run, '');
     expect(r.run.state.act).toBe(2);
     expect(r.run.state.step).toBe(0);
+  }, 30_000);
+
+  it('clearing act III\'s boss wins at once: no change to type, no draft, straight to the victory', async () => {
+    const r = rig();
+    await reach(r, 1);
+    r.run.debugJump(3, 'boss');
+    const asked = r.asks.length;
+    worldOf(r.run.sim).mods.dropChance = 0;
+    clearRoom(r.run);
+    expect(r.run.state.phase).toBe('won');
+    expect(r.run.progress.phase).toBe('won');
+    expect(r.run.screen()).toBe('won');
+    expect(r.asks.length).toBe(asked);
+    expect(r.run.summary.won).toBe(true);
   }, 30_000);
 });
 
@@ -704,5 +729,16 @@ describe('Run: score and scrap from kills', () => {
     worldOf(r.run.sim).feed.push({ t: 'pickup', pos: [0, 0, 0], kind: 'bounty', value: BOUNTY_SCORE });
     r.run.update();
     expect(r.run.state.score - before).toBe(BOUNTY_SCORE);
+  });
+});
+
+describe('gunDescription (the HUD corner)', () => {
+  it('is the name and one short line, never a paragraph', async () => {
+    const { oneLine, DESCRIPTION_MAX } = await import('../../src/game/run');
+    const r = { ...normalize(STARTER), description: 'Fires a heavy slug that explodes on hit. Bounces twice off walls; very slow reload.' };
+    r.look = { ...r.look, name: 'boomer' };
+    expect(gunDescription(r, false)).toBe('boomer — Fires a heavy slug that explodes on hit');
+    expect(gunDescription(r, true)).toBe('Building… (boomer)');
+    expect(oneLine('x'.repeat(200)).length).toBe(DESCRIPTION_MAX);
   });
 });

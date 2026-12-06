@@ -1,0 +1,240 @@
+// What the between-run and between-room screens show, as plain data (screens.ts
+// draws it): the hangar, the act map, the perk draft, the workshop, the rest, the
+// cache, the pause panel's perk line and the run-end sequence. Pure: everything
+// comes from the save, the run's progress and the career's report.
+
+import {
+  ACT_SPECS, BIOME_BY_ID, CHALLENGES, CHIPS, EMPTY_DRAFT_SCRAP, NODE_INFO, OBJECTIVES, PERK_BY_ID, START_BONUSES, STEPS_PER_ACT, TIERS, UNLOCK_TRACK,
+  bossFor, bossNext, cannotBuy, currentPrompt, dailySpec, mapChoices, nextUnlockOf, priceOf, profileOf, twistsUpTo, validateLoadout,
+  type MapNode, type NodeType, type Rarity, type RunProgress, type RunReport, type RunSummary, type SaveData, type TutorialContext, type WorkshopBuy,
+} from './progress/index';
+
+export const ROMAN = ['', 'I', 'II', 'III'] as const;
+export const RARITY_COLOR: Readonly<Record<Rarity, string>> = { common: '#c8d0dc', rare: '#4aa8ff', epic: '#c46aff', legendary: '#ffb02a' };
+export const NODE_GLYPH: Readonly<Record<NodeType, string>> = { fight: '⚔', elite: '☠', challenge: '◎', cache: '▣', workshop: '⚙', rest: '✚' };
+
+/** "Act II · step 3" from a depth (act × 10 + step); step 5 is the boss. */
+export function depthText(depth: number): string {
+  const act = Math.floor(depth / 10);
+  const step = depth % 10;
+  if (act <= 0) return '—';
+  return step >= STEPS_PER_ACT ? `Act ${ROMAN[act] ?? act} · boss` : `Act ${ROMAN[act] ?? act} · step ${step + 1}`;
+}
+
+// ------------------------------------------------------------------ map
+
+export interface MapNodeView {
+  id: string; step: number; lane: number; type: NodeType; label: string; glyph: string; blurb: string;
+  /** done: on the path; choice: pickable now; open: still ahead; closed: no longer reachable this act. */
+  state: 'done' | 'choice' | 'open' | 'closed';
+  next: string[];
+}
+export interface MapView {
+  act: number; title: string; biome: string; biomeBlurb: string;
+  steps: MapNodeView[][];
+  boss: { name: string; title: string; next: boolean };
+  pips: number; maxPips: number; scrap: number; perks: string;
+}
+
+export function mapView(p: RunProgress): MapView {
+  const choices = new Set(mapChoices(p).map((n) => n.id));
+  const path = new Set(p.path);
+  const last = p.path.at(-1);
+  const reach = new Set<string>();
+  if (last) {
+    // Everything reachable from the last pick (the rest of the act is greyed).
+    const stack = [last];
+    while (stack.length) {
+      const id = stack.pop()!;
+      for (const row of p.map.steps) for (const n of row) if (n.id === id) for (const x of n.next) if (!reach.has(x)) { reach.add(x); stack.push(x); }
+    }
+  }
+  const view = (n: MapNode): MapNodeView => {
+    const info = NODE_INFO[n.type];
+    const blurb = n.type === 'challenge' && n.objective ? OBJECTIVES[n.objective].brief(OBJECTIVES[n.objective].goal(p.act)) : info.blurb;
+    const state = path.has(n.id) ? 'done' : choices.has(n.id) ? 'choice' : !last || reach.has(n.id) ? 'open' : 'closed';
+    return { id: n.id, step: n.step, lane: n.lane, type: n.type, label: info.label, glyph: NODE_GLYPH[n.type], blurb, state, next: [...n.next] };
+  };
+  const biome = BIOME_BY_ID.get(p.map.biome);
+  const b = bossFor(p.act);
+  return {
+    act: p.act, title: `Act ${ROMAN[p.act]} — ${biome?.name ?? ACT_SPECS[p.act].name}`, biome: biome?.name ?? p.map.biome, biomeBlurb: biome?.blurb ?? '',
+    steps: p.map.steps.map((row) => row.map(view)),
+    boss: { name: b.name, title: b.title, next: bossNext(p) },
+    pips: p.health.pips, maxPips: p.health.maxPips, scrap: p.scrap, perks: perksLine(p.perks),
+  };
+}
+
+/** "Quick Feet ×2 · Scavenger" (the pause panel, the map header). */
+export function perksLine(perks: Readonly<Record<string, number>>): string {
+  return Object.entries(perks).filter(([, n]) => n > 0)
+    .map(([id, n]) => `${PERK_BY_ID.get(id)?.name ?? id}${n > 1 ? ` ×${n}` : ''}`).join(' · ');
+}
+
+// ------------------------------------------------------------------ draft
+
+export interface PerkCard {
+  id: string; name: string; blurb: string; rarity: Rarity; color: string; category: string; defining: boolean;
+  /** "2/3" when owned, else ''. */
+  stacks: string;
+  /** The gun tag a synergy card feeds ("explode"), else ''. */
+  feeds: string;
+}
+export function perkCard(id: string, owned: Readonly<Record<string, number>>): PerkCard {
+  const p = PERK_BY_ID.get(id);
+  if (!p) return { id, name: id, blurb: '', rarity: 'common', color: RARITY_COLOR.common, category: '', defining: false, stacks: '', feeds: '' };
+  const n = owned[id] ?? 0;
+  const q = p.requiresGun ?? p.synergies?.[0]?.when;
+  const feeds = q ? [...(q.emitter ?? []), ...(q.flight ?? []), ...(q.effect ?? []), ...(q.trigger ?? [])].join(' / ') : '';
+  return {
+    id, name: p.name, blurb: p.blurb, rarity: p.rarity, color: RARITY_COLOR[p.rarity], category: p.category, defining: !!p.defining,
+    stacks: n > 0 ? `${n}/${p.maxStacks}` : '', feeds,
+  };
+}
+
+export interface DraftView { header: string; cards: PerkCard[]; rerolls: number; skipScrap: number }
+export function draftView(p: RunProgress): DraftView | null {
+  if (!p.draft) return null;
+  // The floor holds for the first offer only (draft.ts), so the header says "one".
+  const floor = p.draftFloor === 'rare' ? ' · one Rare+' : p.draftFloor === 'epic' ? ' · one Epic+' : p.draftFloor === 'legendary' ? ' · one Legendary' : '';
+  return {
+    header: `Pick a perk${floor}`, cards: p.draft.offers.map((id) => perkCard(id, p.perks)), rerolls: p.rerolls,
+    skipScrap: Math.round(EMPTY_DRAFT_SCRAP / 2),
+  };
+}
+
+// ------------------------------------------------------------------ workshop, rest, cache
+
+export interface ShopItem { key: string; buy: WorkshopBuy; label: string; blurb: string; price: number; why: string | null; card?: PerkCard }
+export interface WorkshopView { scrap: number; items: ShopItem[]; pips: number; maxPips: number }
+export function workshopView(p: RunProgress): WorkshopView | null {
+  const w = p.workshop;
+  if (!w) return null;
+  const item = (key: string, buy: WorkshopBuy, label: string, blurb: string, card?: PerkCard): ShopItem => ({
+    key, buy, label, blurb, price: priceOf(w, buy), why: cannotBuy(w, buy, p.scrap, p.health.pips, p.health.maxPips), ...(card ? { card } : {}),
+  });
+  const items: ShopItem[] = w.shelf.map((id, i) => {
+    const c = perkCard(id, p.perks);
+    return item(`perk${i}`, { t: 'perk', id, rarity: c.rarity }, c.name, c.blurb, c);
+  });
+  items.push(
+    item('heal', { t: 'heal' }, 'Repair', `+1 pip (${w.healsLeft} left)`),
+    item('maxPip', { t: 'maxPip' }, 'Reinforce', '+1 max pip'),
+    item('change', { t: 'change' }, 'Extra change', 'One more gun change, spend it at any clear'),
+    item('reroll', { t: 'reroll' }, 'Restock', 'New perks on the shelf'),
+  );
+  return { scrap: p.scrap, items, pips: p.health.pips, maxPips: p.health.maxPips };
+}
+
+export function restView(p: RunProgress): { heal: number; pips: number; maxPips: number; scrap: number } {
+  return { heal: Math.round(p.mods.restHeal), pips: p.health.pips, maxPips: p.health.maxPips, scrap: p.scrap };
+}
+
+export function cacheView(p: RunProgress): { scrap: number; perk: string | null } | null {
+  return p.cache ? { scrap: p.cache.scrap, perk: p.cache.perkFloor } : null;
+}
+
+// ------------------------------------------------------------------ hangar
+
+/** lockedUntil: the level that unlocks it, 0 for a challenge reward, null when unlocked. */
+export interface ChipView { id: string; name: string; blurb: string; cost: number; equipped: boolean; lockedUntil: number | null }
+export interface HangarView {
+  level: number; into: number; need: number; nextUnlock: string | null;
+  chips: ChipView[]; used: number; slots: number; overclock: { available: boolean; on: boolean };
+  bonuses: { id: string | null; name: string; blurb: string; on: boolean }[];
+  tiers: { level: number; name: string; twist: string; locked: boolean; on: boolean; twists: string[] }[];
+  features: { locker: boolean; challenges: boolean; daily: boolean };
+}
+
+/** The level a locked chip unlocks at (UNLOCK_TRACK), or null if never on the track. */
+function chipLevel(id: string): number | null {
+  for (const [lv, us] of Object.entries(UNLOCK_TRACK)) if (us.some((u) => u.kind === 'chip' && u.id === id)) return Number(lv);
+  return null;
+}
+
+export function hangarView(save: SaveData): HangarView {
+  const pr = profileOf(save);
+  const lo = save.loadout;
+  const next = nextUnlockOf(pr.level, 'chip') ?? nextUnlockOf(pr.level, 'slot') ?? nextUnlockOf(pr.level, 'feature');
+  const canOc = pr.features.has('overclock');
+  const check = validateLoadout(lo.chips, pr.chips, pr.slots, canOc && lo.overclock);
+  return {
+    level: pr.level, into: pr.into, need: pr.need, nextUnlock: next ? `Level ${next.level}: ${next.unlock.label}` : null,
+    chips: CHIPS.map((c) => ({
+      id: c.id, name: c.name, blurb: c.blurb, cost: c.cost, equipped: lo.chips.includes(c.id), lockedUntil: pr.chips.has(c.id) ? null : chipLevel(c.id) ?? 0,
+    })),
+    used: check.used, slots: pr.slots, overclock: { available: canOc, on: canOc && lo.overclock },
+    bonuses: [
+      { id: null, name: 'None', blurb: 'Start plain', on: lo.startBonus === null },
+      ...START_BONUSES.filter((b) => pr.startBonuses.has(b.id)).map((b) => ({ id: b.id, name: b.name, blurb: b.blurb, on: lo.startBonus === b.id })),
+    ],
+    tiers: TIERS.map((t) => ({ level: t.level, name: t.name, twist: t.twist, locked: t.level > pr.maxTier, on: lo.tier === t.level, twists: twistsUpTo(t.level) })),
+    features: { locker: pr.features.has('locker'), challenges: pr.features.has('challenges'), daily: pr.features.has('daily') },
+  };
+}
+
+export interface ChallengeView { id: string; name: string; desc: string; xp: number; done: boolean; progress: string | null; reward: string | null }
+export function challengesView(save: SaveData): ChallengeView[] {
+  const done = new Set(save.achievements);
+  return CHALLENGES.map((c) => {
+    const d = done.has(c.id);
+    const hide = c.hidden && !d;
+    const pr = c.progress?.(save.stats);
+    return {
+      id: c.id, name: hide ? '???' : c.name, desc: hide ? 'Hidden until done' : c.desc, xp: c.xp, done: d,
+      progress: pr && !d ? `${Math.min(pr.now, pr.goal)} / ${pr.goal}` : null, reward: c.unlock ? c.unlock.label : null,
+    };
+  });
+}
+
+export function statsLines(save: SaveData): [string, string][] {
+  const s = save.stats;
+  const m = Math.floor(s.fightS / 60);
+  return [
+    ['Runs', `${s.runs}`], ['Wins', `${s.wins}`], ['Kills', `${s.kills}`], ['Elites', `${s.elites}`],
+    ['Best score', `${s.bestScore}`], ['Best combo', `${s.bestCombo}`], ['Furthest', depthText(s.bestDepth)],
+    ['Guns typed', `${s.gunsTyped}`], ['Changes typed', `${s.changesTyped}`], ['Scrap earned', `${s.scrapEarned}`],
+    ['Objectives won', `${s.objectivesWon}`], ['Time fighting', `${m} min`],
+  ];
+}
+
+export function dailyView(save: SaveData, date: string): { date: string; twist: string; blurb: string; board: { score: number; depth: string; gun: string }[] } {
+  const d = dailySpec(date);
+  return {
+    date, twist: d.twist.name, blurb: d.twist.blurb,
+    board: (save.daily[date] ?? []).map((e) => ({ score: e.score, depth: depthText(e.depth), gun: e.gun })),
+  };
+}
+
+// ------------------------------------------------------------------ run end
+
+export interface RunEndView {
+  title: string; depth: string; score: number; kills: number;
+  xp: { lines: { label: string; xp: number }[]; total: number; challengeXp: number };
+  level: { before: number; after: number; into: number; need: number };
+  levelUps: { level: number; unlocks: string[] }[];
+  challenges: { name: string; xp: number; reward: string | null }[];
+  newTier: string | null; lockerBest: boolean; dailyRank: string | null;
+}
+
+export function runEndView(report: RunReport, summary: RunSummary): RunEndView {
+  const pr = profileOf(report.save);
+  const tier = report.newTier !== null ? TIERS[report.newTier] : undefined;
+  return {
+    title: summary.won ? 'Victory' : 'Run over', depth: depthText(summary.actReached * 10 + summary.stepReached), score: summary.score, kills: summary.kills,
+    xp: { lines: report.xp.lines, total: report.xp.total, challengeXp: report.challengeXp },
+    level: { before: report.levelBefore, after: report.levelAfter, into: pr.into, need: pr.need },
+    levelUps: report.levelUps.map((l) => ({ level: l.level, unlocks: l.unlocks.map((u) => u.label) })),
+    challenges: report.challenges.map((c) => ({ name: c.name, xp: c.xp, reward: c.unlock?.label ?? null })),
+    newTier: tier ? `Tier ${tier.level} unlocked: ${tier.name} — ${tier.twist}` : null,
+    lockerBest: report.lockerBest,
+    dailyRank: report.dailyRank !== null ? `Daily rank ${report.dailyRank} / 10` : null,
+  };
+}
+
+// ------------------------------------------------------------------ tutorial
+
+/** The tutorial line for `context`, or null (the save's done steps). */
+export function tutorialLine(save: SaveData, context: TutorialContext): string | null {
+  return currentPrompt(new Set(save.tutorial), context)?.text ?? null;
+}

@@ -39,9 +39,17 @@ import { Input, PITCH_LIMIT } from './input';
 import { NEUTRAL_BODY, PLAYER, motionOf, refillDash, resetMotion, setBody, stepPlayer, syncToSim, type BodyMods, type MoveInput } from './player';
 import { Range } from './range';
 import { ARENA_BOUNDS, BOSS_ROOM, LAYOUTS, MODIFIERS, MODIFIER_INFO, RANGE_LAYOUT, WALL_HEIGHT, type Layout, type RoomModifier } from './rooms';
-import { bossFor } from './progress/index';
-import { COMBO_WINDOW_S, FIRST_GUN_LABEL, Run, comboMultiplier } from './run';
-import { debugSpawn, overrideInput, type DebugInput, type Mode } from './tag';
+import {
+  bossFor, completeTutorial, legalLoadout, loadSave, memoryStore, profileOf, setPinned, toggleChip, writeSave, applyRun,
+  type KeyValueStore, type LockerEntry, type SaveData, type TutorialContext, type TutorialEvent,
+} from './progress/index';
+import { COMBO_WINDOW_S, FIRST_GUN_LABEL, Run, comboMultiplier, depthLabel, type RunOptions } from './run';
+import { Screens, type HangarTab } from './screens';
+import {
+  cacheView, challengesView, dailyView, draftView, hangarView, mapView, perksLine, restView, runEndView, statsLines, tutorialLine, workshopView,
+  type RunEndView,
+} from './screenmodel';
+import { debugSpawn, grantSave, overrideInput, resetSaveData, type DebugInput, type Mode } from './tag';
 import { Audio as GunAudio } from './render/audio';
 import { Fx } from './render/fx';
 import { MultiKill, hitMarkerScale, multiKillName } from './render/feel';
@@ -91,6 +99,30 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
 
   const me: PlayerState = { pos: [0, 0, 0], vel: [0, 0, 0], aim: [0, 0, -1], pips: PLAYER.pips, airborne: false, shieldS: 0, invulnS: 0 };
   let mode: Mode = 'run';
+
+  // ------------------------------------------------------------ the save and the screens
+  const store: KeyValueStore = (() => { try { return window.localStorage ?? memoryStore(); } catch { return memoryStore(); } })();
+  const loaded = loadSave(store);
+  let save: SaveData = { ...loaded.data, loadout: legalLoadout(loaded.data) };
+  const saveReadOnly = loaded.readOnly;
+  const persist = () => { writeSave(store, save, saveReadOnly); };
+  const screens = new Screens(root, {
+    click: () => audio.ui('click'), back: () => audio.ui('back'), perk: () => audio.perkPick(), levelUp: () => audio.levelUp(),
+  });
+  if (loaded.status === 'corrupt') screens.toast('Your save was damaged; a backup was kept and progress starts fresh');
+  else if (loaded.status === 'newer') screens.toast('Progress from a newer version: read-only this session');
+  /** Between runs (the hangar is up). */
+  let atHangar = true;
+  let hangarTab: HangarTab = 'loadout';
+  let hangarError: string | null = null;
+  /** The finished run's sequence (XP, unlocks), once the career has it. */
+  let endView: RunEndView | null = null;
+  /** A locker gun's first prompt, typed into the next gun box. */
+  let prefill: string | null = null;
+  /** The intro (first run): the gun box waits until the player has moved a little. */
+  let heldAsk: string | null = null;
+  let introS = 0;
+  const introFrom: Vec3 = [0, 0, 0];
   let focused = document.hasFocus();
   /** Shared by every interpret call; `model` is set once it has loaded. */
   const interpretDeps: InterpretDeps = {};
@@ -104,7 +136,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   let debugFireWasDown = false;
 
   const locked = () => document.pointerLockElement === canvas;
-  const paused = () => hud.asking || (!debugPlay && (!locked() || !focused));
+  const paused = () => hud.asking || screens.open || (!debugPlay && (!locked() || !focused));
   const input = new Input(canvas, () => !paused());
   /** The view's zoom from aiming down sights (1 = none). */
   let adsZoom = 1;
@@ -136,25 +168,68 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   const themeRoom = () => (run.state.kind === 'boss' ? BOSS_ROOM : ((Math.max(1, run.state.room) - 1) % (BOSS_ROOM - 1)) + 1);
   const run = new Run({
     hud, interpretDeps, makeSim,
-    ask: (label) => void openBox(label),
+    ask: (label) => {
+      // The first run's intro: the box waits until the player has moved (or 6 s).
+      if (label === FIRST_GUN_LABEL && !save.tutorial.includes('move')) { heldAsk = label; introS = 0; introFrom[0] = me.pos[0]; introFrom[2] = me.pos[2]; return; }
+      void openBox(label);
+    },
     on: {
       onBuild: () => { if (mode === 'run') assemble(); },
       onGun: (r) => { if (mode === 'run') showGun(r); },
       onRoom: (sim, layout) => { if (mode === 'run') enterSim(sim, layout, true); },
       onDead: (state) => {
-        // The card replaces the plain death notice; the cursor comes back for its Save button.
-        deathCard = cardElement(state);
-        if (mode === 'run') showDeathCard();
+        // The card goes into the run-end screen; the cursor comes back for its buttons.
+        deathCard = cardElement(state, false);
+        finishRun();
       },
+      onWon: () => { deathCard = null; finishRun(); },
     },
   });
   /** The card of the run that just ended, until a new run starts. */
   let deathCard: HTMLElement | null = null;
   function showDeathCard(): void {
-    if (!deathCard) return;
     hud.setBanner(null);
-    hud.showCard(deathCard);
     if (locked()) document.exitPointerLock();
+  }
+
+  /** The run ended (death or win): the career takes it, the save is written, the sequence shows. */
+  function finishRun(): void {
+    const r = run.state.recipe;
+    const report = applyRun(save, run.summary, { name: r.look.name, description: r.description }, run.mods.xpMul);
+    save = { ...report.save, loadout: legalLoadout(report.save) };
+    persist();
+    endView = runEndView(report, run.summary);
+    shownScreen = '';
+    if (mode === 'run') showDeathCard();
+  }
+
+  /** Starts a run with the hangar's loadout (a daily: tier 0 and the day's twist). */
+  function startRun(daily = false): void {
+    const pr = profileOf(save);
+    const lo = save.loadout;
+    const opts: RunOptions = {
+      tier: daily ? 0 : lo.tier, chips: lo.chips, overclocked: lo.overclock, startBonus: daily ? null : lo.startBonus,
+      pools: pr.pools, biomes: [...pr.biomes], objectives: pr.objectives, daily: daily ? today() : null,
+    };
+    atHangar = false;
+    endView = null;
+    deathCard = null;
+    bannerRoom = -1;
+    shownScreen = '';
+    hud.hideCard();
+    screens.hide();
+    void run.start(newSeed(), Date.now(), opts);
+    lock();
+  }
+  const today = () => new Date().toISOString().slice(0, 10);
+
+  function toHangar(): void {
+    atHangar = true;
+    hud.cancelAsk();
+    hud.hideCard();
+    hud.setBanner(null);
+    if (locked()) document.exitPointerLock();
+    shownScreen = '';
   }
   const range = new Range({
     hud, interpretDeps, makeSim,
@@ -202,10 +277,12 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   function typeGun(text: string): Promise<InterpretResult> {
     hud.cancelAsk();
     if (mode === 'range') return range.type(text);
-    if (dead()) {
+    if (dead() || atHangar || run.state.phase === 'won') {
       restart();
       hud.cancelAsk();
+      heldAsk = null;
     }
+    if (run.state.phase === 'cleared' && text.trim() !== '') learn('changeTyped');
     return run.answer(text);
   }
 
@@ -213,7 +290,13 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     if (hud.asking) return;
     input.clear();
     if (locked()) document.exitPointerLock();
-    const text = await hud.askForGun(label);
+    const asking = hud.askForGun(label);
+    if (prefill !== null) {
+      const box = root.querySelector<HTMLInputElement>('.hud-box input');
+      if (box) box.value = prefill;
+      prefill = null;
+    }
+    const text = await asking;
     lock(); // still inside the Enter key's user gesture
     if (text === null) return; // cancelled: Enter asks again
     try {
@@ -228,10 +311,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   }
 
   function restart(): void {
-    deathCard = null;
-    bannerRoom = -1;
-    hud.hideCard();
-    void run.start(newSeed(), Date.now());
+    startRun(run.progress.daily !== null && !atHangar);
   }
 
   function toggleRange(): void {
@@ -251,6 +331,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
       run.setActive(true);
       if (dead()) showDeathCard();
     }
+    shownScreen = '';
   }
 
   /** The real input for one step, with any debug overrides applied. */
@@ -409,8 +490,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   function pauseNotice(): string | null {
     if (!paused() || hud.asking || dead()) return null;
     if (mode === 'range') return 'Paused · click to play · Enter to type a gun · ` or F1: back to the run';
-    const typing = run.prompt() ? ' · Enter to type' : '';
-    return `Paused · click to play${typing} · \` or F1: practice range`;
+    return null; // the run's pause panel (screens.pause) says it
   }
 
   // HUD: everything is written through hud.arena.frame, which writes only what changed.
@@ -479,8 +559,140 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
       }
     }
     hud.arena.frame(hf, dt);
+    syncScreens(dt);
     const notice = pauseNotice();
     if (notice !== shownNotice) { shownNotice = notice; hud.setPaused(notice); }
+  }
+
+  // ------------------------------------------------------------ screens, tutorial, objective
+
+  /** A key for what the screen layer shows: it is redrawn only when this changes. */
+  let shownScreen = '';
+  let shownProgress: unknown = null;
+  /** The pause panel's run phase: redrawn when it changes. */
+  function syncScreens(dt: number): void {
+    if (mode !== 'run') { if (screens.open) screens.hide(); shownScreen = ''; screens.objective(null); screens.tutorial(null); return; }
+    let want = '';
+    if (atHangar) want = 'hangar';
+    else if (endView && (dead() || run.state.phase === 'won')) want = 'end';
+    else if (run.screen()) want = run.screen()!;
+    else if (!hud.asking && heldAsk === null && !debugPlay && (!locked() || !focused) && !dead()) want = 'pause';
+    const key = `${want}|${want === 'hangar' ? hangarTab + (hangarError ?? '') : ''}|${run.state.phase}`;
+    if (key !== shownScreen || (want !== 'pause' && want !== 'hangar' && want !== 'end' && shownProgress !== run.progress)) {
+      shownScreen = key;
+      shownProgress = run.progress;
+      drawScreen(want);
+    }
+    // The objective line, the tutorial line.
+    const o = run.state.objective;
+    const inRoom = !atHangar && !screens.open && (run.state.phase === 'fighting' || run.state.phase === 'cleared');
+    screens.objective(inRoom && o ? run.objectiveText() : null, o?.status ?? 'active');
+    tutorialTick(dt);
+  }
+
+  function drawScreen(want: string): void {
+    const p = run.progress;
+    const after = () => { shownScreen = ''; if (run.state.phase === 'fighting') lock(); };
+    const tip = (c: TutorialContext) => tutorialLine(save, c);
+    switch (want) {
+      case '': screens.hide(); return;
+      case 'hangar': drawHangar(); return;
+      case 'end': if (endView) screens.runEnd(endView, deathCard, { again: () => startRun(false), hangar: toHangar }); return;
+      case 'draft': {
+        const v = draftView(p);
+        if (v) screens.draft(v, {
+          pick: (id) => { run.pickPerk(id); learn('perkTaken'); after(); },
+          reroll: () => { run.reroll(); after(); },
+          skip: () => { run.skipPerk(); after(); },
+        }, run.state.phase === 'building', tip('draft'));
+        return;
+      }
+      case 'map': screens.map(mapView(p), {
+        pick: (id) => { run.chooseNode(id); learn('nodeChosen'); after(); },
+        boss: () => { run.enterBoss(); after(); },
+      }, tip('map')); return;
+      case 'workshop': {
+        const v = workshopView(p);
+        if (v) screens.workshop(v, {
+          buy: (it) => { try { run.buy(it.buy); learn('workshopUsed'); } catch (err) { screens.toast(String((err as Error).message), 2); } after(); },
+          leave: () => { run.leaveWorkshop(); after(); },
+        }, tip('workshop'));
+        return;
+      }
+      case 'rest': screens.rest(restView(p), { heal: () => { run.rest('heal'); after(); }, fortify: () => { run.rest('fortify'); after(); } }); return;
+      case 'cache': { const v = cacheView(p); if (v) screens.cache(v, { leave: () => { run.leaveCache(); after(); } }); return; }
+      case 'won': screens.hide(); return; // the run-end sequence follows once the career has it
+      case 'pause': {
+        const st = run.state;
+        screens.pause({
+          depth: depthLabel(st.act, st.step), scrap: p.scrap, perks: perksLine(p.perks), prompts: st.prompts, objective: run.objectiveText(),
+          volume: { ...audio.settings },
+        }, {
+          resume: () => { screens.hide(); shownScreen = 'resumed'; const label = run.prompt(); if (label) void openBox(label); else lock(); },
+          abandon: () => { toHangar(); },
+          volume: (ch, v) => audio.setVolume(ch, v),
+          mute: () => { audio.toggleMute(); shownScreen = ''; },
+          range: () => toggleRange(),
+        });
+        return;
+      }
+    }
+  }
+
+  function drawHangar(): void {
+    const tab = hangarTab;
+    const pr = profileOf(save);
+    screens.hangar(hangarView(save), {
+      tab, error: hangarError, locker: save.locker, challenges: challengesView(save), stats: statsLines(save),
+      daily: pr.features.has('daily') ? dailyView(save, today()) : null, newBadges: {},
+    }, {
+      start: () => startRun(false),
+      daily: () => startRun(true),
+      tab: (t) => { hangarTab = t; hangarError = null; shownScreen = ''; },
+      chip: (id) => {
+        const lo = save.loadout;
+        const r = toggleChip(lo.chips, id, pr.chips, pr.slots, pr.features.has('overclock') && lo.overclock);
+        hangarError = r.error;
+        if (!r.error) { save = { ...save, loadout: { ...lo, chips: r.equipped } }; learn('chipEquipped'); persist(); }
+        shownScreen = '';
+      },
+      overclock: () => { save = { ...save, loadout: { ...save.loadout, overclock: !save.loadout.overclock } }; save = { ...save, loadout: legalLoadout(save) }; persist(); shownScreen = ''; },
+      bonus: (id) => { save = { ...save, loadout: { ...save.loadout, startBonus: id } }; persist(); shownScreen = ''; },
+      tier: (n) => { save = { ...save, loadout: { ...save.loadout, tier: n } }; persist(); shownScreen = ''; },
+      play: (e: LockerEntry) => { prefill = e.prompts[0] ?? null; startRun(false); },
+      pin: (e: LockerEntry) => { save = { ...save, locker: setPinned(save.locker, e.key, !e.pinned) }; persist(); shownScreen = ''; },
+    }, tutorialLine(save, 'hangar'));
+  }
+
+  /** A tutorial step's event: the save remembers it. */
+  function learn(e: TutorialEvent): void {
+    const done = completeTutorial(new Set(save.tutorial), e);
+    if (done.size === save.tutorial.length) return;
+    save = { ...save, tutorial: [...done] };
+    persist();
+  }
+
+  function tutorialTick(dt: number): void {
+    if (mode !== 'run' || atHangar) { screens.tutorial(null); return; }
+    const st = run.state;
+    // The intro: move a little (or wait 6 s), then the gun box opens.
+    if (heldAsk !== null) {
+      if (locked() || debugPlay) introS += dt;
+      if (introS >= 6 || Math.hypot(me.pos[0] - introFrom[0], me.pos[2] - introFrom[2]) >= 3) {
+        learn('moved');
+        const label = heldAsk;
+        heldAsk = null;
+        if (st.phase === 'typing') void openBox(label);
+      }
+    }
+    if (st.prompts.length >= 1) learn('gunBuilt');
+    if (run.summary.nodesByAct.some((n) => n > 0)) learn('roomCleared');
+    let ctx: TutorialContext = 'other';
+    if (screens.open) ctx = 'other'; // the screens show their own tips
+    else if (heldAsk !== null) ctx = 'intro';
+    else if (hud.asking) ctx = st.phase === 'typing' ? 'typingGun' : st.phase === 'cleared' ? 'typingChange' : 'other';
+    else if (st.phase === 'fighting') ctx = 'fighting';
+    screens.tutorial(tutorialLine(save, ctx));
   }
 
   /** Arrows to the last few enemies when they are off screen. */
@@ -610,7 +822,11 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   window.addEventListener('focus', () => { focused = true; });
   document.addEventListener('pointerlockchange', () => { if (!locked()) input.clear(); });
   // On the death card the cursor stays free for its Save button.
-  window.addEventListener('mousedown', () => { if (!hud.asking && !locked() && !dead()) lock(); });
+  window.addEventListener('mousedown', (e) => {
+    if (screens.open && !(screens.shown === 'pause' && screens.isBackdrop(e.target))) return;
+    if (screens.open) { screens.hide(); shownScreen = 'resumed'; }
+    if (!hud.asking && !locked() && !dead() && !atHangar) lock();
+  });
   // Sound may only start inside a user gesture; capture so the text box's own handlers cannot hide it.
   window.addEventListener('pointerdown', () => audio.unlock(), { capture: true });
   window.addEventListener('keydown', (e) => {
@@ -625,7 +841,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     if (e.key !== 'Enter') return;
     e.preventDefault();
     if (mode === 'range') void openBox(rangeLabel());
-    else if (dead()) restart();
+    else if (dead() || atHangar) return; // their screens take Enter
     else {
       const label = run.prompt();
       if (label) void openBox(label);
@@ -653,6 +869,8 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
         room: mode === 'run' ? run.state.room : 0, pips: sim.player.pips, live: sim.liveShots, phase: phase(), mode,
         enemies: mode === 'run' ? run.enemiesLeft() : 0,
         score: run.state.score, combo: run.state.combo, bestCombo: run.state.bestCombo, modifiers: [...run.state.modifiers],
+        act: run.depth().act, step: run.depth().step, node: run.progress.node?.type ?? (run.progress.phase === 'boss' ? 'boss' : null),
+        scrap: run.progress.scrap, perks: { ...run.progress.perks }, level: profileOf(save).level, screen: screens.shown,
       };
     },
     debug: {
@@ -702,9 +920,36 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
         settle(run, events);
       },
       headZones(on) { view.setHeadZones(on); },
+      grant(g) {
+        if (g.xp !== undefined || g.level !== undefined || g.chip !== undefined) { save = grantSave(save, g); persist(); }
+        if (g.scrap !== undefined || g.perk !== undefined) run.debugGrant(g);
+        shownScreen = '';
+      },
+      node(type, step = 2) {
+        if (mode !== 'run') toggleRange();
+        if (atHangar) startRun(false);
+        hud.cancelAsk();
+        run.debugJump(run.progress.act, type, step);
+        bannerRoom = -1;
+        shownScreen = '';
+      },
+      boss(act) {
+        if (mode !== 'run') toggleRange();
+        if (atHangar) startRun(false);
+        hud.cancelAsk();
+        run.debugJump(act, 'boss');
+        bannerRoom = -1;
+        shownScreen = '';
+      },
+      resetSave() {
+        save = resetSaveData();
+        persist();
+        toHangar();
+      },
     },
   };
 
-  restart();
+  // Boot into the hangar, the first room's arena loaded behind it.
+  enterSim(run.sim, run.layout, true);
   requestAnimationFrame(frame);
 }

@@ -41,7 +41,7 @@ import {
   ACT_SPECS, BIOME_BY_ID, MAX_ROOM_UNITS, OBJECTIVES, STEPS_PER_ACT, bossFor, changesAllowed, chooseNode as chooseNodeP, clearRoom, comboScrap,
   die as dieP, earn, emptySummary, endsRoomOnWin, enterBoss as enterBossP, killScrap, leaveCache as leaveCacheP, leaveWorkshop as leaveWorkshopP,
   mapChoices, modsForGun, objectiveLine, pickPerk as pickPerkP, rerollOffer, restAt, roomSetup, setGun, setPips, skipDraft, spendChanges, startObjective,
-  startRun, stepObjective, tally, buy as buyP, bossNext, composeRoom, subRng, generateActMap, nodeById, applyDelta, clampMods,
+  startRun, stepObjective, tally, buy as buyP, bossNext, composeRoom, subRng, generateActMap, nodeById, applyDelta, clampMods, grantPerk,
   type ActNumber, type GunTags, type ObjectiveEvent, type ObjectiveState, type RestChoice, type RoomSetup, type RunMods, type RunProgress,
   type RunStart, type RunSummary, type TallyEvent, type WorkshopBuy, type NodeType, type ModDelta,
 } from './progress/index';
@@ -173,10 +173,18 @@ export function compactPrompts(prompts: readonly string[], pending: string | nul
   return pending === null ? [first] : [first, `+ ${pending}…`];
 }
 
-/** The description line under the prompts. */
+/** The description's first sentence, cut to DESCRIPTION_MAX characters. */
+export const DESCRIPTION_MAX = 64;
+export function oneLine(text: string, max = DESCRIPTION_MAX): string {
+  const first = text.split(/(?<=[.;!?])\s/)[0]!.replace(/[.;]$/, '').trim();
+  return first.length <= max ? first : `${first.slice(0, max - 1).trimEnd()}…`;
+}
+
+/** The description line under the prompts: the gun's name and one short line. */
 export function gunDescription(r: Recipe, building: boolean): string {
-  const d = `${r.look.name}: ${r.description}`;
-  return building ? `Building… (${d})` : d;
+  const line = oneLine(r.description);
+  const d = line ? `${r.look.name} — ${line}` : r.look.name;
+  return building ? `Building… (${r.look.name})` : d;
 }
 
 /** The tags of a typed gun the synergy perks read (progress/mods.ts GunTags). */
@@ -523,7 +531,18 @@ export class Run {
     const before = this.progress.scrap;
     this.progress = earn(this.progress, n);
     if (this.progress.scrap > before) this.tally({ t: 'scrap', delta: this.progress.scrap - before, held: this.progress.scrap });
+    this.showLabel();
   }
+
+  /** The room label (act, step, scrap) when it changed. */
+  private showLabel(): void {
+    if (!this.active) return;
+    const l = this.roomLabel();
+    if (l === this.shownLabel) return;
+    this.shownLabel = l;
+    this.deps.hud.setRoom(l);
+  }
+  private shownLabel = '';
 
   private onKill(id: number, crit: boolean): void {
     const t = this.sim.targets.find((x) => x.id === id);
@@ -695,7 +714,8 @@ export class Run {
   showHud(): void {
     if (!this.active) return;
     const { hud } = this.deps;
-    hud.setRoom(this.roomLabel());
+    this.shownLabel = this.roomLabel();
+    hud.setRoom(this.shownLabel);
     hud.setBanner(this.banner());
     this.shownEnemies = undefined;
     this.showEnemies();
@@ -704,9 +724,16 @@ export class Run {
 
   /** The HUD's room label: "ACT I · 2/5 · 37 scrap", or the boss. */
   roomLabel(): string {
-    const { act, step, kind } = this.state;
-    const where = kind === 'boss' ? `${actName(act).toUpperCase()} · BOSS` : `${actName(act).toUpperCase()} · ${Math.min(STEPS_PER_ACT, step + 1)}/${STEPS_PER_ACT}`;
+    const { act, step } = this.depth();
+    const where = step >= STEPS_PER_ACT ? `${actName(act).toUpperCase()} · BOSS` : `${actName(act).toUpperCase()} · ${Math.min(STEPS_PER_ACT, step + 1)}/${STEPS_PER_ACT}`;
     return `${where} · ${this.progress.scrap} scrap`;
+  }
+
+  /** Where the run is: the act, and the step being played (or next up, on the map); STEPS_PER_ACT is the boss. */
+  depth(): { act: ActNumber; step: number } {
+    const p = this.progress;
+    const step = p.phase === 'boss' ? STEPS_PER_ACT : p.node ? p.node.step : Math.min(STEPS_PER_ACT, p.path.length);
+    return { act: p.act, step };
   }
 
   // ---------------------------------------------------------------- inside
@@ -793,6 +820,8 @@ export class Run {
       p = chooseNodeP({ ...p, map }, forced.id);
     }
     this.progress = p;
+    const at = this.depth();
+    this.tally({ t: 'node', act: at.act, step: at.step, type: type === 'boss' ? 'fight' : (type as NodeType) });
     if (p.phase === 'room' || p.phase === 'boss') {
       if (this.state.phase === 'building') this.setPhase(this.gunTyped ? 'between' : 'typing');
       this.enterCombat(true, layout, mods);
@@ -1007,9 +1036,14 @@ export class Run {
     this.tally({ t: 'nodeDone', act: this.state.act });
     this.tally({ t: 'roomClear', seconds: this.fightSeconds() || this.state.fightS });
     this.hooks.fire('roomClear', this.sim, []);
-    void kind;
+    // Act III's boss ends the run: no change to type and no draft for a run that is over.
+    if (kind === 'boss' && this.progress.act === 3 && this.progress.phase === 'draft') {
+      this.progress = skipDraft(this.progress);
+      if (this.progress.phase === 'won') { this.showLabel(); this.win(); return; }
+    }
     this.state.changesLeft = changesAllowed(this.progress);
     this.typedThisClear = 0;
+    this.showLabel();
     if (this.state.changesLeft > 0) {
       this.setPhase('cleared');
       this.showBanner();
@@ -1084,7 +1118,8 @@ export class Run {
     hud.setPrompts(compactPrompts(this.state.prompts, this.pending));
     hud.setDescription(gunDescription(this.sim.recipe, this.state.phase === 'building'));
     hud.setReadNotes(this.state.phase === 'building' ? [] : this.readNotes);
-    hud.setRoom(this.roomLabel());
+    this.shownLabel = this.roomLabel();
+    hud.setRoom(this.shownLabel);
   }
 
   /** The objective's HUD line, or null. */
@@ -1106,6 +1141,18 @@ export class Run {
     applyDelta(mods, delta);
     this.progress = { ...this.progress, mods: clampMods(mods) };
     this.refreshMods();
+  }
+
+  /** debug.grant's run part: scrap and one stack of a perk. */
+  debugGrant(g: { scrap?: number; perk?: string }): void {
+    if (g.scrap) this.progress = earn(this.progress, g.scrap);
+    if (g.perk) {
+      this.progress = grantPerk(this.progress, g.perk);
+      this.hooks.reset(this.progress.mods.hooks, true);
+      this.refreshMods();
+      this.syncHealth();
+    }
+    this.showHud();
   }
 
   /** The act's spec (name) for the screens. */
