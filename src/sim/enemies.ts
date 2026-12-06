@@ -584,6 +584,8 @@ function stunned(t: Target): boolean {
 /** An enemy notices the player in sight within this range, or anywhere this close. */
 export const ALERT_RANGE_M = 30;
 export const ALERT_NEAR_M = 6;
+/** A floor hazard's notice ('hazard' feed item: the HUD's LAVA! toast) at most this often per kind, s. */
+export const HAZARD_NOTICE_S = 2.5;
 /** A player's shot is heard this far (metres): enemies that cannot see the player notice it. */
 export const SHOT_ALERT_M = 22;
 /** A silenced gun's (recipe look.silent) shot is heard only this close. */
@@ -1866,7 +1868,11 @@ function stepRoom(sim: Sim, w: World, events: SimEvent[]): void {
       for (const h of w.hazards) {
         if (h.kind === 'spikes' && !w.spikesUp) continue;
         if (p[0] >= h.min[0] && p[0] <= h.max[0] && p[2] >= h.min[1] && p[2] <= h.max[1]) {
-          if (hitPlayer(sim, events)) w.feed.push({ t: 'hazard', pos: [p[0], p[1], p[2]], kind: h.kind });
+          // One notice per stay: a repeat of the same hazard within HAZARD_NOTICE_S hurts but says nothing new.
+          if (hitPlayer(sim, events) && !(sim.time - (w.hazardNoticeAt[h.kind] ?? -Infinity) < HAZARD_NOTICE_S)) {
+            w.hazardNoticeAt[h.kind] = sim.time;
+            w.feed.push({ t: 'hazard', pos: [p[0], p[1], p[2]], kind: h.kind });
+          }
           break;
         }
       }

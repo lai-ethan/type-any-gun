@@ -123,6 +123,8 @@ export interface World {
   spawns: PendingSpawn[];
   telegraphs: Telegraph[];
   feed: FeedItem[];
+  /** sim.time of the last 'hazard' notice per hazard kind (enemies.ts HAZARD_NOTICE_S). */
+  hazardNoticeAt: Partial<Record<string, number>>;
   mods: SimMods;
   /** The room's boss program (bosses.ts); null: the built-in Warden patterns (stepBoss). The run sets it. */
   bossProgram: BossProgram | null;
@@ -167,7 +169,7 @@ export function worldOf(sim: Sim): World {
   if (!w) {
     w = {
       tune: { ...NEUTRAL_TUNE },
-      hazards: [], drops: [], blasts: [], spawns: [], telegraphs: [], feed: [],
+      hazards: [], drops: [], blasts: [], spawns: [], telegraphs: [], feed: [], hazardNoticeAt: {},
       mods: { enemySpeed: 1, explosive: false, lift: 0, harmless: false, dropChance: 1 },
       spikesUp: false, spent: new Set(), handled: new Set(), due: [], tellPool: [], tellTo: [],
       // Its own stream, so enemy choices never shift the gun's spread draws.
