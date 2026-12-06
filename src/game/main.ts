@@ -303,6 +303,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     gun.setCharge(chargeFraction());
     gun.update(dt, Math.hypot(me.vel[0], me.vel[2]), dt > 0 ? input.takeYawDelta() / dt : 0);
     fx.update(dt);
+    fx.syncZones(active().sim.zones, dt);
   }
 
   const eye: [number, number, number] = [0, 0, 0];

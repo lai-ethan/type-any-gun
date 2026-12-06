@@ -410,7 +410,7 @@ export class Sim {
       s.hitAt[i] = this.time;
     }
     const pos: Vec3 = [s.pos[0], s.pos[1], s.pos[2]];
-    events.push({ t: 'hit', target: tg.id, pos, damage });
+    events.push({ t: 'hit', target: tg.id, pos, damage, color: s.recipe.look.primary });
     this.trigger(s.recipe, 'onHit', pos, s.vel, s.depth, events, tg, s, damage);
     if (tg.hp <= 0 && tg.alive) {
       tg.hp = 0;

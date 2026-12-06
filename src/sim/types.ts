@@ -84,10 +84,12 @@ export interface PlayerState { pos: Vec3; vel: Vec3; aim: Vec3; pips: number; ai
 export interface FireInput { held: boolean; pressed: boolean; reload: boolean }
 
 export type SimEvent =
-  | { t: 'fire'; kick: number } | { t: 'spawn'; shot: number } | { t: 'hit'; target: number; pos: Vec3; damage: number }
+  | { t: 'fire'; kick: number } | { t: 'spawn'; shot: number } | { t: 'hit'; target: number; pos: Vec3; damage: number; color?: string }
   | { t: 'kill'; target: number; pos: Vec3 } | { t: 'bounce'; pos: Vec3 } | { t: 'expire'; pos: Vec3 }
   | { t: 'effect'; kind: EffectKind; pos: Vec3; radius: number } | { t: 'reload'; s: number } | { t: 'empty' }
   | { t: 'playerHurt'; pips: number; absorbed?: true } | { t: 'playerMove'; pos: Vec3; vel: Vec3 } | { t: 'cull'; count: number }
+  // hit.color (Task 16): the hitting shot's recipe look.primary (a plain hex string); absent for
+  // effect damage with no shot (explode, shock).
   // Task 13. playerHurt with absorbed: true = the shield took an enemy hit (no pip lost).
   // blocked: a shield enemy's plate stopped a shot. enemyFire: an enemy fired `count` orbs from `pos`.
   | { t: 'blocked'; target: number; pos: Vec3 } | { t: 'enemyFire'; target: number; pos: Vec3; count: number };

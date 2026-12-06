@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import type { Emitter, Look } from '../../recipe/schema';
 import type { AABB, Orb, Shot, SimEvent, Target } from '../../sim/types';
 import { MAX_ORBS } from '../../sim/enemies';
+import { closeFade } from './feel';
 
 /** Draws the sim's live shots each frame (ShotLayer). */
 export interface ShotDrawer { sync(shots: Shot[]): void }
@@ -108,8 +109,8 @@ class TargetLayer {
     this.enemies.clear();
   }
 
-  sync(targets: Target[], dt: number): void {
-    this.enemies.sync(targets, dt);
+  sync(targets: Target[], dt: number, cam: THREE.Vector3): void {
+    this.enemies.sync(targets, dt, cam);
     for (const tg of targets) {
       if (tg.kind !== 'dummy') continue;
       let mesh = this.meshes.get(tg.id);
@@ -211,6 +212,12 @@ interface Rig {
   halo: THREE.Mesh;
   seen: number;
   spin: number;
+  /** Every material of this robot (each rig owns its own), with its opacity and transparency as built. */
+  mats: THREE.Material[];
+  baseOpacity: number[];
+  baseTransparent: boolean[];
+  /** Close-to-camera opacity factor last applied (1 = as built). */
+  fade: number;
 }
 
 function flatMat(color: number, emissive = 0x000000): THREE.MeshStandardMaterial {
@@ -296,8 +303,36 @@ class EnemyLayer {
     halo.position.y = 1.5;
     root.add(halo);
     this.scene.add(root);
+    const mats: THREE.Material[] = [];
+    root.traverse((o) => {
+      const m = (o as THREE.Mesh).material;
+      if (m && !Array.isArray(m) && !mats.includes(m)) mats.push(m);
+    });
     // Swarm spin phase differs per robot so a group does not turn in lockstep.
-    return { root, body, mat, base, plate, halo, seen: 0, spin: (tg.id * 1.7) % (Math.PI * 2) };
+    return {
+      root, body, mat, base, plate, halo, seen: 0, spin: (tg.id * 1.7) % (Math.PI * 2),
+      mats, baseOpacity: mats.map((m) => m.opacity), baseTransparent: mats.map((m) => m.transparent), fade: 1,
+    };
+  }
+
+  /**
+   * Fades a robot toward 35% opacity as its surface comes within 1.6 m of the camera
+   * (fully opaque again from 2.2 m), so one in contact never hides the crosshair and gun.
+   * Materials turn transparent only while faded (a program change, so only on the edge).
+   */
+  private applyFade(rig: Rig, f: number): void {
+    if (f === rig.fade) return;
+    const was = rig.fade < 1;
+    const now = f < 1;
+    rig.fade = f;
+    for (let i = 0; i < rig.mats.length; i++) {
+      const m = rig.mats[i]!;
+      m.opacity = rig.baseOpacity[i]! * f;
+      if (was !== now) {
+        m.transparent = now || rig.baseTransparent[i]!;
+        m.needsUpdate = true;
+      }
+    }
   }
 
   /** Drops every robot. */
@@ -306,7 +341,8 @@ class EnemyLayer {
     this.drop();
   }
 
-  sync(targets: Target[], dt: number): void {
+  /** `cam`: the camera's (eye's) world position, for the close fade. */
+  sync(targets: Target[], dt: number, cam: THREE.Vector3): void {
     this.frame++;
     this.time += dt;
     for (const tg of targets) {
@@ -320,6 +356,8 @@ class EnemyLayer {
       rig.root.position.set(tg.pos[0], tg.pos[1] + bob, tg.pos[2]);
       rig.root.scale.setScalar(tg.radius);
       rig.body.rotation.y = Math.atan2(tg.facing[0], tg.facing[2]);
+      const surface = Math.hypot(tg.pos[0] - cam.x, tg.pos[1] - cam.y, tg.pos[2] - cam.z) - tg.radius;
+      this.applyFade(rig, closeFade(surface));
       if (tg.kind === 'swarm' && !((st.freeze ?? 0) > 0)) {
         rig.body.rotation.x = this.time * 3 + rig.spin;
         rig.body.rotation.z = this.time * 2 + rig.spin;
@@ -498,7 +536,7 @@ export class GameScene {
   render(eye: [number, number, number], yaw: number, pitch: number, targets: Target[], dt: number, orbs: Orb[] = []): void {
     this.camera.position.set(eye[0], eye[1], eye[2]);
     this.camera.rotation.set(pitch, yaw, 0);
-    this.targets.sync(targets, dt);
+    this.targets.sync(targets, dt, this.camera.position);
     this.orbs.sync(orbs, dt);
     this.shieldFlash.update(dt);
     this.renderer.render(this.scene, this.camera);

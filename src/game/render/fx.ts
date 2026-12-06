@@ -1,29 +1,33 @@
 // Hit and fire effects, all presentation (wall-clock dt, Math.random):
 //   - muzzle flash: a star card and a point light at the gun's muzzle, plus sparks;
-//   - hit sparks in the gun's colour, a burst on kill, sparks on bounce, a puff on expire;
+//   - hit sparks in the hitting shot's colour (hit.color; the gun's colour without one),
+//     a burst on kill, sparks on bounce, a puff on expire;
 //   - an expanding ring and shell for area effects, sized by the event radius and
 //     tinted per effect kind (pull runs inward, confetti throws confetti);
 //   - a screen-edge tint for effects on the player (heal, shield, slow time, ...)
 //     and for getting hurt;
-//   - screen shake proportional to kick (read shakePos / shakeYaw / shakePitch);
+//   - screen shake proportional to kick, scaled down on fast guns so sustained fire
+//     stays under ~35% of maximum (feel.ts; read shakePos / shakeYaw / shakePitch);
 //   - hit-stop: `hitStopped` is true for 40 ms after a kill; the game pauses its
 //     frame accumulation meanwhile (the sim itself is untouched);
-//   - damage numbers that rise and fade, merged per target while hits keep coming.
+//   - damage numbers that rise and fade, merged per target while hits keep coming
+//     (for at most 0.6 s, so a beam's number restarts), redrawn at most once a frame;
+//   - a ground ring under each live `zone` for its whole duration (syncZones).
 // Particles: one Points draw of PARTICLES (2,000), reusing the oldest slot when full.
 
 import * as THREE from 'three';
 import type { EffectKind, Emitter, Look } from '../../recipe/schema';
-import type { SimEvent, Vec3 } from '../../sim/types';
+import type { SimEvent, Vec3, Zone } from '../../sim/types';
+import { MAX_ZONES } from '../../sim/effect-handlers';
+import { canMergeNumber, decayTrauma, fireTrauma, NUMBER_LIFE_S, numberOpacity, zoneOpacity } from './feel';
 import { colorOf } from './scene';
 
 const PARTICLES = 2000;
 const RINGS = 24;
 const NUMBERS = 24;
 const HIT_STOP_S = 0.04;
-/** Seconds a merged damage number keeps absorbing new hits on the same target. */
-const NUMBER_MERGE_S = 0.15;
-const NUMBER_LIFE_S = 0.8;
-const SHAKE_DECAY = 1.8;
+/** Height of zone rings above the floor (y = 0), clear of the grid. */
+const ZONE_Y = 0.03;
 const SHAKE_MAX_M = 0.07;
 const SHAKE_MAX_RAD = 0.025;
 /** Distance of the screen-tint card in front of the camera (beyond the 0.05 near plane). */
@@ -173,8 +177,12 @@ class Particles {
 interface Ring { group: THREE.Group; ring: THREE.Mesh; shell: THREE.Mesh; mat: THREE.MeshBasicMaterial; shellMat: THREE.MeshBasicMaterial;
   t: number; dur: number; radius: number; inward: boolean }
 
+/** `t`: seconds since the last hit merged in; `age`: since it appeared; `dirty`: redraw the canvas in update. */
 interface DamageNumber { sprite: THREE.Sprite; ctx: CanvasRenderingContext2D; tex: THREE.CanvasTexture; mat: THREE.SpriteMaterial;
-  t: number; target: number; total: number; big: boolean }
+  t: number; age: number; target: number; total: number; big: boolean; dirty: boolean }
+
+/** A pooled ground ring and faint disc for one live zone. */
+interface ZoneRing { group: THREE.Group; ringMat: THREE.MeshBasicMaterial; discMat: THREE.MeshBasicMaterial }
 
 export class Fx {
   /** Camera shake for this frame: add to the eye position and the view angles before rendering. */
@@ -187,6 +195,8 @@ export class Fx {
   private nextRing = 0;
   private readonly numbers: DamageNumber[] = [];
   private nextNumber = 0;
+  private readonly zoneRings: ZoneRing[] = [];
+  private zoneTime = 0;
 
   // Muzzle flash, parented to the gun's muzzle by setGun.
   private readonly flash: THREE.Mesh;
@@ -210,7 +220,6 @@ export class Fx {
 
   private readonly v = new THREE.Vector3();
   private readonly w = new THREE.Vector3();
-  private readonly c = new THREE.Color();
 
   constructor(scene: THREE.Scene, private readonly camera: THREE.Camera) {
     this.particles = new Particles(scene);
@@ -239,7 +248,21 @@ export class Fx {
       sprite.renderOrder = 20;
       sprite.visible = false;
       scene.add(sprite);
-      this.numbers.push({ sprite, ctx: canvas.getContext('2d')!, tex, mat, t: NUMBER_LIFE_S, target: -1, total: 0, big: false });
+      this.numbers.push({ sprite, ctx: canvas.getContext('2d')!, tex, mat, t: NUMBER_LIFE_S, age: 0, target: -1, total: 0, big: false, dirty: false });
+    }
+
+    // Zone rings: one per possible zone (the sim keeps at most MAX_ZONES), shown by syncZones.
+    const zoneRingGeo = new THREE.RingGeometry(0.94, 1, 64).rotateX(-Math.PI / 2);
+    const zoneDiscGeo = new THREE.CircleGeometry(1, 48).rotateX(-Math.PI / 2);
+    const zoneCol = colorOf(EFFECT_TINT.zone);
+    for (let i = 0; i < MAX_ZONES; i++) {
+      const ringMat = new THREE.MeshBasicMaterial({ color: zoneCol, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+      const discMat = new THREE.MeshBasicMaterial({ color: zoneCol, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+      const group = new THREE.Group();
+      group.add(new THREE.Mesh(zoneRingGeo, ringMat), new THREE.Mesh(zoneDiscGeo, discMat));
+      group.visible = false;
+      scene.add(group);
+      this.zoneRings.push({ group, ringMat, discMat });
     }
 
     const star = canvasTexture((c, s) => {
@@ -314,13 +337,14 @@ export class Fx {
     switch (e.t) {
       case 'fire': {
         this.flashT = 0.06;
-        this.trauma = Math.min(1, this.trauma + 0.12 + 0.45 * e.kick);
+        this.trauma = fireTrauma(this.trauma, e.kick, this.emitter?.rate ?? 1);
         this.muzzleSparks(secondary, 4 + Math.round(e.kick * 10));
         break;
       }
       case 'hit': {
         const n = 5 + Math.min(22, Math.round(e.damage / 3));
-        this.burst(e.pos, primary, n, 3, 8, 0.35, 0.07, 9, true);
+        // The hitting shot's own colour (a child shot sparks in the child's); effect damage has none.
+        this.burst(e.pos, e.color ? colorOf(e.color) : primary, n, 3, 8, 0.35, 0.07, 9, true);
         this.burst(e.pos, colorOf('#ffffff'), 2, 1, 3, 0.15, 0.12, 0, true);
         this.damageNumber(e.target, e.pos, e.damage);
         break;
@@ -384,13 +408,15 @@ export class Fx {
 
     for (const d of this.numbers) {
       if (!d.sprite.visible) continue;
+      if (d.dirty) this.drawNumber(d);
       d.t += dt;
+      d.age += dt;
       if (d.t >= NUMBER_LIFE_S) { d.sprite.visible = false; d.target = -1; continue; }
       d.sprite.position.y += dt * 1.1 * (1 - d.t / NUMBER_LIFE_S);
       const pop = d.t < 0.08 ? 1 + 4 * d.t : 1.32 - Math.min(0.32, (d.t - 0.08) * 2);
       const s = (d.big ? 0.75 : 0.5) * pop;
       d.sprite.scale.set(s, s / 2, 1);
-      d.mat.opacity = Math.min(1, 3 * (1 - d.t / NUMBER_LIFE_S));
+      d.mat.opacity = numberOpacity(d.t);
     }
 
     if (this.tintT > 0) {
@@ -401,7 +427,7 @@ export class Fx {
     }
 
     // Shake: trauma squared, so small kicks stay subtle; decays linearly.
-    this.trauma = Math.max(0, this.trauma - SHAKE_DECAY * dt);
+    this.trauma = decayTrauma(this.trauma, dt);
     const s = this.trauma * this.trauma;
     if (s > 0) {
       this.shakePos.set(rand(-1, 1), rand(-1, 1), 0).multiplyScalar(s * SHAKE_MAX_M);
@@ -411,6 +437,27 @@ export class Fx {
       this.shakePos.set(0, 0, 0);
       this.shakeYaw = 0;
       this.shakePitch = 0;
+    }
+  }
+
+  /**
+   * A ground ring and faint disc under each live zone, every frame for its whole
+   * duration, pulsing gently and fading over its last 0.5 s. Reads the sim's list.
+   */
+  syncZones(zones: readonly Zone[], dt: number): void {
+    if (dt > 0) this.zoneTime += dt;
+    const n = Math.min(zones.length, MAX_ZONES);
+    const pulse = 0.85 + 0.15 * Math.sin(this.zoneTime * 6);
+    for (let i = 0; i < MAX_ZONES; i++) {
+      const zr = this.zoneRings[i]!;
+      const z = i < n ? zones[i]! : null;
+      const f = z ? zoneOpacity(z.secondsLeft) : 0;
+      zr.group.visible = f > 0;
+      if (!z || f <= 0) continue;
+      zr.group.position.set(z.pos[0], ZONE_Y, z.pos[2]);
+      zr.group.scale.setScalar(Math.max(0.3, z.radius));
+      zr.ringMat.opacity = 0.8 * f * pulse;
+      zr.discMat.opacity = 0.12 * f;
     }
   }
 
@@ -509,20 +556,30 @@ export class Fx {
   }
 
   private damageNumber(target: number, pos: Vec3, damage: number): void {
-    // Hits on the same target in quick succession add up in one number.
-    let d = this.numbers.find((x) => x.sprite.visible && x.target === target && x.t < NUMBER_MERGE_S);
+    // Hits on the same target in quick succession add up in one number, until it is NUMBER_MAX_AGE_S old.
+    let d: DamageNumber | null = null;
+    for (const x of this.numbers) {
+      if (x.sprite.visible && x.target === target && canMergeNumber(x.age, x.t)) { d = x; break; }
+    }
     if (d) {
       d.total += damage;
     } else {
+      // A new number; an older one on this target (a beam past 0.6 s) fades out where it is.
       d = this.numbers[this.nextNumber]!;
       this.nextNumber = (this.nextNumber + 1) % NUMBERS;
       d.total = damage;
       d.target = target;
+      d.age = 0;
       d.sprite.position.set(pos[0] + rand(-0.25, 0.25), pos[1] + 0.5, pos[2] + rand(-0.25, 0.25));
     }
     d.t = 0;
     d.sprite.visible = true;
     d.big = d.total >= 40;
+    d.dirty = true; // drawn once in update, however many hits merged this frame
+  }
+
+  private drawNumber(d: DamageNumber): void {
+    d.dirty = false;
     const text = String(Math.round(d.total));
     const c = d.ctx;
     c.clearRect(0, 0, 128, 64);
@@ -532,8 +589,7 @@ export class Fx {
     c.lineWidth = 7;
     c.strokeStyle = 'rgba(0,0,0,0.9)';
     c.strokeText(text, 64, 34);
-    this.c.copy(colorOf(d.big ? '#ffd23f' : '#ffffff'));
-    c.fillStyle = `#${this.c.getHexString()}`;
+    c.fillStyle = d.big ? '#ffd23f' : '#ffffff';
     c.fillText(text, 64, 34);
     d.tex.needsUpdate = true;
   }

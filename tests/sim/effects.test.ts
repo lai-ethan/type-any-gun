@@ -478,6 +478,21 @@ describe('target effects without a target', () => {
 });
 
 describe('nesting', () => {
+  it('a shot hit carries its own recipe look.primary; a child spawned on hit carries the child colour', () => {
+    const child = {
+      ...STARTER,
+      look: { ...STARTER.look, primary: '#12ab34' },
+      projectile: { ...STARTER.projectile, damage: 5 },
+    };
+    const r = normalize({ ...raw([{ trigger: 'onHit', kind: 'spawn', count: 1, child }]), look: { ...STARTER.look, primary: '#ff0066' } });
+    const s = sim(r);
+    s.addTarget({ kind: 'dummy', pos: [0, 1.6, -10], radius: 1, hp: 1000 });
+    s.addTarget({ kind: 'dummy', pos: [0, 1.6, -16], radius: 1, hp: 1000 });
+    const hits = ofType([...s.step(PRESS), ...run(s, IDLE, 40)], 'hit');
+    expect(hits.find((h) => h.damage === 12)?.color).toBe('#ff0066');
+    expect(hits.find((h) => h.damage === 5)?.color).toBe('#12ab34');
+  });
+
   it('shotgun of shotguns: each parent pellet spawns child pellets on hit', () => {
     const child = {
       ...STARTER,
