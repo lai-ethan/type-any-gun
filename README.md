@@ -19,14 +19,14 @@ Open the localhost URL that Vite prints in a desktop Chromium browser (Chrome, E
 | Mouse | look |
 | Click | fire (hold for automatic guns; charge guns fire on release) |
 | Space | jump (tap for a short hop, hold for full height) |
-| C or Left Ctrl | crouch; slide when running |
+| C or V | crouch; slide when running |
 | Shift | dash (a moment of invulnerability, then a fast run; 1 s cooldown) |
 | R | reload |
 | M | mute or unmute all sound (remembered) |
 | Enter | type a gun or a change, or start a new run from the death card |
 | F1 or Backquote (`) | switch between the run and the practice range |
 
-Movement keeps momentum. Crouch while running to slide (a speed boost that carries); jump out of a slide to keep the speed, and hold crouch as you land to slide again, so slide-hops build speed up to a cap. Jumping the moment you land also keeps your speed, and turning in the air with A or D held keeps it too. Left Ctrl works for crouch, but Ctrl+W still closes the tab in most browsers, so C is the safer key.
+Movement keeps momentum. Crouch while running to slide (a speed boost that carries); jump out of a slide to keep the speed, and hold crouch as you land to slide again, so slide-hops build speed up to a cap. Jumping the moment you land also keeps your speed, and turning in the air with A or D held keeps it too.
 
 All sound is synthesised in the browser (no audio files): every gun sounds different according to its recipe, and the music speeds up with the room and the enemies left.
 

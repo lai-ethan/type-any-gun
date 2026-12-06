@@ -1,4 +1,4 @@
-// Keyboard and mouse for the game: WASD move, Space jump, C or Left Ctrl crouch
+// Keyboard and mouse for the game: WASD move, Space jump, C or V crouch
 // (slide when fast), Shift dash, mouse look under pointer lock, left button
 // fires, R reloads. Edge-triggered inputs (fire press, dash, reload) and a jump
 // tap are held until a sim step consumes them, so a quick tap between two steps
@@ -7,8 +7,11 @@
 import type { FireInput } from '../sim/types';
 import type { MoveInput } from './player';
 
-/** Keys (KeyboardEvent.code) that crouch / slide. */
-export const CROUCH_KEYS: ReadonlySet<string> = new Set(['KeyC', 'ControlLeft']);
+/**
+ * Keys (KeyboardEvent.code) that crouch / slide. No modifier keys: Ctrl+W closes the
+ * tab (preventDefault cannot stop it) and Alt or Meta open browser and system menus.
+ */
+export const CROUCH_KEYS: ReadonlySet<string> = new Set(['KeyC', 'KeyV']);
 
 const LOOK_SENSITIVITY = 0.0022; // radians per pixel
 export const PITCH_LIMIT = Math.PI / 2 - 0.01;
@@ -72,7 +75,8 @@ export class Input {
     m.fwd = (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0);
     m.right = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0);
     m.jump = k.has('Space') || this.jumpTap;
-    m.crouch = k.has('KeyC') || k.has('ControlLeft');
+    m.crouch = false;
+    for (const c of CROUCH_KEYS) if (k.has(c)) m.crouch = true;
     m.dash = this.dash;
     m.yaw = this.yaw;
     m.pitch = this.pitch;
