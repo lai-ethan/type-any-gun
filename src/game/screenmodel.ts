@@ -60,8 +60,8 @@ export type HintKey = 'map' | 'draft' | 'workshop' | 'event' | 'cache' | 'rest' 
 /** One line of "what this is", shown the first time each screen appears (dismissible, remembered in the save). */
 export const SCREEN_HINTS: Readonly<Record<HintKey, string>> = {
   map: 'This is the act map. Pick your next room: fights earn perks and scrap, the rest are safe stops. After room 5 comes the boss.',
-  draft: 'A perk is a bonus that lasts the whole run. It is not your gun: you change the gun by typing, perks you pick from cards.',
-  workshop: 'The Workshop is a shop. Spend scrap here; buying an extra gun change lets you type one more change after your next fight.',
+  draft: 'After every fight you get one perk free: pick one of three. The Workshop sells more perks for scrap.',
+  workshop: 'Unlike the free perk pick after a fight, everything here costs scrap: buy as many things as you can afford, or none.',
   event: 'An event: a stranger offers a trade. Take one, or walk away for free.',
   cache: 'A cache: free scrap, sometimes a perk. No fight.',
   rest: 'A rest: heal, or raise your max health by one. No fight.',
