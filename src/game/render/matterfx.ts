@@ -32,6 +32,9 @@ export const PUFFS_PER_CLOUD = 6;
 /** The first slot impacts recycle from. */
 const FREE_PUDDLE = ZONE_SLOTS + MAX_PUDDLES;
 const FREE_CLOUD = ZONE_SLOTS + MAX_CLOUDS;
+/** A gas cloud puff's opacity (two overlapping stay just over the glare cap's strong 0.35), and inside one. */
+const CLOUD_OPACITY = 0.3;
+const CLOUD_INSIDE_OPACITY = 0.12;
 /** Seconds a landed puddle / popped cloud lingers, and its fade at the end. */
 export const PUDDLE_S = 6;
 export const CLOUD_S = 3;
@@ -114,8 +117,9 @@ export class MatterFx {
       transparent: true, opacity: 0.88, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
     }), PUDDLES);
     this.puddleMesh.userData.noGlare = true; // a floor mark, not glare (glare.ts)
+    this.puddleMesh.userData.measure = 'world'; // nor an effect for debug.measure
     this.cloudMesh = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshLambertMaterial({
-      transparent: true, opacity: 0.42, depthWrite: false, flatShading: true,
+      transparent: true, opacity: CLOUD_OPACITY, depthWrite: false, flatShading: true,
     }), CLOUDS * PUFFS_PER_CLOUD);
     for (const mesh of [this.puddleMesh, this.cloudMesh]) {
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -401,7 +405,7 @@ export class MatterFx {
     this.cloudVel[k * 3] = this.cloudVel[k * 3 + 1] = this.cloudVel[k * 3 + 2] = 0;
   }
 
-  update(dt: number): void {
+  update(dt: number, eye?: THREE.Vector3): void {
     this.time += dt;
     this.budget = TRAIL_BUDGET;
     let dirty = false;
@@ -442,6 +446,12 @@ export class MatterFx {
       }
     }
     if (dirty) this.cloudMesh.instanceMatrix.needsUpdate = true;
+    // Standing in a cloud: its puffs all round the eye stack into a wall, so every cloud thins (one shared material).
+    let inside = false;
+    if (eye) for (const c of this.clouds) if (c.on && (c.x - eye.x) ** 2 + (c.y - eye.y) ** 2 + (c.z - eye.z) ** 2 < (c.r * 1.6 + 0.8) ** 2) { inside = true; break; }
+    const mat = this.cloudMesh.material as THREE.MeshLambertMaterial;
+    const want = inside ? CLOUD_INSIDE_OPACITY : CLOUD_OPACITY;
+    mat.opacity += (want - mat.opacity) * Math.min(1, dt * 8);
   }
 
   /** Live puddles and clouds (for checks). */

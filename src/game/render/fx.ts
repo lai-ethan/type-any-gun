@@ -61,6 +61,20 @@ const SHAKE_MAX_RAD = 0.03;
 /** Distance of the screen-tint card and hit marker in front of the camera (beyond the 0.05 near plane). */
 const TINT_Z = 0.06;
 const DECAL_LIFE_S = 10;
+/** A shockwave ring's inner edge (its outer is 1): a thin band, never a filled disc. */
+const RING_INNER = 0.9;
+/** A shockwave ring's peak opacity (additive). */
+const RING_PEAK = 0.7;
+/**
+ * Measured on screen (debug.measure): a fireball, its puffs thrown out and grown, spans
+ * about 1.35 R round its centre. R is held to this share of the blast's distance from the
+ * eye so the whole cloud stays inside a ~0.35 rad circle (~8% of an 80° view).
+ */
+const BLAST_R_PER_M = 0.25;
+/** Live blasts share this much of the screen (0..1, their estimated discs); a blast past it is drawn smaller. */
+const BLAST_SCREEN_BUDGET = 0.1;
+/** Seconds a blast's fireball holds its claim on that budget. */
+const BLAST_CLAIM_S = 0.55;
 
 /** Tint per effect kind. */
 export const EFFECT_TINT: Record<EffectKind, string> = {
@@ -236,9 +250,9 @@ export class Fx {
     this.matterLook = matterLook(scene);
     this.muzzleFx = new MuzzleFx(this.shared, camera, this.light);
 
-    const ringGeo = new THREE.RingGeometry(0.82, 1, 48).rotateX(-Math.PI / 2);
-    // A thin band: about a third of its bounding disc (glare.ts reads geometry.userData.fill).
-    ringGeo.userData.fill = 1 - 0.82 * 0.82;
+    const ringGeo = new THREE.RingGeometry(RING_INNER, 1, 48).rotateX(-Math.PI / 2);
+    // A thin band: under a fifth of its bounding disc (glare.ts reads geometry.userData.fill).
+    ringGeo.userData.fill = 1 - RING_INNER * RING_INNER;
     const shellGeo = new THREE.IcosahedronGeometry(1, 2);
     for (let i = 0; i < RINGS; i++) {
       const mat = new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
@@ -329,6 +343,7 @@ export class Fx {
     this.decals.renderOrder = 1;
     // A mark on a surface is not glare (glare.ts): measured as a sphere it would claim the whole screen and take the blast's cut.
     this.decals.userData.noGlare = true;
+    this.decals.userData.measure = 'world'; // debug.measure: a mark on a surface, not an effect in the air
     scene.add(this.decals);
 
     const hole = canvasTexture((c, s) => {
@@ -359,6 +374,7 @@ export class Fx {
     for (let i = 0; i < HOLES; i++) { this.holes.setMatrixAt(i, this.zeroM); this.holeMat4.push(new THREE.Matrix4()); }
     this.holes.frustumCulled = false;
     this.holes.userData.noGlare = true;
+    this.holes.userData.measure = 'world';
     this.holes.renderOrder = 1;
     scene.add(this.holes);
 
@@ -598,7 +614,8 @@ export class Fx {
     this.camera.getWorldPosition(this.shared.chunks.eye);
     updateSharedFx(this.shared, dt);
     this.impacts.update(dt);
-    this.matter.update(dt);
+    this.matter.update(dt, this.shared.chunks.eye);
+    for (let i = this.blastClaims.length - 1; i >= 0; i--) if ((this.blastClaims[i]!.t -= dt) <= 0) this.blastClaims.splice(i, 1);
     this.muzzleFx.update(dt);
     this.updateHoles(dt);
     this.updatePuffs(dt);
@@ -638,14 +655,11 @@ export class Fx {
       const s = Math.max(0.01, r.radius * (r.inward ? 1 - ease * 0.95 : ease));
       r.ring.scale.setScalar(s);
       r.shell.scale.setScalar(s * 0.98);
-      r.mat.opacity = (1 - u) * 0.95;
-      let near = 1;
-      if (r.shellPeak > 0) {
-        // Seen from inside, the double-sided additive dome tints the whole screen: dim it.
-        if (!eyeKnown) { this.camera.getWorldPosition(this.eyeP); eyeKnown = true; }
-        near = puffNearFade(this.eyeP.distanceTo(r.group.position) - s);
-      }
-      r.shellMat.opacity = (1 - u) * (1 - u) * r.shellPeak * near;
+      // A ring sweeping under the eye would smear across the bottom of the view: it fades as its band nears the player.
+      if (!eyeKnown) { this.camera.getWorldPosition(this.eyeP); eyeKnown = true; }
+      const gap = Math.abs(Math.hypot(this.eyeP.x - r.group.position.x, this.eyeP.z - r.group.position.z) - s);
+      const near = Math.max(0.1, Math.min(1, (gap - 0.4) / 2));
+      r.mat.opacity = (1 - u) * RING_PEAK * near;
     }
 
     for (const d of this.numbers) {
@@ -806,7 +820,13 @@ export class Fx {
     this.camera.getWorldPosition(this.w);
     // The fireball that shows is about half the blast radius across: that is what gets the floor.
     // Up close it is drawn smaller (feel.blastDrawScale): a point-blank blast never fills the screen.
-    const R = radius * blastDrawScale(radius * 0.5, this.w.distanceTo(this.v.set(pos[0], pos[1], pos[2])));
+    const dist = this.w.distanceTo(this.v.set(pos[0], pos[1], pos[2]));
+    let R = Math.min(radius * blastDrawScale(radius * 0.5, dist), Math.max(0.15, BLAST_R_PER_M * dist));
+    // Blasts alive together share one screen budget: a pellet spread of blasts draws each one smaller.
+    const claim = this.blastShare(R, dist);
+    const used = this.blastClaimed();
+    if (used + claim > BLAST_SCREEN_BUDGET) R *= Math.max(0.35, Math.sqrt(Math.max(0, BLAST_SCREEN_BUDGET - used) / claim));
+    this.blastClaims.push({ t: BLAST_CLAIM_S, share: this.blastShare(R, dist) });
     // Overlapping blasts share one budget (feel.blastBudget): fewer layers, not a white wall.
     const budget = blastBudget(this.livePuffs);
     // Flash: one additive puff, gone in under 100 ms.
@@ -862,6 +882,21 @@ export class Fx {
     x.light.intensity = x.peak;
     this.impact(pos, radius * 0.9, null, radius * 0.9);
     this.camShakeAt(pos, 0.35 + 0.08 * radius);
+  }
+
+  /** Live blasts' screen claims (BLAST_SCREEN_BUDGET), aged in update. */
+  private readonly blastClaims: { t: number; share: number }[] = [];
+  private blastClaimed(): number {
+    let s = 0;
+    for (const c of this.blastClaims) s += c.share;
+    return s;
+  }
+  /** The share of the screen a fireball of draw radius R at `dist` m covers (a disc of 1.35 R). */
+  private blastShare(R: number, dist: number): number {
+    const cam = this.camera as THREE.PerspectiveCamera;
+    const t = Math.tan(((cam.fov ?? 80) * Math.PI) / 360);
+    const rr = Math.min(3, Math.tan(Math.min(1.4, Math.atan2(1.35 * R, Math.max(0.1, dist))))) / t;
+    return Math.min(1, (Math.PI * rr * rr) / (4 * (cam.aspect || 16 / 9)));
   }
 
   private puff(x: number, y: number, z: number, vx: number, vy: number, vz: number, s0: number, s1: number, life: number, delay: number): void {
@@ -1094,7 +1129,8 @@ export class Fx {
     r.radius = Math.max(0.3, radius);
     r.inward = inward;
     r.shellPeak = shellPeak;
-    r.shell.visible = shellPeak > 0;
+    // No domes: a translucent sphere round a blast reads as a full-screen wash from inside or near it.
+    r.shell.visible = false;
     r.mat.color.copy(colorOf(css));
     r.shellMat.color.copy(colorOf(css));
     r.ring.scale.setScalar(inward ? r.radius : 0.01);
