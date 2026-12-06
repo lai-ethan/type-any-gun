@@ -5,13 +5,13 @@
 
 import {
   ACT_SPECS, BIOME_BY_ID, CHALLENGES, CHIPS, EMPTY_DRAFT_SCRAP, NODE_INFO, OBJECTIVES, PERK_BY_ID, START_BONUSES, STEPS_PER_ACT, TIERS, UNLOCK_TRACK,
-  bossFor, bossNext, cannotBuy, currentPrompt, dailySpec, mapChoices, nextUnlockOf, priceOf, profileOf, twistsUpTo, validateLoadout,
-  type MapNode, type NodeType, type Rarity, type RunProgress, type RunReport, type RunSummary, type SaveData, type TutorialContext, type WorkshopBuy,
+  bossFor, bossNext, cannotBuy, dailyBoard, nextUnlock, nodeRisk, currentPrompt, dailySpec, mapChoices, nextUnlockOf, priceOf, profileOf, twistsUpTo, validateLoadout,
+  type MapNode, type NodeType, type Rarity, type RevealStep, type DailyBoardView, type RunProgress, type RunReport, type RunSummary, type SaveData, type TutorialContext, type WorkshopBuy,
 } from './progress/index';
 
 export const ROMAN = ['', 'I', 'II', 'III'] as const;
 export const RARITY_COLOR: Readonly<Record<Rarity, string>> = { common: '#c8d0dc', rare: '#4aa8ff', epic: '#c46aff', legendary: '#ffb02a' };
-export const NODE_GLYPH: Readonly<Record<NodeType, string>> = { fight: '⚔', elite: '☠', challenge: '◎', cache: '▣', workshop: '⚙', rest: '✚', event: '?' };
+export const NODE_GLYPH: Readonly<Record<NodeType, string>> = { fight: '⚔', elite: '☠', challenge: '◎', cache: '▣', workshop: '⚙', rest: '✚', event: '❖' };
 
 /** "Act II · step 3" from a depth (act × 10 + step); step 5 is the boss. */
 export function depthText(depth: number): string {
@@ -51,7 +51,9 @@ export function mapView(p: RunProgress): MapView {
   }
   const view = (n: MapNode): MapNodeView => {
     const info = NODE_INFO[n.type];
-    const blurb = n.type === 'challenge' && n.objective ? OBJECTIVES[n.objective].brief(OBJECTIVES[n.objective].goal(p.act)) : info.blurb;
+    // The risk/reward line (nodetext.nodeRisk), with the run's scrap and rest numbers; the old blurb if it cannot be read.
+    let blurb: string;
+    try { blurb = nodeRisk(n, p.act, p.mods); } catch { blurb = n.type === 'challenge' && n.objective ? OBJECTIVES[n.objective].brief(OBJECTIVES[n.objective].goal(p.act)) : info.blurb; }
     const state = path.has(n.id) ? 'done' : choices.has(n.id) ? 'choice' : !last || reach.has(n.id) ? 'open' : 'closed';
     return { id: n.id, step: n.step, lane: n.lane, type: n.type, label: info.label, glyph: NODE_GLYPH[n.type], blurb, state, next: [...n.next] };
   };
@@ -198,11 +200,16 @@ export function statsLines(save: SaveData): [string, string][] {
   ];
 }
 
-export function dailyView(save: SaveData, date: string): { date: string; twist: string; blurb: string; board: { score: number; depth: string; gun: string }[] } {
+export function dailyView(save: SaveData, date: string): {
+  date: string; twist: string; blurb: string; board: { score: number; depth: string; gun: string }[];
+  /** The ranked board (daily.dailyBoard): today's lines with times, the personal best, yesterday's best, the next target. */
+  ranked: DailyBoardView | null;
+} {
   const d = dailySpec(date);
   return {
     date, twist: d.twist.name, blurb: d.twist.blurb,
     board: (save.daily[date] ?? []).map((e) => ({ score: e.score, depth: depthText(e.depth), gun: e.gun })),
+    ranked: (() => { try { return dailyBoard(save.daily, date); } catch { return null; } })(),
   };
 }
 
@@ -215,6 +222,12 @@ export interface RunEndView {
   levelUps: { level: number; unlocks: string[] }[];
   challenges: { name: string; xp: number; reward: string | null }[];
   newTier: string | null; lockerBest: boolean; dailyRank: string | null;
+  /** The gun's record line ("New best for this gun · 12400"), shown apart from the unlocks; null when none. */
+  record: string | null;
+  /** The XP reveal, line by line (each moves the level bar and names the levels it crossed). */
+  reveal: RevealStep[];
+  /** "Level 6: Chip slot" after the run, or null at the top. */
+  nextUnlock: string | null;
 }
 
 export function runEndView(report: RunReport, summary: RunSummary): RunEndView {
@@ -229,6 +242,9 @@ export function runEndView(report: RunReport, summary: RunSummary): RunEndView {
     newTier: tier ? `Tier ${tier.level} unlocked: ${tier.name} — ${tier.twist}` : null,
     lockerBest: report.lockerBest,
     dailyRank: report.dailyRank !== null ? `Daily rank ${report.dailyRank} / 10` : null,
+    record: typeof report.record === 'string' ? report.record : null,
+    reveal: Array.isArray(report.reveal) ? report.reveal : [],
+    nextUnlock: (() => { const n = nextUnlock(report.levelAfter); return n ? `Level ${n.level}: ${n.name}` : null; })(),
   };
 }
 

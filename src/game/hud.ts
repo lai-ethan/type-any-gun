@@ -89,6 +89,8 @@ export interface HudFrame {
   /** Lob landing mark, px below the centre (lob; NaN hides it). */
   landPx: number;
   pips: number;
+  /** Most pips the player can have (bars drawn: at least 5, more with max-pip perks); 0 = just `pips`. */
+  maxPips?: number;
   shieldS: number;
   boostS: number;
   /** Desperation gun: 0..1 of health missing (0 for any other gun); the screen edge pulses red with it. */
@@ -131,6 +133,8 @@ export interface ArenaHud {
 
 export interface GameHud extends Hud {
   readonly arena: ArenaHud;
+  /** The run's curses ("Dull Rounds (2 rooms)", run.curseText) under the top-left block; empty hides it. */
+  setCurses(s: string): void;
   /** The note under the gun's description (hudmodel.gunNote): "no change", "hold to charge · release to fire"; empty hides it. */
   setGunNote(s: string): void;
   /** The boss died: a big BOSS DEFEATED banner that punches in and fades (Fx.onBossDown; presentation only). */
@@ -174,6 +178,8 @@ export function createHud(root: HTMLElement): GameHud {
   const wave = div(topLeft, 'hud-wave');
   const model = div(topLeft, 'hud-model');
   const buffs = div(topLeft, 'hud-buffs');
+  const curses = div(topLeft, 'hud-curses');
+  curses.hidden = true;
   buffs.hidden = true;
 
   // Top centre.
@@ -244,6 +250,17 @@ export function createHud(root: HTMLElement): GameHud {
   readNotes.hidden = true;
   const health = div(root, 'hud-health');
   const pipEls = Array.from({ length: MAX_PIPS }, () => div(health, 'hud-pip'));
+  const firstChip = (): Element | null => health.querySelector('.hud-chip');
+  /** Grows the bars to `n` (6 or 7 pips with max-pip perks); never shrinks within a run. */
+  function pipBars(n: number): void {
+    while (pipEls.length < Math.min(12, n)) {
+      const p = document.createElement('div');
+      p.className = 'hud-pip';
+      health.insertBefore(p, firstChip());
+      pipEls.push(p);
+      shownPips = -1;
+    }
+  }
   const shieldChip = div(health, 'hud-chip hud-chip-shield');
   shieldChip.textContent = 'SHIELD';
   shieldChip.hidden = true;
@@ -316,7 +333,8 @@ export function createHud(root: HTMLElement): GameHud {
 
   let shownPips = -1;
   function pips(n: number): void {
-    const k = Math.max(0, Math.min(MAX_PIPS, Math.round(n)));
+    pipBars(Math.round(n));
+    const k = Math.max(0, Math.min(pipEls.length, Math.round(n)));
     if (k === shownPips) return;
     const lost = shownPips > k;
     shownPips = k;
@@ -343,6 +361,7 @@ export function createHud(root: HTMLElement): GameHud {
 
   const arena: ArenaHud = {
     frame(f, dt) {
+      if (f.maxPips) pipBars(f.maxPips);
       pips(f.pips);
       if (f.run !== shown.run) {
         shown.run = f.run;
@@ -649,6 +668,7 @@ export function createHud(root: HTMLElement): GameHud {
     },
     setAmmo(a, mag) { text(ammoNow, String(a)); text(ammoMag, `/${mag}`); },
     setDescription(s) { text(description, s); },
+    setCurses(s) { text(curses, s ? `☠ ${s}` : ''); curses.hidden = s === ''; },
     setGunNote(s) {
       text(gunNoteEl, s);
       gunNoteEl.hidden = s === '';

@@ -204,11 +204,13 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
         deathCard = cardElement(state, false);
         finishRun();
       },
-      onWon: () => { deathCard = null; finishRun(); },
+      // A win gets its card too (the gun, the prompts, the score, and its Save button), like a death.
+      onWon: () => { try { deathCard = cardElement(run.state, false); } catch { deathCard = null; } finishRun(); },
     },
   });
   /** The card of the run that just ended, until a new run starts. */
   let deathCard: HTMLElement | null = null;
+  let shownCurse = '';
   function showDeathCard(): void {
     hud.setBanner(null);
     if (locked()) document.exitPointerLock();
@@ -531,6 +533,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     heat = coolHeat(heat, dt);
     hf.run = inRun;
     hf.pips = sim.player.pips;
+    hf.maxPips = mode === 'run' ? run.progress.health.maxPips : 0;
     hf.shieldS = sim.player.shieldS;
     hf.boostS = sim.damageBoostS;
     // Desperation (flightfx.ts): the gun's heat and the screen edge, by missing health.
@@ -577,6 +580,8 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
         bannerRoom = st.room;
         const items = st.modifiers.map((k) => MODIFIER_INFO[k]);
         if (st.kind === 'boss') { const b = bossFor(st.act); items.unshift({ label: b.name.toUpperCase(), blurb: b.title }); }
+        // The room's elite mutators ("Splitting charger") join the arena's modifiers.
+        for (const m of run.mutators()) items.push({ label: m.toUpperCase(), blurb: 'Elite mutator' });
         hud.arena.modifiers(items);
         if (items.length > 0) audio.banner();
       }
@@ -609,7 +614,13 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     // The objective line, the tutorial line.
     const o = run.state.objective;
     const inRoom = !atHangar && !screens.open && (run.state.phase === 'fighting' || run.state.phase === 'cleared');
-    screens.objective(inRoom && o ? run.objectiveText() : null, o?.status ?? 'active');
+    // A won challenge says what it paid.
+    const reward = o?.status === 'won' ? run.objectiveReward() : null;
+    const otext = inRoom && o ? run.objectiveText() : null;
+    screens.objective(otext && reward ? `${otext} · +${reward} scrap` : otext, o?.status ?? 'active');
+    // The run's curses, under the top-left block while they last.
+    const curse = mode === 'run' && !atHangar ? run.curseText() : '';
+    if (curse !== shownCurse) { shownCurse = curse; hud.setCurses(curse); }
     tutorialTick(dt);
   }
 

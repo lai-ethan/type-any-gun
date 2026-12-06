@@ -11,6 +11,10 @@
 
 import type { ChallengeView, DraftView, HangarView, MapNodeView, MapView, PerkCard, RunEndView, ShopItem, WorkshopView } from './screenmodel';
 import { depthText } from './screenmodel';
+import type { EventView } from './eventview';
+import { lockReason, tierDetails, type DailyBoardView } from './progress/index';
+
+const ROMAN_ACT = ['', 'I', 'II', 'III'] as const;
 import type { LockerEntry } from './progress/index';
 
 export interface ScreenSound { click(): void; back(): void; perk(): void; levelUp(): void }
@@ -82,7 +86,7 @@ export interface HangarHandlers {
 }
 export interface HangarExtras {
   tab: HangarTab; error: string | null; locker: readonly LockerEntry[]; challenges: readonly ChallengeView[]; stats: readonly [string, string][];
-  daily: { date: string; twist: string; blurb: string; board: { score: number; depth: string; gun: string }[] } | null;
+  daily: { date: string; twist: string; blurb: string; board: { score: number; depth: string; gun: string }[]; ranked?: DailyBoardView | null } | null;
   newBadges: Partial<Record<HangarTab, boolean>>;
 }
 
@@ -154,7 +158,10 @@ export class Screens {
 
   private mapObserver: ResizeObserver | null = null;
 
+  private revealTimer: ReturnType<typeof setTimeout> | null = null;
+
   private open_(name: string, wide = false): HTMLDivElement {
+    if (this.revealTimer !== null) { clearTimeout(this.revealTimer); this.revealTimer = null; }
     this.mapObserver?.disconnect();
     this.mapObserver = null;
     this.layer.replaceChildren();
@@ -276,6 +283,18 @@ export class Screens {
     if (tip) panel.appendChild(el('div', 'scr-tip', tip));
   }
 
+  /** An event (eventview.ts EventView): its scene, the run's pips and scrap, one button per option (number keys; the last walks away). */
+  event(v: EventView, choose: (i: number) => void): void {
+    const panel = this.open_('event');
+    this.head(panel, v.title, v.text);
+    this.stats(panel, v.pips, v.maxPips, v.scrap, v.curses);
+    const row = el('div', 'scr-row big');
+    v.options.forEach((o, i) => {
+      row.appendChild(this.button(o.label, () => choose(i), { key: String(i + 1), disabled: o.why, back: i === v.options.length - 1 }));
+    });
+    panel.appendChild(row);
+  }
+
   draft(v: DraftView, h: { pick(id: string): void; reroll(): void; skip(): void }, building: boolean, tip: string | null): void {
     const panel = this.open_('draft', true);
     this.head(panel, v.header, building ? 'Your change is building…' : 'It lasts the whole run.');
@@ -374,25 +393,72 @@ export class Screens {
     this.head(panel, v.title, `${v.depth} · ${v.score} points · ${v.kills} kills`);
     if (card) { const c = el('div', 'scr-cardimg'); c.appendChild(card); panel.appendChild(c); }
     const cols = el('div', 'scr-cols');
+    if (v.record) panel.appendChild(el('div', 'scr-record', v.record));
     const xp = el('div', 'scr-box');
     xp.appendChild(el('div', 'scr-box-title', `+${v.xp.total + v.xp.challengeXp} XP`));
-    for (const l of v.xp.lines) xp.appendChild(el('div', 'scr-line', `${l.label} · +${l.xp}`));
-    if (v.xp.challengeXp) xp.appendChild(el('div', 'scr-line', `Challenges · +${v.xp.challengeXp}`));
     const bar = el('div', 'scr-level');
-    bar.appendChild(el('div', 'scr-level-label', `Level ${v.level.after}`));
+    const label = el('div', 'scr-level-label', `Level ${v.level.after}`);
+    bar.appendChild(label);
     const track = el('div', 'scr-bar');
     const fill = el('div', 'scr-bar-fill');
-    fill.style.width = `${v.level.need > 0 ? Math.round((100 * v.level.into) / v.level.need) : 100}%`;
+    const pctOf = (into: number, need: number) => `${need > 0 ? Math.round((100 * into) / need) : 100}%`;
     track.appendChild(fill);
     bar.appendChild(track);
-    xp.appendChild(bar);
+    const next = el('div', 'scr-next', v.nextUnlock ? `Next: ${v.nextUnlock}` : '');
+    if (v.reveal.length === 0) {
+      for (const l of v.xp.lines) xp.appendChild(el('div', 'scr-line', `${l.label} · +${l.xp}`));
+      if (v.xp.challengeXp) xp.appendChild(el('div', 'scr-line', `Challenges · +${v.xp.challengeXp}`));
+      fill.style.width = pctOf(v.level.into, v.level.need);
+      xp.append(bar, next);
+    } else {
+      // The level-up reveal: each XP line appears and moves the bar; a level crossed fills it, pops the level and starts it again.
+      const lines = v.reveal.map((st) => {
+        const d = el('div', 'scr-line scr-reveal', `${st.label} · +${st.xp}`);
+        xp.appendChild(d);
+        return d;
+      });
+      xp.append(bar, next);
+      next.style.opacity = '0';
+      const first = v.reveal[0]!;
+      label.textContent = `Level ${first.from.level}`;
+      fill.style.transition = 'none';
+      fill.style.width = pctOf(first.from.into, first.from.need);
+      void fill.offsetWidth;
+      fill.style.transition = '';
+      let i = 0;
+      const step = () => {
+        const st = v.reveal[i];
+        if (!st) { next.style.opacity = '1'; return; }
+        lines[i]!.classList.add('on');
+        if (st.levelUps.length > 0) {
+          fill.style.width = '100%';
+          this.revealTimer = setTimeout(() => {
+            label.textContent = `Level ${st.to.level}`;
+            label.classList.add('up');
+            label.animate([{ transform: 'scale(1.35)', color: '#7aff8a' }, { transform: 'none' }], { duration: 500, easing: 'ease-out' });
+            this.sound.levelUp();
+            fill.style.transition = 'none';
+            fill.style.width = '0%';
+            void fill.offsetWidth;
+            fill.style.transition = '';
+            fill.style.width = pctOf(st.to.into, st.to.need);
+            i++;
+            this.revealTimer = setTimeout(step, 700);
+          }, 650);
+        } else {
+          fill.style.width = pctOf(st.to.into, st.to.need);
+          i++;
+          this.revealTimer = setTimeout(step, 450);
+        }
+      };
+      this.revealTimer = setTimeout(step, 350);
+    }
     cols.appendChild(xp);
     const news = el('div', 'scr-box');
     const items: string[] = [];
     for (const u of v.levelUps) items.push(`LEVEL ${u.level}${u.unlocks.length ? ` — ${u.unlocks.join(', ')}` : ''}`);
     for (const c of v.challenges) items.push(`Challenge: ${c.name} (+${c.xp} XP${c.reward ? `, ${c.reward}` : ''})`);
     if (v.newTier) items.push(v.newTier);
-    if (v.lockerBest) items.push('New best for this gun');
     if (v.dailyRank) items.push(v.dailyRank);
     if (items.length) {
       news.appendChild(el('div', 'scr-box-title', 'Unlocked'));
@@ -404,7 +470,7 @@ export class Screens {
     row.appendChild(this.button('New run', h.again, { key: 'Enter' }));
     row.appendChild(this.button('Hangar', h.hangar, { key: 'h', back: true }));
     panel.appendChild(row);
-    if (v.levelUps.length) this.sound.levelUp();
+    if (v.levelUps.length && v.reveal.length === 0) this.sound.levelUp();
   }
 
   // ---------------------------------------------------------------- hangar
@@ -433,9 +499,14 @@ export class Screens {
       ['stats', 'Stats', true], ['daily', 'Daily', v.features.daily],
     ];
     tabList.forEach(([t, label, ok], i) => {
-      const b = this.button(label + (x.newBadges[t] ? ' •' : ''), () => h.tab(t), { key: `F${i + 1}`, cls: `tab${x.tab === t ? ' on' : ''}`, disabled: ok ? null : 'Unlocks with pilot level' });
+      const why = ok ? null : lockReason(t, v.level) ?? 'Unlocks with pilot level';
+      const b = this.button(label + (x.newBadges[t] ? ' •' : ''), () => h.tab(t), { key: `F${i + 1}`, cls: `tab${x.tab === t ? ' on' : ''}`, disabled: why });
+      if (why) b.appendChild(el('span', 'scr-tab-lock', '🔒'));
       tabs.appendChild(b);
     });
+    // Why the locked tabs are locked, said once under the tabs (a tooltip alone is never seen).
+    const reasons = tabList.filter(([, , ok]) => !ok).map(([t]) => lockReason(t, v.level)).filter((r): r is string => !!r);
+    if (reasons.length) tabs.appendChild(el('div', 'scr-tab-why', reasons[0]!));
     // Tabs also cycle with Tab.
     const open = tabList.filter(([, , ok]) => ok).map(([t]) => t);
     this.keys.Tab = () => { this.sound.click(); h.tab(open[(open.indexOf(x.tab) + 1) % open.length]!); };
@@ -453,8 +524,21 @@ export class Screens {
       body.appendChild(el('div', 'scr-box-title', `Daily ${x.daily.date} · ${x.daily.twist}`));
       body.appendChild(el('div', 'scr-sub', `${x.daily.blurb}. Tier 0, the same seed for everyone today.`));
       const list = el('div', 'scr-board');
-      if (!x.daily.board.length) list.appendChild(el('div', 'scr-hint', 'No runs today yet.'));
-      x.daily.board.forEach((e, i) => list.appendChild(el('div', 'scr-line', `${i + 1}. ${e.score} · ${e.depth} · ${e.gun}`)));
+      const rb = x.daily.ranked;
+      if (rb) {
+        // The ranked board: today's runs with their times, then the bests to chase.
+        if (!rb.today.length) list.appendChild(el('div', 'scr-hint', 'No runs today yet.'));
+        for (const e of rb.today) list.appendChild(el('div', 'scr-line', `${e.rank}. ${e.score} · Act ${ROMAN_ACT[e.act] ?? e.act} · ${e.time} · ${e.gun}`));
+        const meta: string[] = [];
+        if (rb.target) meta.push(`Beat ${rb.target.label.toLowerCase()}: ${rb.target.score}`);
+        if (rb.personalBest) meta.push(`Personal best ${rb.personalBest.score} (${rb.personalBest.date})`);
+        if (rb.yesterdayBest) meta.push(`Yesterday ${rb.yesterdayBest.score}`);
+        meta.push(`${rb.daysPlayed} day${rb.daysPlayed === 1 ? '' : 's'} played`);
+        list.appendChild(el('div', 'scr-hint', meta.join(' · ')));
+      } else {
+        if (!x.daily.board.length) list.appendChild(el('div', 'scr-hint', 'No runs today yet.'));
+        x.daily.board.forEach((e, i) => list.appendChild(el('div', 'scr-line', `${i + 1}. ${e.score} · ${e.depth} · ${e.gun}`)));
+      }
       body.appendChild(list);
       body.appendChild(this.button('Play the daily', h.daily, { key: 'd' }));
     }
@@ -491,12 +575,22 @@ export class Screens {
     const tiers = el('div', 'scr-box');
     tiers.appendChild(el('div', 'scr-box-title', 'Tier'));
     for (const t of v.tiers) {
-      const btn = this.button(`${t.level} · ${t.name}`, () => h.tier(t.level), { cls: `opt${t.on ? ' on' : ''}`, disabled: t.locked ? 'Win the tier below first' : null });
-      btn.title = t.twists.join('\n') || t.twist;
+      const d = tierDetails(t.level);
+      const btn = this.button(`${t.level} · ${t.name}`, () => h.tier(t.level), { cls: `opt${t.on ? ' on' : ''}`, disabled: t.locked ? d.unlock || 'Win the tier below first' : null });
+      btn.appendChild(el('span', 'scr-tier-pay', t.locked ? d.unlock : d.payLine));
+      btn.title = [d.twist, ...d.keeps].join('\n');
       tiers.appendChild(btn);
     }
     const on = v.tiers.find((t) => t.on);
-    if (on && on.twists.length) tiers.appendChild(el('div', 'scr-hint', on.twists.join(' · ')));
+    if (on) {
+      // The picked tier, in full: its twist, what it keeps from below, what it pays.
+      const d = tierDetails(on.level);
+      const box = el('div', 'scr-tier-detail');
+      if (on.level > 0) box.appendChild(el('div', 'scr-line', `${d.name}: ${d.twist}`));
+      for (const k of d.keeps) box.appendChild(el('div', 'scr-line dim', `+ ${k}`));
+      box.appendChild(el('div', 'scr-line hot', d.payLine));
+      tiers.appendChild(box);
+    }
     cols.append(bonus, tiers);
     body.appendChild(cols);
     void x;

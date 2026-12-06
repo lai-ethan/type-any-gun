@@ -16,6 +16,7 @@
     .hud-enemies { font-weight: bold; color: #ffd36a; }
     .hud-wave { font-size: 12px; opacity: 0.8; letter-spacing: 0.08em; }
     .hud-model { font-size: 11px; opacity: 0.55; margin-top: 4px; }
+    .hud-curses { font-size: 11px; color: #ff9a8a; margin-top: 3px; }
     .hud-buffs { font-size: 11px; opacity: 0.7; margin-top: 4px; }
     /* Top centre: banner, boss bar. */
     .hud-banner { position: absolute; left: 50%; top: 84px; transform: translateX(-50%); padding: 6px 14px;
@@ -283,6 +284,12 @@
     .scr-line { font-size: 13px; padding: 2px 0; }
     .scr-line.hot { color: #7af0ff; font-weight: bold; }
     .scr-level { margin-top: 8px; }
+    .scr-record { margin-top: 8px; padding: 4px 10px; display: inline-block; font-weight: 800; letter-spacing: 0.06em; color: #ffd23f;
+      border: 1px solid rgba(255, 210, 63, 0.6); border-radius: 4px; background: rgba(255, 210, 63, 0.08); }
+    .scr-next { margin-top: 6px; font-size: 12px; opacity: 0.75; transition: opacity 0.4s; }
+    .scr-reveal { opacity: 0; transform: translateX(-6px); transition: opacity 0.25s, transform 0.25s; }
+    .scr-reveal.on { opacity: 1; transform: none; }
+    .scr-level-label.up { color: #7aff8a; }
     .scr-level-label { font-weight: bold; font-size: 14px; }
     .scr-bar { height: 8px; background: rgba(0, 0, 0, 0.5); border: 1px solid #3a4252; margin-top: 4px; }
     .scr-bar-fill { height: 100%; background: linear-gradient(90deg, #4ad8ff, #7aff8a); transition: width 1.2s ease-out; }
@@ -291,6 +298,11 @@
     .scr-hangar-top { display: flex; gap: 24px; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; }
     .scr-hangar-top .scr-level { flex: 0 1 420px; }
     .scr-tabs { display: flex; gap: 6px; margin-top: 14px; border-bottom: 1px solid #2e3546; padding-bottom: 8px; flex-wrap: wrap; }
+    .scr-tab-lock { margin-left: 6px; font-size: 10px; opacity: 0.7; }
+    .scr-tab-why { flex-basis: 100%; font-size: 11px; opacity: 0.6; margin-top: 2px; }
+    .scr-tier-pay { float: right; font-size: 11px; opacity: 0.65; margin-left: 8px; }
+    .scr-tier-detail { margin-top: 8px; font-size: 12px; }
+    .scr-line.dim { opacity: 0.6; font-size: 12px; }
     .scr-tab-body { margin-top: 10px; min-height: 200px; }
     .scr-slots { display: flex; align-items: center; gap: 4px; font-size: 13px; }
     .scr-slots i { width: 18px; height: 10px; border: 1px solid #6b7488; }
