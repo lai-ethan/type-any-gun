@@ -145,7 +145,7 @@ export const HOLD_WORDS: Record<string, RegExp> = {
 
 /** The concept engine's holds (interpret/concepts/ontology.ts Hold) and the family each shows. */
 export const HOLD_FAMILY: Record<string, string> = {
-  sprayer: 'spray', hose: 'hose', hands: 'hands', held: 'hands', teeth: 'mouth', glove: 'fist', boot: 'foot', launcher: 'launcher',
+  sprayer: 'spray', hose: 'hose', hands: 'hands', held: 'hands', teeth: 'mouth', glove: 'fist', boot: 'foot', launcher: 'launcher', cannon: 'launcher',
 };
 
 /** The family for a concept hold (undefined: let the gun families decide). */

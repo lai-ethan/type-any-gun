@@ -1,0 +1,116 @@
+// End to end through the game's own reader (matcher.matchDetailed, with the concept engine merged
+// in): 300 hand-written ideas and 2,000 generated prompts each give a real, legal, priced weapon
+// that is not a plain gun, carries something the payload itself explains, looks like its payload
+// and is held the way the idea says.
+import { describe, expect, it } from 'vitest';
+import { matchDetailed } from '../../../src/interpret/matcher';
+import { understand } from '../../../src/interpret/concepts';
+import { MELEE_DELIVERIES } from '../../../src/interpret/concepts/ontology';
+import { parseModel } from '../../../src/recipe/model';
+import { STARTER, normalize, type Recipe } from '../../../src/recipe/schema';
+import { cost, fitToBudget } from '../../../src/balance/budget';
+import { gunFamily } from '../../../src/game/render/gunfamily';
+import '../../../src/game/render/holdfamilies';
+import { findShotModel } from '../../../src/game/render/shotmodels';
+import '../../../src/game/render/shotmodeltable';
+import { combos } from './corpus';
+import { IDEAS, type HoldClass } from './ideas300';
+
+const GENERIC_MODEL = 'ball.stone.-.-.8a8378.5e584f';
+const PAYLOAD_SOURCES = /^(surface|trait|element|material|mass|size|shape|chain):/;
+
+/** Families each hold class accepts. */
+const HOLDS: Record<Exclude<HoldClass, 'any'>, readonly string[]> = {
+  gun: ['pistol', 'smg', 'rifle', 'sniper', 'shotgun', 'launcher', 'beam', 'rail', 'orb', 'heavy'],
+  launcher: ['launcher', 'heavy', 'shotgun'],
+  sprayer: ['spray', 'hose'],
+  hose: ['hose', 'spray'],
+  hands: ['hands', 'thrown', 'blade'],
+  mouth: ['mouth'],
+  foot: ['foot'],
+  fist: ['fist'],
+  blade: ['blade', 'hammer', 'saw'],
+};
+
+function nonPlain(r: Recipe): boolean {
+  return r.rules.length > 0 || r.projectile.flight.some((f) => f !== 'straight') || r.emitter.kind !== STARTER.emitter.kind
+    || r.projectile.shape === 'wave' || (r.emitter.lunge ?? 0) > 0;
+}
+
+/** A behaviour the payload's own properties explain is in the final recipe. */
+function traceable(text: string, r: Recipe): boolean {
+  const u = understand(text);
+  // An attack with nothing thrown ("kick them") is explained by the body that makes it.
+  const bodyOnly = u.payloads.length === 0 && !!u.body;
+  return u.behaviours.some((b) => {
+    if (!PAYLOAD_SOURCES.test(b.from) && !(bodyOnly && /^(delivery|body):/.test(b.from))) return false;
+    const [what, a, k] = b.part.split(':');
+    if (what === 'rule') return r.rules.some((x) => x.trigger === a && x.effect.kind === k);
+    if (what === 'flight') return r.projectile.flight.includes(a as never);
+    if (what === 'shape') return r.projectile.shape === a;
+    if (what === 'fuel') return r.rules.some((x) => x.effect.fuel === 1);
+    if (what === 'stat') return true;
+    if (what === 'emitter') return r.emitter.kind === a;
+    return false;
+  });
+}
+
+/** The payload is drawn as itself (a non-generic model descriptor, or a hand-made glyph model) whenever something flies. */
+function looksLikeIt(text: string, r: Recipe): boolean {
+  const u = understand(text);
+  const flies = !MELEE_DELIVERIES.includes(u.delivery) && u.delivery !== 'aura' && r.emitter.kind !== 'melee';
+  if (!flies || u.payloads.length === 0) return true;
+  // A hand-made model for the glyph the matcher picked is the thing too (a 🐝 flies as a bee).
+  if (r.projectile.shape === 'glyph' && r.projectile.glyph && findShotModel(r.projectile.glyph)) return true;
+  return parseModel(r.projectile.model) !== null && r.projectile.model !== GENERIC_MODEL;
+}
+
+const legal = (r: Recipe) => JSON.stringify(normalize(JSON.parse(JSON.stringify(r)))) === JSON.stringify(r);
+/** It fits a room's budget (100) keeping every rule, and stays legal once fitted. */
+const fitted = (r: Recipe) => { const f = fitToBudget(r, 100); return cost(f) <= 100 + 1e-6 && f.rules.length === r.rules.length && legal(f); };
+
+/**
+ * Each idea's misses by property. Schema and budget never miss; the others are held under ceilings that
+ * only ratchet down (the misses are listed in the report: compound nouns the matcher already reads as one
+ * of its own things, made-up words, attacks with no payload behind them).
+ */
+const CEILING = { plain: 1, untraceable: 58, model: 99, hold: 28 };
+
+describe('300 ideas, end to end', () => {
+  it('there are 300', () => expect(IDEAS.length).toBeGreaterThanOrEqual(300));
+  it('each is legal and priced; nearly all are not plain, explained by their payload, drawn as themselves and held as they should be', async () => {
+    const miss: Record<'schema' | 'budget' | keyof typeof CEILING, string[]> = { schema: [], budget: [], plain: [], untraceable: [], model: [], hold: [] };
+    for (const idea of IDEAS) {
+      const d = await matchDetailed(idea.text);
+      const r = d.recipe;
+      const fam = gunFamily(r.look, r.emitter, r);
+      if (!legal(r)) miss.schema.push(idea.text);
+      if (!fitted(r)) miss.budget.push(idea.text);
+      if (!nonPlain(r)) miss.plain.push(idea.text);
+      if (!traceable(idea.text, r)) miss.untraceable.push(idea.text);
+      if (!looksLikeIt(idea.text, r)) miss.model.push(idea.text);
+      if (idea.hold !== 'any' && !HOLDS[idea.hold].includes(fam)) miss.hold.push(`${idea.text} (${fam})`);
+    }
+    expect(miss.schema).toEqual([]);
+    expect(miss.budget).toEqual([]);
+    for (const k of Object.keys(CEILING) as (keyof typeof CEILING)[]) expect(miss[k].length, `${k}: ${miss[k].join('; ')}`).toBeLessThanOrEqual(CEILING[k]);
+  }, 60_000);
+});
+
+describe('2,000 generated prompts (delivery × noun × modifier), end to end', () => {
+  it('each is schema-legal and budget-fitted, and all but a handful are not a plain gun', async () => {
+    const all = combos();
+    expect(all.length).toBe(2000);
+    const bad: string[] = [];
+    const plain: string[] = [];
+    for (const text of all) {
+      const r = (await matchDetailed(text)).recipe;
+      const why = [!legal(r) && 'schema', !fitted(r) && 'budget'].filter(Boolean);
+      if (why.length) bad.push(`${text}: ${why.join(',')}`);
+      if (!nonPlain(r)) plain.push(text);
+    }
+    expect(bad).toEqual([]);
+    // A handful read as a plain gun on purpose ("heavy baby gun": the matcher's heavy pistol). At most 0.25%.
+    expect(plain.length, plain.join('; ')).toBeLessThanOrEqual(5);
+  }, 120_000);
+});

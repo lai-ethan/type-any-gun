@@ -614,6 +614,15 @@ export function isGlyphNoun(t: string): boolean {
   return glyphNoun(t.toLowerCase()) !== undefined;
 }
 
+/** Words of lexicon entries that are things a gun shoots (a payload, a 'things' entry, or one that shapes the shot). */
+const THING_WORDS: ReadonlySet<string> = new Set(LEXICON.filter((e) => e.keepTriggers || e.concept || e.noun
+  || e.apply.projectile?.shape !== undefined || e.apply.projectile?.glyph !== undefined).flatMap((e) => e.phrases.filter((p) => !p.includes(' '))));
+/** True when the matcher reads `t` as a thing that is shot ("rocks", "fireball", "dynamite", or a noun it draws). */
+export function isThingWord(t: string): boolean {
+  const w = t.toLowerCase();
+  return isGlyphNoun(w) || THING_WORDS.has(w) || THING_WORDS.has(w.replace(/s$/, ''));
+}
+
 /** True when `t` is a word the matcher reads for the sentence's shape: a stop word, a condition, structure or gun word, a shoot verb. */
 export function isStructureWord(t: string): boolean {
   const w = t.toLowerCase();

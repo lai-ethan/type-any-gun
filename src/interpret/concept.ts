@@ -23,7 +23,7 @@ import { describe } from '../recipe/describe';
 import { toRecipe, understand, type Understanding } from './concepts';
 import { singular } from './name';
 import { LEXICON } from './lexicon';
-import { isGlyphNoun, isPartNoun, isStructureWord, isWeaponWord, knowsWord, tokenize, withoutRename, type MatchDetail, type MatchOptions } from './matcher';
+import { isGlyphNoun, isThingWord, isPartNoun, isStructureWord, isWeaponWord, knowsWord, tokenize, withoutRename, type MatchDetail, type MatchOptions } from './matcher';
 
 type MatchFn = (text: string, opts: MatchOptions) => Promise<MatchDetail>;
 
@@ -41,6 +41,8 @@ const conceptEntry = (w: string, mode: 'replace' | 'merge') => LEXICON_CONCEPT.g
 
 /** Behaviour sources that are the payload's own (not the delivery's). */
 const PAYLOAD_FROM = /^(surface|trait|element|material|mass|size|shape|chain|body):/;
+/** A thing the matcher read too adds one rule, and only while the gun has fewer than this many. */
+const SHARED_RULES = 4;
 /** At most this many read notes after the merge. */
 const MAX_NOTES = 8;
 
@@ -57,6 +59,8 @@ interface Owned {
   main: boolean;
   /** The body part is the concept's ("with my mouth"). */
   body: boolean;
+  /** The main payload is a thing the matcher heard too ("swords"): the matcher's gun stays, the concept adds to it. */
+  shared: boolean;
 }
 
 /** Concept readings trusted to replace the matcher's: known words, stems and close forms; not typos or guesses. */
@@ -89,6 +93,7 @@ function ownedWords(u: Understanding, d: MatchDetail, text: string): Owned {
   const tokens = new Set<string>();
   let any = false;
   let main = false;
+  let shared = false;
   u.payloads.forEach((p, i) => {
     // Implied payloads ("flamethrower" → fire) are the weapon noun's; a describing word alone ("zesty pistol") is the
     // matcher's to read or guess (its guesses are noted, and the model is asked about them).
@@ -97,7 +102,11 @@ function ownedWords(u: Understanding, d: MatchDetail, text: string): Owned {
     if (noun.length === 0) return;
     if (noun.some((w) => archetype.has(w) || isWeaponWord(w) || GENERIC.has(singular(w)))) return;
     // A word the matcher read as a part ("bombs", "venom", "freezing", "through walls") is its: explicit beats inferred.
-    if (noun.some((w) => (heard.has(w) && !conceptEntry(w, 'merge')) || !ok(w))) return;
+    // A thing the matcher heard too ("rocks", "bees", "fireball") is read by both, like a 'merge' entry: the
+    // matcher's gun and reading stay, the concept adds what the thing itself does and looks like.
+    const heardThing = (w: string) => heard.has(w) && (isThingWord(w) || isThingWord(singular(w))) && !isWeaponWord(w) && !isWeaponWord(singular(w))
+      && !isPartNoun(w) && !isStructureWord(w) && !isStructureWord(singular(w));
+    if (noun.some((w) => heardThing(w) ? false : (heard.has(w) && !conceptEntry(w, 'merge')) || !ok(w))) return;
     // "refuses to look": a word before "to" is a verb, whatever the dictionary says.
     if (noun.some((w) => toks[toks.indexOf(w) + 1] === 'to')) return;
     // A word the concept engine only guessed at or took for a typo is the matcher's to guess (noted as a guess).
@@ -105,17 +114,18 @@ function ownedWords(u: Understanding, d: MatchDetail, text: string): Owned {
     // Something with no shape and no stuff ("regret", "deadlines") is the matcher's theme to read.
     if (!p.props.shape && !p.props.material) return;
     any = true;
-    if (i === 0) main = true;
+    if (i === 0) { main = true; shared = noun.some(heardThing); }
     // A 'merge' thing ("cat", "banana") stays in the matcher's text too: its lexicon reading still applies.
-    for (const w of noun) if (!conceptEntry(w, 'merge')) tokens.add(w);
+    for (const w of noun) if (!conceptEntry(w, 'merge') && !heardThing(w)) tokens.add(w);
     for (const donor of p.words.donors) for (const w of splitWords(donor)) if (!archetype.has(w) && !isWeaponWord(w) && !heard.has(w)) tokens.add(w);
     for (const mod of p.words.mods) for (const w of splitWords(mod)) if (!heard.has(w) && !knowsWord(w)) tokens.add(w);
   });
-  if (any) for (const f of flavourOf(u)) for (const w of splitWords(f)) tokens.add(w);
+  // Flavour words go with a payload the concept reads alone (a thing the matcher read too leaves the text as it is).
+  if (any && tokens.size > 0) for (const f of flavourOf(u)) for (const w of splitWords(f)) tokens.add(w);
   const bodyWords = u.words.body ? splitWords(u.words.body) : [];
   const body = Boolean(u.body) && bodyWords.length > 0 && bodyWords.every((w) => !heard.has(w) && ok(w) && !isWeaponWord(w));
   if (body) { any = true; for (const w of bodyWords) tokens.add(w); }
-  return { tokens, any, main, body };
+  return { tokens, any, main, body, shared };
 }
 
 /** The concept leads (its delivery is the gun) rather than only adding its payload. */
@@ -131,10 +141,16 @@ const BODY_ATTACKS = new Set(['kick', 'punch', 'bite', 'slam', 'shout']);
 
 function leads(u: Understanding, d: MatchDetail, owned: Owned, body: boolean): boolean {
   if (owned.body || body) return true;
-  if (d.archetypeFound || !owned.main) return false;
+  if (d.archetypeFound || !owned.main || owned.shared) return false;
   // A delivery word the matcher read ("spray", "thunderstorm") stays the matcher's.
   const heard = new Set((d.heard?.words ?? []).map(norm));
   return !u.words.delivery || !splitWords(u.words.delivery).some((w) => heard.has(w));
+}
+
+/** A plain gun: no rule, straight flight, a single shot, no wave, no lunge. */
+function plainGun(r: Recipe): boolean {
+  return r.rules.length === 0 && r.projectile.flight.every((f) => f === 'straight') && r.emitter.kind === 'single'
+    && r.projectile.shape !== 'wave' && !(r.emitter.lunge! > 0);
 }
 
 /** The text with the owned tokens (and, when the concept leads, its delivery word) taken out. */
@@ -180,11 +196,12 @@ function payloadParts(u: Understanding): { rules: Rule[]; flights: Flight[] } {
 }
 
 /** `extra` rules after `r`'s own, while there is room; the same trigger and effect are not added twice. */
-function addRules(r: Recipe, extra: Rule[]): Rule[] {
+function addRules(r: Recipe, extra: Rule[], upTo: number = LIMITS.maxRules): Rule[] {
   const out = [...r.rules];
   const seen = new Set(out.map((x) => `${x.trigger}/${x.effect.kind}`));
+  const cap = Math.min(LIMITS.maxRules, Math.max(upTo, r.rules.length));
   for (const x of extra) {
-    if (out.length >= LIMITS.maxRules) break;
+    if (out.length >= cap) break;
     const k = `${x.trigger}/${x.effect.kind}`;
     if (seen.has(k)) continue;
     seen.add(k);
@@ -194,15 +211,20 @@ function addRules(r: Recipe, extra: Rule[]): Rule[] {
 }
 
 /** The concept's payload added to a gun the matcher built (a weapon noun's, or the previous gun in an edit). */
-function overlay(r: Recipe, u: Understanding, hold: boolean): Recipe {
+/**
+ * The matcher's recipe plus the concept's payload parts, its rules only while the recipe has fewer than
+ * `upTo` (a thing the matcher read too adds one at most, and none of its flights: the matcher's reading of how
+ * it flies stands, and later edits must not push typed rules out).
+ */
+function overlay(r: Recipe, u: Understanding, hold: boolean, upTo: number = LIMITS.maxRules, fly = true): Recipe {
   const { rules, flights } = payloadParts(u);
   const flight = new Set<Flight>(r.projectile.flight);
-  if (r.emitter.kind !== 'beam' && r.emitter.kind !== 'melee') {
+  if (fly && r.emitter.kind !== 'beam' && r.emitter.kind !== 'melee') {
     for (const f of flights) flight.add(f);
     if (flight.has('sliding')) flight.delete('bouncing');
     if (flight.size > 1) flight.delete('straight');
   }
-  const out = normalize({ ...r, rules: addRules(r, rules), projectile: { ...r.projectile, flight: [...flight] } });
+  const out = normalize({ ...r, rules: addRules(r, rules, upTo), projectile: { ...r.projectile, flight: [...flight] } });
   return withLook(out, u, hold);
 }
 
@@ -240,10 +262,21 @@ export async function mergeConcept(text: string, opts: MatchOptions, plain: Matc
   const owned = ownedWords(u, plain, cut);
   // A body attack leads only when its verb alone means nothing to the matcher ("kick", not "dance").
   const body = !opts.previous && bodyAttack(u, plain) && (await match(u.words.delivery!, { ...opts, guess: false })).recipe.rules.length === 0;
-  if (!owned.any && !body) return plain;
+  if (!owned.any && !body) {
+    // The matcher made nothing of it but a plain gun ("heavy baby gun"): the concept's reading of the thing
+    // still says what it does.
+    const thing = u.payloads.some((p) => p.source === 'typed' && TRUSTED.has(p.how) && (p.props.shape || p.props.material)
+      && !splitWords(p.words.noun).some((w) => isWeaponWord(w) || isStructureWord(w) || isPartNoun(w) || GENERIC.has(singular(w))));
+    if (opts.previous || plain.archetypeFound || !thing || !plainGun(plain.recipe)) return plain;
+    const recipe = overlay(plain.recipe, u, false, 2);
+    if (plainGun(recipe)) return plain;
+    recipe.description = describe(recipe);
+    return { ...plain, recipe, readNotes: dedupe([...plain.readNotes, ...u.notes]) };
+  }
   const renamed = cut !== text;
   const previous = opts.previous;
-  const concept = { coverage: Math.max(plain.coverage, u.confidence), themed: undefined, readParts: true };
+  // Coverage rises only when the concept read words the matcher did not (a shared thing adds no new reading).
+  const concept = { coverage: owned.tokens.size > 0 || body ? Math.max(plain.coverage, u.confidence) : plain.coverage, themed: undefined, readParts: true };
 
   // An edit, or a weapon noun the matcher keeps: the matcher's gun plus the concept's payload.
   if (previous || !leads(u, plain, owned, body)) {
@@ -251,13 +284,14 @@ export async function mergeConcept(text: string, opts: MatchOptions, plain: Matc
     const base = blank(rest) ? (previous ? { ...plain, recipe: normalize(previous) } : plain) : await match(rest, opts);
     const head = u.words.delivery !== undefined ? norm(u.words.delivery) : '';
     // The concept's delivery word is one the matcher read as how the gun fires ("launcher", "spray"): its hold fits.
-    const headIsWeapon = !previous && head !== '' && (plain.heard?.words ?? []).map(norm).includes(head) && plain.kindWord === true;
+    const headIsWeapon = !previous && head !== '' && u.deliveryFrom !== 'payload' && (plain.heard?.words ?? []).map(norm).includes(head) && plain.kindWord === true;
     // The concept's name when it names the same weapon ("Poop Launcher"); otherwise the matcher's ("Bee Shotgun").
-    const conceptName = headIsWeapon && nameWith(u).toLowerCase().includes(head);
-    let recipe = overlay(base.recipe, u, headIsWeapon);
+    const conceptName = headIsWeapon && !owned.shared && nameWith(u).toLowerCase().includes(head);
+    let recipe = overlay(base.recipe, u, headIsWeapon, owned.tokens.size === 0 ? Math.min(SHARED_RULES, base.recipe.rules.length + 1) : LIMITS.maxRules,
+      owned.tokens.size > 0);
     // A launcher or a sprayer of the concept's payload throws it as the payload flies (a lobbed poop, a
     // short puff of fart), unless the text set how it flies: fields still at the weapon word's defaults.
-    if (headIsWeapon && owned.main) {
+    if (headIsWeapon && owned.main && !owned.shared) {
       const def = (await match(head, { ...opts, guess: false })).recipe.projectile;
       const cp = toRecipe(u).projectile;
       const bp = base.recipe.projectile;
