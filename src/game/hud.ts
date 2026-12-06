@@ -220,12 +220,19 @@ export function createHud(root: HTMLElement): GameHud {
   hint.textContent = 'Enter to build · Esc to cancel';
 
   let resolveAsk: ((text: string | null) => void) | null = null;
+  // The banner repeats the box's label (e.g. "Room 2 cleared — type one change"): it is
+  // only shown while the box is closed, as the reminder to press Enter.
+  let bannerText: string | null = null;
+  function syncBanner(): void {
+    banner.hidden = bannerText === null || !box.hidden;
+  }
 
   function closeBox(t: string | null): void {
     const r = resolveAsk;
     if (!r) return;
     resolveAsk = null;
     box.hidden = true;
+    syncBanner();
     input.blur();
     r(t);
   }
@@ -432,6 +439,7 @@ export function createHud(root: HTMLElement): GameHud {
       (label.firstChild as HTMLElement).textContent = t;
       input.value = '';
       box.hidden = false;
+      syncBanner();
       input.focus();
       return new Promise<string | null>((resolve) => { resolveAsk = resolve; });
     },
@@ -447,7 +455,8 @@ export function createHud(root: HTMLElement): GameHud {
     setRoom(t) { text(room, t); },
     setEnemies(n) { text(enemies, n === null ? '' : `${n} ${n === 1 ? 'ENEMY' : 'ENEMIES'} LEFT`); },
     setBanner(t) {
-      banner.hidden = t === null;
+      bannerText = t;
+      syncBanner();
       text(banner, t ?? '');
     },
     setAmmo(a, mag) { text(ammoNow, String(a)); text(ammoMag, `/${mag}`); },

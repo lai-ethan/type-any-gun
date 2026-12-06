@@ -68,9 +68,9 @@
     .hud-toast.pip { color: #6aff8a; }
     .hud-toast.overcharge { color: #ffe03a; text-shadow: 0 0 10px #ffb000, 0 1px 2px #000; }
     .hud-toast.hazard { color: #ff6a2a; }
-    .hud-toast.phase { color: #ff4a7a; font-size: 24px; }
+    .hud-toast.phase { color: #ff8aa8; font-size: 24px; background: rgba(30, 0, 10, 0.8); border: 1px solid #ff4a7a; text-shadow: 0 0 8px #ff1a5a, 0 1px 2px #000; }
     .hud-toast.info { color: #ffd23f; font-size: 22px; }
-    .hud-mods { position: absolute; left: 50%; top: 24%; transform: translateX(-50%); display: flex; gap: 18px; }
+    .hud-mods { position: absolute; left: 50%; top: 13%; transform: translateX(-50%); display: flex; gap: 18px; }
     .hud-mod { text-align: center; padding: 8px 18px; background: rgba(10, 8, 20, 0.7); border-top: 3px solid #ff5a3c; border-bottom: 3px solid #ff5a3c; }
     .hud-mod-label { font-size: 30px; font-weight: 900; letter-spacing: 0.14em; color: #ffcf4a; }
     .hud-mod-blurb { font-size: 14px; opacity: 0.85; }
@@ -118,6 +118,8 @@
     .hud-box input { width: 100%; box-sizing: border-box; font: inherit; font-size: 18px; color: #fff;
       background: #161a24; border: 1px solid #6b7488; border-radius: 4px; padding: 8px 10px; outline: none; }
     .hud-box-hint { margin-top: 6px; font-size: 12px; opacity: 0.6; }
+    /* Short windows: lift the box clear of the prompt list in the bottom left. */
+    @media (max-height: 720px) { .hud-box { top: 26%; } .hud-mod-label { font-size: 22px; } .hud-mod { padding: 5px 14px; } }
     .hud-card { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); pointer-events: auto;
       background: rgba(10, 12, 18, 0.95); border-radius: 10px; padding: 20px; }
     .death-card-image { display: block; width: min(960px, 86vw); height: auto; aspect-ratio: 1200 / 675; border-radius: 6px; }

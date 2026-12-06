@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  CLOSE_FADE_FAR_M, CLOSE_FADE_MIN, CLOSE_FADE_NEAR_M, FIRE_TRAUMA_CAP, NUMBER_LIFE_S, NUMBER_MAX_AGE_S, NUMBER_MERGE_S,
+  CLOSE_FADE_FAR_M, CLOSE_FADE_MIN, CLOSE_FADE_NEAR_M, PUFF_INSIDE, PUFF_NEAR_M, puffNearFade, FIRE_TRAUMA_CAP, NUMBER_LIFE_S, NUMBER_MAX_AGE_S, NUMBER_MERGE_S,
   SHAKE_DECAY, ZONE_FADE_S, canMergeNumber, closeFade, decayTrauma, fireTrauma, numberOpacity, shakeOf, zoneOpacity,
 } from '../../src/game/render/feel';
 
@@ -99,23 +99,41 @@ describe('damage number timing (D2)', () => {
 });
 
 describe('close fade (D3)', () => {
-  it('full opacity from 2.2 m out, 35% within 1.6 m', () => {
-    expect(CLOSE_FADE_NEAR_M).toBe(1.6);
-    expect(CLOSE_FADE_FAR_M).toBe(2.2);
-    expect(CLOSE_FADE_MIN).toBe(0.35);
+  it('full opacity from 1.1 m out, 45% within 0.5 m (a melee robot at arm\'s length stays solid)', () => {
+    expect(CLOSE_FADE_NEAR_M).toBe(0.5);
+    expect(CLOSE_FADE_FAR_M).toBe(1.1);
+    expect(CLOSE_FADE_MIN).toBe(0.45);
     expect(closeFade(5)).toBe(1);
-    expect(closeFade(2.2)).toBe(1);
-    expect(closeFade(1.6)).toBeCloseTo(0.35, 12);
-    expect(closeFade(0.2)).toBeCloseTo(0.35, 12);
-    expect(closeFade(-1)).toBeCloseTo(0.35, 12);
+    expect(closeFade(1.1)).toBe(1);
+    expect(closeFade(1.5)).toBe(1);
+    expect(closeFade(0.5)).toBeCloseTo(0.45, 12);
+    expect(closeFade(0.2)).toBeCloseTo(0.45, 12);
+    expect(closeFade(-1)).toBeCloseTo(0.45, 12);
   });
 
   it('is smooth and monotonic in between (no popping)', () => {
-    let prev = closeFade(1.6);
-    for (let d = 1.6; d <= 2.2 + 1e-9; d += 0.01) {
+    let prev = closeFade(CLOSE_FADE_NEAR_M);
+    for (let d = CLOSE_FADE_NEAR_M; d <= CLOSE_FADE_FAR_M + 1e-9; d += 0.01) {
       const f = closeFade(d);
       expect(f).toBeGreaterThanOrEqual(prev - 1e-12);
       expect(f - prev).toBeLessThan(0.02);
+      prev = f;
+    }
+  });
+});
+
+describe('explosion puffs near the eye', () => {
+  it('full strength from PUFF_NEAR_M out, PUFF_INSIDE once the eye is a metre inside', () => {
+    expect(puffNearFade(PUFF_NEAR_M)).toBe(1);
+    expect(puffNearFade(10)).toBe(1);
+    expect(puffNearFade(-1)).toBe(PUFF_INSIDE);
+    expect(puffNearFade(-5)).toBe(PUFF_INSIDE);
+  });
+  it('is monotonic in between', () => {
+    let prev = puffNearFade(-1);
+    for (let g = -1; g <= PUFF_NEAR_M; g += 0.05) {
+      const f = puffNearFade(g);
+      expect(f).toBeGreaterThanOrEqual(prev - 1e-12);
       prev = f;
     }
   });

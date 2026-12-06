@@ -51,12 +51,15 @@ export function numberOpacity(sinceHit: number): number {
   return Math.max(0, Math.min(1, 3 * (1 - sinceHit / NUMBER_LIFE_S)));
 }
 
-/** Robot surface distance (m) from the camera at and under which it is fully faded. */
-export const CLOSE_FADE_NEAR_M = 1.6;
+/**
+ * Robot surface distance (m) from the camera at and under which it is fully faded.
+ * Kept short: a melee robot attacks from about a metre, and must read as solid there.
+ */
+export const CLOSE_FADE_NEAR_M = 0.5;
 /** Surface distance (m) from which a robot is fully opaque again. */
-export const CLOSE_FADE_FAR_M = 2.2;
+export const CLOSE_FADE_FAR_M = 1.1;
 /** Opacity of a robot in contact with the camera. */
-export const CLOSE_FADE_MIN = 0.35;
+export const CLOSE_FADE_MIN = 0.45;
 
 /** Opacity factor for a robot whose surface is `surfaceDist` m from the camera (smoothstep between the two distances). */
 export function closeFade(surfaceDist: number): number {
@@ -64,6 +67,23 @@ export function closeFade(surfaceDist: number): number {
   if (surfaceDist <= CLOSE_FADE_NEAR_M) return CLOSE_FADE_MIN;
   const u = (surfaceDist - CLOSE_FADE_NEAR_M) / (CLOSE_FADE_FAR_M - CLOSE_FADE_NEAR_M);
   return CLOSE_FADE_MIN + (1 - CLOSE_FADE_MIN) * u * u * (3 - 2 * u);
+}
+
+/** A fireball puff whose surface is this far (m) or more from the eye is drawn at full strength. */
+export const PUFF_NEAR_M = 2.5;
+/** Strength of a puff the eye is inside (additive puffs stacked over the camera white out the screen). */
+export const PUFF_INSIDE = 0.15;
+
+/**
+ * Brightness factor for an additive explosion puff whose surface is `gap` m from the
+ * eye (negative: the eye is inside it): 1 from PUFF_NEAR_M out, down to PUFF_INSIDE
+ * once the eye is a metre inside, smoothstep between.
+ */
+export function puffNearFade(gap: number): number {
+  if (gap >= PUFF_NEAR_M) return 1;
+  if (gap <= -1) return PUFF_INSIDE;
+  const u = (gap + 1) / (PUFF_NEAR_M + 1);
+  return PUFF_INSIDE + (1 - PUFF_INSIDE) * u * u * (3 - 2 * u);
 }
 
 /** A zone's ring fades out over its last ZONE_FADE_S seconds. */

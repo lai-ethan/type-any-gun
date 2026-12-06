@@ -25,7 +25,7 @@ import * as THREE from 'three';
 import type { EffectKind, Emitter, Look } from '../../recipe/schema';
 import type { AABB, SimEvent, Vec3, Zone } from '../../sim/types';
 import { MAX_ZONES } from '../../sim/effect-handlers';
-import { canMergeNumber, decayTrauma, fireTrauma, NUMBER_LIFE_S, numberOpacity, zoneOpacity } from './feel';
+import { canMergeNumber, decayTrauma, fireTrauma, NUMBER_LIFE_S, numberOpacity, puffNearFade, zoneOpacity } from './feel';
 import { sharedFx, updateSharedFx, type Particles, type SharedFx } from './particles';
 import { colorOf } from './scene';
 import { impactSurface } from './surface';
@@ -170,6 +170,7 @@ export class Fx {
   private readonly c2 = new THREE.Color();
   private readonly zeroM = new THREE.Matrix4().makeScale(0, 0, 0);
   private readonly up = new THREE.Vector3(0, 0, 1);
+  private readonly eyeP = new THREE.Vector3();
 
   constructor(private readonly scene: THREE.Scene, private readonly camera: THREE.Camera) {
     this.shared = sharedFx(scene);
@@ -480,6 +481,7 @@ export class Fx {
       }
     }
 
+    let eyeKnown = false;
     for (const r of this.rings) {
       if (!r.group.visible) continue;
       r.t += dt;
@@ -490,7 +492,13 @@ export class Fx {
       r.ring.scale.setScalar(s);
       r.shell.scale.setScalar(s * 0.98);
       r.mat.opacity = (1 - u) * 0.95;
-      r.shellMat.opacity = (1 - u) * (1 - u) * r.shellPeak;
+      let near = 1;
+      if (r.shellPeak > 0) {
+        // Seen from inside, the double-sided additive dome tints the whole screen: dim it.
+        if (!eyeKnown) { this.camera.getWorldPosition(this.eyeP); eyeKnown = true; }
+        near = puffNearFade(this.eyeP.distanceTo(r.group.position) - s);
+      }
+      r.shellMat.opacity = (1 - u) * (1 - u) * r.shellPeak * near;
     }
 
     for (const d of this.numbers) {
@@ -708,6 +716,7 @@ export class Fx {
 
   private updatePuffs(dt: number): void {
     if (this.livePuffs === 0) return;
+    this.camera.getWorldPosition(this.eyeP);
     let live = 0;
     for (let i = 0; i < PUFFS; i++) {
       let l = this.puffLife[i * 2]!;
@@ -735,7 +744,8 @@ export class Fx {
       this.m.compose(this.v, this.q, this.s);
       this.puffs.setMatrixAt(i, this.m);
       // White-yellow → orange → deep red → black (additive: black is gone).
-      const fade = (1 - u) * (1 - u);
+      // Dimmed when the eye is in or right against it, so a close blast does not white out the screen.
+      const fade = (1 - u) * (1 - u) * puffNearFade(this.v.distanceTo(this.eyeP) - s);
       const g = Math.max(0, 1 - u * 1.6) * 0.9 + 0.1 * this.puffHue[i]!;
       const b = Math.max(0, 1 - u * 4) * 0.8;
       this.puffs.setColorAt(i, this.c.setRGB(fade * 1.2, fade * g, fade * b));
