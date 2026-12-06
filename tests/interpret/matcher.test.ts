@@ -125,7 +125,7 @@ describe('matchRecipe: common prompts', () => {
   it.each([
     ['homing missiles', 'homing'], ['seeking pistol', 'homing'], ['bullets that chase enemies', 'homing'], ['bouncy gun', 'bouncing'],
     ['bullets that bounce off walls', 'bouncing'], ['orbiting orbs', 'orbiting'], ['boomerang gun', 'boomerang'],
-    ['bullets that return to me', 'boomerang'], ['piercing sniper', 'piercing'], ['bullets that go through walls', 'piercing'],
+    ['bullets that return to me', 'boomerang'], ['piercing sniper', 'piercing'], ['bullets that go through walls', 'phasing'],
   ])('%s → flight %s', async (text, flight) => {
     const r = await matchRecipe(text);
     // Orbiting shots are satellites the gun's shots release (they circle the player and never reach far).

@@ -181,7 +181,7 @@ export function shortName(p: NameParts): string {
 
   const nounWords = new Set(noun.map((w) => singular(w)));
   const seen = new Set<string>();
-  const mods: { words: string[]; prio: number; at: number }[] = [];
+  let mods: { words: string[]; prio: number; at: number; hit?: NameHit }[] = [];
   // A weapon noun that shoots a thing: the thing leads ("Bee Pistol").
   if (p.noun && p.thing && !nounWords.has(p.thing.word)) { mods.push({ words: [p.thing.word], prio: 4, at: p.thing.at }); seen.add(p.thing.word); }
   for (const h of p.hits) {
@@ -198,7 +198,7 @@ export function shortName(p: NameParts): string {
     const key = words.join(' ');
     if (seen.has(key)) continue;
     seen.add(key);
-    mods.push({ words, prio, at: h.at });
+    mods.push({ words, prio, at: h.at, hit: h });
   }
 
   // Nothing to compose from: the prompt's own words.
@@ -207,6 +207,12 @@ export function shortName(p: NameParts): string {
     if (own) return own;
   }
 
+  // A firing mode the noun already has ("charged" on a railgun) names the gun only when nothing else does:
+  // "charged railgun that pierces walls" is a "Phase Railgun", "charged railgun" a "Charged Railgun".
+  const nounKind = p.noun?.entry.apply.emitter?.kind;
+  const restates = (m: { hit?: NameHit }): boolean => nounKind !== undefined && m.hit?.entry.mode === true
+    && m.hit.entry.apply.emitter?.kind === nounKind;
+  if (mods.some((m) => !restates(m))) mods = mods.filter((m) => !restates(m));
   const chosen = [...mods].sort((a, b) => b.prio - a.prio || a.at - b.at).slice(0, maxMods);
   const build = (): string[] => [...[...chosen].sort((a, b) => a.at - b.at).flatMap((m) => m.words), ...noun].map(title);
   let ws = build();

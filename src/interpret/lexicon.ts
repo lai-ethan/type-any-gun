@@ -282,6 +282,19 @@ export const AIRSTRIKE: LexiconEntry = {
  */
 export const DESPERATE: LexiconEntry = { phrases: [], apply: { emitter: {} }, name: 'Desperate' };
 
+/**
+ * Through walls and cover: phasing. The matcher reads "pierces walls", "goes through walls"
+ * and "through walls and enemies" with a pattern before these phrases (matcher.ts, WALLS_RE),
+ * and names the gun with this entry ("Phase Railgun").
+ */
+export const WALLS: LexiconEntry = {
+  ...projectile(['through walls', 'through the walls', 'through a wall', 'through the wall', 'through cover', 'through solid',
+    'through obstacles', 'through objects', 'ghost bullets', 'ghost shots', 'phasing', 'phase', 'phases', 'phase through',
+    'noclip', 'wallhack', 'wall hack', 'wallhacks', 'wallbang', 'wallbangs', 'wall piercing', 'x ray', 'xray', 'intangible',
+    'ethereal'], { flight: ['phasing'] }),
+  name: 'Phase',
+};
+
 /** Strikes one airstrike calls down. */
 export const AIRSTRIKE_SHELLS = 3;
 
@@ -531,13 +544,11 @@ export const LEXICON: LexiconEntry[] = [
   projectile(['pierc*', 'penetrat*', 'goes through', 'go through', 'going through', 'passes through', 'pass through',
     'through enemies', 'armor piercing', 'drill', 'drills', 'drilling', 'ghost', 'ghostly', 'spectral',
     'phantom', 'unstoppable', 'lance', 'skewer', 'skewers', 'impale', 'impales', 'kebab'], { flight: ['piercing'] }),
-  // Through walls and cover (the arena's edge still stops them).
-  { ...projectile(['through walls', 'through the walls', 'through a wall', 'through the wall', 'through cover', 'through solid',
-    'through obstacles', 'through objects', 'ghost bullets', 'ghost shots', 'phasing', 'phase', 'phases', 'phase through',
-    'noclip', 'wallhack', 'wall hack', 'wallhacks', 'wallbang', 'wallbangs', 'wall piercing', 'x ray', 'xray', 'intangible',
-    'ethereal'], { flight: ['phasing'] }), name: 'Phasing' },
+  // Through walls and cover (the arena's edge still stops them). The matcher reads most wall
+  // phrases with a pattern first ("pierces walls", "goes through walls and enemies": see WALLS).
+  WALLS,
   { ...projectile(['through everything', 'goes through everything', 'through anything', 'nothing stops it'],
-    { flight: ['phasing', 'piercing'] }), name: 'Phasing' },
+    { flight: ['phasing', 'piercing'] }), name: 'Phase' },
   // Shots that speed up as they fly.
   { ...projectile(['speed up', 'speeds up', 'speeding up', 'accelerate', 'accelerates', 'accelerating', 'acceleration', 'gain speed',
     'gains speed', 'gaining speed', 'faster and faster', 'picks up speed', 'pick up speed', 'build speed', 'builds speed',
@@ -722,7 +733,7 @@ export const LEXICON: LexiconEntry[] = [
   { look: DARK }),
 
   // ── Look only ──────────────────────────────────────────────────────────────
-  look(['quiet', 'silent', 'silenced', 'suppressed', 'suppressor', 'silencer', 'stealth', 'stealthy', 'ninja', 'assassin', 'sneaky',
+  look(['quiet', 'quieter', 'silent', 'silenced', 'suppressed', 'suppressor', 'silencer', 'stealth', 'stealthy', 'ninja', 'assassin', 'sneaky',
     'covert'], { sound: 'pew', recoil: 'none', primary: '#2b2b2b', secondary: '#5a5a5a' }),
   look(['loud', 'thunderous', 'deafening', 'booming', 'noisy', 'earsplitting'], { sound: 'boom', recoil: 'heavy' }),
   look(['magic', 'magical', 'wizard', 'sorcery', 'sorcerer', 'mage', 'arcane', 'spell', 'spells', 'enchanted', 'mystic', 'mystical',

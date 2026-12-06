@@ -217,7 +217,8 @@ describe('mergeTags', () => {
   });
 
   it('a smaller child inherits the tags glyph and colour', async () => {
-    const base = await matchDetailed('shotgun that shoots blorps');
+    // No weapon noun, so the tags name the gun too (a weapon noun keeps the matcher's name).
+    const base = await matchDetailed('gun that shoots blorps');
     const r = mergeTags(base, tags({ child: 'smaller', emoji: '🫧', color: 'teal', name: 'Bubble Gun' }));
     const child = r.rules.find((x) => x.effect.kind === 'spawn')!.effect.child!;
     expect(child.projectile.shape).toBe('glyph');

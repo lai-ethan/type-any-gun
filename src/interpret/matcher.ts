@@ -14,7 +14,7 @@ import {
 } from '../recipe/schema';
 import { BEAM_LIFE_S } from '../sim/sim';
 import {
-  AIRSTRIKE, AIRSTRIKE_SHELLS, ARCHETYPES, DESPERATE, GLYPHS, GUN_WORDS, LEXICON, ORBIT, THEME_EFFECTS, THEME_GLYPHS, THEME_LOOKS, fx,
+  AIRSTRIKE, AIRSTRIKE_SHELLS, ARCHETYPES, DESPERATE, GLYPHS, GUN_WORDS, LEXICON, ORBIT, THEME_EFFECTS, THEME_GLYPHS, THEME_LOOKS, WALLS, fx,
   type LexiconEntry,
 } from './lexicon';
 import { NAMER_WORDS, shortName, singular, type NameParts } from './name';
@@ -40,11 +40,14 @@ export interface KnobStats { damage: number; rate: number; size: number; speed: 
  *   matcher's fallback theme (see THEME_EFFECTS); tags replace them.
  * - `kindWord`: a word in the text (a weapon noun or a part such as "bomb" or "beam")
  *   set how the gun fires; the tags never change it.
+ * - `readParts`: the matcher read at least one part of a gun (a phrase, a child, a shot
+ *   count, a wall or desperation phrase, a name) from the text. In an edit the tags then
+ *   add nothing: what the change says, the matcher built.
  */
 export interface MatchDetail {
   recipe: Recipe; archetypeFound: boolean; coverage: number;
   colourWord?: boolean; archetypeStats?: KnobStats; nestingCue?: boolean; defaultName?: string; themed?: boolean;
-  kindWord?: boolean;
+  kindWord?: boolean; readParts?: boolean;
 }
 
 /** Words and phrases that say shots release other shots or things. */
@@ -91,6 +94,27 @@ const DESPERATION_RE = new RegExp(String.raw`\b(?:(?:shoots|shoot|fires|fire|hit
   + String.raw`|the\s+closer\s+(?:i\s+am\s+|you\s+are\s+)?to\s+death|the\s+more\s+(?:hurt|damaged|wounded)\s+(?:i|you)\s+(?:am|are|get)`
   + String.raw`|the\s+more\s+damage\s+(?:i|you)\s+(?:take|have\s+taken)|as\s+(?:i|you)\s+(?:get|am|are)\s+(?:hurt|damaged|weaker|wounded)`
   + String.raw`|with\s+missing\s+health|missing\s+health|desperat\w*|last\s+stand)\b`);
+/**
+ * Through walls: "pierces walls", "goes through walls", "ignores cover", "through walls and
+ * enemies", "pierces enemies and walls". Phasing, plus piercing when enemies are named with
+ * the walls. Read on the whole text before clauses (an "and" inside it would split it) and
+ * its words removed. Groups 1 and 2: an enemies word before or after the walls.
+ */
+const WALLS_RE = new RegExp(String.raw`\b(?:(?:pierc\w*|penetrat\w*|ignor\w*|phas\w*|clips?|noclips?)\s+(?:right\s+)?(?:through\s+|thru\s+)?`
+  + String.raw`|(?:(?:goes|go|going|passes|pass|passing|flies|fly|flying|travels?|travell?ing|cuts?|punch\w*|blasts?|shoots?|fires?|slips?|moves?)\s+)?`
+  + String.raw`(?:right\s+)?(?:through|thru)\s+)(?:(enem\w+|everything|everyone|targets?|bodies|people|them)\s+(?:and|plus)\s+)?`
+  + String.raw`(?:the\s+|solid\s+|any\s+|all\s+)?(?:walls?|cover|obstacles?)`
+  + String.raw`(?:\s+(?:and|plus)\s+(?:the\s+|any\s+|all\s+)?(enem\w+|targets?|bodies|people|them|everything|everyone))?\b`);
+/**
+ * "call it X", "name it X", "rename it to X", "named X", "called X": the gun's name, read from
+ * the text as typed and taken out before anything else reads it. "called down", "called in"
+ * are an airstrike, not a name.
+ */
+const RENAME_RE = new RegExp(String.raw`\b(?:(?:call|name|rename)\s+(?:it|this|the\s+gun|my\s+gun)(?:\s+to)?|rename\s+to|named|called)\s+["“']?`
+  + String.raw`(?!(?:down|in|out|up|upon|from|for|an?)\b)([\p{L}\p{N}][\p{L}\p{N}'’\- ]*?)["”']?\s*`
+  + String.raw`(?=$|[,.;!?\n]|\s(?:that|which|and|with|who|but)\b)`, 'iu');
+/** A name a rename sets is at most this long. */
+const RENAME_MAX = 28;
 /** Clause punctuation becomes this token. */
 const BREAK = '|';
 /** Prefix of the token that stands in for a spawn clause. */
@@ -115,6 +139,14 @@ const OBJECT_STOP = words('and when while if whenever every each but then also p
 const NOT_AN_OBJECT = words('like as at from faster slower fast slow quickly rapidly back out through into toward towards around up down off over it');
 /** Clause separators (dropped). */
 const SEPARATORS = words('and that which but then plus also who so');
+/** Before a shoot verb, these make what it shoots an extra ("also shoots a rocket"), released rather than fired. */
+const ALSO = words('also plus sometimes occasionally additionally randomly');
+/** Before a weapon noun in an edit, it is a likeness ("looks like a shotgun"), not the gun. */
+const LIKENESS = words('like as resembles resembling resemble looks look looking style styled shaped themed sounds sound similar kinda sorta');
+/** After a weapon noun in an edit, it names a part ("shotgun shells", "sniper scope"), not the gun. */
+const PART_NOUNS = words(`shell shells round rounds ammo bullet bullets slug slugs cartridge cartridges casing casings scope scopes barrel
+  barrels stock sight sights mag mags magazine magazines clip clips sound sounds noise skin skins style attachment attachments mode
+  grip muzzle recoil reload damage paint`);
 const NEGATIONS = words('no not dont doesnt never without non remove removes stop stops rid lose nothing none cant cannot wont isnt arent nor minus disable');
 /** Skipped when looking back from a phrase for a negation or intensifier. */
 const FILLERS = words('the a an of any more its it them those these my your their bullets shots');
@@ -138,7 +170,7 @@ const STOPWORDS = words(`
   one ones thing things stuff something anything everything someone everyone enemy enemies bullet bullets shot shots projectile
   projectiles round rounds ammo shoots shoot shooting firing fires launches spits throws uses use using kind sort type lot lots bit
   way ways time times basically literally actually kinda sorta super extremely insanely ultra hyper again even still always never
-  hit hits hitting whatever whoever whenever them`);
+  hit hits hitting whatever whoever whenever them add adds added call calls calling`);
 
 // ── Conditions ───────────────────────────────────────────────────────────────
 
@@ -221,6 +253,8 @@ const PHRASES: Phrase[] = [...phrasesOf(ARCHETYPES, true), ...phrasesOf(LEXICON,
   .map((p, order) => ({ p, order }))
   .sort((a, b) => b.p.words.length - a.p.words.length || a.order - b.order)
   .map(({ p }) => p);
+/** Things that are shot (payloads with a noun: "rocket", "bomb", "mines"). */
+const PAYLOAD_PHRASES: Phrase[] = PHRASES.filter((p) => p.entry.noun !== undefined);
 const WEAPON_PHRASES: Phrase[] = [
   ...PHRASES.filter((p) => p.archetype),
   ...GUN_WORDS.map((w) => ({ words: [w], entry: { phrases: [w], apply: {} }, archetype: false })),
@@ -415,7 +449,7 @@ export async function matchDetailed(text: string, opts: MatchOptions = {}): Prom
       recipe: m.recipe, archetypeFound: m.archetypeFound,
       coverage: m.content === 0 ? 1 : m.understood / m.content,
       colourWord: m.colourWord, archetypeStats: m.archetypeStats, ...(m.themed ? { themed: true } : {}),
-      ...(m.kindWord ? { kindWord: true } : {}),
+      ...(m.kindWord ? { kindWord: true } : {}), ...(m.readParts ? { readParts: true } : {}),
       nestingCue: hasNestingCue(t),
       // The name matchAt gave the fresh gun (after normalize): mergeTags replaces only this one.
       ...(opts.previous ? {} : { defaultName: m.recipe.look.name }),
@@ -471,7 +505,7 @@ interface ChildScale { size: number; damage: number }
 /** One level's reading. `content` and `understood` count words, children included. */
 interface Reading {
   recipe: Recipe; archetypeFound: boolean; content: number; understood: number;
-  colourWord: boolean; archetypeStats: KnobStats; themed: boolean; kindWord: boolean;
+  colourWord: boolean; archetypeStats: KnobStats; themed: boolean; kindWord: boolean; readParts: boolean;
   /** The weapon noun's canonical words and entry, for a parent's name ("Shotgun of Shotguns"). */
   noun?: { words: string[]; entry: LexiconEntry };
 }
@@ -498,8 +532,47 @@ const knobStats = (r: Recipe): KnobStats => ({
   damage: r.projectile.damage, rate: r.emitter.rate, size: r.projectile.size, speed: r.projectile.speed,
 });
 
-async function matchAt(text: string, depth: number, previous: Recipe | undefined, embed: Embedder | undefined,
+/** "call it the Icebox" → "The Icebox": each word capitalised, cut to RENAME_MAX at a word. */
+function renameOf(typed: string): string {
+  const ws = typed.trim().split(/\s+/).filter(Boolean).map((w) => w.charAt(0).toUpperCase() + w.slice(1));
+  const out: string[] = [];
+  for (const w of ws) {
+    if ([...out, w].join(' ').length > RENAME_MAX) break;
+    out.push(w);
+  }
+  return out.join(' ');
+}
+
+/** True when the clause from `from` on has a condition ("on kill", "when I jump"). */
+function conditionAfter(toks: Tok[], from: number): boolean {
+  const rest: string[] = [];
+  for (let k = from; k < toks.length && toks[k]!.t !== BREAK; k++) rest.push(toks[k]!.t);
+  const joined = rest.join(' ');
+  return rest.length > 0 && CONDITIONS.some((c) => c.re.test(joined));
+}
+
+/** True when a payload phrase ("rocket", "bomb", "mines") is in `toks`. */
+function hasPayload(toks: Tok[]): boolean {
+  return toks.some((_, pos) => PAYLOAD_PHRASES.some((ph) => phraseAt(ph, toks, pos)));
+}
+
+/**
+ * In an edit, whether weapon noun `h` names what the gun becomes ("make it a shotgun", a bare
+ * "shotgun") rather than a likeness ("looks like a shotgun") or a part ("shotgun shells").
+ */
+function namesTheGun(h: Hit, raw: string[]): boolean {
+  const before: string[] = [];
+  for (let k = h.at - 1; k >= 0 && before.length < 3 && raw[k] !== BREAK; k--) if (!FILLERS.has(raw[k]!)) before.push(raw[k]!);
+  if (before.some((w) => LIKENESS.has(w))) return false;
+  return !PART_NOUNS.has(raw[h.at + h.len] ?? '');
+}
+
+async function matchAt(fullText: string, depth: number, previous: Recipe | undefined, embed: Embedder | undefined,
   scale?: ChildScale): Promise<Reading> {
+  // A name the text gives ("call it the Icebox") is taken out before anything reads the words.
+  const named = depth === 1 ? RENAME_RE.exec(fullText.slice(0, MAX_CHARS)) : null;
+  const rename = named ? renameOf(named[1]!) : '';
+  const text = named && rename ? `${fullText.slice(0, named.index)} ${fullText.slice(named.index + named[0].length)}` : fullText;
   const raw = tokenize(text);
 
   // "fire" right after a subject or "to" is the verb, not the element.
@@ -545,7 +618,9 @@ async function matchAt(text: string, depth: number, previous: Recipe | undefined
       }
       continue;
     }
-    if (isObject && (hasWeaponWord(object) || (!first && object.some((o) => glyphFor(o.t) !== undefined)))) {
+    // A thing that is shot as an extra ("also shoots a rocket", "shoots a bomb on kill") is released, not fired.
+    const extra = isObject && !isGun && hasPayload(object) && (ALSO.has(toks[i - 1]?.t ?? '') || conditionAfter(toks, k));
+    if (isObject && (hasWeaponWord(object) || extra || (!first && object.some((o) => glyphFor(o.t) !== undefined)))) {
       if (first) shotObject = undefined;
       // Past maxDepth the child is dropped, words and all.
       const marker: Tok[] = depth < LIMITS.maxDepth ? [{ t: `${SPAWN}${spawns.length}`, i: toks[i]!.i }] : [];
@@ -571,6 +646,26 @@ async function matchAt(text: string, depth: number, previous: Recipe | undefined
       typed: toks.slice(start, start + len).map((t) => t.t) };
     toks = [...toks.slice(0, start), ...toks.slice(start + len)];
     desperation = DESPERATION;
+  }
+
+  // Through walls: "pierces walls", "goes through walls and enemies". Its words are understood and removed.
+  const wallFlights = new Set<Flight>();
+  /** The first wall phrase, for the name; negated ("no longer goes through walls") takes phasing off in an edit. */
+  let walled: Hit | undefined;
+  for (let n = 0; n < 3; n++) {
+    const joined = toks.map((t) => t.t).join(' ');
+    const m = WALLS_RE.exec(joined);
+    if (!m) break;
+    const start = joined.slice(0, m.index).split(' ').length - 1;
+    const len = m[0].trim().split(' ').length;
+    const negated = lookBack(toks, start, 2).some((w) => NEGATIONS.has(w));
+    walled ??= { entry: WALLS, archetype: false, seg: -1, at: toks[start]!.i, len, negated, intensity: 1,
+      typed: toks.slice(start, start + len).map((t) => t.t) };
+    toks = [...toks.slice(0, start), ...toks.slice(start + len)];
+    if (!negated) {
+      wallFlights.add('phasing');
+      if (m[1] !== undefined || m[2] !== undefined) wallFlights.add('piercing');
+    }
   }
 
   // Clauses.
@@ -686,7 +781,8 @@ async function matchAt(text: string, depth: number, previous: Recipe | undefined
   const kindHit = live.find((h) => kinded(h) && h.entry.mode)
     ?? (archetype ? undefined : live.find((h) => kinded(h) && inObject(h)) ?? live.find(kinded));
   let base: Recipe = previous ? normalize(previous) : normalize(STARTER);
-  if (archetype && (!previous || !isWeapon(previous, archetype.entry))) {
+  // In an edit a weapon noun used as a likeness or a part ("bullets look like shotgun shells") changes nothing.
+  if (archetype && (!previous || (!isWeapon(previous, archetype.entry) && namesTheGun(archetype, raw)))) {
     const a = archetype.entry.apply;
     const flight = previous && a.projectile?.flight ? [...new Set([...base.projectile.flight, ...a.projectile.flight])] : a.projectile?.flight;
     const fresh = previous ? { ...STARTER.emitter, ...a.emitter } : a.emitter;
@@ -701,6 +797,8 @@ async function matchAt(text: string, depth: number, previous: Recipe | undefined
   const emitter: Emitter = { ...base.emitter };
   const proj: Projectile = { ...base.projectile, flight: [...base.projectile.flight] };
   const flights = new Set<Flight>(base.projectile.flight);
+  for (const f of wallFlights) flights.add(f);
+  if (walled?.negated && previous) flights.delete('phasing');
   const lookPatch: Partial<Look> = {};
   const rules: Rule[] = [];
   const removeRuleIndexes = new Set<number>();
@@ -895,14 +993,19 @@ async function matchAt(text: string, depth: number, previous: Recipe | undefined
 
   // Name: a fresh gun gets a short name from what was read; an edit keeps its own.
   const gunWord = raw.find((t) => GUN_WORDS.some((w) => wordMatches(w, t, true)));
-  if (!previous) {
-    const named = desperate ? [...live, desperate].sort((a, b) => a.at - b.at) : live;
-    const name = shortName(nameParts(raw, archetype, childNoun, shotObject, named, emitter.kind, themed)) || emojiName(text);
+  if (rename) {
+    out = applyEdit(out, { look: { name: rename } });
+  } else if (!previous) {
+    const extra = [desperate, walled].filter((h): h is Hit => h !== undefined && !h.negated);
+    const parts = extra.length > 0 ? [...live, ...extra].sort((a, b) => a.at - b.at) : live;
+    const name = shortName(nameParts(raw, archetype, childNoun, shotObject, parts, emitter.kind, themed)) || emojiName(text);
     if (name) out = applyEdit(out, { look: { name } });
   }
+  const readParts = live.length > 0 || spawns.length > 0 || shotCount !== undefined || desperate !== undefined || walled !== undefined
+    || rename !== '' || hits.some((h) => h.negated);
   return {
     recipe: normalize(out), archetypeFound: archetype !== undefined, content: contentWords, understood,
-    colourWord: lookPatch.primary !== undefined, archetypeStats, themed,
+    colourWord: lookPatch.primary !== undefined, archetypeStats, themed, readParts,
     kindWord: archetype !== undefined || kindHit !== undefined,
     ...(archetype ? { noun: { words: canonicalNoun(archetype), entry: archetype.entry } }
       : gunWord ? { noun: { words: [singular(gunWord)], entry: GUN_NOUN } } : childNoun ? { noun: childNoun } : {}),

@@ -251,7 +251,8 @@ function childOf(r: Recipe, oneShot: boolean, rules: Recipe['rules']): Recipe {
  * understood something: its weapon, the numbers its words changed, its rules, its colour
  * word and its glyph, and the better it read the text the less the tags add (see
  * READ_WELL). With `previous` (an edit) the tags only add rules, at most one flight and
- * a child, under the same budget. Returns a normalized recipe with descriptions
+ * a child, under the same budget, and only when the matcher read no part from the change
+ * (`base.readParts`). Returns a normalized recipe with descriptions
  * regenerated; the inputs are not changed.
  *
  * Rules spend the budget first. A child needs a nesting cue in the text
@@ -276,8 +277,9 @@ export function mergeTags(base: MatchDetail, tags: TagRead, previous?: Recipe): 
     }
     applyKnobs(r, tags, untouched);
 
-    // Look first, so a smaller child copies it.
-    if (tags.name && base.defaultName !== undefined && r.look.name === base.defaultName) r.look.name = tags.name;
+    // Look first, so a smaller child copies it. A weapon noun names the gun better than the tags do
+    // ("Phase Railgun", not "Railgun Strike").
+    if (tags.name && !base.archetypeFound && base.defaultName !== undefined && r.look.name === base.defaultName) r.look.name = tags.name;
     // A single letter is the matcher's last-resort glyph (the first word it did not know), so an emoji replaces it.
     const letterGlyph = /^\p{L}$/u.test(r.projectile.glyph);
     if (tags.emoji && (r.projectile.shape !== 'glyph' || letterGlyph || base.themed)) {
@@ -286,6 +288,10 @@ export function mergeTags(base: MatchDetail, tags: TagRead, previous?: Recipe): 
     }
     if (tags.color && !base.colourWord) r.look.primary = COLOR_HEX[tags.color];
   }
+
+  // An edit whose words the matcher read ("calls an airstrike") is the matcher's: the tags add no
+  // flight, rule or child to it (a model shown the gun echoes its parts or invents new ones).
+  if (editing && base.readParts === true) return withDescriptions(normalize(r));
 
   if (base.coverage < READ_WELL) {
     const flights = new Set(r.projectile.flight);
