@@ -18,7 +18,10 @@
 //   - slide parts snap back on every shot (and with each pump or bolt) and the glow parts flare;
 //   - a landing dip, an airborne lag, a dash lean, a sprint pose and a low canted
 //     slide pose (setMotion, from the player's motion; the eye's own bob and dip are main.ts's);
-//   - a charge shake and glow that grow while a charge gun is held (setCharge).
+//   - a charge shake and glow that grow while a charge gun is held (setCharge);
+//   - desperation (setDesperation): the gun runs hot as health goes, its glow parts
+//     pulsing faster, a red heat aura at the muzzle, a tremor, and its shot
+//     clips played faster with the fire rate it gains.
 // `assemble(s)` plays while a gun is being built: the current parts burst into
 // an exploded view and drift back together over `s` seconds; `build` then throws
 // those parts out and flies the new gun's parts in from off-screen.
@@ -105,6 +108,11 @@ interface Thrown { mesh: THREE.Mesh; vel: THREE.Vector3; axis: THREE.Vector3; ra
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
 
+/** `x` clamped to ±`a`. */
+function clampAbs(x: number, a: number): number {
+  return Math.max(-a, Math.min(a, x));
+}
+
 function rand(a: number, b: number): number {
   return a + Math.random() * (b - a);
 }
@@ -122,6 +130,12 @@ export class GunView implements GunDrawer {
   private glow: THREE.MeshStandardMaterial | null = null;
   private readonly chargeOrb: THREE.Mesh;
   private readonly chargeMat = new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
+  /** Desperation heat aura at the muzzle. */
+  private readonly despOrb: THREE.Mesh;
+  private readonly despMat = new THREE.MeshBasicMaterial({ color: 0xff3a1a, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
+  /** Desperation: 0..1 missing health (0 for a gun without it), and the fire-rate multiplier it gives. */
+  private despLevel = 0;
+  private despRate = 1;
 
   private feel = FEEL.snap;
   private kickScale = 0.3;
@@ -188,6 +202,10 @@ export class GunView implements GunDrawer {
 
   private readonly q = new THREE.Quaternion();
   private readonly e = new THREE.Euler();
+  /** Scratch for movePose (no per-frame allocation). */
+  private readonly pose = { sprint: 0, slide: 0 };
+  /** A channel's value summed over the fire, reload and equip clips (bound once, not per frame). */
+  private readonly ch = (name: Channel): number => this.fireAnim.value(name) + this.reloadAnim.value(name) + this.equipAnim.value(name);
 
   constructor(camera: THREE.Camera) {
     this.anchor.position.copy(ANCHOR);
@@ -198,6 +216,9 @@ export class GunView implements GunDrawer {
     this.chargeOrb = new THREE.Mesh(GEO.ball, this.chargeMat);
     this.chargeOrb.visible = false;
     this.muzzle.add(this.chargeOrb);
+    this.despOrb = new THREE.Mesh(GEO.ball, this.despMat);
+    this.despOrb.visible = false;
+    this.muzzle.add(this.despOrb);
     camera.add(this.anchor);
   }
 
@@ -308,6 +329,15 @@ export class GunView implements GunDrawer {
     this.charge = Math.max(0, Math.min(1, f));
   }
 
+  /**
+   * Desperation (flightfx.desperationLook): `level` 0..1 of missing health on a gun
+   * with desperation (0 otherwise), and `rate`, the fire-rate multiplier it gives.
+   */
+  setDesperation(level: number, rate: number): void {
+    this.despLevel = Math.max(0, Math.min(1, level || 0));
+    this.despRate = rate > 1 ? rate : 1;
+  }
+
   onEvent(e: SimEvent): void {
     switch (e.t) {
       case 'fire': {
@@ -325,7 +355,7 @@ export class GunView implements GunDrawer {
         this.sinceShot = 0;
         if (this.style === 'auto') this.climb = climbAfterShot(this.climb);
         const clip = fireClip(this.style);
-        if (clip) this.fireAnim.play(clip, fireClipSeconds(clip, this.rate));
+        if (clip) this.fireAnim.play(clip, fireClipSeconds(clip, this.rate * this.despRate));
         break;
       }
       case 'reload':
@@ -386,7 +416,7 @@ export class GunView implements GunDrawer {
     this.climb = climbRecover(this.climb, dt, this.sinceShot);
     const beaming = this.style === 'beam' && this.sinceShot < 0.15;
     this.heat = beaming ? Math.min(1, this.heat + dt / 2.5) : Math.max(0, this.heat - dt / 1.2);
-    const mp = movePose(moveSpeed, WALK_SPEED, this.sliding, this.airborne);
+    const mp = movePose(moveSpeed, WALK_SPEED, this.sliding, this.airborne, this.pose);
     this.sprintPose.target = mp.sprint;
     this.slidePose.target = mp.slide;
     // Idle breathing.
@@ -403,9 +433,23 @@ export class GunView implements GunDrawer {
     // Beam heat: a fast hum while firing and a shimmer that grows with the heat.
     const hum = beaming ? 0.0009 + 0.0016 * this.heat : 0;
     const shimmer = this.heat * (0.6 + 0.4 * Math.sin(this.time * 31));
+    // Desperation: a heat pulse, faster and stronger the less health is left, and a tremor.
+    const dl = this.despLevel;
+    const despPulse = dl > 0 ? dl * (0.55 + 0.45 * Math.sin(this.time * (5 + 9 * dl))) : 0;
+    if (dl > 0.3) {
+      const s = (dl - 0.3) * 0.06;
+      this.shakeX.kick(rand(-s, s));
+      this.shakeY.kick(rand(-s, s));
+    }
     if (this.glow) {
       const pulse = this.assembleS > 0 ? 0.6 + 0.6 * Math.sin(this.time * 12) : 0;
-      this.glow.emissiveIntensity = 0.9 + 3 * c + pulse + 1.5 * this.flare + 2 * shimmer;
+      this.glow.emissiveIntensity = 0.9 + 3 * c + pulse + 1.5 * this.flare + 2 * shimmer + 2.5 * despPulse;
+    }
+    for (const m of this.mats) if (m !== this.glow) m.emissive.setRGB(0.55 * despPulse, 0.08 * despPulse, 0);
+    this.despOrb.visible = dl > 0.01;
+    if (this.despOrb.visible) {
+      this.despOrb.scale.setScalar(0.02 + 0.045 * dl + 0.012 * despPulse);
+      this.despMat.opacity = 0.15 + 0.5 * despPulse;
     }
     this.chargeOrb.visible = c > 0.01;
     if (this.chargeOrb.visible) {
@@ -415,11 +459,10 @@ export class GunView implements GunDrawer {
 
     for (const s of this.springs) s.step(dt);
 
-    // Clamped so a fast gun's stacked kicks never push the gun out of view.
-    const clamp = (x: number, a: number) => Math.max(-a, Math.min(a, x));
+    // Clamped (clampAbs) so a fast gun's stacked kicks never push the gun out of view.
+    const clamp = clampAbs;
     const dashK = this.dash.x;
-    const fa = this.fireAnim, ra = this.reloadAnim, ea = this.equipAnim;
-    const ch = (name: Channel) => fa.value(name) + ra.value(name) + ea.value(name);
+    const ch = this.ch;
     const lower = Math.min(1, ch('lower'));
     const sprint = this.sprintPose.x, slideP = this.slidePose.x;
     const humX = hum * Math.sin(this.time * 97), humY = hum * Math.sin(this.time * 131 + 1);

@@ -230,8 +230,10 @@ export function climbRecover(climb: number, dt: number, sinceShot: number): numb
  * How lowered and tilted the gun is for movement (0..1 each): `sprint` past walking
  * speed on the ground, `slide` while sliding (the gun drops and cants hard).
  */
-export function movePose(hSpeed: number, walkSpeed: number, sliding: boolean, airborne: boolean): { sprint: number; slide: number } {
+export function movePose(hSpeed: number, walkSpeed: number, sliding: boolean, airborne: boolean,
+  out: { sprint: number; slide: number } = { sprint: 0, slide: 0 }): { sprint: number; slide: number } {
   const over = walkSpeed > 0 ? (hSpeed - walkSpeed * 0.9) / (walkSpeed * 0.6) : 0;
-  const sprint = sliding || airborne ? 0 : Math.max(0, Math.min(1, over));
-  return { sprint, slide: sliding ? 1 : 0 };
+  out.sprint = sliding || airborne ? 0 : Math.max(0, Math.min(1, over));
+  out.slide = sliding ? 1 : 0;
+  return out;
 }

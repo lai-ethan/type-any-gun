@@ -1069,6 +1069,22 @@ export class Fx {
     d.dirty = true;
   }
 
+  /** An airdrop strike lands at `pos` (the shot's colour `css`): floor rings, a dust and spark fountain, a small punch. */
+  airdropImpact(pos: Vec3, css: string): void {
+    this.ring(pos, 2.4, 0.42, css, false, 0.25);
+    this.ring(pos, 1.1, 0.22, '#ffffff', false, 0);
+    this.burst(pos, colorOf(css), 18, 3, 10, 0.45, 0.08, 9, false);
+    this.c2.setRGB(0.75, 0.72, 0.66);
+    for (let i = 0; i < 5; i++) this.smoke.spawn(pos[0], pos[1] + 0.2, pos[2], rand(-2, 2), rand(0.5, 1.5), rand(-2, 2), this.c2, 0.8, 0.45, -0.3, 1, 2.5);
+    this.punch = Math.min(0.035, this.punch + 0.006);
+  }
+
+  /** A phasing shot slips into a solid at `pos`: a quick inward ripple and a few motes. */
+  phaseRipple(pos: Vec3, css: string): void {
+    this.ring(pos, 0.7, 0.2, css, true, 0);
+    this.burst(pos, colorOf(css), 6, 1, 3, 0.25, 0.05, 0, false);
+  }
+
   private drawNumber(d: DamageNumber): void {
     d.dirty = false;
     const text = d.label ?? String(Math.round(d.total));

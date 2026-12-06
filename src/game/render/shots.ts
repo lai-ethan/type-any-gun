@@ -8,12 +8,21 @@
 // leave particles: smoke and fire behind rockets, fuse sparks, flames, frost or
 // sparks by what the shot does on hit (budgeted per frame).
 //
+// Flights add their own look on top (flightfx.ts): a phasing shot is a ghost in a
+// wire shell with fading echoes, flickering and rippling while inside a solid; an
+// accelerating shot drags a streak that stretches and heats to white with the speed
+// it gains; an airdrop shot marks its landing spot on the floor with a ring that
+// tightens and blinks faster as it falls, under a sky beam, and bursts on impact.
+// `onCue` hears an airdrop start to fall and land, and a phasing shot enter a solid.
+//
 // One InstancedMesh per piece (capacity LIMITS.maxLive each); glyphs use one
 // instanced billboard mesh. sync() allocates nothing.
 
 import * as THREE from 'three';
 import { LIMITS } from '../../recipe/schema';
-import type { Shot } from '../../sim/types';
+import type { AABB, Shot, Vec3 } from '../../sim/types';
+import { FLIGHT_ACCELERATING, FLIGHT_AIRDROP, FLIGHT_PHASING } from '../../sim/flight';
+import { accelHeat, accelStreak, airdropMarker, fallSeconds, floorBelow, insideSolid, phaseVisible } from './flightfx';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { colorOf, type ShotDrawer } from './scene';
 import { sharedFx, type SharedFx } from './particles';
@@ -276,6 +285,18 @@ const TRAIL_BUDGET = 160;
 const TRAIL_NEAR_M = 2.5;
 /** Slots for the per-shot muzzle gap, indexed by shot id (a power of two well above LIMITS.maxLive). */
 const SLOTS = 2048;
+/** Flight looks tracked per shot (airdrop and phasing cues), at most this many at once. */
+const TRACK_CAP = 256;
+const FLIGHT_LOOKS = FLIGHT_PHASING | FLIGHT_ACCELERATING | FLIGHT_AIRDROP;
+/** An airdrop shot that vanishes within this height of the floor under it has landed (or struck something low). */
+const AIRDROP_LAND_M = 4;
+
+/** Moments the shot layer hears (main.ts turns them into sound and effects). Positions are scratch: copy to keep. */
+export interface ShotCues {
+  airdropFall(pos: Vec3, fallS: number): void;
+  airdropLand(pos: Vec3, css: string): void;
+  phaseEnter(pos: Vec3, css: string): void;
+}
 
 export class ShotLayer implements ShotDrawer {
   private readonly plasmaCore: THREE.InstancedMesh;
@@ -296,6 +317,12 @@ export class ShotLayer implements ShotDrawer {
   private readonly funnel: THREE.InstancedMesh;
   private readonly drone: THREE.InstancedMesh;
   private readonly bubble: THREE.InstancedMesh;
+  // Flight looks.
+  private readonly ghost: THREE.InstancedMesh;
+  private readonly ghostShell: THREE.InstancedMesh;
+  private readonly streak: THREE.InstancedMesh;
+  private readonly marker: THREE.InstancedMesh;
+  private readonly skyBeam: THREE.InstancedMesh;
   private readonly all: THREE.InstancedMesh[];
   private readonly n = new Map<THREE.InstancedMesh, number>();
   private readonly glyphs: GlyphLayer;
@@ -314,6 +341,24 @@ export class ShotLayer implements ShotDrawer {
   private readonly muzzleW = new THREE.Vector3();
   private hasMuzzle = false;
   private readonly view = new THREE.Vector3();
+
+  /** The level's solids (phasing flicker, airdrop floor); set by setSolids. */
+  private solids: readonly AABB[] = [];
+  /** Listener for airdrop and phasing moments. */
+  onCue: ShotCues | null = null;
+  private time = 0;
+  // Per-shot flight tracking by shot id & (SLOTS - 1): the id held, its flight bits, the
+  // frame it was last drawn, whether it is inside a solid, where it was, its colour.
+  private readonly trackId = new Int32Array(SLOTS).fill(-1);
+  private readonly trackFlags = new Uint16Array(SLOTS);
+  private readonly trackSeen = new Int32Array(SLOTS);
+  private readonly trackInside = new Uint8Array(SLOTS);
+  private readonly trackPos = new Float32Array(SLOTS * 3);
+  private readonly trackCss: string[] = new Array<string>(SLOTS).fill('#ffffff');
+  private readonly tracked = new Int32Array(TRACK_CAP);
+  private nTracked = 0;
+  private readonly cuePos: Vec3 = [0, 0, 0];
+  private readonly up = new THREE.Vector3(0, 1, 0);
 
   // Scratch, reused every frame.
   private readonly m = new THREE.Matrix4();
@@ -358,8 +403,21 @@ export class ShotLayer implements ShotDrawer {
     this.bubble = instanced(scene, new THREE.IcosahedronGeometry(1, 2), new THREE.MeshLambertMaterial({
       transparent: true, opacity: 0.35, depthWrite: false, emissive: 0x203040,
     }), 5);
+    this.ghost = instanced(scene, new THREE.IcosahedronGeometry(1, 1), additive(0.4), 6);
+    this.ghostShell = instanced(scene, new THREE.IcosahedronGeometry(1, 0), new THREE.MeshBasicMaterial({
+      // Seen through walls: a phasing shot stays readable while it is inside or behind one.
+      transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, wireframe: true,
+    }), 6);
+    this.streak = instanced(scene, tracerGeometry(), additive(0.6), 6);
+    this.marker = instanced(scene, new THREE.RingGeometry(0.82, 1, 24).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({
+      transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+    }), 3);
+    this.skyBeam = instanced(scene, new THREE.CylinderGeometry(1, 1, 1, 6, 1, true), new THREE.MeshBasicMaterial({
+      transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+    }), 5);
     this.all = [this.plasmaCore, this.plasmaGlow, this.bomb, this.fuse, this.rocket, this.flame, this.blade, this.bladeGlow,
-      this.crystal, this.block, this.tracerCore, this.tracerGlow, this.mine, this.band, this.rock, this.funnel, this.drone, this.bubble];
+      this.crystal, this.block, this.tracerCore, this.tracerGlow, this.mine, this.band, this.rock, this.funnel, this.drone, this.bubble,
+      this.ghost, this.ghostShell, this.streak, this.marker, this.skyBeam];
     this.glyphs = new GlyphLayer(scene);
   }
 
@@ -387,6 +445,11 @@ export class ShotLayer implements ShotDrawer {
     return true;
   }
 
+  /** The level's solids: a phasing shot flickers inside them, an airdrop marks the floor on top of them. */
+  setSolids(solids: readonly AABB[]): void {
+    this.solids = solids;
+  }
+
   /** Adds one instance to `mesh` with the current scratch matrix. */
   private put(mesh: THREE.InstancedMesh, color: THREE.Color): void {
     const k = this.n.get(mesh) ?? 0;
@@ -408,6 +471,7 @@ export class ShotLayer implements ShotDrawer {
     this.glyphs.begin();
     this.frame++;
     this.budget = TRAIL_BUDGET;
+    this.time = performance.now() / 1000;
 
     for (let i = 0; i < shots.length; i++) {
       const s = shots[i]!;
@@ -422,11 +486,16 @@ export class ShotLayer implements ShotDrawer {
       else this.dir.set(0, 0, -1);
       this.p.set(s.pos[0], s.pos[1], s.pos[2]);
       // A gun's own shot is drawn from the barrel at first (muzzleblend.ts); `fromGun` while it is.
-      const fromGun = this.blendFromMuzzle(s, speed);
+      // An airdrop shot starts in the sky, not at the barrel.
+      const flight = s.hostile ? 0 : s.flightFlags & FLIGHT_LOOKS;
+      const fromGun = (flight & FLIGHT_AIRDROP) === 0 && this.blendFromMuzzle(s, speed);
       // Right against the eye a shot is drawn smaller, so it never fills the view as it leaves the barrel.
       const rad = s.radius * nearScale(this.p.distanceTo(this.eye));
+      // A phasing shot inside a solid flickers: its body shows on alternate beats.
+      const inside = (flight & FLIGHT_PHASING) !== 0 && insideSolid(this.solids, this.p.x, this.p.y, this.p.z);
+      const hideBody = inside && !phaseVisible(this.time, s.id);
 
-      switch (look.style) {
+      if (!hideBody) switch (look.style) {
         case 'glyph':
           this.glyphs.add(s, this.p, rad, color);
           break;
@@ -621,12 +690,131 @@ export class ShotLayer implements ShotDrawer {
         }
       }
 
+      if (flight !== 0) this.flight(s, flight, speed, rad, inside, color);
+
       // No trail puffs right in front of the eye (a rocket's smoke would fog the crosshair).
       if (look.trail !== 'none' && this.budget > 0 && this.p.distanceToSquared(this.eye) > TRAIL_NEAR_M * TRAIL_NEAR_M) this.trail(look.trail, s, color);
     }
 
+    this.untrack();
     for (const mesh of this.all) this.finish(mesh, this.n.get(mesh) ?? 0);
     this.glyphs.end();
+  }
+
+  /** The flight looks for one shot (this.p, this.dir set); tracks it for its cues. */
+  private flight(s: Shot, flight: number, speed: number, rad: number, inside: boolean, color: THREE.Color): void {
+    const k = s.id & (SLOTS - 1);
+    const fresh = this.trackId[k] !== s.id;
+    if (fresh) {
+      this.trackId[k] = s.id;
+      this.trackFlags[k] = flight;
+      this.trackInside[k] = 0;
+      this.trackCss[k] = s.recipe.look.primary;
+      if (this.nTracked < TRACK_CAP) this.tracked[this.nTracked++] = k;
+    }
+    this.trackSeen[k] = this.frame;
+    this.trackPos[k * 3] = this.p.x; this.trackPos[k * 3 + 1] = this.p.y; this.trackPos[k * 3 + 2] = this.p.z;
+    const glow = this.white;
+
+    if (flight & FLIGHT_PHASING) {
+      // A translucent ghost in a turning wire shell, with three fading echoes behind it.
+      const flick = inside ? 0.8 + 0.4 * Math.random() : 1;
+      this.q.setFromEuler(this.e.set(s.age * 3 + s.id, s.age * 4, 0));
+      this.sc.setScalar(rad * 2.1 * flick);
+      this.m.compose(this.p, this.q, this.sc);
+      this.put(this.ghostShell, glow.copy(color).lerp(this.c2.setRGB(1, 1, 1), inside ? 0.7 : 0.35));
+      this.sc.setScalar(rad * 1.45);
+      this.m.compose(this.p, this.q.identity(), this.sc);
+      this.put(this.ghost, glow.copy(color).lerp(this.c2.setRGB(0.8, 0.9, 1), 0.4));
+      for (let e = 1; e <= 3; e++) {
+        this.p2.copy(this.p).addScaledVector(this.dir, -(rad * 1.7 + Math.min(0.6, speed * 0.012)) * e);
+        this.sc.setScalar(rad * (1.35 - 0.25 * e));
+        this.m.compose(this.p2, this.q, this.sc);
+        this.put(this.ghost, glow.copy(color).multiplyScalar(0.75 - 0.2 * e));
+      }
+      if (inside && !this.trackInside[k]) {
+        this.cuePos[0] = this.p.x; this.cuePos[1] = this.p.y; this.cuePos[2] = this.p.z;
+        this.onCue?.phaseEnter(this.cuePos, this.trackCss[k]!);
+      }
+      this.trackInside[k] = inside ? 1 : 0;
+    }
+
+    if (flight & FLIGHT_ACCELERATING) {
+      // A streak dragged behind, longer and whiter with the speed gained, and a heating glow.
+      const u = accelHeat(speed, s.recipe.projectile.speed);
+      const st = accelStreak(u, rad);
+      const len = Math.min(st.len, speed * s.age);
+      this.c2.setRGB(1, 0.95, 0.8);
+      if (len > 0.05) {
+        this.back.copy(this.dir).negate();
+        this.q.setFromUnitVectors(this.fwd, this.back);
+        this.sc.set(st.width * 2, st.width * 2, len);
+        this.m.compose(this.p, this.q, this.sc);
+        this.put(this.streak, glow.copy(color).lerp(this.c2, st.hot).multiplyScalar(0.7 + 0.6 * u));
+      }
+      const g = rad * st.glow * (1 + 0.12 * Math.sin(s.age * 40 + s.id));
+      this.sc.setScalar(g);
+      this.m.compose(this.p, this.q.identity(), this.sc);
+      this.put(this.plasmaGlow, glow.copy(color).lerp(this.c2, st.hot));
+      if (u > 0.55) {
+        // Past half speed a shock ring rides just behind the nose.
+        this.q.setFromUnitVectors(this.up, this.dir);
+        this.p2.copy(this.p).addScaledVector(this.dir, -rad * 1.4);
+        this.sc.setScalar(rad * (1.1 + 1.2 * u));
+        this.m.compose(this.p2, this.q, this.sc);
+        this.put(this.band, glow.setRGB(1, 1, 1).multiplyScalar(0.4 + 0.6 * u));
+      }
+    }
+
+    if (flight & FLIGHT_AIRDROP) {
+      const floor = floorBelow(this.solids, this.p.x, this.p.y, this.p.z, 0);
+      const above = this.p.y - floor;
+      if (fresh) {
+        this.cuePos[0] = this.p.x; this.cuePos[1] = floor; this.cuePos[2] = this.p.z;
+        this.onCue?.airdropFall(this.cuePos, fallSeconds(above - s.radius, s.vel[1]));
+      }
+      // The floor marker: a ring closing in and blinking faster as the shot nears, and a dot.
+      const mk = airdropMarker(above, rad);
+      const on = Math.sin(this.time * Math.PI * 2 * mk.blinkHz + s.id) > -0.2;
+      this.p2.set(this.p.x, floor + 0.04, this.p.z);
+      this.sc.set(mk.radius, 1, mk.radius);
+      this.m.compose(this.p2, this.q.identity(), this.sc);
+      this.put(this.marker, glow.copy(color).lerp(this.c2.setRGB(1, 0.3, 0.2), 0.35).multiplyScalar(mk.alpha * (on ? 1 : 0.35)));
+      this.sc.set(mk.radius * 0.3, 1, mk.radius * 0.3);
+      this.m.compose(this.p2, this.q, this.sc);
+      this.put(this.marker, glow.setRGB(1, 1, 1).multiplyScalar(mk.alpha * 0.7));
+      // A faint column from the shot up into the sky, and a hot falling streak behind it.
+      const beam = 7;
+      this.p2.set(this.p.x, this.p.y + beam * 0.5, this.p.z);
+      this.sc.set(rad * 0.55, beam, rad * 0.55);
+      this.m.compose(this.p2, this.q, this.sc);
+      this.put(this.skyBeam, glow.copy(color));
+      const len = Math.min(speed * s.age, 3.5);
+      if (len > 0.05) {
+        this.q.setFromUnitVectors(this.fwd, this.up);
+        this.sc.set(rad * 2.4, rad * 2.4, len);
+        this.m.compose(this.p, this.q, this.sc);
+        this.put(this.streak, glow.copy(color).lerp(this.c2.setRGB(1, 0.9, 0.7), 0.5));
+      }
+    }
+  }
+
+  /** Shots tracked for flight cues that were not drawn this frame are gone: an airdrop near the floor has landed. */
+  private untrack(): void {
+    for (let i = 0; i < this.nTracked;) {
+      const k = this.tracked[i]!;
+      if (this.trackSeen[k] === this.frame) { i++; continue; }
+      if (this.trackFlags[k]! & FLIGHT_AIRDROP) {
+        const x = this.trackPos[k * 3]!, y = this.trackPos[k * 3 + 1]!, z = this.trackPos[k * 3 + 2]!;
+        const floor = floorBelow(this.solids, x, y, z, 0);
+        if (y - floor < AIRDROP_LAND_M) {
+          this.cuePos[0] = x; this.cuePos[1] = Math.max(floor, y - 0.2); this.cuePos[2] = z;
+          this.onCue?.airdropLand(this.cuePos, this.trackCss[k]!);
+        }
+      }
+      this.trackId[k] = -1;
+      this.tracked[i] = this.tracked[--this.nTracked]!;
+    }
   }
 
   /** Trail particles behind one shot, within the frame's budget. */

@@ -25,7 +25,7 @@ import type { InterpretDeps, InterpretResult } from '../interpret/index';
 import { DEFAULT_MODEL, loadModel, webgpuAvailable } from '../interpret/model';
 import type { Recipe } from '../recipe/schema';
 import { DT, Sim, THROW_UP_SPEED, shotGravity, shotLife } from '../sim/sim';
-import { ENEMY_KINDS, kindOf, spawnEnemy, type SpawnKind } from '../sim/enemies';
+import { ENEMY_KINDS, MAX_PIPS, kindOf, spawnEnemy, type SpawnKind } from '../sim/enemies';
 import type { FireInput, PlayerState, SimEvent, Vec3 } from '../sim/types';
 import { worldOf } from '../sim/world';
 import { cardElement } from './card';
@@ -47,6 +47,7 @@ import { GunView } from './render/gunview';
 import { gunLayout } from './render/gunparts';
 import { GameScene, type ArenaLayout } from './render/scene';
 import { ShotLayer } from './render/shots';
+import { desperationLook } from './render/flightfx';
 
 /** Sim steps per frame at most; a longer stall is dropped rather than caught up. */
 const MAX_STEPS = 5;
@@ -70,6 +71,12 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   const gun = new GunView(view.camera);
   const fx = new Fx(view.scene, view.camera);
   const audio = new GunAudio();
+  // The newer flights' moments (shots.ts): an airdrop's whistle and impact, a phasing shot slipping into a wall.
+  shots.onCue = {
+    airdropFall(_pos, fallS) { audio.airdropFall(fallS); },
+    airdropLand(pos, css) { audio.airdropLand(); fx.airdropImpact(pos, css); },
+    phaseEnter(pos, css) { audio.phaseThrough(); fx.phaseRipple(pos, css); },
+  };
 
   const me: PlayerState = { pos: [0, 0, 0], vel: [0, 0, 0], aim: [0, 0, -1], pips: PLAYER.pips, airborne: false, shieldS: 0, invulnS: 0 };
   let mode: Mode = 'run';
@@ -249,10 +256,10 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
       if (n >= 2) { hud.arena.callout(multiKillName(n), n >= 4 ? 3 : n >= 3 ? 2 : 1); audio.multiKill(n); }
       else if (head) hud.arena.callout('HEADSHOT', 'head');
     } else if (e.t === 'hit') {
-      // Gold for a weak-point crit; a marked target (the mark adds damage) shows as a second, magenta cue.
-      let marked = false;
-      for (const x of sim.targets) if (x.id === e.target) { marked = (x.status.mark ?? 0) > 0; break; }
-      hud.arena.hit(hitMarkerScale(e.damage), e.crit === true, marked);
+      // The step's hits show as one marker (settle): its biggest hit, gold if any was a crit (e.crit).
+      stepHitScale = Math.max(stepHitScale, hitMarkerScale(e.damage));
+      if (e.crit === true) stepHitCrit = true;
+      stepHitTarget = e.target;
     } else if (e.t === 'fire') {
       heat = fireHeat(heat, sim.recipe.emitter.kick, sim.recipe.emitter.rate);
     } else if (e.t === 'playerHurt') {
@@ -276,11 +283,20 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   }
 
   /** Events to the presentation, then the step's room notices, then to the run or range, which then updates. */
+  /** This step's hits, shown as one hit marker once its events are read. */
+  let stepHitScale = 0, stepHitCrit = false, stepHitTarget = -1;
   function settle(cur: Run | Range, events: SimEvent[]): void {
     hurtThisStep = false;
     killedThisStep = false;
     const scoreBefore = run.state.score;
+    stepHitScale = 0; stepHitCrit = false; stepHitTarget = -1;
     for (const e of events) onEvent(e, cur.sim);
+    if (stepHitScale > 0) {
+      // A marked target (the mark adds damage) shows as a second, magenta cue: one lookup per step, not per hit.
+      let marked = false;
+      for (const x of cur.sim.targets) if (x.id === stepHitTarget) { marked = (x.status.mark ?? 0) > 0; break; }
+      hud.arena.hit(stepHitScale, stepHitCrit, marked);
+    }
     const feed = worldOf(cur.sim).feed;
     let hazardHurt = false;
     for (const f of feed) {
@@ -386,6 +402,10 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     hf.pips = sim.player.pips;
     hf.shieldS = sim.player.shieldS;
     hf.boostS = sim.damageBoostS;
+    // Desperation (flightfx.ts): the gun's heat and the screen edge, by missing health.
+    const desp = desperationLook(sim.recipe.emitter.desperation ?? 0, sim.player.pips, MAX_PIPS);
+    hf.desp01 = desp.level;
+    gun.setDesperation(desp.level, desp.rate);
     hf.ammo = sim.ammo;
     hf.mag = sim.recipe.emitter.magazine;
     hf.reload01 = reloadProgress(sim.reloadLeft, sim.recipe.emitter.reloadS);
@@ -505,6 +525,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     const yaw = input.yaw + fx.shakeYaw, pitch = input.pitch + fx.shakePitch;
     view.pose(eye, yaw, pitch, mo.strafeTilt);
     gun.muzzle.getWorldPosition(muzzleW);
+    shots.setSolids(active().layout.solids);
     shots.sync(sim.shots, eyeW.set(eye[0], eye[1], eye[2]), muzzleW);
     // Robots animate on the effects' clock: a kill's hit-stop slows them too.
     view.render(eye, yaw, pitch, sim.targets, dt * fx.timeScale, sim.orbs, mo.strafeTilt, worldOf(sim));

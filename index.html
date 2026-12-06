@@ -75,6 +75,8 @@
     .hud-crosshair.flash { animation: hud-cross-flash 0.22s ease-out; }
     @keyframes hud-cross-flash { 0% { --ink: #ff3a3a; filter: drop-shadow(0 0 6px #ff3a3a); } 100% { filter: none; } }
     /* Hit marker: four diagonal bars that pop on a hit; a red X on a kill, gold on a crit. */
+    .hud-desp { position: absolute; inset: 0; pointer-events: none; box-shadow: inset 0 0 140px 36px rgba(255, 46, 20, 0.6), inset 0 0 18px 4px rgba(255, 140, 40, 0.5); animation: hud-desp-pulse 1s ease-in-out infinite alternate; }
+    @keyframes hud-desp-pulse { from { filter: brightness(0.55); } to { filter: brightness(1.15); } }
     .hud-hit { position: absolute; left: 50%; top: 50%; width: 34px; height: 34px; pointer-events: none; will-change: transform, opacity; }
     .hud-hit-bar { position: absolute; left: 50%; top: 50%; width: 10px; height: 3px; margin: -1.5px 0 0 -5px; background: #fff;
       box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.85); }

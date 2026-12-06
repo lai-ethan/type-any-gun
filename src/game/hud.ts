@@ -20,6 +20,7 @@
 // `ArenaHud` (hud.arena) is what main.ts writes every frame from the active mode.
 // Every write happens only when the shown value changes (rounded to what can be seen).
 
+import { desperationPulse } from './render/flightfx';
 import { FEED_LIFE_S, KillFeed, feedText, type CrossShape, type FeedTone, type ScreenPoint, type ToastTone } from './hudmodel';
 
 export interface Hud {
@@ -84,13 +85,15 @@ export interface HudFrame {
   pips: number;
   shieldS: number;
   boostS: number;
+  /** Desperation gun: 0..1 of health missing (0 for any other gun); the screen edge pulses red with it. */
+  desp01: number;
 }
 
 export function emptyFrame(): HudFrame {
   return {
     run: false, score: 0, combo: 0, comboMult: 1, combo01: 0, wave: 0, waves: 0, boss: false, bossHp01: 0, bossPhase: 1,
     ammo: 0, mag: 0, reload01: -1, charge01: 0, dash01: 1, speed: 0, gap: 4, shape: 'lines', ringPx: 0, landPx: Number.NaN,
-    pips: 5, shieldS: 0, boostS: 0,
+    pips: 5, shieldS: 0, boostS: 0, desp01: 0,
   };
 }
 
@@ -185,6 +188,9 @@ export function createHud(root: HTMLElement): GameHud {
   const chargeFill = div(chargeBar, 'hud-cross-charge-fill');
   const land = div(cross, 'hud-cross-land');
   // Hit marker: four diagonal bars round the centre.
+  // Desperation edge: a red inset glow, pulsing (CSS) faster and brighter as health goes.
+  const despEl = div(root, 'hud-desp');
+  despEl.hidden = true;
   const hitEl = div(root, 'hud-hit');
   for (let i = 0; i < 4; i++) div(hitEl, `hud-hit-bar hud-hit-${i}`);
   hitEl.style.opacity = '0';
@@ -297,6 +303,7 @@ export function createHud(root: HTMLElement): GameHud {
   let feedVersion = -1;
   /** What each widget shows now (NaN / '' forces the first write). */
   const shown = {
+    despOpacity: -1, despPeriod: -1,
     run: null as boolean | null, score: '', combo: '', combo01: NaN, wave: '', boss: null as boolean | null, bossHp: NaN, bossPhase: -1,
     ammo: '', mag: '', reload: NaN, charge: NaN, dash: NaN, dashReady: null as boolean | null, speed: '', gap: NaN,
     shield: null as boolean | null, boost: null as boolean | null,
@@ -396,6 +403,14 @@ export function createHud(root: HTMLElement): GameHud {
           land.hidden = Number.isNaN(l);
           if (!Number.isNaN(l)) land.style.transform = `translateY(${l}px)`;
         }
+      }
+      const dp = desperationPulse(f.desp01);
+      if (dp.opacity !== shown.despOpacity || dp.periodS !== shown.despPeriod) {
+        shown.despOpacity = dp.opacity;
+        shown.despPeriod = dp.periodS;
+        despEl.hidden = dp.opacity <= 0;
+        despEl.style.opacity = String(dp.opacity);
+        if (dp.periodS > 0) despEl.style.animationDuration = `${dp.periodS}s`;
       }
       // Hit marker: a quick pop, held, then gone; the kill X snaps big and shrinks into place.
       if (hitState.t > 0) {
