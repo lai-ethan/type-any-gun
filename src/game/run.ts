@@ -26,7 +26,7 @@
 // (fire-time gun numbers, enemy numbers, max pips) and the player as `bodyMods`.
 
 import { interpret as interpretText, type InterpretDeps, type InterpretResult } from '../interpret/index';
-import { LIMITS, STARTER, normalize, type Recipe } from '../recipe/schema';
+import { LIMITS, STARTER, normalize, type EffectKind, type Recipe } from '../recipe/schema';
 import { deathsPending, endFight, kindOf, LAST_STAND_S, pendingUnits, queueSpawn, setupRoom, type SpawnKind } from '../sim/enemies';
 import { buffsOf, perksOf, power } from '../sim/buffs';
 import { clearCompanions } from '../sim/companions';
@@ -105,18 +105,50 @@ export function editBoost(before: Recipe, after: Recipe): number {
   return Math.min(EDIT_BOOST_MAX, want / got);
 }
 
-/** `r` with its shot's damage × `boost` (within LIMITS.damage, never below what it was). */
-export function boosted(r: Recipe, boost: number): Recipe {
-  if (boost <= 1) return r;
+/**
+ * An effect the gun already had keeps at least this share of its power through an edit (the judge saw a blast
+ * drop 70% → 13% when "add homing" was paid for out of it).
+ */
+export const EDIT_EFFECT_FLOOR = 0.6;
+
+/** Per effect kind: the power multiplier (≥ 1) the edit's gun `after` needs to keep EDIT_EFFECT_FLOOR of `before`'s. */
+export function effectBoost(before: Recipe, after: Recipe): Partial<Record<EffectKind, number>> {
+  const out: Partial<Record<EffectKind, number>> = {};
+  const best = (r: Recipe, k: EffectKind) => r.rules.reduce((m, x) => (x.effect.kind === k ? Math.max(m, x.effect.power) : m), 0);
+  for (const x of after.rules) {
+    const k = x.effect.kind;
+    if (out[k] !== undefined) continue;
+    const was = best(before, k);
+    const now = best(after, k);
+    if (was <= 0 || now <= 0 || now >= was * EDIT_EFFECT_FLOOR - 1e-9) continue;
+    out[k] = Math.min(EDIT_BOOST_MAX, (was * EDIT_EFFECT_FLOOR) / now);
+  }
+  return out;
+}
+
+/** What a run's edits have handed back: the shot's damage multiplier and each effect's power multiplier. */
+export interface EditBoost { damage: number; effects: Partial<Record<EffectKind, number>> }
+export const NO_BOOST: EditBoost = { damage: 1, effects: {} };
+
+/** `r` with its shot's damage × the boost (within LIMITS.damage, never below what it was), and its effects' power. */
+export function boosted(r: Recipe, boost: number | EditBoost): Recipe {
+  const b = typeof boost === 'number' ? { damage: boost, effects: {} } : boost;
+  const anyEffect = Object.keys(b.effects).length > 0;
+  if (b.damage <= 1 && !anyEffect) return r;
   const d = r.projectile.damage;
-  return { ...r, projectile: { ...r.projectile, damage: Math.max(d, Math.min(d * boost, Math.max(d, LIMITS.damage[1]))) } };
+  const projectile = b.damage > 1 ? { ...r.projectile, damage: Math.max(d, Math.min(d * b.damage, Math.max(d, LIMITS.damage[1]))) } : r.projectile;
+  const rules = anyEffect ? r.rules.map((x) => {
+    const m = b.effects[x.effect.kind];
+    return m && m > 1 ? { ...x, effect: { ...x.effect, power: Math.max(x.effect.power, Math.min(LIMITS.power[1], x.effect.power * m)) } } : x;
+  }) : r.rules;
+  return { ...r, projectile, rules };
 }
 
 /**
  * Enemy hp × this per act, on top of the act's own: enemies that commit, arrive close and wind up
  * readable attacks are killed faster than ones that kited at range, so acts II and III take it back.
  */
-export const ACT_HP_TRIM: Record<number, number> = { 1: 1, 2: 1.15, 3: 1.15 };
+export const ACT_HP_TRIM: Record<number, number> = { 1: 1, 2: 1.15, 3: 1.3 };
 
 /** Kills within this many seconds of the last chain the combo. */
 export const COMBO_WINDOW_S = 3;
@@ -138,11 +170,12 @@ export const BANKED_RING_M = 3;
 export const EARLY_GAP_S = 1.5;
 /**
  * When this few are left alive (nothing else queued or arriving), the next wave entry comes
- * EARLY_FEW_S after (if it was due later); with nothing left to come they rush (EnemyAI.rush).
- * Not in boss rooms (the boss is one enemy, its escorts keep their times).
+ * EARLY_FEW_S after (if it was due later). With nothing left to come, the last RUSH_LEFT rush
+ * (EnemyAI.rush). Neither in boss rooms (the boss is one enemy, its escorts keep their times).
  */
-export const FEW_LEFT = 2;
+export const FEW_LEFT = 1;
 export const EARLY_FEW_S = 3;
+export const RUSH_LEFT = 2;
 /** Seconds a spawn is telegraphed before it arrives. */
 export const SPAWN_TELL_S = 1;
 /** A holdPad objective's pad: radius in metres. */
@@ -348,7 +381,7 @@ export class Run {
   /** Asked numbers kept through calibration (gunbudget.ts pins). */
   private pins: Pins = {};
   /** The shot's damage × this over calibration, so an edit never makes the gun weaker (EDIT_DAMAGE_FLOOR); 1 until one needed it. */
-  private boost = 1;
+  private boost: EditBoost = NO_BOOST;
   /** The typed gun as interpreted, before calibration: each room arms it at its own budget. */
   private typed: Recipe = normalize(STARTER);
   /** A gun has been typed this run (the starter is held until then). */
@@ -411,7 +444,7 @@ export class Run {
     this.shown = null;
     this.edits = 0;
     this.pins = {};
-    this.boost = 1;
+    this.boost = NO_BOOST;
     if (this.active) this.deps.hud.setBudget(null);
     this.begin(seed, opts);
     if (this.progress.phase === 'room') this.enterCombat(true);
@@ -499,7 +532,7 @@ export class Run {
     const before = this.gunTyped ? this.sim.recipe : null;
     const edits = t === '' ? this.edits : edit ? this.edits + 1 : 0;
     let pins: Pins = this.pins;
-    let boost = t === '' || edit ? this.boost : 1;
+    let boost: EditBoost = t === '' || edit ? this.boost : NO_BOOST;
     try {
       result = t === '' ? { recipe: current, via: 'matcher', ms: 0, coverage: 1, modelMs: null, unreadWords: [], readNotes: [] }
         : await (this.deps.interpret ?? interpretText)(t, from === 'typing' ? undefined : current, this.deps.interpretDeps);
@@ -515,7 +548,13 @@ export class Run {
       // the shot gets its punch back (editBoost; the run's boosts all told stop at EDIT_BOOST_MAX).
       if (t !== '' && edit && before) {
         const more = editBoost(before, recipe);
-        if (more > 1) { boost = Math.min(EDIT_BOOST_MAX, boost * more); recipe = this.armAt(result.recipe, edits, pins, boost); }
+        const eff = effectBoost(before, recipe);
+        if (more > 1 || Object.keys(eff).length > 0) {
+          const effects = { ...boost.effects };
+          for (const k of Object.keys(eff) as EffectKind[]) effects[k] = Math.min(EDIT_BOOST_MAX, (effects[k] ?? 1) * eff[k]!);
+          boost = { damage: Math.min(EDIT_BOOST_MAX, boost.damage * more), effects };
+          recipe = this.armAt(result.recipe, edits, pins, boost);
+        }
       }
     } catch (err) {
       if (gen === this.generation && this.state.phase === 'building') {
@@ -776,13 +815,14 @@ export class Run {
     const alive = this.living();
     const settled = this.queued.length === 0 && pendingUnits(this.sim) === 0;
     const few = settled && alive <= FEW_LEFT && this.state.kind !== 'boss';
+    const last = settled && alive <= RUSH_LEFT && this.state.kind !== 'boss';
     if (settled && (alive === 0 || few) && this.nextWave < this.waves.length) {
       const due = this.waves[this.nextWave]!.atS - (alive === 0 ? EARLY_GAP_S : EARLY_FEW_S);
       const clock = this.fightClock();
       if (due > clock) this.skipS += due - clock;
     }
     // The room's last one or two commit: they close in and finish the fight (enemies.ts RUSH_*).
-    if (few && this.nextWave >= this.waves.length) {
+    if (last && this.nextWave >= this.waves.length) {
       for (const t of this.sim.targets) if (t.alive && t.ai && t.kind !== 'dummy' && !t.carrier) t.ai.rush = true;
     }
     const clock = this.fightClock();
@@ -963,7 +1003,7 @@ export class Run {
     return this.armAt(r, this.edits, this.pins);
   }
 
-  private armAt(r: Recipe, edits: number, pins: Pins, boost = this.boost): Recipe {
+  private armAt(r: Recipe, edits: number, pins: Pins, boost: EditBoost = this.boost): Recipe {
     return boosted(applyPins(armFor(r, this.roomBudget() * tuningMul(edits), this.deps.calibrate), pins), boost);
   }
 

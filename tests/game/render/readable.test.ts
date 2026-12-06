@@ -3,7 +3,7 @@
 // against the camera fade out, and the gun's cover estimate (hullArea) is a true area.
 
 import { describe, expect, it } from 'vitest';
-import { BOSS_MIN_FRAC, ENEMY_MIN_PX, NEAR_FADE_MIN, farGrow, nearCameraFade } from '../../../src/game/render/robots';
+import { BOSS_MIN_FRAC, ENEMY_MIN_PX, NEAR_FADE_M, NEAR_FADE_MIN, farGrow, nearCameraFade } from '../../../src/game/render/robots';
 import { hullArea } from '../../../src/game/render/gunview';
 
 const TAN40 = Math.tan((40 * Math.PI) / 180);
@@ -29,11 +29,13 @@ describe('far robots keep a readable size', () => {
 });
 
 describe('robots against the camera fade', () => {
-  it('is opaque from 1.5 m and nearly gone at contact', () => {
-    expect(nearCameraFade(1.5)).toBe(1);
-    expect(nearCameraFade(3)).toBe(1);
+  it('is opaque from NEAR_FADE_M, see-through at the melee stand-off and nearly gone at contact', () => {
+    expect(nearCameraFade(NEAR_FADE_M)).toBe(1);
+    expect(nearCameraFade(4)).toBe(1);
     expect(nearCameraFade(0)).toBeCloseTo(NEAR_FADE_MIN);
     expect(nearCameraFade(0.8)).toBeLessThan(0.6);
+    // An enemy held at the 1 m stand-off (its surface ~1.3 m from the eye) no longer walls off the centre.
+    expect(nearCameraFade(1.3)).toBeLessThan(0.5);
   });
 });
 

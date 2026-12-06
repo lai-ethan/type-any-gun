@@ -55,6 +55,14 @@ const Y_UP = new THREE.Vector3(0, 1, 0);
 const CAP = LIMITS.maxLive;
 const HOSTILE = '#ff3030';
 const HOSTILE_STREAK = '#ff9a30';
+/**
+ * The smallest a shot is drawn: SHOT_MIN_ANG radians of radius (about 3 px at 576 px high, 5 at 1080), from
+ * SHOT_MIN_FROM_M on (closer, the shot's own size and the muzzle blend rule).
+ */
+export const SHOT_MIN_ANG = 0.006;
+/** An orbiting shot's smallest drawn radius (m): at the ring's 2 m it spans about 9° of the view. */
+export const ORBIT_DRAW_MIN_M = 0.3;
+export const SHOT_MIN_FROM_M = 4;
 /** A gun shot at least this fast (m/s) draws a long, bright bullet streak. */
 const FAST_TRACER = 60;
 
@@ -470,7 +478,10 @@ export class ShotLayer implements ShotDrawer {
       // Right against the eye a shot is drawn smaller, so it never fills the view as it leaves the barrel.
       const eyeDist = this.p.distanceTo(this.eye);
       // A strike falling from the sky is drawn bigger: it is seen from far off and has to read as a meteor, not a spark.
-      const rad = s.radius * nearScale(eyeDist) * ((flight & FLIGHT_AIRDROP) !== 0 ? AIRDROP_DRAW_SCALE : 1);
+      // Far off, a shot is never drawn under SHOT_MIN_ANG of the view (a bolt, a black hole, a revolver round read at 30 m).
+      const own = (flags & FLIGHT_ORBITING) !== 0 ? Math.max(s.radius, ORBIT_DRAW_MIN_M * 0.8) : s.radius;
+      const orbits = (flags & FLIGHT_ORBITING) !== 0 && eyeDist > 1.2; // the ring is never against the eye: full size
+      const rad = Math.max(own * (orbits ? 1 : nearScale(eyeDist)), eyeDist > SHOT_MIN_FROM_M ? eyeDist * SHOT_MIN_ANG : 0) * ((flight & FLIGHT_AIRDROP) !== 0 ? AIRDROP_DRAW_SCALE : 1);
       const k = this.track(s, speed, flags);
       // A phasing shot inside a solid flickers: its body shows on alternate beats.
       const inside = (flight & FLIGHT_PHASING) !== 0 && insideSolid(this.solids, this.p.x, this.p.y, this.p.z);
@@ -793,14 +804,16 @@ export class ShotLayer implements ShotDrawer {
     // look.scale ("make it huge"): the payload is drawn that much bigger (the sim's hit size is its own business).
     const R0 = modelDrawRadius(s.radius, eyeDist) * (s.radius > 0 ? Math.min(1, rad / s.radius) : 1);
     const big = shotDrawScale(s.recipe.look.scale);
-    const R = big === 1 ? R0 : big < 1 ? R0 * big : Math.max(R0, Math.min(SCALED_MODEL_MAX_M, R0 * big));
+    const R1 = big === 1 ? R0 : big < 1 ? R0 * big : Math.max(R0, Math.min(SCALED_MODEL_MAX_M, R0 * big));
+    // An orbiting shot (the ring round the player, 2 m off at chest height) is drawn big enough to tell what it is.
+    const R = (flags & FLIGHT_ORBITING) !== 0 && !s.hostile ? Math.max(R1, ORBIT_DRAW_MIN_M) : R1;
     const rate = model.rate ?? 6;
     const a = s.age;
     const yaw = Math.atan2(this.dir.x, this.dir.z);
     const pitch = -Math.asin(Math.max(-1, Math.min(1, this.dir.y)));
     let sx = R, sy = R, sz = R;
     this.p2.copy(this.p);
-    const motion = (flags & FLIGHT_BOOMERANG) !== 0 && !model.keep ? 'spin' : model.motion;
+    const motion = (flags & (FLIGHT_BOOMERANG | FLIGHT_ORBITING)) !== 0 && !model.keep ? 'spin' : model.motion;
     switch (motion) {
       case 'face':
         this.q.setFromUnitVectors(this.fwd, this.dir).multiply(this.q2.setFromAxisAngle(this.fwd, a * rate + s.id));
@@ -809,7 +822,7 @@ export class ShotLayer implements ShotDrawer {
         this.q.setFromEuler(this.e.set(pitch, yaw, 0, 'YXZ')).multiply(this.q2.setFromAxisAngle(X_AXIS, a * rate + s.id));
         break;
       case 'spin': {
-        const spin = (flags & FLIGHT_BOOMERANG) !== 0 ? boomerangSpin(s.radius) : rate;
+        const spin = (flags & (FLIGHT_BOOMERANG | FLIGHT_ORBITING)) !== 0 ? boomerangSpin(s.radius) : rate;
         // Flat, spinning, tipped back toward the shooter so the face reads (tilt in the flight's yaw frame).
         this.q.setFromAxisAngle(Y_AXIS, yaw).multiply(this.q2.setFromAxisAngle(X_AXIS, -0.45 - 0.1 * Math.sin(s.id)));
         this.q.multiply(this.q2.setFromAxisAngle(Y_AXIS, a * spin + s.id));
@@ -967,7 +980,9 @@ export class ShotLayer implements ShotDrawer {
     }
     if (flags & FLIGHT_ORBITING) {
       this.q.setFromEuler(this.e.set(1.1, s.age * 3 + s.id, 0.4));
-      this.sc.set(rad * 1.6, rad * 1.6, rad * 1.6);
+      // A thin tilted ring round the body: kept near the body's own size (it was 1.6 × a far larger halo at the ring's 2 m).
+      const br = Math.min(rad * 1.25, 0.32);
+      this.sc.set(br, br, br);
       this.m.compose(this.p, this.q, this.sc);
       this.put(this.band, this.white.copy(color).lerp(this.c2.setRGB(1, 1, 1), 0.4));
       this.c2.copy(colorOf(s.recipe.look.secondary));

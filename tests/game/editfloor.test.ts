@@ -3,7 +3,8 @@
 // calibration, the effect keeps its priced power), and the boosts stop at EDIT_BOOST_MAX over a run.
 
 import { describe, expect, it } from 'vitest';
-import { EDIT_BOOST_MAX, EDIT_DAMAGE_FLOOR, Run, editBoost, pullDamage } from '../../src/game/run';
+import { EDIT_BOOST_MAX, EDIT_DAMAGE_FLOOR, EDIT_EFFECT_FLOOR, Run, editBoost, pullDamage } from '../../src/game/run';
+import { statDiff, tradeLine } from '../../src/balance/ledger';
 import { fakeHud, makeSim } from './fakes';
 import { normalize, STARTER, type Recipe } from '../../src/recipe/schema';
 
@@ -35,6 +36,29 @@ describe('an edit never weakens the gun', () => {
     expect(after[0]!.rules.some((r) => r.effect.kind === 'poison')).toBe(true);
     expect(after[0]!.projectile.damage).toBeGreaterThanOrEqual(before.projectile.damage * EDIT_DAMAGE_FLOOR - 1e-6);
   }, 60_000);
+
+  it('rocket launcher + add homing: the shot and its blast both keep their strength, and what dropped is said', async () => {
+    const { before, after } = await edited('rocket launcher', ['add homing']);
+    const a = after[0]!;
+    expect(a.projectile.flight).toContain('homing');
+    expect(a.projectile.damage).toBeGreaterThanOrEqual(before.projectile.damage * EDIT_DAMAGE_FLOOR - 1e-6);
+    const pow = (r: Recipe, k: string) => Math.max(0, ...r.rules.filter((x) => x.effect.kind === k).map((x) => x.effect.power));
+    for (const k of new Set(before.rules.map((x) => x.effect.kind))) {
+      if (a.rules.some((x) => x.effect.kind === k)) expect(pow(a, k), k).toBeGreaterThanOrEqual(pow(before, k) * EDIT_EFFECT_FLOOR - 1e-6);
+    }
+    const diff = statDiff(before, a);
+    if (diff.some((d) => !d.better && d.to !== 'gone')) expect(tradeLine(diff)).toMatch(/to pay for/);
+  }, 60_000);
+
+  it('every stat an edit lowers is named in the pay-for line, also when what it gained is a flight', () => {
+    const a = normalize({ ...STARTER, rules: [{ trigger: 'onHit', effect: { kind: 'explode', power: 0.7, radius: 3, durationS: 0 } }] } as Recipe);
+    const b = normalize({ ...a, emitter: { ...a.emitter, magazine: Math.max(1, a.emitter.magazine - 4) }, projectile: { ...a.projectile, flight: ['homing'], damage: a.projectile.damage * 0.5 }, rules: [{ ...a.rules[0]!, effect: { ...a.rules[0]!.effect, power: 0.3 } }] });
+    const line = tradeLine(statDiff(a, b));
+    expect(line).toMatch(/damage/);
+    expect(line).toMatch(/explode/);
+    expect(line).toMatch(/mag/);
+    expect(line).toMatch(/to pay for homing/);
+  });
 
   it('several edits stay fair: the shot never ends up past EDIT_BOOST_MAX × the plain gun, nor weaker than half', async () => {
     const { before, after } = await edited('pistol', ['explosive rounds', 'it also burns', 'poison', 'bouncy']);

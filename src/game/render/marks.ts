@@ -34,6 +34,9 @@ const TELL_COLOR: Record<Telegraph['kind'], number> = {
 
 const BOX = new THREE.BoxGeometry(1, 1, 1);
 
+/** A wind-up's eye-facing ring is left out within this distance (m) of the eye. */
+export const RING_NEAR_M = 4;
+
 export class MarksLayer {
   private readonly drops: { g: THREE.Group; pip: THREE.Object3D; over: THREE.Object3D; glow: THREE.Mesh }[] = [];
   private readonly pipGlow: THREE.MeshBasicMaterial;
@@ -191,7 +194,9 @@ export class MarksLayer {
           const rad = Math.max(0.6, t.radius || 1);
           this.ring(t.pos[0], 0.05, t.pos[2], rad, col, 0.9 * pulse);
           const k = 1 + Math.min(1, t.leftS / 0.45) * 1.4;
-          this.ring(t.pos[0], Math.max(0.3, t.pos[1]) + rad * 0.5, t.pos[2], rad * k, 0xffffff, 0.7, true);
+          // Close in (RING_NEAR_M), the body-height ring would sit across the view: the body's own wind-up flicker
+          // (robots.ts) and the floor ring carry the tell there.
+          if (Math.hypot(t.pos[0] - this.eye.x, t.pos[2] - this.eye.z) > RING_NEAR_M) this.ring(t.pos[0], Math.max(0.3, t.pos[1]) + rad * 0.5, t.pos[2], rad * k, 0xffffff, 0.7, true);
           break;
         }
         case 'boss': {

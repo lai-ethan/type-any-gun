@@ -71,6 +71,8 @@ const box = (x0: number, z0: number, x1: number, z1: number, h: number, y0 = 0):
 /** A box centred at (cx, cz), w wide (x) and d deep (z). */
 const block = (cx: number, cz: number, w: number, d: number, h: number, y0 = 0): AABB => box(cx - w / 2, cz - d / 2, cx + w / 2, cz + d / 2, h, y0);
 const crate = (cx: number, cz: number, h = STEP_H, s = 1.6) => block(cx, cz, s, s, h);
+/** The junction's L-wall arms beside the start's lane: chest-high. */
+const JUNCTION_LOW_H = 1.2;
 /** A shipping container: 6 × 2.4, 2.6 tall, along x or z. */
 const container = (cx: number, cz: number, alongX: boolean) => (alongX ? block(cx, cz, 6, 2.4, 2.6) : block(cx, cz, 2.4, 6, 2.6));
 /**
@@ -209,9 +211,11 @@ export const LAYOUTS: readonly Layout[] = [
   ], [0, 0, 24], { landmark: { kind: 'clocktower', at: [0, -23], size: [4, 4], h: 6 } }),
 
   // Four L-walls round a cross of lanes that loop; containers in the corners to climb onto by
-  // stairs, a signal mast in the middle.
+  // stairs, a signal mast in the middle. The two arms that flank the start's lane are chest-high
+  // (JUNCTION_LOW_H: cover to crouch behind with a sight line over it); at 3 m they walled off the
+  // view 11 m ahead of the start.
   layout('junction', [
-    ...spin4([box(5, 5, 14, 6.2, 3), box(5, 6.2, 6.2, 14, 3)]),
+    ...spin4([box(5, 5, 14, 6.2, 3), box(5, 6.2, 6.2, 14, 3)]).map((b) => (b.min[2] >= 6.2 && b.max[0] - b.min[0] < 2 ? { min: b.min, max: [b.max[0], JUNCTION_LOW_H, b.max[2]] as Vec3 } : b)),
     ...spin4([container(20, 20, true)]),
     ...spin4([...stairs(14.3, 20, 1, 0, 3, 2.4, 0.9)]),
   ], [0, 0, 24], { landmark: { kind: 'mast', at: [0, 0], size: [2, 2], h: 4.5 } }),

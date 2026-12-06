@@ -119,6 +119,15 @@ export const GAITS: Partial<Record<SpawnKind, { g: Gait; offsets: readonly numbe
 /** Per-enemy draw cost at rest, measured on the built rigs (meshes after merging): see RobotLayer.drawCalls. */
 const MERGE = true;
 
+/** Health bars (RobotLayer.bar): size at up to 14 m (grown beyond it), and the range they show in. */
+export const BAR_W = 0.8;
+export const BAR_H = 0.06;
+export const BAR_NEAR_M = 2.5;
+export const BAR_FAR_M = 45;
+/** The colour a contact wind-up flickers the body. */
+export const WINDUP_FLASH = 0xffa020;
+const Y_AXIS = new THREE.Vector3(0, 1, 0);
+
 /** 0..1: how far into its attack wind-up an enemy is (shooter shot, boss burst, contact sting). */
 export function windup(tg: Target): number {
   const ai = tg.ai;
@@ -701,14 +710,19 @@ export function farGrow(hm: number, dist: number, boss: boolean, tan: number, he
   return Math.max(1, Math.min(boss ? BOSS_GROW_MAX : FAR_GROW_MAX, want / Math.max(1e-3, px)));
 }
 
-/** Robots closer than NEAR_FADE_M (surface to eye) fade to NEAR_FADE_MIN at NEAR_GONE_M: never a wall over the view. */
-export const NEAR_FADE_M = 1.5;
+/**
+ * Robots closer than NEAR_FADE_M (surface to eye) fade to NEAR_FADE_MIN at NEAR_GONE_M: never a wall over the view.
+ * Starts at 3 m (was 1.5): measured in a crowded katana melee, an enemy at the 1 m stand-off covered 80-99% of the
+ * centre of the screen; faded from 3 m it is see-through (under half opacity) at that range.
+ */
+export const NEAR_FADE_M = 3;
 export const NEAR_GONE_M = 0.25;
 export const NEAR_FADE_MIN = 0.12;
 export function nearCameraFade(surface: number): number {
   if (surface >= NEAR_FADE_M) return 1;
   const u = Math.max(0, Math.min(1, (surface - NEAR_GONE_M) / (NEAR_FADE_M - NEAR_GONE_M)));
-  return NEAR_FADE_MIN + (1 - NEAR_FADE_MIN) * u * u * (3 - 2 * u);
+  // Eased in (u²): a robot's overlapping translucent parts stack, so it has to be well under half to see through.
+  return NEAR_FADE_MIN + (1 - NEAR_FADE_MIN) * u * u;
 }
 /** The boss is marked from this near (m). */
 export const FAR_MARK_BOSS_M = 16;
@@ -725,6 +739,10 @@ export class RobotLayer {
   private time = 0;
   floorY = 0;
   private readonly shadows: THREE.InstancedMesh;
+  /** Thin health bars over damaged robots (not the boss: the HUD has its bar): back and fill, one instanced draw each. */
+  private readonly barBack: THREE.InstancedMesh;
+  private readonly barFill: THREE.InstancedMesh;
+  private bars = 0;
   /** Far markers (FAR_MARK_M): a small diamond over each distant enemy, one instanced draw. */
   readonly farMarks: THREE.InstancedMesh;
   /** The boss's moved weak point (phase 2 on: sim BOSS_WEAK_ZONES), a pulsing glow where it now is. */
@@ -786,6 +804,20 @@ export class RobotLayer {
     this.shadows.renderOrder = 1;
     this.shadows.userData.measure = 'world';
     scene.add(this.shadows);
+    const barGeo = new THREE.PlaneGeometry(1, 1);
+    const barMat = (color: number, opacity: number) => new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, fog: false });
+    this.barBack = new THREE.InstancedMesh(barGeo, barMat(0x101010, 0.55), MAX_ENEMIES);
+    this.barFill = new THREE.InstancedMesh(barGeo, barMat(0xff4a30, 0.95), MAX_ENEMIES);
+    for (const b of [this.barBack, this.barFill]) {
+      b.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      b.count = 0;
+      b.frustumCulled = false;
+      b.userData.noGlare = true;
+      b.userData.measure = 'fx';
+      scene.add(b);
+    }
+    this.barBack.renderOrder = 5;
+    this.barFill.renderOrder = 6;
     this.farMarks = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.5, 0).scale(1, 1.4, 1), new THREE.MeshBasicMaterial({ color: 0xffffff }), MAX_ENEMIES + 1);
     this.farMarks.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.farMarks.setColorAt(0, new THREE.Color(1, 1, 1));
@@ -834,8 +866,8 @@ export class RobotLayer {
       case 'hit': {
         const r = this.rigs.get(e.target);
         if (r && r.dying < 0) {
-          r.flash = 0.07;
-          r.squash.kick(-1.6 - Math.min(2.4, e.damage / 18));
+          r.flash = 0.09;
+          r.squash.kick(-2.2 - Math.min(3, e.damage / 14));
           // Shoved by where it was hit: leans away from the impact, twists off a glancing hit.
           const p = r.root.position;
           const k = shoveStrength(e.damage, this.maxHp.get(e.target) ?? 50, e.crit === true) * (r.kind === 'boss' ? 0.25 : 1);
@@ -1231,6 +1263,7 @@ export class RobotLayer {
     this.frame++;
     this.time += dt;
     this.eye.copy(cam);
+    this.bars = 0;
     for (const tg of targets) {
       if (tg.kind === 'dummy' || !tg.alive) continue;
       let rig = this.rigs.get(tg.id);
@@ -1240,7 +1273,10 @@ export class RobotLayer {
       this.maxHp.set(tg.id, tg.maxHp);
       // One bad rig must never stop the frame: it is reported once and left as it was.
       try { this.animate(rig, tg, dt, cam); } catch (err) { if (!rig.broken) { rig.broken = true; console.warn('robot animate failed', tg.kind, tg.rank, tg.affix, err); } }
+      this.bar(rig, tg, cam);
     }
+    this.barBack.count = this.barFill.count = this.bars;
+    if (this.bars > 0) { this.barBack.instanceMatrix.needsUpdate = true; this.barFill.instanceMatrix.needsUpdate = true; }
     // A boss whose weak point has moved (phase 2 on): the new spot glows and pulses.
     this.weakGlow.visible = false;
     for (const tg of targets) {
@@ -1288,6 +1324,35 @@ export class RobotLayer {
       b.mesh.scale.x = b.mesh.scale.z = Math.max(0.05, b.mesh.scale.x * (1 - dt * 3));
     }
     this.drop(false);
+  }
+
+  /**
+   * A damaged robot's health bar: a thin strip over its head, turned to the camera, sized to read at range.
+   * Not drawn for the boss (the HUD bar), nor within BAR_NEAR_M (the near fade: no strip across the view), nor far off.
+   */
+  private bar(r: Rig, tg: Target, cam: THREE.Vector3): void {
+    if (tg.kind === 'boss' || tg.hp >= tg.maxHp || tg.hp <= 0 || this.bars >= MAX_ENEMIES || !r.root.parent || r.spawnT < SPAWN_S) return;
+    const p = r.root.position;
+    const dx = cam.x - p.x, dz = cam.z - p.z;
+    const d = Math.hypot(dx, dz);
+    if (d < BAR_NEAR_M || d > BAR_FAR_M) return;
+    const yaw = Math.atan2(dx, dz);
+    const w = BAR_W * Math.max(1, d / 14);
+    const h = BAR_H * Math.max(1, d / 14);
+    const y = p.y + r.hm * r.root.scale.x + 0.22 + h;
+    const frac = Math.max(0, Math.min(1, tg.hp / tg.maxHp));
+    this.q.setFromAxisAngle(Y_AXIS, yaw);
+    this.v.set(p.x, y, p.z);
+    this.s.set(w + h * 0.6, h * 1.8, 1);
+    this.m.compose(this.v, this.q, this.s);
+    this.barBack.setMatrixAt(this.bars, this.m);
+    // Left-anchored fill: shifted along the bar's right (cos yaw, 0, -sin yaw) and a hair toward the camera.
+    const off = ((frac - 1) * w) / 2;
+    this.v.set(p.x + Math.cos(yaw) * off + (dx / d) * 0.01, y, p.z - Math.sin(yaw) * off + (dz / d) * 0.01);
+    this.s.set(Math.max(1e-3, w * frac), h, 1);
+    this.m.compose(this.v, this.q, this.s);
+    this.barFill.setMatrixAt(this.bars, this.m);
+    this.bars++;
   }
 
   private animate(r: Rig, tg: Target, dt: number, cam: THREE.Vector3): void {
@@ -1558,6 +1623,13 @@ export class RobotLayer {
       const on = Math.sin(this.time * 48 + r.phase) > 0 ? 1 : 0.35;
       body.emissive.lerp(TINT.white, Math.min(1, stag * 4) * 0.45 * on);
       P.rotation.x -= Math.min(0.18, stag * 0.9);
+    }
+    // A contact attack winding up (CONTACT_WINDUP_S): the body flickers amber, faster and hotter as the hit nears.
+    const cwS = CONTACT_WINDUP_S[r.real] ?? 0;
+    const cu = cwS > 0 && tg.ai && !boss ? Math.min(1, (tg.ai.contactS ?? 0) / cwS) : 0;
+    if (cu > 0.02 && r.flash <= 0) {
+      const on = 0.6 + 0.4 * Math.sin(this.time * (24 + 30 * cu) + r.phase);
+      body.emissive.lerp(this.c.setHex(WINDUP_FLASH), Math.min(1, 0.35 + 0.65 * cu) * on);
     }
     // Materialising: the body glows the beam's colour and cools as it lands.
     if (spawnGlow > 0) body.emissive.lerp(this.c.setHex(BEAM_MAT_COLOR), spawnGlow * 0.9);

@@ -242,17 +242,23 @@ export function statDiff(beforeIn: Recipe, afterIn: Recipe): StatLine[] {
     else out.push({ label: k, from: '—', to: 'new', dir: 'up', better: true });
   }
   for (const k of pa.keys()) if (!pb.has(k)) out.push({ label: k, from: 'had', to: 'gone', dir: 'down', better: false });
+  // A flight gained ("homing") is something the edit bought, so a stat it lowered gets its pay-for line.
+  for (const f of b.projectile.flight) if (f !== 'straight' && !a.projectile.flight.includes(f)) out.push({ label: f, from: '—', to: 'new', dir: 'up', better: true });
   return out;
 }
 
+/** The most lowered stats a pay-for line names (each one an edit lowered is named, up to this). */
+export const TRADE_MAX = 4;
+
 /**
- * The line that says what paid for an edit: the stats that went down while something else went up
- * ("damage 18 → 12 to pay for explode"). Empty when nothing went down, or nothing was gained.
+ * The line that says what paid for an edit: every stat that went down ("damage 18 → 12, explode 70% → 40%
+ * to pay for homing"). No stat drops silently: with nothing named as gained it pays for "the change".
+ * Empty only when nothing went down.
  */
 export function tradeLine(diff: readonly StatLine[]): string {
   const paid = diff.filter((d) => !d.better && d.to !== 'gone');
+  if (paid.length === 0) return '';
   const got = diff.filter((d) => d.better);
-  if (paid.length === 0 || got.length === 0) return '';
-  const what = got.map((d) => (d.to === 'new' ? d.label : `${d.label}`)).slice(0, 2).join(' + ');
-  return `${paid.slice(0, 2).map((d) => `${d.label} ${d.from} → ${d.to}`).join(', ')} to pay for ${what}`;
+  const what = got.length > 0 ? got.map((d) => d.label).slice(0, 2).join(' + ') : 'the change';
+  return `${paid.slice(0, TRADE_MAX).map((d) => `${d.label} ${d.from} → ${d.to}`).join(', ')} to pay for ${what}`;
 }

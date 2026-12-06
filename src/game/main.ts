@@ -501,7 +501,9 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
       }
     }
     if (Number.isNaN(sx) || (Math.abs(sx - p[0]) < 1e-3 && Math.abs(sz - p[2]) < 1e-3)) return;
-    hud.arena.hurt(hurtAngle(p[0], p[2], input.yaw, sx, sz));
+    const ang = hurtAngle(p[0], p[2], input.yaw, sx, sz);
+    hud.arena.hurt(ang);
+    fx.hurtFrom(ang);
   }
 
   function tick(): void {

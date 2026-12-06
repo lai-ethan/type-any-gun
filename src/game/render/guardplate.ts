@@ -1,6 +1,6 @@
 // A gun's held shield (Emitter.guard; sim/guard.ts), drawn as an energy plate in the off hand's
-// corner of the view. Lowered it sits out of sight below the frame; raised (sim.guardUp: aim or
-// crouch) it comes up into the lower left, square to the view, never over the crosshair (its cover
+// side of the view. Lowered it sits out of sight below the frame; raised (sim.guardUp: aim or
+// crouch) it comes up left of centre, above the HUD text in the lower left, square to the view, never over the crosshair (its cover
 // of the central region stays a few percent: debug.measure). Three bars along its top edge are the
 // hits it has left; a block flashes it; a break drops it dark until the re-arm, then it is back.
 // A held riot shield (the 'shield' family) is its own plate: GunView raises that one instead.
@@ -8,11 +8,15 @@
 import * as THREE from 'three';
 import { Spring } from './spring';
 
-/** Camera-space spots (metres, the camera looks down -z): raised, and lowered out of view. */
-const UP = new THREE.Vector3(-0.4, -0.235, -0.62);
-const DOWN = new THREE.Vector3(-0.46, -0.62, -0.62);
+/**
+ * Camera-space spots (metres, the camera looks down -z): raised, and lowered out of view. Raised it sits left
+ * of centre between the middle and the lower third (about 21-34% across, 50-73% down at 16:9 and the 80° fov), clear of
+ * the gun's readback and health text along the bottom left; it was lower and over that text.
+ */
+export const UP = new THREE.Vector3(-0.42, -0.12, -0.62);
+const DOWN = new THREE.Vector3(-0.47, -0.6, -0.62);
 /** The plate's radius (a hexagon, pointy side up), metres in camera space. */
-const R = 0.15;
+export const R = 0.12;
 /** Hit bars along the top: as many as the sim's GUARD_HITS. */
 const BARS = 3;
 

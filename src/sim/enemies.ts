@@ -164,9 +164,7 @@ export function critMultiplier(t: Target): number {
 /** hp × (1 + HP_PER_ROOM × (room − 1)). */
 export const HP_PER_ROOM = 0.1;
 /** Fire rates (shots, shells, sniper and charge cooldowns, heals) × (1 + FIRE_PER_ROOM × (room − 1)). */
-export const FIRE_PER_ROOM = 0.06;
-/** Movement × (1 + SPEED_PER_ROOM × (room − 1)): later acts close in faster (room 1 is unchanged). */
-export const SPEED_PER_ROOM = 0;
+export const FIRE_PER_ROOM = 0.04;
 /** spawnEnemy('swarm') makes this many, in a ring of SWARM_RING metres. */
 export const SWARM_GROUP = 8;
 export const SWARM_RING = 1.2;
@@ -520,7 +518,7 @@ function newAI(sim: Sim, kind: SpawnKind, room: number, rank: EnemyRank | undefi
   const ai: EnemyAI = {
     room, fireS: 0, spawnS: 0, strafe: 1, bursts: 0, recoilS: 0, safeX: NaN, safeZ: NaN, contactS: 0,
     act: ACT_IDLE, actS: 0, actX: 0, actY: 0, actZ: 0, phase: 1, hover,
-    speedMul: (rk?.speed ?? 1) * (1 + SPEED_PER_ROOM * (room - 1)) * tuneOf(sim).enemySpeedMul, fireMul: (rk?.fire ?? 1) * (1 + FIRE_PER_ROOM * (room - 1)) * tuneOf(sim).enemyFireRateMul,
+    speedMul: (rk?.speed ?? 1) * tuneOf(sim).enemySpeedMul, fireMul: (rk?.fire ?? 1) * (1 + FIRE_PER_ROOM * (room - 1)) * tuneOf(sim).enemyFireRateMul,
   };
   // Staggered so a pack does not act in step: the room's own seeded stream only.
   const rng = worldOf(sim).rng;

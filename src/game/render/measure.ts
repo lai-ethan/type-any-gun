@@ -26,8 +26,8 @@ export interface FrameMeasure {
   fxCentre: number; viewCentre: number;
   /** Share of the screen the held gun covers, and its pixel box (fractions of width, height, area). */
   view: number; viewBoxW: number; viewBoxH: number; viewBox: number;
-  /** Share of the screen every enemy covers together. */
-  enemyCover: number;
+  /** Share of the screen every enemy covers together, and of the central region (CENTRE_BOX). */
+  enemyCover: number; enemyCentre: number;
   /** Each living robot: distance (m), on-screen height (CSS px and fraction of the screen height). */
   enemies: EnemyMeasure[];
   /** With opts.blame: the effects with the most strong cover, each measured alone. */
@@ -192,8 +192,8 @@ export function measureFrame(inp: MeasureInput, alpha = 0.35, width = 160, opts:
     }
     // Every enemy, over the world's depth (what is behind a wall is not seen).
     const enA = opacity((k) => k === 'enemy', (k) => k === 'world');
-    let enemy = 0;
-    for (let i = 0; i < n; i++) if (enA[i]! > 0.5) enemy++;
+    let enemy = 0, enemyC = 0;
+    for (let i = 0; i < n; i++) if (enA[i]! > 0.5) { enemy++; if (inCentre(i)) enemyC++; }
     const bw = x1 >= x0 ? (x1 - x0 + 1) / w : 0, bh = y1 >= y0 ? (y1 - y0 + 1) / h : 0;
     // Each robot's projected height (its visible meshes' box).
     show(() => true);
@@ -235,7 +235,7 @@ export function measureFrame(inp: MeasureInput, alpha = 0.35, width = 160, opts:
     return {
       blame,
       w, h, fx: fx / n, fxAny: fxAny / n, fxMax, fxCentre: fxC / nc, viewCentre: viewC / nc, view: view / n, viewBoxW: bw, viewBoxH: bh, viewBox: bw * bh,
-      enemyCover: enemy / n, enemies,
+      enemyCover: enemy / n, enemyCentre: enemyC / nc, enemies,
     };
   } finally {
     measuring = false;

@@ -7,6 +7,7 @@ import { PLAYER } from '../../src/game/player';
 import { BARREL_RADIUS, ENEMY_KINDS, SWARM_GROUP } from '../../src/sim/enemies';
 import { buildGrid, cellOf, refreshField } from '../../src/sim/nav';
 import type { AABB, Vec3 } from '../../src/sim/types';
+import { BIOMES } from '../../src/game/progress/acts';
 
 const xz = (a: Vec3, b: Vec3) => Math.hypot(a[0] - b[0], a[2] - b[2]);
 /** Horizontal distance from a point to a box (0 inside). */
@@ -91,6 +92,29 @@ describe('layouts', () => {
         const inLane = Math.abs(p[0] - s[0]) < half + BARREL_RADIUS;
         const ahead = p[2] < s[2] && p[2] + BARREL_RADIUS > s[2] - CLEAR_AHEAD;
         expect(inLane && ahead, `${layout.name}: barrel ${JSON.stringify(p)} blocks the start`).toBe(false);
+      }
+    });
+  }
+
+  /** Act I's rooms keep the view from the start open: nothing over chest height in the middle of the view. */
+  const CHEST_M = 1.4, OPEN_AHEAD_M = 15, OPEN_HALF_DEG = 20;
+  const actOne = new Set(BIOMES.filter((b) => b.act === 1).flatMap((b) => b.layouts));
+  for (const layout of LAYOUTS.filter((l) => actOne.has(l.name))) {
+    it(`${layout.name} (act I): nothing over ${CHEST_M} m within ${OPEN_AHEAD_M} m and ${OPEN_HALF_DEG}° of straight ahead of the start`, () => {
+      const s = layout.playerStart;
+      for (const b of layout.solids) {
+        if (b.max[1] <= CHEST_M) continue;
+        // Every corner and the nearest point of the box: any inside the wedge ahead counts.
+        const cx = Math.max(b.min[0], Math.min(s[0], b.max[0])), cz = Math.max(b.min[2], Math.min(s[2], b.max[2]));
+        const pts: [number, number][] = [[cx, cz], [b.min[0], b.min[2]], [b.max[0], b.min[2]], [b.min[0], b.max[2]], [b.max[0], b.max[2]], [s[0], Math.min(b.max[2], s[2])]];
+        const inside = pts.some(([x, z]) => {
+          if (z >= s[2]) return false; // beside or behind the start
+          if (x === s[0] && !(b.min[0] <= s[0] && b.max[0] >= s[0])) return false;
+          const d = Math.hypot(x - s[0], z - s[2]);
+          const ang = Math.abs(Math.atan2(x - s[0], s[2] - z)) * 180 / Math.PI;
+          return d < OPEN_AHEAD_M && ang < OPEN_HALF_DEG;
+        });
+        expect(inside, `${layout.name}: ${JSON.stringify(b)} stands tall in front of the start`).toBe(false);
       }
     });
   }

@@ -50,7 +50,7 @@ function angle(a: Vec3, b: Vec3): number {
 function eye(s: Sim): Vec3 {
   return [s.player.pos[0], s.player.pos[1] + EYE_HEIGHT, s.player.pos[2]];
 }
-/** The centre of the orbit: under the eye by ORBIT_BELOW_EYE (waist high). */
+/** The centre of the orbit: under the eye by ORBIT_BELOW_EYE (chest high). */
 function ring(s: Sim): Vec3 {
   return [s.player.pos[0], s.player.pos[1] + EYE_HEIGHT - ORBIT_BELOW_EYE, s.player.pos[2]];
 }
@@ -333,7 +333,7 @@ describe('boomerang', () => {
 });
 
 describe('orbiting', () => {
-  it('orbiting glides out to a ring 2.5 m round the player at waist height, goes round at a readable rate, and follows', () => {
+  it('orbiting glides out to a ring ORBIT_RADIUS (2 m) round the player at chest height, goes round at a readable rate, and follows', () => {
     const s = sim(recipe(['orbiting'], { speed: 20, lifeS: 3 }), {
       solids: [{ min: [2, 0, -1], max: [3, 5, 1] }], // a pillar across the orbit: ignored
     });
@@ -348,11 +348,11 @@ describe('orbiting', () => {
       const c = ring(s);
       if (settle === 0) {
         const d = dist(shot.pos, c);
-        expect(d).toBeGreaterThanOrEqual(2.4);
-        expect(d).toBeLessThanOrEqual(2.6);
+        expect(d).toBeGreaterThanOrEqual(ORBIT_RADIUS - 0.1);
+        expect(d).toBeLessThanOrEqual(ORBIT_RADIUS + 0.1);
         expect(shot.pos[1]).toBeCloseTo(c[1], 6);
         // Under the eye line: never through the camera.
-        expect(shot.pos[1]).toBeLessThan(eye(s)[1] - 0.5);
+        expect(shot.pos[1]).toBeLessThan(eye(s)[1] - 0.3);
       }
       if (steps === 60) { s.player.pos = [3, 0, -2]; settle = 12; } // it follows the player
       s.step(IDLE);
@@ -406,7 +406,7 @@ describe('orbiting', () => {
     // A target round the ring's centre that the orbit never leaves.
     const big = s.addTarget({ kind: 'dummy', pos: [0, EYE_HEIGHT - ORBIT_BELOW_EYE, 0], radius: 2.6, hp: 1e6 });
     // A small one on the circle, passed once per lap (2π / ORBIT_MAX_W ≈ 2 s).
-    const small = s.addTarget({ kind: 'dummy', pos: [2.5, EYE_HEIGHT - ORBIT_BELOW_EYE, 0], radius: 0.3, hp: 1e6 });
+    const small = s.addTarget({ kind: 'dummy', pos: [ORBIT_RADIUS, EYE_HEIGHT - ORBIT_BELOW_EYE, 0], radius: 0.3, hp: 1e6 });
     const hits: { step: number; target: number }[] = [];
     let step = 0;
     let ev = s.step(PRESS);

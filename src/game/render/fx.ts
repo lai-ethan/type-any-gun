@@ -24,6 +24,7 @@
 // Particles and chunks are the scene's shared pools (particles.ts); everything
 // else here is pooled too. Nothing allocates per frame.
 
+import { HurtCue } from './hurtcue';
 import { SwingArcs } from './swingarc';
 import { recipeModel } from './conceptlook';
 import { matterLook, type MatterLook, type MatterView } from './matterlook';
@@ -62,6 +63,10 @@ const SHAKE_MAX_RAD = 0.03;
 /** Distance of the screen-tint card and hit marker in front of the camera (beyond the 0.05 near plane). */
 const TINT_Z = 0.06;
 const DECAL_LIFE_S = 10;
+/** Hits and impacts beyond this distance (m) also flash a puff sized to the distance (Fx.farPuff). */
+export const FAR_PUFF_M = 10;
+/** The far puff's full size per metre away (its angular size). */
+export const FAR_PUFF_ANG = 0.02;
 /** A shockwave ring's inner edge (its outer is 1): a thin band, never a filled disc. */
 const RING_INNER = 0.9;
 /** A shockwave ring's peak opacity (additive). */
@@ -155,6 +160,7 @@ export class Fx {
   private readonly rings: Ring[] = [];
   private nextRing = 0;
   private readonly numbers: DamageNumber[] = [];
+  private readonly hurtCue: HurtCue;
   private nextNumber = 0;
   private readonly zones: ZoneLook[] = [];
   private zoneTime = 0;
@@ -251,6 +257,7 @@ export class Fx {
     this.matter = matterFx(scene);
     this.matterLook = matterLook(scene);
     this.muzzleFx = new MuzzleFx(this.shared, camera, this.light);
+    this.hurtCue = new HurtCue(camera);
     this.swings = new SwingArcs(scene);
 
     const ringGeo = new THREE.RingGeometry(RING_INNER, 1, 48).rotateX(-Math.PI / 2);
@@ -508,6 +515,9 @@ export class Fx {
    * look's colours thrown up and raining down round the body, a tall ring, and the banner
    * (onBossDown). Presentation only.
    */
+  /** A hit on the player from `angle` (0 ahead, π/2 right): the arc near the crosshair (hurtcue.ts). */
+  hurtFrom(angle: number): void { this.hurtCue.show(angle); }
+
   bossDown(pos: Vec3): void {
     this.bossSlowLeft = BOSS_SLOW_S;
     this.trauma = Math.min(1, this.trauma + 0.45);
@@ -552,6 +562,7 @@ export class Fx {
           this.ring(e.pos, 0.7, 0.16, '#ffd23f', false, 0);
         }
         this.damageNumber(e.target, e.pos, e.damage, e.crit === true);
+        this.farPuff(e.pos);
         break;
       }
       case 'bossPhase': case 'bossTell': case 'bossSummon': case 'bossAttack':
@@ -598,6 +609,7 @@ export class Fx {
       }
       case 'expire':
         this.burst(e.pos, primary, 6, 0.3, 1.2, 0.4, 0.08, -0.5, false);
+        this.farPuff(e.pos);
         if (this.emitter?.kind === 'beam') this.impacts.beamEnd(e.pos, primary);
         else if (this.shotSpeed >= HOLE_SPEED && this.emitter?.kind !== 'thrown') { this.hole(e.pos, primary); this.impacts.surface(e.pos, 'bullet', primary, false); }
         else this.impacts.surface(e.pos, (this.emitter?.kick ?? 0) > 0.6 ? 'heavy' : 'energy', primary);
@@ -649,6 +661,7 @@ export class Fx {
     for (let i = this.blastClaims.length - 1; i >= 0; i--) if ((this.blastClaims[i]!.t -= dt) <= 0) this.blastClaims.splice(i, 1);
     this.muzzleFx.update(dt);
     this.swings.update(dt);
+    this.hurtCue.update(realDt);
     this.updateHoles(dt);
     this.updatePuffs(dt);
     this.updateDecals(dt);
@@ -932,6 +945,18 @@ export class Fx {
     const t = Math.tan(((cam.fov ?? 80) * Math.PI) / 360);
     const rr = Math.min(3, Math.tan(Math.min(1.4, Math.atan2(1.35 * R, Math.max(0.1, dist))))) / t;
     return Math.min(1, (Math.PI * rr * rr) / (4 * (cam.aspect || 16 / 9)));
+  }
+
+  /**
+   * A far hit or impact (beyond FAR_PUFF_M): a quick flash puff grown with the distance, so it still spans
+   * about FAR_PUFF_ANG of the view (~10 px at 576 px high) at 30 m, where the sparks are a pixel each.
+   */
+  private farPuff(pos: Vec3): void {
+    this.camera.getWorldPosition(this.u);
+    const d = this.u.distanceTo(this.v.set(pos[0], pos[1], pos[2]));
+    if (d < FAR_PUFF_M) return;
+    const s = d * FAR_PUFF_ANG;
+    this.puff(pos[0], pos[1], pos[2], 0, 0, 0, s * 0.5, s, 0.16, 0);
   }
 
   private puff(x: number, y: number, z: number, vx: number, vy: number, vz: number, s0: number, s1: number, life: number, delay: number): void {

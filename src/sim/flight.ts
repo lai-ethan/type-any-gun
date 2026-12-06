@@ -63,13 +63,16 @@ export const HOMING_TURN_DEG_PER_S = 180;
 export const MAX_BOUNCES = 4;
 /** Targets a piercing shot damages; the next target contact removes it. */
 export const PIERCE_MAX = 5;
-/** Orbit radius around the player, metres. */
-export const ORBIT_RADIUS = 2.5;
 /**
- * Orbiters circle this far below the eye (about waist height): they pass under the crosshair, never
- * through the camera, and still cut through enemies standing round the player.
+ * Orbit radius around the player, metres: where melee enemies stand to strike (enemies.ts minDist,
+ * 1.65–2.1 m for the plain kinds), so whatever is close enough to hit the player is cut by the ring.
  */
-export const ORBIT_BELOW_EYE = 0.6;
+export const ORBIT_RADIUS = 2;
+/**
+ * Orbiters circle this far below the eye (about chest height): each sweeps through the lower middle of
+ * the view as it passes in front, never through the camera, at the height of the robots' bodies.
+ */
+export const ORBIT_BELOW_EYE = 0.35;
 /** Orbiters go round at most this fast (rad/s, a little over a turn every two seconds): a ring you can read. */
 export const ORBIT_MAX_W = 3.2;
 /** An orbiter knocked off its slot (a re-spaced ring) glides back at most this fast, m/s. */
