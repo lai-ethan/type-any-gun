@@ -413,6 +413,9 @@ export class GameScene {
     this.lamps[1]!.color.setHex(on ? 0xc8d8ff : t.lamp);
     if (!on) this.lamps[1]!.position.copy(this.lampHome);
     // Built after the first arena (the constructor's buildArena runs before them).
+    // The clouds are unlit and unfogged: dim them by hand or they glow white against a black sky.
+    const cloud = (this.clouds as THREE.Mesh | null)?.material as THREE.MeshBasicMaterial | undefined;
+    if (cloud?.color) cloud.color.setHex(on ? 0x1a1f2c : 0xffffff);
     if (this.orbs) this.orbs.glow = on ? 1.5 : 1;
     if (this.targets) this.targets.robots.setDarkness(on);
   }
@@ -477,6 +480,13 @@ export class GameScene {
    * Places the camera at the eye and draws a frame. `roll` tilts the view (strafe
    * and dash lean); `world` is the sim's room extras (hazards, pickups, warnings).
    */
+  /** Puts the camera (and the gun hung on it) at this frame's pose now, before render: world positions read after this are current. */
+  pose(eye: readonly [number, number, number], yaw: number, pitch: number, roll = 0): void {
+    this.camera.position.set(eye[0], eye[1], eye[2]);
+    this.camera.rotation.set(pitch, yaw, roll);
+    this.camera.updateMatrixWorld(true);
+  }
+
   render(eye: [number, number, number], yaw: number, pitch: number, targets: Target[], dt: number, orbs: Orb[] = [], roll = 0,
     world: World | null = null): void {
     if (!this.warmed) this.prewarm();

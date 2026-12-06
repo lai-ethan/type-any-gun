@@ -24,10 +24,16 @@ import { Spring } from './spring';
 
 export { Spring } from './spring';
 
-/** Where the gun's grip sits in camera space. */
-const ANCHOR = new THREE.Vector3(0.13, -0.14, -0.43);
+/** Where the gun's grip sits in camera space: low and right, clear of the crosshair. */
+const ANCHOR = new THREE.Vector3(0.16, -0.165, -0.4);
+/**
+ * How the gun is turned in view (radians, XYZ): yawed left so its barrel points in
+ * toward the crosshair and its left side shows (not a slab seen dead-on from
+ * behind), pitched up a touch and rolled a little.
+ */
+const ANCHOR_TURN = new THREE.Euler(0.04, 0.15, 0.06);
 /** The gun's size in view (1 = the parts' metres). */
-const ANCHOR_SCALE = 0.85;
+const ANCHOR_SCALE = 0.74;
 /** What the gun reads of the player's movement (a subset of player.ts PlayerMotion). */
 export interface GunMotion { landImpulse: number; dashT: number; crouch: number; bobSide: number }
 
@@ -144,6 +150,7 @@ export class GunView implements GunDrawer {
 
   constructor(camera: THREE.Camera) {
     this.anchor.position.copy(ANCHOR);
+    this.anchor.rotation.copy(ANCHOR_TURN);
     this.anchor.scale.setScalar(ANCHOR_SCALE);
     this.anchor.add(this.rig);
     this.rig.add(this.muzzle);

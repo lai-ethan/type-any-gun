@@ -18,6 +18,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { colorOf, type ShotDrawer } from './scene';
 import { sharedFx, type SharedFx } from './particles';
 import { shotLookOf, type ShotLook } from './shotstyle';
+import { BLEND_M, beamLength, endOnWidth, muzzleBlend, nearScale } from './muzzleblend';
 
 const CAP = LIMITS.maxLive;
 const HOSTILE = '#ff3030';
@@ -166,16 +167,16 @@ class GlyphLayer {
 
   begin(): void { this.n = 0; }
 
-  add(s: Shot, color: THREE.Color): void {
+  add(s: Shot, at: THREE.Vector3, radius: number, color: THREE.Color): void {
     if (this.n >= CAP) return;
     const i = this.n++;
     const g = s.recipe.projectile.glyph || DEFAULT_GLYPH;
     const cell = this.atlas.cell(g);
-    this.offset[i * 3] = s.pos[0];
-    this.offset[i * 3 + 1] = s.pos[1];
-    this.offset[i * 3 + 2] = s.pos[2];
+    this.offset[i * 3] = at.x;
+    this.offset[i * 3 + 1] = at.y;
+    this.offset[i * 3 + 2] = at.z;
     // The card is a little larger than the hit sphere so the character reads.
-    this.size[i] = s.radius * 2.6;
+    this.size[i] = radius * 2.6;
     this.spin[i] = Math.sin(s.age * 6 + s.id) * 0.35;
     this.cellUv[i * 2] = (cell % GRID) / GRID;
     this.cellUv[i * 2 + 1] = 1 - (Math.floor(cell / GRID) + 1) / GRID;
@@ -243,9 +244,10 @@ function bladeGeometry(): THREE.BufferGeometry {
 }
 
 /** A tracer: a tapered bar from z = 0 (wide, at the shot) to z = 1 (a point, behind it). */
-function tracerGeometry(): THREE.BufferGeometry {
-  const g = new THREE.CylinderGeometry(0, 0.5, 1, 4, 1).rotateX(-Math.PI / 2).translate(0, 0, 0.5);
-  return g;
+export function tracerGeometry(): THREE.BufferGeometry {
+  // The cone's point (+y) turned to +z, its base to z = 0 at the shot. (Turned the other
+  // way the wide end sat behind the shot, where it bloomed over the crosshair.)
+  return new THREE.CylinderGeometry(0, 0.5, 1, 4, 1).rotateX(Math.PI / 2).translate(0, 0, 0.5);
 }
 
 /** A little quad drone, radius about 1: a body, four arms and rotors. */
@@ -268,6 +270,10 @@ function funnelGeometry(): THREE.BufferGeometry {
 
 /** Spawns of trail particles allowed per frame across all shots. */
 const TRAIL_BUDGET = 160;
+/** Trail particles are not spawned within this distance of the eye, m. */
+const TRAIL_NEAR_M = 2.5;
+/** Slots for the per-shot muzzle gap, indexed by shot id (a power of two well above LIMITS.maxLive). */
+const SLOTS = 2048;
 
 export class ShotLayer implements ShotDrawer {
   private readonly plasmaCore: THREE.InstancedMesh;
@@ -294,6 +300,18 @@ export class ShotLayer implements ShotDrawer {
   private readonly fx: SharedFx;
   private frame = 0;
   private budget = 0;
+
+  // Per-shot muzzle gap (muzzleblend.ts), by shot id & (SLOTS - 1): the id held, the gap, and
+  // the barrel point the shot left from (its tracer runs back to it while the gap closes).
+  private readonly slotId = new Int32Array(SLOTS).fill(-1);
+  private readonly gap = new Float32Array(SLOTS * 3);
+  private readonly birth = new Float32Array(SLOTS * 3);
+  /** The slot of the shot being drawn (set by blendFromMuzzle). */
+  private slot = 0;
+  private readonly eye = new THREE.Vector3();
+  private readonly muzzleW = new THREE.Vector3();
+  private hasMuzzle = false;
+  private readonly view = new THREE.Vector3();
 
   // Scratch, reused every frame.
   private readonly m = new THREE.Matrix4();
@@ -325,7 +343,8 @@ export class ShotLayer implements ShotDrawer {
     this.bladeGlow = instanced(scene, new THREE.TorusGeometry(1.02, 0.07, 4, 20).rotateX(Math.PI / 2), additive(0.9), 5);
     this.crystal = instanced(scene, new THREE.OctahedronGeometry(1, 0), new THREE.MeshLambertMaterial({ flatShading: true, emissive: 0x404040 }));
     this.block = instanced(scene, new THREE.BoxGeometry(1.5, 1.5, 1.5), lit());
-    this.tracerCore = instanced(scene, tracerGeometry(), additive(0.95), 6);
+    // The core is drawn solid (not added) so it reads against a bright sky or floor too.
+    this.tracerCore = instanced(scene, tracerGeometry(), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.9, depthWrite: false }), 6);
     this.tracerGlow = instanced(scene, tracerGeometry(), additive(0.35), 6);
     this.mine = instanced(scene, new THREE.CylinderGeometry(1, 1.15, 0.45, 8), lit());
     this.band = instanced(scene, new THREE.TorusGeometry(1.02, 0.12, 4, 16).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial());
@@ -342,6 +361,30 @@ export class ShotLayer implements ShotDrawer {
     this.glyphs = new GlyphLayer(scene);
   }
 
+  /**
+   * A gun's own shot (depth 1, not hostile) is remembered the first time it is drawn: the gap
+   * from where the sim spawned it to the gun's muzzle. Moves this.p by what is left of the
+   * gap and returns true for such a shot (its tracer may then run back to the barrel).
+   */
+  private blendFromMuzzle(s: Shot, speed: number): boolean {
+    if (s.hostile || s.depth !== 1) return false;
+    const k = s.id & (SLOTS - 1);
+    this.slot = k;
+    const i = k * 3;
+    if (this.slotId[k] !== s.id) {
+      this.slotId[k] = s.id;
+      if (!this.hasMuzzle || s.age > 0.12) { this.gap[i] = this.gap[i + 1] = this.gap[i + 2] = 0; return false; }
+      // Where the sim spawned it: back along its flight (exact for a straight shot).
+      const bx = s.pos[0] - s.vel[0] * s.age, by = s.pos[1] - s.vel[1] * s.age, bz = s.pos[2] - s.vel[2] * s.age;
+      this.gap[i] = this.muzzleW.x - bx; this.gap[i + 1] = this.muzzleW.y - by; this.gap[i + 2] = this.muzzleW.z - bz;
+      this.birth[i] = this.muzzleW.x; this.birth[i + 1] = this.muzzleW.y; this.birth[i + 2] = this.muzzleW.z;
+    }
+    if (this.gap[i] === 0 && this.gap[i + 1] === 0 && this.gap[i + 2] === 0) return false;
+    const b = muzzleBlend(s.age, speed * s.age);
+    this.p.x += this.gap[i]! * b; this.p.y += this.gap[i + 1]! * b; this.p.z += this.gap[i + 2]! * b;
+    return true;
+  }
+
   /** Adds one instance to `mesh` with the current scratch matrix. */
   private put(mesh: THREE.InstancedMesh, color: THREE.Color): void {
     const k = this.n.get(mesh) ?? 0;
@@ -351,7 +394,14 @@ export class ShotLayer implements ShotDrawer {
     this.n.set(mesh, k + 1);
   }
 
-  sync(shots: Shot[]): void {
+  /**
+   * Draws `shots`. `eye` is the camera's position this frame; `muzzle` the gun's muzzle in
+   * the world (null: no gun in view, shots are drawn where they are).
+   */
+  sync(shots: Shot[], eye?: THREE.Vector3, muzzle?: THREE.Vector3 | null): void {
+    if (eye) this.eye.copy(eye);
+    this.hasMuzzle = !!muzzle;
+    if (muzzle) this.muzzleW.copy(muzzle);
     for (const mesh of this.all) this.n.set(mesh, 0);
     this.glyphs.begin();
     this.frame++;
@@ -368,18 +418,20 @@ export class ShotLayer implements ShotDrawer {
       const speed = Math.sqrt(vx * vx + vy * vy + vz * vz);
       if (speed > 1e-4) this.dir.set(vx / speed, vy / speed, vz / speed);
       else this.dir.set(0, 0, -1);
-      const rad = s.radius;
       this.p.set(s.pos[0], s.pos[1], s.pos[2]);
-      const along = () => this.q.setFromUnitVectors(this.fwd, this.dir);
+      // A gun's own shot is drawn from the barrel at first (muzzleblend.ts); `fromGun` while it is.
+      const fromGun = this.blendFromMuzzle(s, speed);
+      // Right against the eye a shot is drawn smaller, so it never fills the view as it leaves the barrel.
+      const rad = s.radius * nearScale(this.p.distanceTo(this.eye));
 
       switch (look.style) {
         case 'glyph':
-          this.glyphs.add(s, color);
+          this.glyphs.add(s, this.p, rad, color);
           break;
         case 'plasma':
         case 'beam': {
           // Core: near-white, a little stretched along the flight; glow: the shot colour, bigger, pulsing.
-          along();
+          this.q.setFromUnitVectors(this.fwd, this.dir);
           const stretch = 1 + Math.min(1.5, speed * 0.012);
           this.sc.set(rad * 0.75, rad * 0.75, rad * 0.75 * stretch);
           this.m.compose(this.p, this.q, this.sc);
@@ -434,7 +486,7 @@ export class ShotLayer implements ShotDrawer {
           this.sc.set(rad, rad, rad);
           this.m.compose(this.p, this.q, this.sc);
           this.put(this.rock, this.white.setRGB(0.35, 0.25, 0.2));
-          along();
+          this.q.setFromUnitVectors(this.fwd, this.dir);
           const g = rad * (1.5 + 0.2 * Math.random());
           this.sc.set(g, g, g * 1.8);
           this.p2.copy(this.p).addScaledVector(this.dir, -rad * 0.5);
@@ -493,7 +545,7 @@ export class ShotLayer implements ShotDrawer {
           break;
         }
         case 'rocket': {
-          along();
+          this.q.setFromUnitVectors(this.fwd, this.dir);
           this.q.multiply(this.q2.setFromAxisAngle(this.fwd, s.age * 8));
           const len = Math.max(0.35, rad * 3.2);
           this.sc.set(len, len, len);
@@ -516,7 +568,7 @@ export class ShotLayer implements ShotDrawer {
           break;
         }
         case 'crystal': {
-          along();
+          this.q.setFromUnitVectors(this.fwd, this.dir);
           this.q.multiply(this.q2.setFromAxisAngle(this.fwd, s.age * 5 + s.id));
           const stretch = 2.4 + Math.min(2, speed * 0.02);
           this.sc.set(rad * 0.6, rad * 0.6, rad * stretch);
@@ -535,25 +587,38 @@ export class ShotLayer implements ShotDrawer {
           break;
       }
 
-      // Tracer: from the shot back along its path, no longer than the path so far.
+      // Tracer: from the shot back along its path (back toward the barrel while it leaves the gun),
+      // no longer than the path so far; thinned when seen end-on so it never blooms over the crosshair.
       if (speed > 3) {
         const beam = look.style === 'beam';
         const travelled = speed * s.age;
-        const len = Math.min(travelled, beam ? 9 : Math.min(3.5, speed * 0.045) + rad);
-        if (len > 0.03) {
+        let len = Math.min(travelled, beam ? beamLength(speed, r.emitter.rate) : Math.min(5, speed * 0.06) + rad);
+        if (fromGun && (beam || travelled < 2 * BLEND_M)) {
+          this.back.set(this.birth[this.slot * 3]! - this.p.x, this.birth[this.slot * 3 + 1]! - this.p.y, this.birth[this.slot * 3 + 2]! - this.p.z);
+          const toBarrel = this.back.length();
+          len = Math.min(len, toBarrel);
+          if (toBarrel > 1e-4) this.back.multiplyScalar(1 / toBarrel);
+          else this.back.copy(this.dir).negate();
+        } else {
           this.back.copy(this.dir).negate();
+        }
+        if (len > 0.03) {
+          this.view.copy(this.p).sub(this.eye);
+          const vd = this.view.length();
+          const endOn = endOnWidth(vd > 1e-4 ? this.back.dot(this.view) / vd : 1, vd);
           this.q.setFromUnitVectors(this.fwd, this.back);
-          const w = beam ? rad * 1.0 : rad * 0.9;
+          const w = (beam ? Math.max(rad, 0.06) * 1.2 : Math.max(rad * 0.9, 0.035)) * endOn;
           this.sc.set(w, w, len);
           this.m.compose(this.p, this.q, this.sc);
-          this.put(this.tracerCore, this.white.setRGB(1, 1, 1).lerp(beam ? color : second, 0.45));
+          this.put(this.tracerCore, this.white.setRGB(1, 1, 0.92).lerp(beam ? color : second, beam ? 0.45 : 0.3));
           this.sc.set(w * 3, w * 3, len * 1.1);
           this.m.compose(this.p, this.q, this.sc);
           this.put(this.tracerGlow, beam ? color : second);
         }
       }
 
-      if (look.trail !== 'none' && this.budget > 0) this.trail(look.trail, s, color);
+      // No trail puffs right in front of the eye (a rocket's smoke would fog the crosshair).
+      if (look.trail !== 'none' && this.budget > 0 && this.p.distanceToSquared(this.eye) > TRAIL_NEAR_M * TRAIL_NEAR_M) this.trail(look.trail, s, color);
     }
 
     for (const mesh of this.all) this.finish(mesh, this.n.get(mesh) ?? 0);
@@ -563,7 +628,7 @@ export class ShotLayer implements ShotDrawer {
   /** Trail particles behind one shot, within the frame's budget. */
   private trail(kind: ShotLook['trail'], s: Shot, color: THREE.Color): void {
     const sp = this.fx.sparks;
-    const x = s.pos[0], y = s.pos[1], z = s.pos[2];
+    const x = this.p.x, y = this.p.y, z = this.p.z;
     const r = s.radius;
     const j = () => (Math.random() - 0.5) * r;
     switch (kind) {

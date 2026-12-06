@@ -44,6 +44,14 @@ export interface Tag {
     killAll(): void;
     /** A copy of the run's state. */
     run(): RunState;
+    /**
+     * Starts the run's fight in `room` now (not in the range: switches to the run), on
+     * layout `layout` (an index into LAYOUTS or a layout name; default the run's own)
+     * with `modifiers` (default the run's own; [] for none). Keeps the gun and pips.
+     */
+    room(room: number, opts?: { layout?: number | string; modifiers?: string[] }): void;
+    /** Puts the player's feet at (x, y, z), standing still (movement timers reset). */
+    teleport(x: number, y: number, z: number): void;
     /** Takes every pip through the sim's hurt path, so the run goes to 'dead' and the death card shows. Switches to the run first. */
     die(): void;
   };

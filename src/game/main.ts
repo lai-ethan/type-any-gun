@@ -19,6 +19,7 @@
 // step clears them) and state after the steps. Hit-stop on a kill pauses the frame accumulation for 40 ms;
 // screen shake moves only the rendered camera. Neither touches the sim.
 
+import * as THREE from 'three';
 import type { InterpretDeps, InterpretResult } from '../interpret/index';
 import { DEFAULT_MODEL, loadModel, webgpuAvailable } from '../interpret/model';
 import type { Recipe } from '../recipe/schema';
@@ -35,12 +36,13 @@ import {
 import { Input, PITCH_LIMIT } from './input';
 import { PLAYER, motionOf, resetMotion, stepPlayer, syncToSim, type MoveInput } from './player';
 import { Range } from './range';
-import { ARENA_BOUNDS, MODIFIER_INFO, RANGE_LAYOUT, WALL_HEIGHT, isBossRoom, wavesFor, type Layout, type WaveEntry } from './rooms';
+import { ARENA_BOUNDS, LAYOUTS, MODIFIERS, MODIFIER_INFO, RANGE_LAYOUT, WALL_HEIGHT, isBossRoom, wavesFor, type Layout, type RoomModifier, type WaveEntry } from './rooms';
 import { COMBO_WINDOW_S, FIRST_GUN_LABEL, Run, comboMultiplier } from './run';
 import { overrideInput, type DebugInput, type Mode } from './tag';
 import { Audio as GunAudio } from './render/audio';
 import { Fx } from './render/fx';
 import { GunView } from './render/gunview';
+import { gunLayout } from './render/gunparts';
 import { GameScene, type ArenaLayout } from './render/scene';
 import { ShotLayer } from './render/shots';
 
@@ -85,12 +87,22 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   const paused = () => hud.asking || (!debugPlay && (!locked() || !focused));
   const input = new Input(canvas, () => !paused());
 
+  // The gun in hand, by its part layout: a new room (or a scaled copy of the same gun)
+  // keeps it in hand instead of throwing it away and flying the same parts back in.
+  let shownKey = '';
+  let apart = false;
   const showGun = (r: Recipe) => {
-    gun.build(r.look, r.emitter);
+    const key = JSON.stringify(gunLayout(r.look, r.emitter));
+    if (key !== shownKey || apart) gun.build(r.look, r.emitter);
+    shownKey = key;
+    apart = false;
     fx.setGun(r.look, r.emitter, gun.muzzle);
   };
   // The gun comes apart while it is rebuilt (the model takes seconds, the matcher none).
-  const assemble = () => gun.assemble(interpretDeps.model?.ready ? MODEL_BUILD_S : MATCHER_BUILD_S);
+  const assemble = () => {
+    apart = true;
+    gun.assemble(interpretDeps.model?.ready ? MODEL_BUILD_S : MATCHER_BUILD_S);
+  };
 
   const run = new Run({
     hud, interpretDeps, makeSim,
@@ -139,7 +151,8 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     resetMotion(me);
     if (faceForward) { input.yaw = 0; input.pitch = 0; }
     acc = 0;
-    showGun(sim.recipe);
+    // A change being built moves into its room first; its own onGun shows the new gun.
+    if (!(mode === 'run' && run.state.phase === 'building')) showGun(sim.recipe);
   }
 
   function lock(): void {
@@ -432,7 +445,6 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   /** The presentation part of a frame, before rendering. */
   function present(dt: number): void {
     updateHud(dt);
-    shots.sync(active().sim.shots);
     gun.setCharge(chargeFraction());
     // Sideways speed relative to the view (right = (cos yaw, 0, -sin yaw)), for the gun's dash lean.
     gun.setMotion(motionOf(me), me.airborne, me.vel[1], me.vel[0] * Math.cos(input.yaw) - me.vel[2] * Math.sin(input.yaw));
@@ -444,6 +456,8 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   }
 
   const eye: Vec3 = [0, 0, 0];
+  const eyeW = new THREE.Vector3();
+  const muzzleW = new THREE.Vector3();
   function draw(dt: number): void {
     const s = fx.shakePos;
     const sim = active().sim;
@@ -453,7 +467,12 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     view.setFovKick(mo.fovKick);
     view.setDarkness(mode === 'run' && run.state.modifiers.includes('darkness'));
     updateArrows(eye, input.yaw, input.pitch);
-    view.render(eye, input.yaw + fx.shakeYaw, input.pitch + fx.shakePitch, sim.targets, dt, sim.orbs, mo.strafeTilt, worldOf(sim));
+    // The shots are drawn against this frame's camera and gun: a gun's shot leaves its barrel.
+    const yaw = input.yaw + fx.shakeYaw, pitch = input.pitch + fx.shakePitch;
+    view.pose(eye, yaw, pitch, mo.strafeTilt);
+    gun.muzzle.getWorldPosition(muzzleW);
+    shots.sync(sim.shots, eyeW.set(eye[0], eye[1], eye[2]), muzzleW);
+    view.render(eye, yaw, pitch, sim.targets, dt, sim.orbs, mo.strafeTilt, worldOf(sim));
   }
 
   let last = performance.now();
@@ -552,6 +571,27 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
         settle(cur, events);
       },
       run: () => ({ ...run.state, prompts: [...run.state.prompts] }),
+      teleport(x, y, z) {
+        me.pos = [x, y, z];
+        me.vel = [0, 0, 0];
+        me.airborne = y > 0;
+        resetMotion(me);
+        syncToSim(me, active().sim.player);
+      },
+      room(n, opts = {}) {
+        if (mode !== 'run') toggleRange();
+        const l = opts.layout;
+        const layout = l === undefined ? undefined : typeof l === 'number' ? LAYOUTS[((l % LAYOUTS.length) + LAYOUTS.length) % LAYOUTS.length] : LAYOUTS.find((x) => x.name === l);
+        if (l !== undefined && !layout) throw new Error(`unknown layout: ${String(l)}`);
+        const mods = opts.modifiers?.map((m) => {
+          if (!MODIFIERS.includes(m as RoomModifier)) throw new Error(`unknown modifier: ${m}`);
+          return m as RoomModifier;
+        });
+        hud.cancelAsk();
+        hud.hideCard();
+        run.debugRoom(n, layout, mods);
+        bannerRoom = -1;
+      },
       die() {
         if (mode !== 'run') toggleRange();
         if (dead()) return;

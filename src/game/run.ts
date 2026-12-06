@@ -346,18 +346,32 @@ export class Run {
     };
   }
 
+  /**
+   * For automated checks (window.__tag.debug.room): drops whatever is building and
+   * starts the fight in `room` now, on `layout` (default: the run's own for that
+   * room) with `mods` (default: the run's own), keeping the gun and pips.
+   */
+  debugRoom(room: number, layout?: Layout, mods?: RoomModifier[]): void {
+    if (this.state.phase === 'dead') return;
+    this.generation++;
+    this.pending = null;
+    this.loadRoom(Math.max(1, Math.trunc(room)), true, layout, mods);
+    this.startFight();
+    this.showHud();
+  }
+
   /** A new sim for `room`: its layout, the player at the start, pips and gun carried over from the last sim. */
-  private loadRoom(room: number, notify = true): void {
+  private loadRoom(room: number, notify = true, forceLayout?: Layout, forceMods?: RoomModifier[]): void {
     const pips = this.sim ? this.sim.player.pips : PLAYER.pips;
     this.state.room = room;
-    this.layout = layoutFor(this.state.seed, room);
+    this.layout = forceLayout ?? layoutFor(this.state.seed, room);
     this.sim = this.deps.makeSim(this.layout, this.state.seed + room);
     this.sim.setRecipe(this.state.recipe);
     const p = this.sim.player;
     p.pos = [...this.layout.playerStart];
     p.vel = [0, 0, 0];
     p.pips = room === 1 ? PLAYER.pips : pips;
-    const mods = modifiersFor(this.state.seed, room);
+    const mods = forceMods ? [...forceMods] : modifiersFor(this.state.seed, room);
     this.state.modifiers = mods;
     this.state.boss = null;
     this.state.combo = 0;
