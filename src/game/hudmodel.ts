@@ -312,3 +312,30 @@ export function adsZoomStep(cur: number, ads: boolean, zoom: number | undefined,
 export function zoomedFov(base: number, kick: number, zoom: number): number {
   return (base + kick) / Math.max(1, zoom);
 }
+
+// ------------------------------------------------------------------ the gun's note
+
+/** What the gun card's note line needs of a recipe (read defensively: any field may be missing or of another shape). */
+type NoteRecipe = { emitter?: { kind?: unknown; chargeS?: unknown }; projectile?: unknown; rules?: unknown; look?: { name?: unknown }; noChange?: unknown; changed?: unknown };
+
+function sameGun(a: NoteRecipe, b: NoteRecipe): boolean {
+  try {
+    const key = (r: NoteRecipe) => JSON.stringify([r.emitter, r.projectile, r.rules, r.look?.name]);
+    return key(a) === key(b);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The note under the gun's description: "no change" after an edit that changed nothing
+ * (the recipe says so itself, `noChange: true` or `changed: false`, or it equals the gun
+ * before), else how a charge gun fires ("hold to charge · release to fire"), else none.
+ */
+export function gunNote(prev: NoteRecipe | null | undefined, next: NoteRecipe | null | undefined, edited: boolean): string {
+  if (!next) return '';
+  const said = next.noChange === true || next.changed === false;
+  if (edited && (said || (prev && sameGun(prev, next)))) return 'no change';
+  if (next.emitter?.kind === 'charge') return 'hold to charge · release to fire';
+  return '';
+}

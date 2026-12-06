@@ -131,6 +131,8 @@ export interface ArenaHud {
 
 export interface GameHud extends Hud {
   readonly arena: ArenaHud;
+  /** The note under the gun's description (hudmodel.gunNote): "no change", "hold to charge · release to fire"; empty hides it. */
+  setGunNote(s: string): void;
   /** The boss died: a big BOSS DEFEATED banner that punches in and fades (Fx.onBossDown; presentation only). */
   bossDefeated(): void;
 }
@@ -235,6 +237,8 @@ export function createHud(root: HTMLElement): GameHud {
   const corner = div(root, 'hud-corner');
   const prompts = div(corner, 'hud-prompts');
   const description = div(corner, 'hud-description');
+  const gunNoteEl = div(corner, 'hud-gunnote');
+  gunNoteEl.hidden = true;
   const readNotes = div(corner, 'hud-readnotes');
   readNotes.hidden = true;
   const health = div(root, 'hud-health');
@@ -628,6 +632,12 @@ export function createHud(root: HTMLElement): GameHud {
     },
     setAmmo(a, mag) { text(ammoNow, String(a)); text(ammoMag, `/${mag}`); },
     setDescription(s) { text(description, s); },
+    setGunNote(s) {
+      text(gunNoteEl, s);
+      gunNoteEl.hidden = s === '';
+      gunNoteEl.classList.toggle('same', s === 'no change');
+      if (s === 'no change') gunNoteEl.animate([{ opacity: 0, transform: 'translateX(-6px)' }, { opacity: 1, transform: 'none' }], { duration: 220 });
+    },
     setReadNotes(notes) {
       const line = notes.join(' · ');
       readNotes.hidden = line === '';

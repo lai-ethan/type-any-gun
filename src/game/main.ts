@@ -58,6 +58,7 @@ import { Fx } from './render/fx';
 import { MultiKill, hitMarkerScale, multiKillName } from './render/feel';
 import { GunView, viewKey } from './render/gunview';
 import { setPlayerTyped } from './render/guntheme';
+import { gunNote } from './hudmodel';
 import { GameScene, type ArenaLayout } from './render/scene';
 import { ShotLayer } from './render/shots';
 import { desperationLook } from './render/flightfx';
@@ -161,9 +162,17 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   const promptsNow = (): readonly string[] => {
     try { return mode === 'range' ? range.prompts : run.state.prompts; } catch { return []; } // not built yet
   };
+  // The gun card's note: "no change" when an edit changed nothing, how a charge gun fires.
+  let noteFrom: Recipe | null = null;
+  let notePrompts = 0;
   const showGun = (r: Recipe) => {
     if (!gunIn) { gunIn = true; showModel(); }
-    setPlayerTyped(r.look.name, promptsNow().join(' '));
+    const prompts = promptsNow();
+    setPlayerTyped(r.look.name, prompts.join(' '));
+    const edited = prompts.length > notePrompts && notePrompts > 0;
+    hud.setGunNote(gunNote(noteFrom, r, edited));
+    noteFrom = r;
+    notePrompts = prompts.length;
     // Keyed by everything the view shows (family, payload theme, colours): an edit always rebuilds the hand.
     const key = viewKey(r);
     if (key !== shownKey || apart) gun.build(r.look, r.emitter, r);
