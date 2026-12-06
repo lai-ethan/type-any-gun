@@ -1,0 +1,91 @@
+// The difficulty curve's two ends: the run's first room is a gentle opener (no
+// elites or mini-bosses, few enemies, only chasers and shooters), and the bosses'
+// hp climbs ×2.2 then ×1.8 (it was 2250 → 10080 → 25272: ×4.5 then ×2.5).
+
+import { describe, expect, it } from 'vitest';
+import { ACTS, BOSS_BASE_HP, BOSS_HP_PER_ROOM, bossHp, composeRoom, type RosterKind } from '../../../src/game/progress/acts';
+import { DAILY_TWISTS } from '../../../src/game/progress/daily';
+import { MAX_TIER } from '../../../src/game/progress/difficulty';
+import { makeRng } from '../../../src/game/progress/rng';
+import { roomSetup, startRun } from '../../../src/game/progress/runstate';
+import { Run } from '../../../src/game/run';
+import { ENEMY_STATS, HP_PER_ROOM } from '../../../src/sim/enemies';
+import { DT } from '../../../src/sim/sim';
+import { fakeHud, fakeInterpreter, makeSim } from '../fakes';
+
+const OPENER_KINDS: ReadonlySet<RosterKind> = new Set(['chaser', 'shooter']);
+/** The opener sends at most this many enemies. */
+const OPENER_MAX_UNITS = 9;
+
+describe('room 1 is a gentle opener', () => {
+  it('composeRoom at act I step 0: no elites or mini-bosses, no snipers, chasers and shooters only, few of them — even under every threat and elite bonus', () => {
+    for (let seed = 0; seed < 2000; seed++) {
+      for (const [threatMul, eliteChanceAdd] of [[1, 0], [1.25, 0.3], [0.8, 0.15]] as const) {
+        const plan = composeRoom(makeRng(seed), { act: 1, step: 0, node: 'fight', threatMul, eliteChanceAdd, affixChanceAdd: 1 });
+        const why = `seed ${seed} ×${threatMul} +${eliteChanceAdd}: ${JSON.stringify(plan.rows)}`;
+        expect(plan.elites, why).toBe(0);
+        expect(plan.minibosses, why).toBe(0);
+        expect(plan.units, why).toBeLessThanOrEqual(OPENER_MAX_UNITS);
+        expect(plan.units, why).toBeGreaterThanOrEqual(4);
+        for (const r of plan.rows) {
+          expect(OPENER_KINDS.has(r.kind), why).toBe(true);
+          expect(r.rank, why).toBeUndefined();
+          expect(r.affix, why).toBeUndefined();
+        }
+      }
+    }
+  });
+
+  it('the first room of every run (any tier, any daily twist) is that opener', () => {
+    for (let seed = 1; seed <= 300; seed++) {
+      for (const tier of [0, 3, MAX_TIER]) {
+        let p = startRun({ seed, tier });
+        p = { ...p, path: [p.map.steps[0]![0]!.id], node: p.map.steps[0]![0]!, phase: 'room' };
+        const s = roomSetup(p);
+        expect(s.plan.elites + s.plan.minibosses, `seed ${seed} tier ${tier}`).toBe(0);
+        expect(s.plan.units, `seed ${seed} tier ${tier}`).toBeLessThanOrEqual(OPENER_MAX_UNITS);
+      }
+    }
+    // Every daily twist, through a date that rolls it.
+    const seen = new Set<string>();
+    for (let d = 1; d <= 28 && seen.size < DAILY_TWISTS.length; d++) {
+      const date = `2026-02-${String(d).padStart(2, '0')}`;
+      let p = startRun({ seed: 0, daily: date });
+      seen.add(p.twist!);
+      if (p.phase !== 'map') continue;
+      p = { ...p, path: [p.map.steps[0]![0]!.id], node: p.map.steps[0]![0]!, phase: 'room' };
+      const s = roomSetup(p);
+      expect(s.plan.elites + s.plan.minibosses, `${date} (${p.twist})`).toBe(0);
+    }
+  });
+});
+
+describe('boss hp', () => {
+  it('restates the sim\'s boss hp and room scaling', () => {
+    expect(BOSS_BASE_HP).toBe(ENEMY_STATS.boss.hp);
+    expect(BOSS_HP_PER_ROOM).toBe(HP_PER_ROOM);
+  });
+
+  it('climbs about ×2.2 from act I to II and ×1.8 from II to III (it was ×4.5 and ×2.5)', () => {
+    const [a, b, c] = ACTS.map((act) => bossHp(act));
+    expect(a).toBe(2250);
+    expect(b! / a!).toBeGreaterThan(2.1);
+    expect(b! / a!).toBeLessThan(2.3);
+    expect(c! / b!).toBeGreaterThan(1.7);
+    expect(c! / b!).toBeLessThan(1.9);
+  });
+
+  it('the boss the run spawns has that hp', async () => {
+    for (const act of ACTS) {
+      const run = new Run({ hud: fakeHud(), interpretDeps: {}, makeSim, interpret: fakeInterpreter().fn, calibrate: (r) => r });
+      await run.start(5, 0);
+      await run.answer('a pistol');
+      run.debugJump(act, 'boss');
+      run.sim.player.invulnS = 1e9;
+      for (let i = 0; i < Math.ceil(1.5 / DT); i++) { run.onSimEvents(run.sim.step({ held: false, pressed: false, reload: false })); run.update(); }
+      const boss = run.sim.targets.find((t) => t.kind === 'boss' && t.alive);
+      expect(boss, `act ${act}`).toBeDefined();
+      expect(boss!.maxHp, `act ${act}`).toBeCloseTo(bossHp(act), 0);
+    }
+  });
+});

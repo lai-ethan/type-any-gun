@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  ACTS, ACT_SPECS, AFFIXES, BIOMES, BOSSES, LIVE_CAP, MAX_ROOM_UNITS, MAX_SWARM_GROUPS, ROSTER_KINDS, SPLIT_COUNT, STEPS_PER_ACT, SWARM_GROUP,
+  bossHp, ACTS, ACT_SPECS, AFFIXES, BIOMES, BOSSES, LIVE_CAP, MAX_ROOM_UNITS, MAX_SWARM_GROUPS, ROSTER_KINDS, SPLIT_COUNT, STEPS_PER_ACT, SWARM_GROUP,
   actBudget, bossFor, bossPhaseAt, composeRoom, roomThreat, scalingRoom, unitsOf, unitsPerWave, type CombatNode, type RoomPlan,
 } from '../../../src/game/progress/acts';
 import { CLAMPS, TELL_MIN_S } from '../../../src/game/progress/mods';
@@ -89,9 +89,11 @@ describe('composeRoom', () => {
     expect(avg(3, (p) => p.elites)).toBeGreaterThan(avg(1, (p) => p.elites));
     expect(avg(3, heavy)).toBeGreaterThan(avg(1, heavy) * 1.5);
     expect(avg(3, (p) => p.units)).toBeLessThanOrEqual(MAX_ROOM_UNITS);
-    // Rooms are not empty either: act 1 step 0 has at least 8 enemies on average.
+    // Rooms are not empty either: act 1 step 0 (the gentle opener) has at least 5 enemies on average, step 1 at least 8.
     const first = all.filter((x) => x.act === 1 && x.node === 'fight' && x.step === 0).map((x) => x.plan.units);
-    expect(first.reduce((a, b) => a + b, 0) / first.length).toBeGreaterThanOrEqual(8);
+    expect(first.reduce((a, b) => a + b, 0) / first.length).toBeGreaterThanOrEqual(5);
+    const second = all.filter((x) => x.act === 1 && x.node === 'fight' && x.step === 1).map((x) => x.plan.units);
+    expect(second.reduce((a, b) => a + b, 0) / second.length).toBeGreaterThanOrEqual(8);
   });
 
   it('elite rooms always have a mini-boss, closing the room; act 1 has no affixes', () => {
@@ -183,8 +185,9 @@ describe('bosses', () => {
   });
 
   it('later bosses are tougher', () => {
-    expect(bossFor(2).hpMul).toBeGreaterThan(bossFor(1).hpMul);
-    expect(bossFor(3).hpMul).toBeGreaterThan(bossFor(2).hpMul);
+    // The act's enemy hp and the room scaling carry most of it (hpMul alone may fall): the hp itself rises.
+    expect(bossHp(2)).toBeGreaterThan(bossHp(1));
+    expect(bossHp(3)).toBeGreaterThan(bossHp(2));
   });
 
   it('bossPhaseAt only rises', () => {

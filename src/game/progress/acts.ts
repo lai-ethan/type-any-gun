@@ -219,8 +219,16 @@ export const WAVE_GAP_S = 7;
 export function roomThreat(o: ComposeOptions): number {
   const a = ACT_SPECS[o.act];
   const step = Math.max(0, Math.min(STEPS_PER_ACT, Math.trunc(o.step)));
-  return (a.threat0 + a.threatPerStep * step) * NODE_THREAT[o.node] * (o.threatMul ?? 1);
+  const t = (a.threat0 + a.threatPerStep * step) * NODE_THREAT[o.node] * (o.threatMul ?? 1);
+  return isOpener(o) ? Math.min(OPENER_THREAT, t) : t;
 }
+
+/** The run's first room (act 1, step 0): at most this many threat points (12 → about 7 enemies). */
+export const OPENER_THREAT = 9;
+/** The only kinds the first room sends. */
+export const OPENER_KINDS: readonly RosterKind[] = ['chaser', 'shooter'];
+/** True for the run's first room: act 1 step 0 (always a Fight, the tutorial room). */
+export const isOpener = (o: Pick<ComposeOptions, 'act' | 'step' | 'node'>): boolean => o.act === 1 && Math.trunc(o.step) === 0 && o.node === 'fight';
 
 /**
  * Buys a room with threat points: kinds by the act's roster weight, elites by
@@ -231,8 +239,10 @@ export function roomThreat(o: ComposeOptions): number {
 export function composeRoom(rng: Rng, o: ComposeOptions): RoomPlan {
   const spec = ACT_SPECS[o.act];
   const step = Math.max(0, Math.min(STEPS_PER_ACT, Math.trunc(o.step)));
+  // The run's first room teaches: plain chasers and shooters, fewer of them, whatever the tier or twist.
+  const opener = isOpener(o);
   let budget = roomThreat(o);
-  const eliteShare = Math.min(0.45, spec.eliteShare + 0.01 * step + (o.eliteChanceAdd ?? 0) + (o.node === 'elite' ? 0.1 : 0));
+  const eliteShare = opener ? 0 : Math.min(0.45, spec.eliteShare + 0.01 * step + (o.eliteChanceAdd ?? 0) + (o.node === 'elite' ? 0.1 : 0));
   const affixChance = Math.min(1, spec.affixChance + (o.affixChanceAdd ?? 0));
   type Pick = { kind: RosterKind; rank?: 'elite' | 'miniboss'; affix?: Affix };
   const picks: Pick[] = [];
@@ -246,7 +256,7 @@ export function composeRoom(rng: Rng, o: ComposeOptions): RoomPlan {
     return ok.length ? ok[Math.floor(rng.next() * ok.length)] : undefined;
   };
 
-  const wantsMiniboss = o.node === 'elite' || (o.node === 'fight' && step >= 4 && o.act >= 2 && rng.next() < 0.5);
+  const wantsMiniboss = !opener && (o.node === 'elite' || (o.node === 'fight' && step >= 4 && o.act >= 2 && rng.next() < 0.5));
   if (wantsMiniboss) {
     // A mini-boss the room can afford (an early elite room cannot pay for a charger's).
     const fit = spec.minibosses.filter((k) => THREAT[k] * MINIBOSS_THREAT <= budget + 1.5);
@@ -259,7 +269,7 @@ export function composeRoom(rng: Rng, o: ComposeOptions): RoomPlan {
     budget -= cost;
   }
 
-  const kinds = ROSTER_KINDS.filter((k) => (spec.roster[k] ?? 0) > 0 && step >= (spec.intro?.[k] ?? 0));
+  const kinds = ROSTER_KINDS.filter((k) => (spec.roster[k] ?? 0) > 0 && step >= (spec.intro?.[k] ?? 0) && (!opener || OPENER_KINDS.includes(k)));
   // A boss calls its own adds: its escorts get one swarm group at most.
   const maxSwarm = o.node === 'boss' ? 1 : MAX_SWARM_GROUPS;
   for (let guard = 0; guard < 200 && budget > 0.5; guard++) {
@@ -361,7 +371,7 @@ export interface BossSpec {
   /** HUD subtitle. */
   title: string;
   act: ActNumber;
-  /** × ENEMY_STATS.boss.hp (1500) at the sim's scaling room. */
+  /** × ENEMY_STATS.boss.hp (1500) at the sim's scaling room and the act's enemyHpMul (bossHp). */
   hpMul: number;
   speed: number;
   radius: number;
@@ -401,7 +411,8 @@ export const BOSSES: readonly BossSpec[] = [
     ],
   },
   {
-    id: 'lamplighter', name: 'The Lamplighter', title: 'Tender of the Works', act: 2, hpMul: 1.6, speed: 4, radius: 1.3, arena: 'bastion',
+    // hpMul 0.79: 1500 × 0.79 × 2.1 (room 12) × 2 (act II enemy hp) = 4977, ×2.2 the Warden (it was 1.6: 10080, ×4.5).
+    id: 'lamplighter', name: 'The Lamplighter', title: 'Tender of the Works', act: 2, hpMul: 0.79, speed: 4, radius: 1.3, arena: 'bastion',
     weakPoint: 'the lantern it carries (crit ×1.5; hitting it during Lantern Toss staggers it for 1.5 s)',
     notes: 'A walking boss that controls space with fire. It moves between the arena’s quadrants, leaves burning trails, '
       + 'and lobs mortars whose landing circles are drawn first. Burning ground uses the existing hazard tiles (lava kind, '
@@ -427,7 +438,8 @@ export const BOSSES: readonly BossSpec[] = [
     ],
   },
   {
-    id: 'foundry-mind', name: 'The Foundry Mind', title: 'Heart of the Core', act: 3, hpMul: 2.4, speed: 0, radius: 2.2, arena: 'caldera',
+    // hpMul 0.85: 1500 × 0.85 × 2.7 (room 18) × 2.6 (act III enemy hp) = 8951, ×1.8 the Lamplighter (it was 2.4: 25272).
+    id: 'foundry-mind', name: 'The Foundry Mind', title: 'Heart of the Core', act: 3, hpMul: 0.85, speed: 0, radius: 2.2, arena: 'caldera',
     weakPoint: 'the core, exposed only while an arm is down or during Overload (crit ×1.5; armored otherwise: 50% less damage)',
     notes: 'A stationary core with two arm turrets (separate targets, 25% of boss hp each). Destroying an arm exposes the core '
       + 'for 6 s and removes that arm’s patterns until the next phase rebuilds it. Phase 3 shrinks the safe floor: the outer '
@@ -454,6 +466,19 @@ export const BOSSES: readonly BossSpec[] = [
   },
 ];
 export const BOSS_BY_ID: ReadonlyMap<string, BossSpec> = new Map(BOSSES.map((b) => [b.id, b]));
+
+/** The sim's boss hp (sim/enemies.ts ENEMY_STATS.boss.hp) and its per-room scaling (HP_PER_ROOM), restated (a test checks them). */
+export const BOSS_BASE_HP = 1500;
+export const BOSS_HP_PER_ROOM = 0.1;
+
+/**
+ * The act's boss max hp before RunMods (tier, perks): base × hpMul × the room scaling at the boss's
+ * scalingRoom × the act's enemyHpMul. Act I 2250, II ≈ 4980 (×2.2), III ≈ 8950 (×1.8).
+ */
+export function bossHp(act: ActNumber): number {
+  const room = scalingRoom(act, STEPS_PER_ACT);
+  return BOSS_BASE_HP * bossFor(act).hpMul * (1 + BOSS_HP_PER_ROOM * (room - 1)) * ACT_SPECS[act].enemyHpMul;
+}
 
 /** The boss of act `act`. */
 export function bossFor(act: ActNumber): BossSpec {
