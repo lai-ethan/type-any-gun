@@ -1,6 +1,6 @@
 // Keyboard and mouse for the game: WASD move, Space jump, C or V crouch
 // (slide when fast), Shift dash, mouse look under pointer lock, left button
-// fires, R reloads. Edge-triggered inputs (fire press, dash, reload) and a jump
+// fires, right button aims down sights, R reloads. Edge-triggered inputs (fire press, dash, reload) and a jump
 // tap are held until a sim step consumes them, so a quick tap between two steps
 // is never lost.
 
@@ -23,6 +23,8 @@ export class Input {
   private yawDelta = 0;
   private readonly keys = new Set<string>();
   private mouseDown = false;
+  /** Right button held: aiming down sights. */
+  private adsDown = false;
   private pressed = false;
   private dash = false;
   private reload = false;
@@ -44,11 +46,17 @@ export class Input {
     window.addEventListener('keyup', (e) => { this.keys.delete(e.code); });
     window.addEventListener('blur', () => this.clear());
     target.addEventListener('mousedown', (e) => {
+      if (e.button === 2 && this.enabled()) { this.adsDown = true; return; }
       if (e.button !== 0 || !this.enabled()) return;
       this.mouseDown = true;
       this.pressed = true;
     });
-    window.addEventListener('mouseup', (e) => { if (e.button === 0) this.mouseDown = false; });
+    window.addEventListener('mouseup', (e) => {
+      if (e.button === 0) this.mouseDown = false;
+      if (e.button === 2) this.adsDown = false;
+    });
+    // The right button aims: no context menu over the game.
+    target.addEventListener('contextmenu', (e) => e.preventDefault());
     window.addEventListener('mousemove', (e) => {
       if (document.pointerLockElement !== this.target || !this.enabled()) return;
       const dy = e.movementX * LOOK_SENSITIVITY;
@@ -62,6 +70,7 @@ export class Input {
   clear(): void {
     this.keys.clear();
     this.mouseDown = false;
+    this.adsDown = false;
     this.pressed = false;
     this.dash = false;
     this.reload = false;
@@ -91,9 +100,15 @@ export class Input {
     f.held = this.mouseDown;
     f.pressed = this.pressed;
     f.reload = this.reload;
+    f.ads = this.adsDown;
     this.pressed = false;
     this.reload = false;
     return f;
+  }
+
+  /** Aiming down sights now (right button held). */
+  get ads(): boolean {
+    return this.adsDown;
   }
 
   takeYawDelta(): number {

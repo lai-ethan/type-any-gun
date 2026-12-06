@@ -25,27 +25,28 @@ import type { InterpretDeps, InterpretResult } from '../interpret/index';
 import { DEFAULT_MODEL, loadModel, webgpuAvailable } from '../interpret/model';
 import type { Recipe } from '../recipe/schema';
 import { DT, Sim, THROW_UP_SPEED, shotGravity, shotLife } from '../sim/sim';
-import { ENEMY_KINDS, MAX_PIPS, kindOf, spawnEnemy, type SpawnKind } from '../sim/enemies';
+import { MAX_PIPS, kindOf } from '../sim/enemies';
+import { activeBuffs } from '../sim/buffs';
 import type { FireInput, PlayerState, SimEvent, Vec3 } from '../sim/types';
 import { worldOf } from '../sim/world';
 import { cardElement } from './card';
 import { createHud, emptyFrame } from './hud';
 import {
-  ARROW_ENEMIES, comboMilestone, coneRadiusPx, coolHeat, crosshairGap, crosshairShape, fireHeat, hurtAngle, killLine, lobLandingNdcY,
-  reloadProgress, screenPoint, toastFor, type ScreenPoint,
+  ARROW_ENEMIES, adsZoomStep, buffLine, comboMilestone, coneRadiusPx, coolHeat, crosshairGap, crosshairShape, fireHeat, hurtAngle, killLine, lobLandingNdcY,
+  modelStatusLine, reloadProgress, screenPoint, toastFor, zoomedFov, type ModelState, type ScreenPoint,
 } from './hudmodel';
 import { Input, PITCH_LIMIT } from './input';
 import { PLAYER, motionOf, resetMotion, stepPlayer, syncToSim, type MoveInput } from './player';
 import { Range } from './range';
 import { ARENA_BOUNDS, LAYOUTS, MODIFIERS, MODIFIER_INFO, RANGE_LAYOUT, WALL_HEIGHT, isBossRoom, wavesFor, type Layout, type RoomModifier, type WaveEntry } from './rooms';
 import { COMBO_WINDOW_S, FIRST_GUN_LABEL, Run, comboMultiplier } from './run';
-import { overrideInput, type DebugInput, type Mode } from './tag';
+import { debugSpawn, overrideInput, type DebugInput, type Mode } from './tag';
 import { Audio as GunAudio } from './render/audio';
 import { Fx } from './render/fx';
 import { MultiKill, hitMarkerScale, multiKillName } from './render/feel';
 import { GunView } from './render/gunview';
 import { gunLayout } from './render/gunparts';
-import { GameScene, type ArenaLayout } from './render/scene';
+import { FOV, GameScene, type ArenaLayout } from './render/scene';
 import { ShotLayer } from './render/shots';
 import { desperationLook } from './render/flightfx';
 import { CamFeel } from './render/camfeel';
@@ -104,12 +105,19 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   const locked = () => document.pointerLockElement === canvas;
   const paused = () => hud.asking || (!debugPlay && (!locked() || !focused));
   const input = new Input(canvas, () => !paused());
+  /** The view's zoom from aiming down sights (1 = none). */
+  let adsZoom = 1;
 
   // The gun in hand, by its part layout: a new room (or a scaled copy of the same gun)
   // keeps it in hand instead of throwing it away and flying the same parts back in.
   let shownKey = '';
   let apart = false;
+  // The model's status shows only until the first gun is in hand (hudmodel.modelStatusLine): never stuck.
+  let modelState: ModelState = { kind: 'failed' };
+  let gunIn = false;
+  const showModel = () => hud.setModelStatus(modelStatusLine(modelState, gunIn));
   const showGun = (r: Recipe) => {
+    if (!gunIn) { gunIn = true; showModel(); }
     const key = JSON.stringify(gunLayout(r.look, r.emitter));
     if (key !== shownKey || apart) gun.build(r.look, r.emitter, r);
     shownKey = key;
@@ -533,6 +541,16 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     camFeel.step(dt, mo, me.vel[0] * Math.cos(input.yaw) - me.vel[2] * Math.sin(input.yaw));
     eye[0] = me.pos[0] + s.x; eye[1] = me.pos[1] + PLAYER.eyeHeight + mo.eyeOffset + camFeel.drop + s.y; eye[2] = me.pos[2] + s.z;
     view.setFovKick(Math.max(mo.fovKick, camFeel.fov));
+    // Aiming down sights with a scoped gun (Emitter.zoom) narrows the view on top of the speed kick.
+    adsZoom = adsZoomStep(adsZoom, input.ads && !dead(), sim.recipe.emitter.zoom, dt);
+    const fovNow = zoomedFov(FOV, Math.max(0, Math.min(20, Math.max(mo.fovKick, camFeel.fov))), adsZoom);
+    if (Math.abs(view.camera.fov - fovNow) > 0.01) { view.camera.fov = fovNow; view.camera.updateProjectionMatrix(); }
+    // Running buffs and boosts, seconds left.
+    const timers: { name: string; s: number }[] = activeBuffs(sim);
+    if (sim.damageBoostS > 0) timers.push({ name: 'damage', s: sim.damageBoostS });
+    if (sim.rateBoostS > 0) timers.push({ name: 'rapid', s: sim.rateBoostS });
+    if (sim.player.shieldS > 0) timers.push({ name: 'shield', s: sim.player.shieldS });
+    hud.setBuffs(buffLine(timers));
     speedLines.update(dt, dead() ? 0 : camFeel.lines, mo.hSpeed, Math.tan((view.camera.fov * Math.PI) / 360), view.camera.aspect);
     view.setDarkness(mode === 'run' && run.state.modifiers.includes('darkness'));
     updateArrows(eye, input.yaw, input.pitch);
@@ -604,13 +622,14 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
 
   // Boot: the model in the background, the run asking for the first gun.
   if (DEFAULT_MODEL && webgpuAvailable()) {
-    hud.setModelStatus('model: starting');
-    loadModel(DEFAULT_MODEL, (f) => hud.setModelStatus(`model: loading ${Math.round(f * 100)}%`)).then(
-      (m) => { interpretDeps.model = m; hud.setModelStatus('model ready'); },
-      () => hud.setModelStatus('matcher only'),
+    modelState = { kind: 'loading', f: 0 };
+    showModel();
+    loadModel(DEFAULT_MODEL, (f) => { modelState = { kind: 'loading', f }; showModel(); }).then(
+      (m) => { interpretDeps.model = m; modelState = { kind: 'ready' }; showModel(); },
+      () => { modelState = { kind: 'failed' }; showModel(); },
     );
   } else {
-    hud.setModelStatus('matcher only');
+    showModel();
   }
 
   window.__tag = {
@@ -631,9 +650,8 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
         if (!i || i.fire === undefined) debugFireWasDown = false;
       },
       frames,
-      spawn(kind, x, z, room = 1) {
-        if (!ENEMY_KINDS.includes(kind as SpawnKind)) throw new Error(`unknown enemy kind: ${kind}`);
-        return spawnEnemy(active().sim, kind as SpawnKind, [x, 0, z], room);
+      spawn(kind, x, z, room = 1, rank) {
+        return debugSpawn(active().sim, kind, x, z, room, rank);
       },
       killAll() {
         const cur = active();

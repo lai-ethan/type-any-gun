@@ -24,6 +24,7 @@ export function fakeHud(): FakeHud {
     setDescription(s) { h.description = s; },
     setReadNotes(notes) { h.readNotes = [...notes]; },
     setModelStatus() {},
+    setBuffs() {},
     setPaused() {},
     showCard() {},
     hideCard() {},

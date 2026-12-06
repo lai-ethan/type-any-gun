@@ -42,6 +42,8 @@ export interface Hud {
   /** One muted line under the description: how words outside the lexicon were read ("frigid → ice"); empty hides it. */
   setReadNotes(notes: readonly string[]): void;
   setModelStatus(s: string): void;
+  /** One muted row of running buffs with seconds left ("magnet 13s · speed 4s", hudmodel.buffLine); empty hides it. */
+  setBuffs(line: string): void;
   /** Shows or hides the pause notice (null hides it). */
   setPaused(message: string | null): void;
   /** Shows `el` in a centred card; replaces any card shown before. */
@@ -156,6 +158,8 @@ export function createHud(root: HTMLElement): GameHud {
   const enemies = div(topLeft, 'hud-enemies');
   const wave = div(topLeft, 'hud-wave');
   const model = div(topLeft, 'hud-model');
+  const buffs = div(topLeft, 'hud-buffs');
+  buffs.hidden = true;
 
   // Top centre.
   const banner = div(root, 'hud-banner');
@@ -589,7 +593,14 @@ export function createHud(root: HTMLElement): GameHud {
       readNotes.hidden = line === '';
       text(readNotes, line);
     },
-    setModelStatus(s) { text(model, s); },
+    setModelStatus(s) {
+      model.hidden = s === '';
+      text(model, s);
+    },
+    setBuffs(line) {
+      buffs.hidden = line === '';
+      text(buffs, line);
+    },
     setPaused(message) {
       paused.hidden = message === null;
       text(paused, message ?? '');

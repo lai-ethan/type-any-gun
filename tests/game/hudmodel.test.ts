@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   CROSS_MAX_PX, CROSS_MIN_PX, ENEMY_NAMES, FEED_LIFE_S, FEED_MAX, KillFeed, comboMilestone, coolHeat, crosshairGap, feedText,
-  fireHeat, hurtAngle, killLine, reloadProgress, screenPoint, toastFor, viewSpace, type ScreenPoint,
+  adsZoomStep, buffLine, fireHeat, hurtAngle, killLine, modelStatusLine, reloadProgress, screenPoint, toastFor, viewSpace, zoomedFov, type ScreenPoint,
 } from '../../src/game/hudmodel';
 import { ENEMY_KINDS } from '../../src/sim/enemies';
 import type { Vec3 } from '../../src/sim/types';
@@ -139,5 +139,41 @@ describe('combo and toasts', () => {
     expect(reloadProgress(0, 2)).toBe(-1);
     expect(reloadProgress(2, 2)).toBe(0);
     expect(reloadProgress(0.5, 2)).toBeCloseTo(0.75, 9);
+  });
+});
+
+describe('model status and buff timers', () => {
+  it('the model line shows loading only until the first gun is in, then nothing; never stuck', () => {
+    expect(modelStatusLine({ kind: 'loading', f: 0.42 }, false)).toBe('model: loading 42%');
+    expect(modelStatusLine({ kind: 'loading', f: 0.42 }, true)).toBe('');
+    expect(modelStatusLine({ kind: 'ready' }, false)).toBe('model ready');
+    expect(modelStatusLine({ kind: 'ready' }, true)).toBe('');
+    expect(modelStatusLine({ kind: 'failed' }, false)).toBe('matcher only');
+    expect(modelStatusLine({ kind: 'failed' }, true)).toBe('');
+  });
+
+  it('the buff row lists what runs, longest first, in whole seconds; empty when nothing runs', () => {
+    expect(buffLine([])).toBe('');
+    expect(buffLine([{ name: 'speed', s: 3.2 }, { name: 'magnet', s: 12.01 }])).toBe('magnet 13s · speed 4s');
+    expect(buffLine([{ name: 'infiniteAmmo', s: 0.4 }])).toBe('infinite ammo 1s');
+  });
+});
+
+describe('aiming down sights', () => {
+  it('a scoped gun eases the view to its zoom while ADS is held and back when let go; an unscoped gun never zooms', () => {
+    let z = 1;
+    for (let i = 0; i < 60; i++) z = adsZoomStep(z, true, 3, 1 / 60);
+    expect(z).toBeGreaterThan(2.9);
+    expect(z).toBeLessThanOrEqual(3);
+    for (let i = 0; i < 60; i++) z = adsZoomStep(z, false, 3, 1 / 60);
+    expect(z).toBeLessThan(1.1);
+    expect(z).toBeGreaterThanOrEqual(1);
+    expect(adsZoomStep(1, true, 1, 1 / 60)).toBe(1);
+    expect(adsZoomStep(1, true, undefined, 1 / 60)).toBe(1);
+  });
+
+  it('the zoomed field of view divides the view (and its speed kick) by the zoom', () => {
+    expect(zoomedFov(80, 0, 1)).toBe(80);
+    expect(zoomedFov(80, 10, 2)).toBe(45);
   });
 });

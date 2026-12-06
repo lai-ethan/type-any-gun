@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { overrideInput } from '../../src/game/tag';
+import { debugSpawn, overrideInput } from '../../src/game/tag';
+import { kindOf } from '../../src/sim/enemies';
+import { Sim } from '../../src/sim/sim';
 import type { MoveInput } from '../../src/game/player';
-import type { FireInput } from '../../src/sim/types';
+import type { FireInput, Vec3 } from '../../src/sim/types';
 
 const move = (): MoveInput => ({ fwd: 0, right: 0, jump: false, dash: false, yaw: 0, pitch: 0 });
 const fire = (): FireInput => ({ held: false, pressed: false, reload: false });
@@ -20,5 +22,35 @@ describe('overrideInput', () => {
     expect(overrideInput({ fire: true }, move(), f2, true)).toBe(true);
     expect(f2).toMatchObject({ held: true, pressed: false });
     expect(overrideInput({ fire: false }, move(), fire(), true)).toBe(false);
+  });
+});
+
+describe('debug.spawn', () => {
+  const BOUNDS = { min: [-20, 0, -20] as Vec3, max: [20, 8, 20] as Vec3 };
+  const fresh = () => new Sim({ seed: 1, bounds: BOUNDS, solids: [] });
+
+  it('spawns any enemy kind, ranked when asked (elite, miniboss)', () => {
+    const s = fresh();
+    const id = debugSpawn(s, 'shooter', 3, 4, 2, 'elite');
+    const t = s.targets.find((x) => x.id === id)!;
+    expect(kindOf(t)).toBe('shooter');
+    expect(t.rank).toBe('elite');
+    const mid = debugSpawn(s, 'chaser', 0, 5, 1, 'miniboss');
+    const m = s.targets.find((x) => x.id === mid)!;
+    expect(m.rank).toBe('miniboss');
+  });
+
+  it('spawns a range dummy for "dummy"', () => {
+    const s = fresh();
+    const id = debugSpawn(s, 'dummy', 1, 2);
+    const t = s.targets.find((x) => x.id === id)!;
+    expect(t.kind).toBe('dummy');
+    expect(t.pos[0]).toBe(1);
+    expect(t.pos[2]).toBe(2);
+  });
+
+  it('names what it does not know', () => {
+    expect(() => debugSpawn(fresh(), 'dragon', 0, 0)).toThrow(/unknown enemy kind: dragon/);
+    expect(() => debugSpawn(fresh(), 'chaser', 0, 0, 1, 'legendary')).toThrow(/unknown rank: legendary/);
   });
 });

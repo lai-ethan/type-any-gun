@@ -266,3 +266,44 @@ export function lobLandingNdcY(speed: number, up: number, g: number, pitch: numb
   if (!(fwd > 0.05)) return NaN;
   return Math.min(0, upv / (fwd * Math.tan((fovDeg * Math.PI) / 360)));
 }
+
+// ---------------------------------------------------------------- model status, buff timers
+
+export type ModelState = { kind: 'loading'; f: number } | { kind: 'ready' } | { kind: 'failed' };
+
+/**
+ * The top-left model line: loading progress (or ready / matcher only) only until the first gun is
+ * in hand; after that nothing, so it is never stuck on screen all session.
+ */
+export function modelStatusLine(m: ModelState, gunIn: boolean): string {
+  if (gunIn) return '';
+  if (m.kind === 'loading') return `model: loading ${Math.round(m.f * 100)}%`;
+  return m.kind === 'ready' ? 'model ready' : 'matcher only';
+}
+
+/** Names the buff row uses where the sim's differs ("infiniteAmmo" → "infinite ammo"). */
+const BUFF_LABELS: Record<string, string> = {
+  infiniteAmmo: 'infinite ammo', lowGrav: 'low gravity', gravityWorld: 'low gravity', freezeTime: 'time stop', invis: 'invisible',
+};
+
+/** One muted row of running buffs: "magnet 13s · speed 4s", longest first, seconds rounded up. */
+export function buffLine(buffs: readonly { name: string; s: number }[]): string {
+  return [...buffs].sort((a, b) => b.s - a.s).map((b) => `${BUFF_LABELS[b.name] ?? b.name} ${Math.ceil(b.s - 1e-6)}s`).join(' · ');
+}
+
+// ---------------------------------------------------------------- aiming down sights
+
+/** How fast the view eases toward its zoom, per second (about 0.25 s to settle). */
+export const ADS_EASE = 14;
+
+/** The view's zoom after one frame: toward the gun's `zoom` (Emitter.zoom, 1-4) while ADS is held, else toward 1. */
+export function adsZoomStep(cur: number, ads: boolean, zoom: number | undefined, dt: number): number {
+  const target = ads && zoom !== undefined && zoom > 1 ? zoom : 1;
+  const next = cur + (target - cur) * (1 - Math.exp(-ADS_EASE * dt));
+  return Math.abs(next - target) < 1e-3 ? target : next;
+}
+
+/** The camera's field of view for a base, a speed kick (degrees) and a zoom. */
+export function zoomedFov(base: number, kick: number, zoom: number): number {
+  return (base + kick) / Math.max(1, zoom);
+}
