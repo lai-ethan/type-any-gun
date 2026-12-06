@@ -149,3 +149,29 @@ describe('zone ring opacity (D4)', () => {
     expect(zoneOpacity(-0.1)).toBe(0);
   });
 });
+
+describe('explosions never flood the screen', () => {
+  it('a point-blank blast is drawn no wider than BLAST_MAX_ANGLE, a far one still boosted', async () => {
+    const { blastDrawScale, BLAST_MAX_ANGLE, BLAST_FLASH_S } = await import('../../src/game/render/feel');
+    for (const r of [0.5, 1.5, 3, 6]) {
+      for (const d of [0.5, 1, 2, 4, 8]) {
+        const drawn = r * blastDrawScale(r, d);
+        // Its angular radius stays under the cap, unless the quarter-size floor holds it (it still reads as a blast).
+        if (blastDrawScale(r, d) > 0.25) expect(drawn / d, `${r} @ ${d}`).toBeLessThanOrEqual(BLAST_MAX_ANGLE + 1e-9);
+      }
+    }
+    expect(blastDrawScale(1, 30)).toBeGreaterThan(1);
+    expect(BLAST_FLASH_S).toBeLessThanOrEqual(0.1);
+  });
+
+  it('overlapping blasts share a budget and the stack dims instead of whiting out', async () => {
+    const { blastBudget, puffCrowdFade, PUFF_PEAK, puffNearFade } = await import('../../src/game/render/feel');
+    expect(blastBudget(0)).toBe(1);
+    expect(blastBudget(80)).toBeLessThan(0.6);
+    expect(blastBudget(1000)).toBe(0.25);
+    expect(puffCrowdFade(10)).toBe(1);
+    // A hundred live puffs together add up to no more than ~60 at full strength.
+    expect(100 * puffCrowdFade(100) * PUFF_PEAK).toBeLessThan(60 * 0.8 + 1e-9);
+    expect(puffNearFade(-2)).toBeLessThanOrEqual(0.05);
+  });
+});

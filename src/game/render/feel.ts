@@ -70,9 +70,9 @@ export function closeFade(surfaceDist: number): number {
 }
 
 /** A fireball puff whose surface is this far (m) or more from the eye is drawn at full strength. */
-export const PUFF_NEAR_M = 2.5;
+export const PUFF_NEAR_M = 4;
 /** Strength of a puff the eye is inside (additive puffs stacked over the camera white out the screen). */
-export const PUFF_INSIDE = 0.15;
+export const PUFF_INSIDE = 0.05;
 
 /**
  * Brightness factor for an additive explosion puff whose surface is `gap` m from the
@@ -84,6 +84,43 @@ export function puffNearFade(gap: number): number {
   if (gap <= -1) return PUFF_INSIDE;
   const u = (gap + 1) / (PUFF_NEAR_M + 1);
   return PUFF_INSIDE + (1 - PUFF_INSIDE) * u * u * (3 - 2 * u);
+}
+
+/** A puff's peak brightness (additive; above ~1 two overlapping puffs already clip to a flat white). */
+export const PUFF_PEAK = 0.8;
+/** Live puffs up to this many draw at full brightness; past it every puff dims so the stack stays readable. */
+export const PUFF_CROWD = 36;
+
+/** Brightness factor for every puff when `live` are on screen together: 1 up to PUFF_CROWD, then √(PUFF_CROWD / live). */
+export function puffCrowdFade(live: number): number {
+  return live > PUFF_CROWD ? Math.sqrt(PUFF_CROWD / live) : 1;
+}
+
+/**
+ * Fraction (0.25..1) of a new explosion's fireball puffs, smoke and embers to spawn
+ * when `live` puffs are already up: overlapping blasts (a bomb shotgun's pellets)
+ * share one budget instead of stacking layer on layer.
+ */
+export function blastBudget(live: number): number {
+  return Math.max(0.25, Math.min(1, 1 - (live - 20) / 120));
+}
+
+/** The explosion's opening flash lasts this long (s): additive, under 100 ms. */
+export const BLAST_FLASH_S = 0.075;
+
+/** A fireball is never drawn wider than this on screen (radians of its radius), however close it goes off. */
+export const BLAST_MAX_ANGLE = 0.32;
+
+/**
+ * Drawn size factor for an explosion of radius `r` m at `dist` m: blastScale's boost far
+ * away, and up close shrunk so the fireball's radius covers at most BLAST_MAX_ANGLE
+ * (never below a quarter of its size: a point-blank blast still reads as a blast).
+ */
+export function blastDrawScale(r: number, dist: number): number {
+  if (!(r > 0)) return 1;
+  const boost = blastScale(r, dist);
+  const cap = (BLAST_MAX_ANGLE * Math.max(0, Number.isFinite(dist) ? dist : 0)) / r;
+  return Math.max(0.25, Math.min(boost, cap));
 }
 
 /** A zone's ring fades out over its last ZONE_FADE_S seconds. */

@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { gunLayout } from '../../src/game/render/gunparts';
 import { BODY_KINDS, EMITTER_KINDS, STARTER, type Emitter, type Look } from '../../src/recipe/schema';
 
-const look = (body: Look['body']): Look => ({ ...STARTER.look, body });
+// Unnamed: the body is the only hint (a name like 'Starter Pistol' would settle the family itself, gunfamily.ts).
+const look = (body: Look['body']): Look => ({ ...STARTER.look, name: '', body });
 const emitter = (e: Partial<Emitter> = {}): Emitter => ({ ...STARTER.emitter, ...e });
 /** A comparable fingerprint of a layout's parts. */
 const shapeKey = (body: Look['body'], e: Emitter) =>
@@ -35,7 +36,7 @@ describe('gunLayout', () => {
   });
 
   it('marks fast, hard-kicking and big-magazine guns', () => {
-    const n = (e: Partial<Emitter>) => gunLayout(look('long'), emitter(e)).parts.length;
+    const n = (e: Partial<Emitter>) => gunLayout(look('long'), emitter(e), undefined, 'rifle').parts.length;
     const plain = n({});
     expect(n({ rate: 15 })).toBeGreaterThan(plain);
     expect(n({ kick: 0.9 })).toBeGreaterThan(plain);

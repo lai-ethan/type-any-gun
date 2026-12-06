@@ -30,16 +30,18 @@
 // those parts out and flies the new gun's parts in from off-screen.
 
 import * as THREE from 'three';
-import type { Emitter, Look } from '../../recipe/schema';
+import type { Emitter, Look, Recipe } from '../../recipe/schema';
 import type { SimEvent } from '../../sim/types';
 import { armLayout, gunLayout, type PartSpec } from './gunparts';
+import { gunFamily, type GunFamily } from './gunfamily';
+import { accentOf, gunMaterialColors } from './gunmats';
 import { VIEW_ANCHOR, VIEW_SCALE, VIEW_TURN } from './viewbounds';
 import { colorOf, type GunDrawer } from './scene';
 import { Spring } from './spring';
 import { ClipPlayer } from './curve';
 import {
-  STYLE_TUNE, animStyle, climbAfterShot, climbRecover, EQUIP, fireClip, fireClipSeconds, movePose, reloadBeatTimes, reloadClip,
-  type AnimStyle, type Channel, type ReloadBeats, type StyleTune,
+  STYLE_TUNE, climbAfterShot, climbRecover, EMPTY_CLICK, EQUIP, familyStyle, fireClip, fireClipSeconds, INSPECT, INSPECT_AFTER_S, movePose,
+  reloadBeatTimes, reloadClip, type AnimStyle, type Channel, type ReloadBeats, type StyleTune,
 } from './viewanim';
 
 export { Spring } from './spring';
@@ -49,9 +51,12 @@ const ANCHOR = new THREE.Vector3(...VIEW_ANCHOR);
 const ANCHOR_TURN = new THREE.Euler(...VIEW_TURN);
 const ANCHOR_SCALE = VIEW_SCALE;
 /** Arm paints: glove, cuff, sleeve (the same for every gun). */
-const ARM_PAINT: Record<PartSpec['paint'], number> = { dark: 0x22252b, secondary: 0x55606e, primary: 0x3a414d, glow: 0x55606e };
-/** What the gun reads of the player's movement (a subset of player.ts PlayerMotion). */
-export interface GunMotion { landImpulse: number; dashT: number; crouch: number; bobSide: number; sliding?: boolean }
+const ARM_PAINT: Record<PartSpec['paint'], number> = { dark: 0x1c1f24, secondary: 0x4a5462, primary: 0x323944, glow: 0x55606e, metal: 0x6a717c };
+/**
+ * What the gun reads of the player's movement (a subset of player.ts PlayerMotion).
+ * `bobPhase` (player.ts: π per footstep) ties the gun's bob to the feet.
+ */
+export interface GunMotion { landImpulse: number; dashT: number; crouch: number; bobSide: number; sliding?: boolean; bobPhase?: number }
 /** Walking speed (player.ts PLAYER.speed): past it on the ground the gun takes its sprint pose. */
 const WALK_SPEED = 8.5;
 
@@ -138,6 +143,17 @@ export class GunView implements GunDrawer {
   private despRate = 1;
 
   private feel = FEEL.snap;
+  /** The weapon family on screen (gunfamily.ts). */
+  family: GunFamily = 'pistol';
+  /** Inspect (after a while idle) and dry-fire clicks; `inspectW` eases the inspect out when interrupted. */
+  private readonly miscAnim = new ClipPlayer<Channel>();
+  private inspectW = 1;
+  private inspectFading = false;
+  private idleS = 0;
+  private stepPhase: number | null = null;
+  private lastStepPhase = 0;
+  private armGlow: THREE.MeshStandardMaterial | null = null;
+  private offHidden = false;
   private kickScale = 0.3;
   private style: AnimStyle = 'pistol';
   private tune: StyleTune = STYLE_TUNE.pistol;
@@ -207,11 +223,11 @@ export class GunView implements GunDrawer {
   private readonly offArm = new THREE.Group();
   private readonly offHome = new THREE.Vector3();
   private readonly magAt = new THREE.Vector3();
-  private armsBuilt = false;
   /** Scratch for movePose (no per-frame allocation). */
   private readonly pose = { sprint: 0, slide: 0 };
   /** A channel's value summed over the fire, reload and equip clips (bound once, not per frame). */
-  private readonly ch = (name: Channel): number => this.fireAnim.value(name) + this.reloadAnim.value(name) + this.equipAnim.value(name);
+  private readonly ch = (name: Channel): number => this.fireAnim.value(name) + this.reloadAnim.value(name) + this.equipAnim.value(name)
+    + this.miscAnim.value(name) * this.inspectW;
 
   constructor(camera: THREE.Camera) {
     this.anchor.position.copy(ANCHOR);
@@ -229,42 +245,54 @@ export class GunView implements GunDrawer {
     camera.add(this.anchor);
   }
 
-  /** Places the hands for a gun (building the arm meshes the first time). */
-  private holdWith(look: Look, emitter: Emitter): void {
-    const a = armLayout(look, emitter);
-    if (!this.armsBuilt) {
-      this.armsBuilt = true;
-      const mats = new Map<PartSpec['paint'], THREE.MeshStandardMaterial>();
-      const mat = (p: PartSpec['paint']) => {
-        let m = mats.get(p);
-        if (!m) { m = new THREE.MeshStandardMaterial({ color: ARM_PAINT[p], flatShading: true, roughness: 0.8, metalness: 0.05 }); mats.set(p, m); }
-        return m;
-      };
-      const add = (g: THREE.Group, parts: readonly PartSpec[]) => {
-        for (const spec of parts) {
-          const mesh = new THREE.Mesh(GEO[spec.shape], mat(spec.paint));
-          mesh.scale.set(...spec.size);
-          mesh.position.set(...spec.pos);
-          mesh.rotation.set(...spec.rot);
-          g.add(mesh);
-        }
-      };
-      add(this.gripArm, a.gripParts);
-      add(this.offArm, a.offParts);
-    }
+  /** Builds the hands for a gun's family (their pose differs per family) and places them. Materials are shared and kept. */
+  private readonly armMats = new Map<PartSpec['paint'], THREE.MeshStandardMaterial>();
+  private holdWith(look: Look, emitter: Emitter, recipe: Pick<Recipe, 'rules'> | undefined, accent: THREE.Color): void {
+    const a = armLayout(look, emitter, recipe, this.family);
+    const mat = (p: PartSpec['paint']) => {
+      let m = this.armMats.get(p);
+      if (!m) {
+        m = p === 'glow'
+          ? new THREE.MeshStandardMaterial({ color: ARM_PAINT.glow, emissive: 0xffffff, emissiveIntensity: 0.9, flatShading: true })
+          : new THREE.MeshStandardMaterial({ color: ARM_PAINT[p], flatShading: true, roughness: p === 'metal' ? 0.35 : 0.85, metalness: p === 'metal' ? 0.6 : 0.05 });
+        this.armMats.set(p, m);
+      }
+      return m;
+    };
+    const add = (g: THREE.Group, parts: readonly PartSpec[]) => {
+      g.clear();
+      for (const spec of parts) {
+        const mesh = new THREE.Mesh(GEO[spec.shape], mat(spec.paint));
+        mesh.scale.set(...spec.size);
+        mesh.position.set(...spec.pos);
+        mesh.rotation.set(...spec.rot);
+        g.add(mesh);
+      }
+    };
+    add(this.gripArm, a.gripParts);
+    add(this.offArm, a.offParts);
+    this.armGlow = mat('glow');
+    this.armGlow.color.copy(accent);
+    this.armGlow.emissive.copy(accent);
     this.gripArm.position.set(...a.grip);
     this.offHome.set(...a.off);
     this.offArm.position.copy(this.offHome);
+    this.offHidden = a.offHidden;
     this.magAt.set(...a.mag);
   }
 
-  build(look: Look, emitter: Emitter): void {
+  /**
+   * Builds the gun in view. `recipe` (optional) lets the rules pick the family (an
+   * exploding shot is a launcher) and the accent (an element's colour).
+   */
+  build(look: Look, emitter: Emitter, recipe?: Pick<Recipe, 'rules'>): void {
     this.throwOut();
+    this.family = gunFamily(look, emitter, recipe);
     this.assembleS = 0;
     this.assembleT = 0;
 
     this.feel = FEEL[look.recoil] ?? FEEL.snap;
-    this.style = animStyle(emitter, look);
+    this.style = familyStyle(this.family, emitter, look);
     this.tune = STYLE_TUNE[this.style];
     for (let i = 0; i < GunView.RECOIL_SPRINGS; i++) {
       this.springs[i]!.stiffness = this.feel.k * this.tune.k;
@@ -278,15 +306,18 @@ export class GunView implements GunDrawer {
     this.reloadAnim.stop();
     // A new gun is raised into the hand.
     this.equipAnim.play(EQUIP);
+    this.miscAnim.stop();
+    this.idleS = 0;
 
-    const primary = colorOf(look.primary);
-    const secondary = colorOf(look.secondary);
+    // Paints: the look's colours toned toward gunmetal (no toy plastic), the accent from the element (gunmats.ts).
+    const pal = gunMaterialColors(colorOf(look.primary), colorOf(look.secondary), accentOf(recipe, colorOf(look.secondary)));
     const mat = (paint: PartSpec['paint']): THREE.MeshStandardMaterial => {
       switch (paint) {
-        case 'primary': return new THREE.MeshStandardMaterial({ color: primary, flatShading: true, roughness: 0.55, metalness: 0.2 });
-        case 'secondary': return new THREE.MeshStandardMaterial({ color: secondary, flatShading: true, roughness: 0.4, metalness: 0.3 });
-        case 'glow': return new THREE.MeshStandardMaterial({ color: secondary, emissive: secondary, emissiveIntensity: 0.9, flatShading: true });
-        case 'dark': return new THREE.MeshStandardMaterial({ color: DARK, flatShading: true, roughness: 0.35, metalness: 0.6 });
+        case 'primary': return new THREE.MeshStandardMaterial({ color: pal.primary, flatShading: true, roughness: 0.5, metalness: 0.35 });
+        case 'secondary': return new THREE.MeshStandardMaterial({ color: pal.secondary, flatShading: true, roughness: 0.4, metalness: 0.4 });
+        case 'glow': return new THREE.MeshStandardMaterial({ color: pal.accent, emissive: pal.accent, emissiveIntensity: 0.9, flatShading: true });
+        case 'metal': return new THREE.MeshStandardMaterial({ color: pal.metal, flatShading: true, roughness: 0.28, metalness: 0.8 });
+        default: return new THREE.MeshStandardMaterial({ color: DARK, flatShading: true, roughness: 0.35, metalness: 0.6 });
       }
     };
     const byPaint = new Map<PartSpec['paint'], THREE.MeshStandardMaterial>();
@@ -297,10 +328,10 @@ export class GunView implements GunDrawer {
     };
     this.glow = paint('glow');
     this.mats = [...byPaint.values()];
-    this.chargeMat.color.copy(secondary);
+    this.chargeMat.color.copy(pal.accent);
 
-    this.holdWith(look, emitter);
-    const layout = gunLayout(look, emitter);
+    this.holdWith(look, emitter, recipe, pal.accent);
+    const layout = gunLayout(look, emitter, recipe, this.family);
     this.rig.scale.setScalar(layout.scale);
     this.muzzle.position.set(...layout.muzzle);
     const n = layout.parts.length;
@@ -352,6 +383,7 @@ export class GunView implements GunDrawer {
    * against `bobSide`.
    */
   setMotion(m: GunMotion, airborne: boolean, vy: number, sideSpeed: number): void {
+    this.stepPhase = typeof m.bobPhase === 'number' && Number.isFinite(m.bobPhase) ? m.bobPhase : null;
     this.land.target = -Math.max(0, Math.min(1, m.landImpulse || 0)) * 2;
     this.sliding = !!m.sliding;
     this.airborne = airborne;
@@ -378,8 +410,13 @@ export class GunView implements GunDrawer {
   onEvent(e: SimEvent): void {
     switch (e.t) {
       case 'fire': {
+        this.interruptIdle();
         const f = this.feel;
-        if (f.back === 0) return;
+        if (f.back === 0) {
+          const clip0 = fireClip(this.style);
+          if (clip0) this.fireAnim.play(clip0, fireClipSeconds(clip0, this.rate * this.despRate));
+          return;
+        }
         const k = 0.25 + this.kickScale;
         const tn = this.tune;
         this.back.kick(f.back * k * tn.back);
@@ -396,6 +433,7 @@ export class GunView implements GunDrawer {
         break;
       }
       case 'reload':
+        this.interruptIdle();
         this.reloadS = Math.max(0.05, e.s);
         this.reloadT = 0;
         this.reloadAnim.play(reloadClip(this.style), this.reloadS);
@@ -404,7 +442,9 @@ export class GunView implements GunDrawer {
         this.fireAnim.stop();
         break;
       case 'empty':
-        this.pitch.kick(-1.5);
+        // A dry click: the trigger breaks on nothing (a small dead twitch, no kick).
+        this.interruptIdle();
+        if (!this.miscAnim.playing) this.miscAnim.play(EMPTY_CLICK);
         break;
       case 'playerHurt':
         this.shakeX.kick(rand(-0.5, 0.5));
@@ -413,6 +453,12 @@ export class GunView implements GunDrawer {
       default:
         break;
     }
+  }
+
+  /** Firing, reloading or clicking dry stops the idle clock and eases an inspect out. */
+  private interruptIdle(): void {
+    this.idleS = 0;
+    if (this.miscAnim.clip === INSPECT) this.inspectFading = true;
   }
 
   update(dt: number, moveSpeed: number, yawRate: number): void {
@@ -426,7 +472,11 @@ export class GunView implements GunDrawer {
     this.swayRoll.target = yr * 0.04;
     // The eye already bobs (player.ts): the gun adds only a small lag of its own.
     const amp = Math.min(1, moveSpeed / 7) * 0.004;
-    this.bobPhase += dt * (4 + moveSpeed * 1.2);
+    // Tied to the feet when the player's step phase is known (π per footstep), else free-running.
+    if (this.stepPhase !== null) {
+      this.bobPhase += this.stepPhase - this.lastStepPhase;
+      this.lastStepPhase = this.stepPhase;
+    } else this.bobPhase += dt * (4 + moveSpeed * 1.2);
     this.bobY.target = amp * (1 - 2 * Math.abs(Math.sin(this.bobPhase)));
     const bobX = amp * Math.cos(this.bobPhase) - this.bobSide * 0.3;
 
@@ -448,6 +498,21 @@ export class GunView implements GunDrawer {
     this.fireAnim.step(dt);
     this.reloadAnim.step(dt);
     this.equipAnim.step(dt);
+    // Inspect after standing idle a while; anything else eases it out (no pop).
+    const still = moveSpeed < 0.5 && Math.abs(yawRate) < 0.6 && this.reloadS <= 0 && !this.fireAnim.playing && this.charge <= 0 && this.assembleS <= 0;
+    this.idleS = still ? this.idleS + dt : 0;
+    if (this.idleS >= INSPECT_AFTER_S && !this.miscAnim.playing && this.style !== 'beam') {
+      this.miscAnim.play(INSPECT);
+      this.inspectW = 1;
+      this.idleS = -INSPECT.seconds;
+    }
+    if (!still && this.miscAnim.clip === INSPECT) this.inspectFading = true;
+    if (this.inspectFading) {
+      this.inspectW = Math.max(0, this.inspectW - dt * 5);
+      if (this.inspectW <= 0) this.miscAnim.stop();
+    }
+    this.miscAnim.step(dt);
+    if (!this.miscAnim.playing) { this.inspectW = 1; this.inspectFading = false; }
     // Automatic climb and beam heat.
     this.sinceShot += dt;
     this.climb = climbRecover(this.climb, dt, this.sinceShot);
@@ -525,7 +590,7 @@ export class GunView implements GunDrawer {
     this.offArm.position.y += reach * (this.mag.x * 0.3 + this.magX);
     this.offArm.position.z += this.pumpX * 0.045 + Math.max(0, this.slide.x * 0.1) * (this.style === 'pump' ? 1 : 0);
     // A thrown gun: the off hand drops away while the throwing hand winds and throws.
-    this.offArm.visible = this.style !== 'throw' || lower < 0.5;
+    this.offArm.visible = !this.offHidden && (this.style !== 'throw' || lower < 0.5);
 
     this.updateParts(dt);
     this.updateThrown(dt);

@@ -12,8 +12,10 @@
 
 import type { Emitter, Look } from '../../recipe/schema';
 import { track, type Clip } from './curve';
+import type { GunFamily } from './gunfamily';
 
-export type AnimStyle = 'pistol' | 'auto' | 'pump' | 'charge' | 'beam' | 'throw' | 'sniper';
+export type AnimStyle = 'pistol' | 'auto' | 'pump' | 'charge' | 'beam' | 'throw' | 'sniper' | 'launcher' | 'blade';
+export const ANIM_STYLES: readonly AnimStyle[] = ['pistol', 'auto', 'pump', 'charge', 'beam', 'throw', 'sniper', 'launcher', 'blade'];
 export type Channel = 'x' | 'y' | 'z' | 'pitch' | 'yaw' | 'roll' | 'mag' | 'pump' | 'lower';
 
 /** Rate (shots/s) from which a single-shot gun animates as an automatic. */
@@ -34,6 +36,20 @@ export function animStyle(e: Pick<Emitter, 'kind' | 'rate' | 'kick'>, look: Pick
   }
 }
 
+/** The animation style for a weapon family (gunfamily.ts): the family's own where it has one, else by the emitter. */
+export function familyStyle(family: GunFamily, e: Pick<Emitter, 'kind' | 'rate' | 'kick'>, look: Pick<Look, 'body'>): AnimStyle {
+  switch (family) {
+    case 'blade': return 'blade';
+    case 'launcher': return 'launcher';
+    case 'sniper': return 'sniper';
+    case 'smg': return 'auto';
+    case 'rail': return e.kind === 'beam' ? 'beam' : 'charge';
+    case 'beam': return e.kind === 'charge' ? 'charge' : 'beam';
+    case 'thrown': return 'throw';
+    default: return animStyle(e, look);
+  }
+}
+
 /**
  * How a style scales the recoil springs set by look.recoil: stiffness and
  * damping multipliers and impulse multipliers. A pump gun is stiff and close to
@@ -50,6 +66,9 @@ export const STYLE_TUNE: Record<AnimStyle, StyleTune> = {
   beam: { k: 1, c: 1.2, back: 0.12, pitch: 0.08, roll: 0, yawJitter: 0 },
   throw: { k: 1, c: 1, back: 0.2, pitch: 0.2, roll: 0, yawJitter: 0 },
   sniper: { k: 0.55, c: 0.75, back: 1.45, pitch: 1.35, roll: 1.2, yawJitter: 0 },
+  // A launcher shoves the shoulder back and lifts slowly; its clip does the heave.
+  launcher: { k: 0.7, c: 1.0, back: 1.6, pitch: 0.9, roll: 0.7, yawJitter: 0 },
+  blade: { k: 1, c: 1, back: 0, pitch: 0, roll: 0, yawJitter: 0 },
 };
 
 // ---------------------------------------------------------------- clips
@@ -83,10 +102,10 @@ export const BOLT: Clip<Channel> = {
 export const THROW: Clip<Channel> = {
   seconds: 0.55,
   tracks: {
-    z: track([0, 0.07, 0.12, -0.16, 0.3, -0.05, 1, 0], ['out', 'inOut', 'inOut']),
-    y: track([0, 0.05, 0.12, -0.08, 0.3, -0.1, 1, 0], ['out', 'inOut', 'inOut']),
-    pitch: track([0, 0.55, 0.12, -0.7, 0.3, -0.45, 1, 0], ['out', 'inOut', 'inOut']),
-    roll: track([0, -0.15, 0.12, 0.35, 0.3, 0.2, 1, 0], ['out', 'inOut', 'inOut']),
+    z: track([0, 0, 0.06, 0.07, 0.16, -0.16, 0.32, -0.05, 1, 0], ['out', 'in', 'inOut', 'inOut']),
+    y: track([0, 0, 0.06, 0.05, 0.16, -0.08, 0.32, -0.1, 1, 0], ['out', 'in', 'inOut', 'inOut']),
+    pitch: track([0, 0, 0.06, 0.55, 0.16, -0.7, 0.32, -0.45, 1, 0], ['out', 'in', 'inOut', 'inOut']),
+    roll: track([0, 0, 0.06, -0.15, 0.16, 0.35, 0.32, 0.2, 1, 0], ['out', 'in', 'inOut', 'inOut']),
     lower: track([0, 0, 0.2, 0.35, 0.45, 0.6, 1, 0], ['linear', 'inOut', 'out']),
   },
 };
@@ -101,6 +120,58 @@ export const SLAM: Clip<Channel> = {
   },
 };
 
+/** Launcher: the tube heaves up and back off the shoulder, rolls a touch, and settles heavily. */
+export const LAUNCH: Clip<Channel> = {
+  seconds: 0.7,
+  tracks: {
+    z: track([0, 0, 0.07, 0.06, 0.35, 0.02, 1, 0], ['out', 'inOut', 'inOut']),
+    pitch: track([0, 0, 0.07, 0.2, 0.3, 0.09, 0.55, -0.03, 1, 0], ['out', 'inOut', 'inOut', 'inOut']),
+    y: track([0, 0, 0.07, 0.035, 0.4, -0.01, 1, 0], ['out', 'inOut', 'inOut']),
+    roll: track([0, 0, 0.1, -0.12, 0.45, 0.04, 1, 0], ['out', 'inOut', 'inOut']),
+  },
+};
+
+/**
+ * Blade swing: anticipation (the blade cocks back and up over the shoulder),
+ * the cut (a fast diagonal sweep across and down), follow-through (past the
+ * centre, rolled over), and the recovery to guard.
+ */
+export const SWING: Clip<Channel> = {
+  seconds: 0.45,
+  tracks: {
+    pitch: track([0, 0, 0.18, 0.5, 0.36, -0.9, 0.55, -0.7, 1, 0], ['out', 'in', 'out', 'inOut']),
+    yaw: track([0, 0, 0.18, -0.25, 0.36, 0.7, 0.55, 0.8, 1, 0], ['out', 'in', 'out', 'inOut']),
+    roll: track([0, 0, 0.18, -0.4, 0.36, 0.9, 0.55, 1.0, 1, 0], ['out', 'in', 'out', 'inOut']),
+    x: track([0, 0, 0.18, 0.03, 0.36, -0.08, 0.55, -0.09, 1, 0], ['out', 'in', 'out', 'inOut']),
+    z: track([0, 0, 0.18, 0.04, 0.36, -0.08, 0.55, -0.04, 1, 0], ['out', 'in', 'out', 'inOut']),
+  },
+};
+
+/** Inspect, played after a while idle: the gun turns to show its side, tips up, and comes back. Lands at rest. */
+export const INSPECT: Clip<Channel> = {
+  seconds: 2.6,
+  tracks: {
+    yaw: track([0, 0, 0.18, -0.55, 0.5, -0.55, 0.62, 0.25, 0.85, 0.25, 1, 0]),
+    roll: track([0, 0, 0.18, 0.5, 0.5, 0.45, 0.62, -0.3, 0.85, -0.3, 1, 0]),
+    pitch: track([0, 0, 0.18, 0.12, 0.5, 0.16, 0.62, 0.3, 0.85, 0.28, 1, 0]),
+    x: track([0, 0, 0.18, -0.03, 0.5, -0.03, 0.62, -0.01, 1, 0]),
+    y: track([0, 0, 0.18, 0.02, 0.5, 0.025, 0.62, 0.015, 1, 0]),
+  },
+};
+
+/** Seconds standing still and not firing before the gun is inspected. */
+export const INSPECT_AFTER_S = 9;
+
+/** Dry-fire on an empty magazine: the trigger breaks, a small dead twitch, no kick. */
+export const EMPTY_CLICK: Clip<Channel> = {
+  seconds: 0.22,
+  tracks: {
+    pitch: track([0, 0, 0.15, -0.035, 0.4, 0.012, 1, 0], ['out', 'inOut', 'inOut']),
+    z: track([0, 0, 0.15, -0.006, 1, 0], ['out', 'inOut']),
+    pump: track([0, 0, 0.12, 0.25, 0.5, 0, 1, 0], ['out', 'in', 'linear']),
+  },
+};
+
 /** The raise when a gun is built or changed: from low, barrel down and rolled, up into the hand. */
 export const EQUIP: Clip<Channel> = {
   seconds: 0.42,
@@ -108,7 +179,7 @@ export const EQUIP: Clip<Channel> = {
     y: track([0, -0.2, 0.75, 0.008, 1, 0], ['out', 'inOut']),
     z: track([0, 0.08, 0.75, -0.005, 1, 0], ['out', 'inOut']),
     pitch: track([0, -0.75, 0.75, 0.04, 1, 0], ['out', 'inOut']),
-    roll: track([0, 0.5, 0.75, -0.03, 1, 0], ['out', 'inOut']),
+    roll: track([0, 0.35, 0.75, -0.03, 1, 0], ['out', 'inOut']),
   },
 };
 
@@ -123,6 +194,8 @@ export const RELOAD_BEATS: Record<AnimStyle, ReloadBeats> = {
   pump: { out: 0.2, in: 0.55, rack: 0.85 },
   beam: { out: 0.2, in: 0.55, rack: 0.8 },
   throw: { out: 0.15, in: 0.55, rack: 0.85 },
+  launcher: { out: 0.22, in: 0.6, rack: 0.86 },
+  blade: { out: 0.25, in: 0.6, rack: 0.85 },
 };
 
 /** Seconds into a reload of `reloadS` at which each beat lands. */
@@ -152,11 +225,68 @@ function magReload(b: ReloadBeats, tilt: number, dip: number): Clip<Channel> {
   };
 }
 
+/** Bolt-action: bolt opens on `out` (and stays back), the mag swaps, the bolt drives home on `rack`. */
+function boltReload(b: ReloadBeats): Clip<Channel> {
+  const base = magReload(b, 0.45, 0.07);
+  const o = b.out, r = b.rack;
+  return {
+    seconds: 1,
+    tracks: {
+      ...base.tracks,
+      pump: track([0, 0, o - 0.06, 0, o, 1, r - 0.02, 1, r + 0.04, 0, 1, 0], ['linear', 'out', 'linear', 'in', 'linear']),
+      yaw: track([0, 0, o, 0.12, r, 0.12, 1, 0]),
+    },
+  };
+}
+
+/** Energy cell (charge rail): the gun turns over, the spent cell drops on `out`, a fresh one clicks in on `in`, the vent flares on `rack`. */
+function cellReload(b: ReloadBeats): Clip<Channel> {
+  const o = b.out, i = b.in, r = b.rack;
+  return {
+    seconds: 1,
+    tracks: {
+      roll: track([0, 0, o, -0.75, i, -0.75, r, -0.2, 1, 0]),
+      pitch: track([0, 0, o, 0.08, i - 0.05, 0.06, i, 0.13, r, 0.2, r + 0.05, 0.05, 1, 0]),
+      y: track([0, 0, o, -0.06, i, -0.05, r, -0.02, 1, 0]),
+      mag: track([0, 0, o, 0, o + 0.08, -0.26, i - 0.1, -0.26, i, 0, 1, 0], ['linear', 'in', 'linear', 'out', 'linear']),
+      pump: track([0, 0, r, 0, r + 0.04, 1, r + 0.12, 0, 1, 0], ['linear', 'out', 'in', 'linear']),
+    },
+  };
+}
+
+/** Break-open launcher: the tube tips up hard, the spent round drops out of the mouth on `out`, a new one slides in on `in`, the latch shuts on `rack`. */
+function breakReload(b: ReloadBeats): Clip<Channel> {
+  const o = b.out, i = b.in, r = b.rack;
+  return {
+    seconds: 1,
+    tracks: {
+      pitch: track([0, 0, o, 0.4, i, 0.44, r, 0.36, r + 0.05, 0.26, 1, 0]),
+      roll: track([0, 0, o, 0.18, i, 0.18, r, 0.1, 1, 0]),
+      y: track([0, 0, o, -0.05, i, -0.06, r, -0.04, 1, 0]),
+      z: track([0, 0, o, 0.05, i, 0.05, r, 0.04, 1, 0]),
+      mag: track([0, 0, o, 0, o + 0.08, -0.25, i - 0.12, -0.25, i, 0, 1, 0], ['linear', 'in', 'linear', 'out', 'linear']),
+      pump: track([0, 0, r, 0, r + 0.05, 1, r + 0.1, 0, 1, 0], ['linear', 'out', 'in', 'linear']),
+    },
+  };
+}
+
+const TURN = Math.PI * 2;
+
 const RELOAD_CLIPS: Record<AnimStyle, Clip<Channel>> = {
   pistol: magReload(RELOAD_BEATS.pistol, 0.55, 0.07),
   auto: magReload(RELOAD_BEATS.auto, 0.7, 0.09),
-  sniper: magReload(RELOAD_BEATS.sniper, 0.5, 0.08),
-  charge: magReload(RELOAD_BEATS.charge, 0.65, 0.1),
+  sniper: boltReload(RELOAD_BEATS.sniper),
+  charge: cellReload(RELOAD_BEATS.charge),
+  launcher: breakReload(RELOAD_BEATS.launcher),
+  // A blade does not reload: a flourish, spun once in the hand.
+  blade: {
+    seconds: 1,
+    tracks: {
+      roll: track([0, 0, 0.25, 0.4, 0.6, TURN + 0.4, 0.85, TURN, 1, TURN], ['out', 'inOut', 'inOut', 'linear']),
+      pitch: track([0, 0, 0.25, 0.3, 0.6, 0.2, 1, 0]),
+      y: track([0, 0, 0.25, 0.03, 0.6, 0.02, 1, 0]),
+    },
+  },
   // Shells: the gun rolls over on its side, bobs as shells go in, then a pump to finish.
   pump: {
     seconds: 1,
@@ -175,6 +305,7 @@ const RELOAD_CLIPS: Record<AnimStyle, Clip<Channel>> = {
       roll: track([0, 0, 0.2, 0.25, 0.75, 0.25, 1, 0]),
       y: track([0, 0, 0.2, -0.04, 0.75, -0.04, 1, 0]),
       z: track([0, 0, 0.2, 0.04, 0.75, 0.04, 1, 0]),
+      mag: track([0, 0, 0.2, 0, 0.28, -0.22, 0.47, -0.22, 0.55, 0, 1, 0], ['linear', 'in', 'linear', 'out', 'linear']),
       pump: track([0, 0, 0.8, 0, 0.85, 1, 0.92, 0, 1, 0]),
     },
   },
@@ -195,6 +326,8 @@ export function fireClip(style: AnimStyle): Clip<Channel> | null {
     case 'sniper': return BOLT;
     case 'throw': return THROW;
     case 'charge': return SLAM;
+    case 'launcher': return LAUNCH;
+    case 'blade': return SWING;
     default: return null;
   }
 }

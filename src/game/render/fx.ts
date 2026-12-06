@@ -29,7 +29,7 @@ import type { EffectKind, Emitter, Look } from '../../recipe/schema';
 import type { AABB, SimEvent, Vec3, Zone } from '../../sim/types';
 import { MAX_ZONES } from '../../sim/effect-handlers';
 import {
-  blastScale, canMergeNumber, decayTrauma, fireTrauma, HIT_STOP_S, hitStopScale, NUMBER_LIFE_S, numberOpacity, puffNearFade, zoneOpacity,
+  blastBudget, blastDrawScale, BLAST_FLASH_S, canMergeNumber, puffCrowdFade, PUFF_PEAK, decayTrauma, fireTrauma, HIT_STOP_S, hitStopScale, NUMBER_LIFE_S, numberOpacity, puffNearFade, zoneOpacity,
 } from './feel';
 import { sharedFx, updateSharedFx, type Particles, type SharedFx } from './particles';
 import { colorOf } from './scene';
@@ -679,11 +679,14 @@ export class Fx {
     // Far blasts are drawn bigger (never smaller than BLAST_MIN_ANGLE on screen); the damage radius is the sim's.
     this.camera.getWorldPosition(this.w);
     // The fireball that shows is about half the blast radius across: that is what gets the floor.
-    const R = radius * blastScale(radius * 0.5, this.w.distanceTo(this.v.set(pos[0], pos[1], pos[2])));
-    // Flash: one big white puff that is gone almost at once.
-    this.puff(pos[0], pos[1], pos[2], 0, 0, 0, R * 0.2, R * 0.95, 0.12, 0);
+    // Up close it is drawn smaller (feel.blastDrawScale): a point-blank blast never fills the screen.
+    const R = radius * blastDrawScale(radius * 0.5, this.w.distanceTo(this.v.set(pos[0], pos[1], pos[2])));
+    // Overlapping blasts share one budget (feel.blastBudget): fewer layers, not a white wall.
+    const budget = blastBudget(this.livePuffs);
+    // Flash: one additive puff, gone in under 100 ms.
+    this.puff(pos[0], pos[1], pos[2], 0, 0, 0, R * 0.2, R * 0.7, BLAST_FLASH_S, 0);
     // Fireball: puffs thrown out from the centre, growing and rising, cooling as they go.
-    const n = Math.min(26, 8 + Math.round(R * 4));
+    const n = Math.max(4, Math.round(Math.min(26, 8 + Math.round(R * 4)) * budget));
     for (let i = 0; i < n; i++) {
       this.v.set(rand(-1, 1), rand(-0.4, 1), rand(-1, 1)).normalize();
       const sp = rand(0.8, 2.6) * R;
@@ -706,7 +709,7 @@ export class Fx {
     this.ring([pos[0], Math.max(0.05, pos[1] - R * 0.4), pos[2]], R * 1.6, 0.6, '#ff8a3a', false, 0);
     // Smoke: dark billows that rise and spread after the fire.
     this.c2.setRGB(0.16, 0.15, 0.15);
-    for (let i = 0; i < Math.min(18, 6 + Math.round(R * 3)); i++) {
+    for (let i = 0; i < Math.round(Math.min(18, 6 + Math.round(R * 3)) * budget); i++) {
       this.smoke.spawn(pos[0] + rand(-R, R) * 0.4, pos[1] + rand(-0.2, 0.6) * R, pos[2] + rand(-R, R) * 0.4,
         rand(-1, 1) * R * 0.6, rand(0.5, 2) * R * 0.5, rand(-1, 1) * R * 0.6, this.c2, rand(1.2, 2.2), R * rand(0.5, 0.8), -0.4, 1.2, 2.4);
     }
@@ -749,6 +752,7 @@ export class Fx {
   private updatePuffs(dt: number): void {
     if (this.livePuffs === 0) return;
     this.camera.getWorldPosition(this.eyeP);
+    const crowd = puffCrowdFade(this.livePuffs);
     let live = 0;
     for (let i = 0; i < PUFFS; i++) {
       let l = this.puffLife[i * 2]!;
@@ -777,10 +781,10 @@ export class Fx {
       this.puffs.setMatrixAt(i, this.m);
       // White-yellow → orange → deep red → black (additive: black is gone).
       // Dimmed when the eye is in or right against it, so a close blast does not white out the screen.
-      const fade = (1 - u) * (1 - u) * puffNearFade(this.v.distanceTo(this.eyeP) - s);
+      const fade = (1 - u) * (1 - u) * puffNearFade(this.v.distanceTo(this.eyeP) - s) * crowd;
       const g = Math.max(0, 1 - u * 1.6) * 0.9 + 0.1 * this.puffHue[i]!;
       const b = Math.max(0, 1 - u * 4) * 0.8;
-      this.puffs.setColorAt(i, this.c.setRGB(fade * 1.2, fade * g, fade * b));
+      this.puffs.setColorAt(i, this.c.setRGB(fade * PUFF_PEAK * 1.2, fade * PUFF_PEAK * g, fade * PUFF_PEAK * b));
     }
     this.livePuffs = live;
     this.puffs.instanceMatrix.needsUpdate = true;

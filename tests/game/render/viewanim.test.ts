@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { sample } from '../../../src/game/render/curve';
 import {
-  CLIMB_MAX, EQUIP, RELOAD_BEATS, STYLE_TUNE, animStyle, climbAfterShot, climbRecover, fireClip, fireClipSeconds, movePose,
+  ANIM_STYLES, CLIMB_MAX, EMPTY_CLICK, EQUIP, INSPECT, RELOAD_BEATS, STYLE_TUNE, animStyle, climbAfterShot, climbRecover, fireClip, fireClipSeconds, movePose,
   reloadBeatTimes, reloadClip, type AnimStyle,
 } from '../../../src/game/render/viewanim';
 
@@ -93,5 +93,67 @@ describe('movement pose', () => {
     expect(movePose(14, 8.5, false, false).sprint).toBe(1);
     expect(movePose(14, 8.5, false, true).sprint).toBe(0);
     expect(movePose(12, 8.5, true, false)).toEqual({ sprint: 0, slide: 1 });
+  });
+});
+
+describe('pose continuity (no pops between states)', () => {
+  const all = (): [string, import('../../../src/game/render/curve').Clip<string>][] => {
+    const out: [string, import('../../../src/game/render/curve').Clip<string>][] = [];
+    for (const s of ANIM_STYLES) {
+      out.push([`reload ${s}`, reloadClip(s)]);
+      const f = fireClip(s);
+      if (f) out.push([`fire ${s}`, f]);
+    }
+    out.push(['inspect', INSPECT], ['empty', EMPTY_CLICK]);
+    return out;
+  };
+
+  it('every fire, reload, inspect and dry-click clip starts and ends at the rest pose (a full turn counts as rest)', () => {
+    for (const [name, c] of all()) {
+      for (const [ch, tr] of Object.entries(c.tracks)) {
+        if (!tr) continue;
+        const a = sample(tr, 0), b = sample(tr, 1);
+        const wrap = (v: number) => (ch === 'roll' || ch === 'yaw' || ch === 'pitch' ? Math.abs(Math.sin(v / 2)) : Math.abs(v));
+        expect(wrap(a), `${name} ${ch} start`).toBeLessThan(1e-6);
+        expect(wrap(b), `${name} ${ch} end`).toBeLessThan(1e-6);
+      }
+    }
+  });
+
+  it('no channel jumps between neighbouring samples (smooth at 144 Hz over the shortest clip)', () => {
+    for (const [name, c] of all()) {
+      for (const [ch, tr] of Object.entries(c.tracks)) {
+        if (!tr) continue;
+        const steps = Math.ceil(c.seconds * 144);
+        let prev = sample(tr, 0);
+        for (let i = 1; i <= steps; i++) {
+          const v = sample(tr, i / steps);
+          const limit = ch === 'roll' ? 0.6 : ch === 'pump' || ch === 'lower' ? 0.5 : 0.35;
+          expect(Math.abs(v - prev), `${name} ${ch} @${i}`).toBeLessThan(limit);
+          prev = v;
+        }
+      }
+    }
+  });
+
+  it('every style has ordered reload beats inside the reload, scaled to any reload length', () => {
+    for (const s of ANIM_STYLES) {
+      const b = RELOAD_BEATS[s];
+      expect(0 < b.out && b.out < b.in && b.in < b.rack && b.rack < 1, s).toBe(true);
+      for (const reloadS of [0.2, 1.3, 8]) {
+        const t = reloadBeatTimes(s, reloadS);
+        expect(t.rack).toBeLessThan(reloadS);
+        expect(t.out + (t.in - t.out) + (t.rack - t.in) + (reloadS - t.rack)).toBeCloseTo(reloadS, 9);
+      }
+    }
+  });
+
+  it('the magazine (or cell, or warhead) is out between the out and in beats for every family that has one', () => {
+    for (const s of ['pistol', 'auto', 'sniper', 'charge', 'beam', 'launcher'] as const) {
+      const c = reloadClip(s);
+      const b = RELOAD_BEATS[s];
+      expect(sample(c.tracks.mag!, (b.out + b.in) / 2), s).toBeLessThan(-0.15);
+      expect(Math.abs(sample(c.tracks.mag!, Math.min(0.999, b.in + 0.02))), s).toBeLessThan(0.05);
+    }
   });
 });

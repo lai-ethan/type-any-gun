@@ -7,11 +7,12 @@
 // Gun space: metres, the grip near the origin, the barrel pointing along -z,
 // y up. GunView places this frame low and near the centre of the camera's view.
 
-import type { Emitter, Look } from '../../recipe/schema';
+import type { Emitter, Look, Recipe } from '../../recipe/schema';
+import { familyForEmitterKind, gunFamily, type GunFamily } from './gunfamily';
 
 export type PartShape = 'box' | 'cyl' | 'ring' | 'ball';
-/** primary / secondary: the look's colours; glow: secondary, emissive; dark: gunmetal. */
-export type PartPaint = 'primary' | 'secondary' | 'glow' | 'dark';
+/** primary / secondary: the look's colours (toned toward gunmetal); glow: the accent, emissive; dark: gunmetal; metal: bare steel detail. */
+export type PartPaint = 'primary' | 'secondary' | 'glow' | 'dark' | 'metal';
 /**
  * What a part does in the animations: `mag` drops out and back in on reload;
  * `slide` snaps back on each shot. Others just ride the gun.
@@ -60,14 +61,21 @@ function coil(r: number, pos: [number, number, number], paint: PartPaint, spin =
 function pistol(e: Emitter): GunLayout {
   return {
     parts: [
-      part('box', [0.06, 0.13, 0.07], [0, -0.075, 0.045], 'dark', [-0.22, 0, 0]), // grip
-      part('box', [0.07, 0.055, 0.2], [0, -0.012, -0.03], 'primary'), // frame
-      part('box', [0.074, 0.05, 0.25], [0, 0.04, -0.05], 'secondary', [0, 0, 0], 0, 'slide'), // slide
-      part('box', [0.078, 0.012, 0.13], [0, 0.04, -0.06], 'glow', [0, 0, 0], 0, 'slide'), // glow stripe on the slide
-      part('box', [0.016, 0.02, 0.02], [0, 0.072, 0.06], 'dark'), // rear sight
+      part('box', [0.056, 0.13, 0.068], [0, -0.075, 0.045], 'dark', [-0.22, 0, 0]), // grip
+      part('box', [0.06, 0.09, 0.012], [0.0, -0.07, 0.042], 'primary', [-0.22, 0, 0]), // grip panel
+      part('box', [0.066, 0.05, 0.2], [0, -0.012, -0.03], 'primary'), // frame
+      part('box', [0.03, 0.012, 0.1], [0, -0.044, -0.08], 'dark'), // accessory rail
+      part('box', [0.07, 0.05, 0.25], [0, 0.04, -0.05], 'secondary', [0, 0, 0], 0, 'slide'), // slide
+      part('box', [0.074, 0.03, 0.006], [0, 0.044, 0.04], 'dark', [0, 0, 0], 0, 'slide'), // rear serrations
+      part('box', [0.074, 0.03, 0.006], [0, 0.044, 0.055], 'dark', [0, 0, 0], 0, 'slide'),
+      part('box', [0.074, 0.03, 0.006], [0, 0.044, 0.025], 'dark', [0, 0, 0], 0, 'slide'),
+      part('box', [0.02, 0.018, 0.05], [0.028, 0.06, -0.02], 'metal', [0, 0, 0], 0, 'slide'), // ejection port
+      part('box', [0.072, 0.008, 0.12], [0, 0.026, -0.07], 'glow', [0, 0, 0], 0, 'slide'), // accent line
+      part('box', [0.03, 0.02, 0.02], [0, 0.072, 0.06], 'dark'), // rear sight
+      part('box', [0.008, 0.018, 0.012], [0, 0.072, -0.16], 'glow'), // front sight dot
       part('box', [0.012, 0.04, 0.05], [0, -0.05, -0.04], 'dark'), // trigger guard
-      barrel(0.017, 0.07, [0, 0.035, -0.2]),
-      ...(e.magazine > 3 ? [part('box', [0.046, 0.04, 0.056], [0, -0.155, 0.065], 'secondary', [-0.22, 0, 0], 0, 'mag')] : []),
+      barrel(0.017, 0.07, [0, 0.035, -0.2], 'metal'),
+      ...(e.magazine > 3 ? [part('box', [0.05, 0.045, 0.06], [0, -0.155, 0.065], 'secondary', [-0.22, 0, 0], 0, 'mag')] : []),
     ],
     muzzle: [0, 0.035, -0.24],
     scale: 1,
@@ -80,14 +88,20 @@ function long(e: Emitter): GunLayout {
     parts: [
       // Stock: short and low, so its butt stays off the bottom of the view rather than across it.
       part('box', [0.045, 0.08, 0.1], [0, -0.055, 0.13], 'primary'),
+      part('box', [0.05, 0.09, 0.02], [0, -0.055, 0.185], 'dark'), // butt pad
       part('box', [0.07, 0.09, 0.28], [0, 0, -0.02], 'primary'), // receiver
-      part('box', [0.074, 0.016, 0.22], [0, 0.03, -0.02], 'glow'), // side glow strip
+      part('box', [0.04, 0.014, 0.26], [0, 0.052, -0.03], 'dark'), // top rail
+      part('box', [0.074, 0.012, 0.22], [0, 0.026, -0.02], 'glow'), // side accent line
+      part('box', [0.074, 0.03, 0.06], [0, -0.025, 0.06], 'metal'), // trigger housing
       part('box', [0.058, 0.058, 0.18], [0, -0.005, -0.24], 'secondary'), // handguard
-      barrel(0.015, 0.42, [0, 0.012, -0.4]),
-      part('box', [0.024, 0.04, 0.17], [0, 0.074, -0.03], 'dark'), // scope body
-      part('ring', [0.028, 0.028, 0.028], [0, 0.074, -0.12], 'secondary'),
+      ...[0, 1, 2].map((i) => part('box', [0.062, 0.01, 0.03], [0, 0.014, -0.19 - i * 0.05], 'dark')), // handguard vents
+      barrel(0.015, 0.42, [0, 0.012, -0.4], 'metal'),
+      part('box', [0.034, 0.03, 0.04], [0, 0.012, -0.6], 'dark'), // flash hider
+      part('box', [0.024, 0.04, 0.17], [0, 0.084, -0.03], 'dark'), // optic body
+      part('ring', [0.028, 0.028, 0.028], [0, 0.084, -0.12], 'secondary'),
+      part('box', [0.03, 0.03, 0.004], [0, 0.084, -0.118], 'glow'), // lens
       part('box', [0.045, 0.1, 0.055], [0, -0.085, 0.1], 'dark', [-0.3, 0, 0]), // grip
-      part('box', [0.02, 0.02, 0.06], [0.04, 0.02, 0.04], 'dark', [0, 0, 0], 0, 'slide'), // charging handle
+      part('box', [0.02, 0.02, 0.06], [0.04, 0.02, 0.04], 'metal', [0, 0, 0], 0, 'slide'), // charging handle
       ...(e.magazine > 3 ? [part('box', [0.04, mag, 0.055], [0, -0.045 - mag / 2, -0.05], 'secondary', [0.15, 0, 0], 0, 'mag')] : []),
     ],
     muzzle: [0, 0.012, -0.62],
@@ -121,14 +135,16 @@ function wide(e: Emitter): GunLayout {
     parts: [
       part('box', [0.1, 0.09, 0.2], [0, 0, 0], 'primary'), // receiver
       part('box', [0.104, 0.016, 0.14], [0, 0.0, 0.01], 'glow'), // glow band
+      part('box', [0.106, 0.03, 0.05], [0, -0.03, 0.07], 'metal'), // trigger plate
       part('box', [w, 0.03, 0.06], [0, by - 0.01, -0.06], 'primary'), // breech block under the barrels
       ...barrels,
       // Vented heat shield over the barrels: three slats with gaps.
-      ...[0, 1, 2].map((i) => part('box', [w * 0.92, 0.012, 0.05], [0, by + 0.03, bz + 0.1 - i * 0.085], 'secondary')),
+      ...[0, 1, 2].map((i) => part('box', [w * 0.92, 0.012, 0.05], [0, by + 0.03, bz + 0.1 - i * 0.085], 'metal')),
       part('box', [w + 0.02, 0.07, 0.05], [0, by, muzzleZ + 0.035], 'secondary'), // choke block
       part('box', [0.02, 0.02, 0.02], [0, by + 0.05, muzzleZ + 0.04], 'glow'), // front bead
       part('box', [0.05, 0.03, 0.03], [0, by + 0.04, 0.06], 'dark'), // rear sight
       part('box', [0.12, 0.05, 0.13], [0, -0.035, -0.2], 'secondary', [0, 0, 0], 0, 'slide'), // pump
+      ...[0, 1, 2].map((i) => part('box', [0.124, 0.008, 0.012], [0, -0.035, -0.16 - i * 0.03], 'dark', [0, 0, 0], 0, 'slide')), // pump grip ribs
       part('box', [0.055, 0.12, 0.065], [0, -0.09, 0.09], 'dark', [-0.25, 0, 0]), // grip
       // Side saddle: four shells in the gun's glow colour.
       part('box', [0.016, 0.05, 0.1], [0.06, 0.0, -0.02], 'dark'),
@@ -147,9 +163,10 @@ function orb(_e: Emitter): GunLayout {
       part('ring', [0.1, 0.1, 0.1], c, 'secondary', [HALF_PI, 0, 0], 2.2),
       part('ring', [0.085, 0.085, 0.085], c, 'primary', [0, HALF_PI, 0.5], -3.1),
       part('cyl', [0.022, 0.15, 0.022], [0, -0.07, 0.03], 'primary', [-0.2, 0, 0]),
+      part('box', [0.04, 0.03, 0.05], [0, 0.0, 0.02], 'metal'), // core housing
       part('box', [0.016, 0.11, 0.024], [0.078, -0.015, -0.08], 'dark', [0, 0, -0.35]),
       part('box', [0.016, 0.11, 0.024], [-0.078, -0.015, -0.08], 'dark', [0, 0, 0.35]),
-      barrel(0.011, 0.07, [0, 0.03, -0.21], 'primary'),
+      barrel(0.011, 0.07, [0, 0.03, -0.21], 'metal'),
     ],
     muzzle: [0, 0.03, -0.25],
     scale: 0.85,
@@ -160,8 +177,10 @@ function blocky(_e: Emitter): GunLayout {
   return {
     parts: [
       part('box', [0.12, 0.12, 0.18], [0, 0, 0], 'primary'),
+      part('box', [0.124, 0.03, 0.12], [0, 0.045, 0.0], 'dark'), // top armour
       part('box', [0.09, 0.09, 0.14], [0, 0.02, -0.15], 'secondary'),
-      part('box', [0.06, 0.06, 0.1], [0, 0.03, -0.27], 'primary'),
+      part('box', [0.06, 0.06, 0.1], [0, 0.03, -0.27], 'metal'),
+      part('box', [0.07, 0.014, 0.014], [0, 0.03, -0.3], 'dark'),
       part('box', [0.045, 0.05, 0.06], [0.085, 0.035, 0.02], 'secondary'),
       part('box', [0.045, 0.05, 0.06], [-0.085, 0.035, 0.02], 'secondary'),
       part('box', [0.06, 0.1, 0.07], [0, -0.1, 0.05], 'dark'),
@@ -173,13 +192,222 @@ function blocky(_e: Emitter): GunLayout {
   };
 }
 
-const BODIES: Record<Look['body'], (e: Emitter) => GunLayout> = { pistol, long, wide, orb, blocky };
+/** SMG: a compact receiver, a vented shroud, a long stick magazine ahead of the grip, a vertical foregrip, a red dot. */
+function smg(e: Emitter): GunLayout {
+  const mag = Math.min(0.17, 0.08 + e.magazine * 0.0015);
+  return {
+    parts: [
+      part('box', [0.066, 0.08, 0.24], [0, 0.005, -0.04], 'primary'), // receiver
+      part('box', [0.07, 0.01, 0.14], [0, 0.03, -0.05], 'glow'), // accent line
+      part('box', [0.036, 0.012, 0.2], [0, 0.052, -0.04], 'dark'), // top rail
+      part('box', [0.036, 0.036, 0.05], [0, 0.076, 0.0], 'dark'), // red dot
+      part('box', [0.028, 0.024, 0.004], [0, 0.078, -0.026], 'glow'),
+      part('box', [0.056, 0.056, 0.13], [0, 0.012, -0.22], 'metal'), // shroud
+      ...[0, 1, 2].map((i) => part('box', [0.06, 0.01, 0.018], [0, 0.03, -0.18 - i * 0.035], 'dark')), // shroud vents
+      barrel(0.013, 0.05, [0, 0.012, -0.31], 'dark'),
+      part('box', [0.044, 0.1, 0.054], [0, -0.085, 0.05], 'dark', [-0.25, 0, 0]), // grip
+      part('box', [0.034, 0.07, 0.034], [0, -0.07, -0.2], 'dark'), // foregrip
+      part('box', [0.02, 0.05, 0.13], [0.042, -0.015, 0.12], 'dark'), // folded stock
+      part('box', [0.02, 0.02, 0.04], [0.04, 0.025, 0.02], 'metal', [0, 0, 0], 0, 'slide'), // charging handle
+      part('box', [0.034, mag, 0.046], [0, -0.035 - mag / 2, -0.07], 'secondary', [0.12, 0, 0], 0, 'mag'),
+    ],
+    muzzle: [0, 0.012, -0.34],
+    scale: 0.95,
+  };
+}
+
+/** Sniper: a long receiver and barrel with a brake, a big scope with a glowing lens, a bolt handle, a thumbhole stock. */
+function sniper(e: Emitter): GunLayout {
+  return {
+    parts: [
+      part('box', [0.066, 0.085, 0.32], [0, 0, -0.02], 'primary'), // receiver
+      part('box', [0.07, 0.012, 0.26], [0, 0.02, -0.04], 'glow'), // accent
+      part('box', [0.05, 0.1, 0.13], [0, -0.035, 0.18], 'primary'), // stock
+      part('box', [0.052, 0.022, 0.09], [0, 0.03, 0.17], 'secondary'), // cheek rest
+      part('cyl', [0.026, 0.26, 0.026], [0, 0.095, -0.04], 'dark', [HALF_PI, 0, 0]), // scope tube
+      part('cyl', [0.036, 0.06, 0.036], [0, 0.095, -0.19], 'dark', [HALF_PI, 0, 0]), // objective bell
+      part('cyl', [0.031, 0.04, 0.031], [0, 0.095, 0.1], 'dark', [HALF_PI, 0, 0]), // eyepiece
+      part('box', [0.046, 0.046, 0.004], [0, 0.095, -0.222], 'glow'), // lens
+      part('box', [0.03, 0.04, 0.02], [0, 0.058, -0.12], 'metal'), // mounts
+      part('box', [0.03, 0.04, 0.02], [0, 0.058, 0.04], 'metal'),
+      barrel(0.016, 0.48, [0, 0.012, -0.42], 'metal'),
+      part('box', [0.046, 0.032, 0.06], [0, 0.012, -0.68], 'dark'), // muzzle brake
+      part('box', [0.05, 0.008, 0.04], [0, 0.012, -0.67], 'metal'),
+      part('box', [0.012, 0.012, 0.18], [0.018, -0.02, -0.3], 'dark'), // folded bipod
+      part('box', [0.012, 0.012, 0.18], [-0.018, -0.02, -0.3], 'dark'),
+      part('box', [0.05, 0.014, 0.014], [0.05, 0.02, 0.07], 'metal', [0, 0, 0], 0, 'slide'), // bolt handle
+      part('ball', [0.014, 0.014, 0.014], [0.078, 0.02, 0.07], 'metal', [0, 0, 0], 0, 'slide'),
+      part('box', [0.044, 0.1, 0.054], [0, -0.085, 0.09], 'dark', [-0.3, 0, 0]), // grip
+      ...(e.magazine > 1 ? [part('box', [0.044, 0.05, 0.07], [0, -0.066, -0.06], 'secondary', [0, 0, 0], 0, 'mag')] : []),
+    ],
+    muzzle: [0, 0.012, -0.72],
+    scale: 0.74,
+  };
+}
+
+/** Launcher: a fat tube on the shoulder with a flared back, clamps, a flip sight, a warhead in the mouth, two grips under it. */
+function launcher(e: Emitter): GunLayout {
+  const ty = 0.07;
+  const tubes = e.count >= 3 ? 2 : 1;
+  const out: PartSpec[] = [];
+  for (let i = 0; i < tubes; i++) {
+    const x = tubes === 1 ? 0 : (i - 0.5) * 0.1;
+    const r = tubes === 1 ? 0.058 : 0.046;
+    out.push(part('cyl', [r, 0.6, r], [x, ty, -0.12], 'primary', [HALF_PI, 0, 0])); // tube
+    out.push(part('cyl', [r * 1.22, 0.06, r * 1.22], [x, ty, 0.19], 'dark', [HALF_PI, 0, 0])); // flared back
+    out.push(part('cyl', [r * 1.15, 0.05, r * 1.15], [x, ty, -0.41], 'metal', [HALF_PI, 0, 0])); // front collar
+    out.push(part('ring', [r * 1.02, r * 1.02, r * 1.02], [x, ty, -0.44], 'glow')); // hot mouth
+    out.push(part('ball', [r * 0.75, r * 0.75, r * 1.2], [x, ty, -0.42], 'secondary', [0, 0, 0], 0, 'mag')); // warhead nose
+  }
+  const w = tubes === 1 ? 0.13 : 0.22;
+  return {
+    parts: [
+      ...out,
+      part('box', [w, 0.022, 0.035], [0, ty, -0.27], 'dark'), // clamps
+      part('box', [w, 0.022, 0.035], [0, ty, 0.06], 'dark'),
+      part('box', [0.01, 0.014, 0.3], [w / 2 - 0.004, ty + 0.01, -0.1], 'glow'), // side accent
+      part('box', [0.018, 0.05, 0.026], [-w / 2 - 0.004, ty + 0.06, -0.22], 'dark'), // flip sight
+      part('box', [0.01, 0.01, 0.006], [-w / 2 - 0.004, ty + 0.08, -0.234], 'glow'),
+      part('box', [0.05, 0.04, 0.13], [0, 0.0, 0.03], 'dark'), // trigger housing
+      part('box', [0.044, 0.1, 0.054], [0, -0.06, 0.05], 'dark', [-0.25, 0, 0]), // grip
+      part('box', [0.036, 0.075, 0.036], [0, -0.03, -0.2], 'dark'), // foregrip
+      part('box', [0.03, 0.03, 0.1], [0, 0.005, -0.2], 'metal'),
+    ],
+    muzzle: [0, ty, -0.47],
+    scale: 0.66,
+  };
+}
+
+/** Beam: a projector with a ringed emitter and a prism tip, cooling fins, a glowing cell in the side (the reload swaps it). */
+function beamGun(_e: Emitter): GunLayout {
+  return {
+    parts: [
+      part('box', [0.078, 0.088, 0.2], [0, 0, 0], 'primary'), // body
+      part('box', [0.082, 0.02, 0.12], [0, 0.035, 0.0], 'dark'), // top plate
+      part('cyl', [0.036, 0.14, 0.036], [0, 0.02, -0.17], 'dark', [HALF_PI, 0, 0]), // emitter housing
+      ...[0, 1, 2].map((i) => part('ring', [0.04 - i * 0.003, 0.04 - i * 0.003, 0.04 - i * 0.003], [0, 0.02, -0.12 - i * 0.05], 'glow', [0, 0, 0], 3 + i * 1.5)),
+      part('ball', [0.02, 0.02, 0.03], [0, 0.02, -0.255], 'glow'), // prism tip
+      ...[0, 1, 2].map((i) => part('box', [0.07, 0.006, 0.07], [0, 0.056 + i * 0.014, -0.01], 'metal')), // fins
+      part('cyl', [0.02, 0.1, 0.02], [0.058, -0.01, 0.02], 'glow', [HALF_PI, 0, 0], 0, 'mag'), // cell
+      part('box', [0.03, 0.03, 0.02], [0.058, -0.01, 0.075], 'metal', [0, 0, 0], 0, 'mag'),
+      part('box', [0.012, 0.012, 0.18], [0.032, 0.05, -0.09], 'secondary'), // conduit
+      part('box', [0.05, 0.11, 0.06], [0, -0.09, 0.06], 'dark', [-0.25, 0, 0]), // grip
+    ],
+    muzzle: [0, 0.02, -0.28],
+    scale: 0.9,
+  };
+}
+
+/** Rail (charge): twin rails over a glowing core, ringed by coils, capacitor cells on top, a battery below. */
+function rail(_e: Emitter): GunLayout {
+  return {
+    parts: [
+      part('box', [0.078, 0.092, 0.24], [0, 0, 0.0], 'primary'), // body
+      part('box', [0.08, 0.012, 0.16], [0, 0.03, 0.0], 'glow'),
+      part('box', [0.018, 0.034, 0.36], [0.03, 0.02, -0.3], 'dark'), // rails
+      part('box', [0.018, 0.034, 0.36], [-0.03, 0.02, -0.3], 'dark'),
+      part('box', [0.018, 0.01, 0.34], [0, 0.02, -0.3], 'glow'), // core
+      ...[0, 1, 2].map((i) => part('ring', [0.046, 0.046, 0.046], [0, 0.02, -0.18 - i * 0.12], 'secondary')),
+      part('cyl', [0.015, 0.09, 0.015], [0.022, 0.066, -0.02], 'glow', [HALF_PI, 0, 0]), // capacitors
+      part('cyl', [0.015, 0.09, 0.015], [-0.022, 0.066, -0.02], 'glow', [HALF_PI, 0, 0]),
+      part('box', [0.07, 0.01, 0.1], [0, 0.084, -0.02], 'metal'),
+      part('box', [0.05, 0.11, 0.06], [0, -0.09, 0.07], 'dark', [-0.25, 0, 0]), // grip
+      part('box', [0.048, 0.048, 0.07], [0, -0.07, -0.07], 'secondary', [0, 0, 0], 0, 'mag'), // battery
+    ],
+    muzzle: [0, 0.02, -0.49],
+    scale: 0.88,
+  };
+}
+
+/** Thrown: a grenade in the hand, banded, with a spoon and a pin. */
+function thrownGun(_e: Emitter): GunLayout {
+  const c: [number, number, number] = [0, 0.0, -0.02];
+  return {
+    parts: [
+      part('ball', [0.046, 0.05, 0.046], c, 'primary'),
+      part('ring', [0.047, 0.047, 0.047], c, 'dark', [HALF_PI, 0, 0]),
+      part('ring', [0.048, 0.048, 0.048], c, 'glow', [0, HALF_PI, 0]),
+      part('cyl', [0.016, 0.03, 0.016], [0, 0.055, -0.02], 'metal'), // fuse
+      part('box', [0.012, 0.07, 0.02], [0.028, 0.03, -0.02], 'metal', [0, 0, 0.35]), // spoon
+      part('ring', [0.014, 0.014, 0.014], [-0.03, 0.06, -0.02], 'metal', [0, HALF_PI, 0]), // pin
+    ],
+    muzzle: [0, 0.02, -0.08],
+    scale: 1,
+  };
+}
+
+/** Blade: a wrapped handle, a crossguard, a long blade angled forward and up with a glowing edge. */
+function blade(_e: Emitter): GunLayout {
+  const a = 0.22;
+  const len = 0.36;
+  const at = (k: number, up = 0): [number, number, number] => [0, 0.02 + up + Math.sin(a) * k, -Math.cos(a) * k];
+  return {
+    parts: [
+      part('cyl', [0.018, 0.12, 0.018], [0, -0.06, 0.03], 'dark', [-0.25, 0, 0]), // handle
+      ...[0, 1, 2].map((i) => part('ring', [0.02, 0.02, 0.02], [0, -0.03 - i * 0.03, 0.022 + i * 0.008], 'secondary', [HALF_PI - 0.25, 0, 0])),
+      part('ball', [0.022, 0.022, 0.022], [0, -0.125, 0.047], 'metal'), // pommel
+      part('box', [0.12, 0.024, 0.04], [0, 0.0, 0.012], 'metal'), // guard
+      part('box', [0.014, 0.052, len], at(len / 2), 'primary', [a, 0, 0]), // blade
+      part('box', [0.016, 0.008, len * 0.92], at(len / 2, -0.024), 'glow', [a, 0, 0]), // edge
+      part('box', [0.018, 0.016, 0.06], at(0.04, 0.01), 'secondary', [a, 0, 0]), // ricasso
+    ],
+    muzzle: at(len),
+    scale: 1,
+  };
+}
+
+/** A family's model: its parts, where the hands hold it, and which emitter kinds it already shows (no extras for those). */
+export interface FamilyDef {
+  layout: (e: Emitter) => GunLayout;
+  hold: Hold;
+  /** Emitter kinds whose extra parts (gunparts extras) this family already has. */
+  shows?: readonly Emitter['kind'][] | readonly string[];
+}
+
+/** Where the hands hold a gun, in gun space: the grip hand, the off hand, and how the off hand closes. */
+export interface Hold { grip: [number, number, number]; off: [number, number, number]; offPose: HandPose; offHidden?: boolean }
+export type HandPose = 'fist' | 'cup' | 'flat';
+
+const FAMILIES = new Map<string, FamilyDef>([
+  ['pistol', { layout: pistol, hold: { grip: [0, -0.085, 0.05], off: [-0.03, -0.11, 0.035], offPose: 'cup' } }],
+  ['rifle', { layout: long, hold: { grip: [0, -0.095, 0.1], off: [0, -0.05, -0.24], offPose: 'cup' } }],
+  ['shotgun', { layout: wide, hold: { grip: [0, -0.1, 0.09], off: [0, -0.07, -0.2], offPose: 'cup' }, shows: ['spread'] }],
+  ['orb', { layout: orb, hold: { grip: [0, -0.09, 0.03], off: [-0.07, -0.07, -0.06], offPose: 'flat' } }],
+  ['heavy', { layout: blocky, hold: { grip: [0, -0.11, 0.05], off: [0, -0.07, -0.15], offPose: 'cup' } }],
+  ['smg', { layout: smg, hold: { grip: [0, -0.088, 0.05], off: [0, -0.08, -0.2], offPose: 'fist' } }],
+  ['sniper', { layout: sniper, hold: { grip: [0, -0.09, 0.09], off: [0, -0.05, -0.2], offPose: 'cup' } }],
+  ['launcher', { layout: launcher, hold: { grip: [0, -0.065, 0.05], off: [0, -0.04, -0.2], offPose: 'fist' }, shows: ['charge', 'single', 'burst', 'spread'] }],
+  ['beam', { layout: beamGun, hold: { grip: [0, -0.1, 0.06], off: [0, -0.06, -0.12], offPose: 'cup' }, shows: ['beam'] }],
+  ['rail', { layout: rail, hold: { grip: [0, -0.1, 0.07], off: [0, -0.06, -0.2], offPose: 'cup' }, shows: ['charge'] }],
+  ['thrown', { layout: thrownGun, hold: { grip: [0, -0.012, -0.012], off: [-0.04, -0.2, 0.1], offPose: 'flat', offHidden: true }, shows: ['thrown'] }],
+  ['blade', { layout: blade, hold: { grip: [0, -0.06, 0.03], off: [-0.04, -0.22, 0.1], offPose: 'flat', offHidden: true }, shows: ['thrown', 'single', 'burst', 'spread', 'beam', 'charge'] }],
+]);
+
+/**
+ * Adds (or replaces) a weapon family's model, keyed by name; `emitterKind` (e.g.
+ * 'melee') makes guns with that emitter kind pick it. One line to wire a new family.
+ */
+export function registerGunFamily(name: string, def: FamilyDef, emitterKind?: string): void {
+  FAMILIES.set(name, def);
+  if (emitterKind) familyForEmitterKind(emitterKind, name);
+}
+
+/** The family's definition (pistol's when the name is unknown). */
+export function familyDef(name: GunFamily): FamilyDef {
+  return FAMILIES.get(name) ?? FAMILIES.get('pistol')!;
+}
+
+/** Every registered family name. */
+export function familyNames(): string[] {
+  return [...FAMILIES.keys()];
+}
+
 
 /** Extra parts from the emitter, placed relative to the muzzle. */
-function extras(e: Emitter, m: [number, number, number]): PartSpec[] {
+function extras(e: Emitter, m: [number, number, number], shows: readonly string[]): PartSpec[] {
   const [mx, my, mz] = m;
   const out: PartSpec[] = [];
-  switch (e.kind) {
+  switch (shows.includes(e.kind) ? 'single' : e.kind) {
     case 'beam':
       for (let i = 0; i < 3; i++) out.push(coil(0.03 - i * 0.004, [mx, my, mz + 0.03 + i * 0.035], 'glow', 4 + i * 2));
       break;
@@ -211,23 +439,19 @@ function extras(e: Emitter, m: [number, number, number]): PartSpec[] {
   return out;
 }
 
-/** The parts and muzzle for a gun with this look and emitter. Always at least four parts. */
-export function gunLayout(look: Look, emitter: Emitter): GunLayout {
-  const base = (BODIES[look.body] ?? pistol)(emitter);
-  base.parts.push(...extras(emitter, base.muzzle));
+/**
+ * The parts and muzzle for a gun with this look and emitter (and its rules, when
+ * known: an exploding shot makes a launcher): built by its family (gunfamily.ts).
+ * Always at least four parts.
+ */
+export function gunLayout(look: Look, emitter: Emitter, recipe?: Pick<Recipe, 'rules'>, family: GunFamily = gunFamily(look, emitter, recipe)): GunLayout {
+  const def = familyDef(family);
+  const base = def.layout(emitter);
+  if (family !== 'thrown' && family !== 'blade') base.parts.push(...extras(emitter, base.muzzle, def.shows ?? []));
   return base;
 }
 
 // ------------------------------------------------------------------ arms
-
-/** Where the hands hold a gun of each body, in gun space: the grip hand, and the off hand (foregrip, pump or brace). */
-const HOLDS: Record<Look['body'], { grip: [number, number, number]; off: [number, number, number] }> = {
-  pistol: { grip: [0, -0.085, 0.05], off: [-0.03, -0.11, 0.035] },
-  long: { grip: [0, -0.095, 0.1], off: [0, -0.05, -0.24] },
-  wide: { grip: [0, -0.1, 0.09], off: [0, -0.07, -0.2] },
-  orb: { grip: [0, -0.09, 0.03], off: [-0.07, -0.07, -0.06] },
-  blocky: { grip: [0, -0.11, 0.05], off: [0, -0.07, -0.15] },
-};
 
 /** Euler XYZ (radians) turning +z onto the unit direction `d`. */
 export function eulerToward(d: readonly [number, number, number]): [number, number, number] {
@@ -257,28 +481,68 @@ export interface ArmLayout {
   offParts: PartSpec[];
   /** Where the magazine sits (the off hand reaches for it on reload). */
   mag: [number, number, number];
+  /** The off hand is not on the gun (a grenade, a blade): GunView keeps it out of view. */
+  offHidden: boolean;
 }
 
-/** A blocky glove (palm, fingers wrapped over, thumb) and a sleeved forearm running along `dir`, at the origin. */
-function arm(dir: [number, number, number], side: number): PartSpec[] {
+/**
+ * A hand and forearm at the origin, the forearm running along `dir`. The first
+ * three parts are the hand's core (palm, back plate, finger row). `pose`: fist
+ * (closed round a vertical grip), cup (palm under a handguard, fingers up its far
+ * side, thumb along the near side), flat (an open brace). Gloved in dark with
+ * metal knuckle plates, a cuff with an accent line, a sleeve with an armour plate.
+ */
+function arm(dir: [number, number, number], side: number, pose: HandPose): PartSpec[] {
   const rot = eulerToward(dir);
-  const at = (k: number): [number, number, number] => [dir[0] * k, dir[1] * k, dir[2] * k];
+  const at = (k: number, dx = 0, dy = 0, dz = 0): [number, number, number] => [dir[0] * k + dx, dir[1] * k + dy, dir[2] * k + dz];
+  const s = side;
+  const hand: PartSpec[] = [];
+  if (pose === 'fist') {
+    hand.push(
+      part('box', [0.05, 0.078, 0.07], [0.012 * s, 0, 0.012], 'dark', [-0.22, 0, 0]), // palm, wrapped round the grip's back and side
+      part('box', [0.016, 0.07, 0.06], [0.038 * s, -0.002, 0.008], 'metal', [-0.22, 0, 0]), // back of the hand
+    );
+    // Four fingers curled round the front of the grip, each two knuckles.
+    for (let i = 0; i < 4; i++) {
+      const y = 0.026 - i * 0.019, z = -0.034 + i * 0.004;
+      hand.push(part('box', [0.066, 0.016, 0.022], [0.004 * s, y, z], 'dark', [-0.22, 0, 0]));
+    }
+    hand.push(part('box', [0.018, 0.016, 0.02], [-0.03 * s, 0.022, -0.03], 'dark'), part('box', [0.018, 0.016, 0.02], [-0.03 * s, 0.003, -0.026], 'dark'));
+    hand.push(part('box', [0.02, 0.02, 0.05], [-0.032 * s, 0.036, -0.004], 'dark', [0.1, 0.3 * s, 0])); // thumb over the top
+    hand.push(part('box', [0.03, 0.012, 0.03], [0.038 * s, 0.02, -0.02], 'metal')); // knuckle plate
+  } else if (pose === 'cup') {
+    hand.push(
+      part('box', [0.07, 0.026, 0.085], [0, -0.034, 0], 'dark'), // palm under the handguard
+      part('box', [0.014, 0.05, 0.08], [0.042 * s, -0.01, 0.0], 'metal'), // heel of the hand on the near side
+      part('box', [0.016, 0.045, 0.02], [-0.04 * s, -0.006, -0.03], 'dark'), // first finger up the far side
+    );
+    for (let i = 1; i < 4; i++) hand.push(part('box', [0.016, 0.042 - i * 0.004, 0.018], [-0.04 * s, -0.008, -0.03 + i * 0.021], 'dark'));
+    hand.push(part('box', [0.018, 0.018, 0.06], [0.04 * s, 0.02, -0.02], 'dark', [0, -0.15 * s, 0])); // thumb along the near side
+  } else {
+    hand.push(
+      part('box', [0.066, 0.03, 0.08], [0, 0, 0], 'dark'),
+      part('box', [0.06, 0.01, 0.06], [0, 0.018, 0.0], 'metal'),
+      part('box', [0.06, 0.026, 0.04], [0, -0.004, -0.055], 'dark', [0.3, 0, 0]),
+    );
+    hand.push(part('box', [0.018, 0.018, 0.045], [0.04 * s, 0.004, -0.02], 'dark', [0, 0.4 * s, 0]));
+  }
   return [
-    part('box', [0.068, 0.07, 0.08], [0, 0, 0], 'dark'), // palm round the grip
-    part('box', [0.072, 0.03, 0.05], [0, 0.03, -0.03], 'dark'), // fingers over the front
-    part('box', [0.024, 0.024, 0.05], [-0.04 * side, 0.025, -0.02], 'dark', [0, 0.3 * side, 0]), // thumb
-    part('box', [0.07, 0.065, 0.06], at(0.07), 'secondary', rot), // cuff
-    part('box', [0.078, 0.078, FOREARM], at(0.07 + FOREARM / 2), 'primary', rot), // sleeve
+    ...hand,
+    part('box', [0.06, 0.05, 0.05], at(0.055), 'dark', rot), // wrist
+    part('box', [0.074, 0.068, 0.07], at(0.1), 'secondary', rot), // cuff
+    part('box', [0.078, 0.01, 0.072], at(0.1, 0, 0, 0), 'glow', [rot[0] + 0.0, rot[1], rot[2]]), // cuff accent
+    part('box', [0.08, 0.08, FOREARM], at(0.12 + FOREARM / 2), 'primary', rot), // sleeve
+    part('box', [0.05, 0.03, FOREARM * 0.55], at(0.16 + FOREARM * 0.3, 0.03 * s, 0.02, 0), 'secondary', rot), // forearm plate
   ];
 }
 
-/** The arms that hold a gun of this body (gun space; GunView paints them as gloves and sleeves). */
-export function armLayout(look: Look, emitter: Emitter): ArmLayout {
-  const h = HOLDS[look.body] ?? HOLDS.pistol;
-  const layout = gunLayout(look, emitter);
+/** The arms that hold a gun (gun space; GunView paints them as gloves and sleeves). */
+export function armLayout(look: Look, emitter: Emitter, recipe?: Pick<Recipe, 'rules'>, family: GunFamily = gunFamily(look, emitter, recipe)): ArmLayout {
+  const h = familyDef(family).hold;
+  const layout = gunLayout(look, emitter, recipe, family);
   const magPart = layout.parts.find((p) => p.role === 'mag');
   const mag: [number, number, number] = magPart ? [magPart.pos[0], magPart.pos[1] - 0.03, magPart.pos[2]] : [h.grip[0], h.grip[1] - 0.08, h.grip[2]];
-  return { grip: h.grip, gripParts: arm(GRIP_ARM_DIR, 1), off: h.off, offParts: arm(OFF_ARM_DIR, -1), mag };
+  return { grip: h.grip, gripParts: arm(GRIP_ARM_DIR, 1, 'fist'), off: h.off, offParts: arm(OFF_ARM_DIR, -1, h.offPose), mag, offHidden: h.offHidden === true };
 }
 
 /** Arm parts placed at a hand position (for bounds checks): `parts` shifted by `at`. */

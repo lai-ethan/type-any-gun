@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { armLayout, eulerToward, gunLayout, placed, GRIP_ARM_DIR, OFF_ARM_DIR } from '../../../src/game/render/gunparts';
-import { layoutExtent, MAX_VIEW_WIDTH, viewExtent } from '../../../src/game/render/viewbounds';
+import { BUILTIN_FAMILIES } from '../../../src/game/render/gunfamily';
+import { layoutExtent, MAX_VIEW_WIDTH, viewExtent, type RigPose } from '../../../src/game/render/viewbounds';
+import { EQUIP, EMPTY_CLICK, INSPECT, familyStyle, fireClip, reloadClip, type Channel } from '../../../src/game/render/viewanim';
+import { sample, type Clip } from '../../../src/game/render/curve';
 import { EMITTER_KINDS, STARTER, type Emitter, type Look } from '../../../src/recipe/schema';
 import * as THREE from 'three';
 
@@ -50,6 +53,46 @@ describe('the gun in view stays in its corner', () => {
       }
     }
   });
+
+  // Every weapon family, unnamed (so the family is forced, not picked by a name).
+  const unnamed = { ...STARTER.look, name: '' };
+  /** The rig pose a clip gives at progress `t` (as GunView sums its channels; `lower` drops and tips the gun). */
+  function poseAt(c: Clip<Channel>, t: number): RigPose {
+    const v = (ch: Channel) => { const tr = c.tracks[ch]; return tr ? sample(tr, t) : 0; };
+    const lower = Math.min(1, v('lower'));
+    return { pos: [v('x'), v('y') - 0.26 * lower, v('z')], rot: [v('pitch') - 0.6 * lower, v('yaw'), v('roll')] };
+  }
+
+  for (const family of BUILTIN_FAMILIES) {
+    it(`${family}: at rest within ${MAX_VIEW_WIDTH * 100}% of the width, below and right of the crosshair; with its arms under 30%`, () => {
+      for (const e of emitters()) {
+        const l = gunLayout(unnamed, e, undefined, family);
+        const x = layoutExtent(l);
+        expect(x.width01, `${family} ${e.kind}`).toBeLessThanOrEqual(MAX_VIEW_WIDTH);
+        expect(x.minX, `${family} ${e.kind}`).toBeGreaterThan(0.02);
+        expect(x.maxY, `${family} ${e.kind}`).toBeLessThan(-0.1);
+        const a = armLayout(unnamed, e, undefined, family);
+        const arms = [...placed(a.gripParts, a.grip), ...(a.offHidden ? [] : placed(a.offParts, a.off))];
+        expect(viewExtent([...l.parts, ...arms], l.scale).width01, `${family} ${e.kind} arms`).toBeLessThanOrEqual(0.3);
+      }
+    });
+
+    it(`${family}: through every clip (fire, reload, equip, inspect, dry click) it stays under 30% wide and never reaches the camera`, () => {
+      for (const e of emitters()) {
+        const l = gunLayout(unnamed, e, undefined, family);
+        const style = familyStyle(family, e, unnamed);
+        for (const c of [reloadClip(style), fireClip(style), EQUIP, INSPECT, EMPTY_CLICK]) {
+          if (!c) continue;
+          for (let t = 0; t <= 1.0001; t += 0.025) {
+            const x = viewExtent(l.parts, l.scale, 16 / 9, undefined, poseAt(c, t));
+            expect(x.width01, `${family} ${e.kind} t=${t.toFixed(3)}`).toBeLessThanOrEqual(0.3);
+            // Near plane 0.05 m: the nearest corner keeps three times that.
+            expect(x.minDepth, `${family} ${e.kind} t=${t.toFixed(3)}`).toBeGreaterThan(0.15);
+          }
+        }
+      }
+    });
+  }
 
   it('eulerToward turns +z onto the direction', () => {
     for (const d of [GRIP_ARM_DIR, OFF_ARM_DIR, [0, 0, 1] as [number, number, number], [0.6, -0.8, 0] as [number, number, number]]) {
