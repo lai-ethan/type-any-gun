@@ -44,6 +44,19 @@ export const MULTI_KILL = 2;
 export const MULTI_KILL_S = 1;
 /** onEnemyDeathNear: an enemy dies within this many metres of the player. */
 export const DEATH_NEAR_M = 6;
+/** onKillStreak: fires on every Nth kill of a streak (the rule's n, else this); losing a pip ends the streak. */
+export const KILL_STREAK_N = 3;
+
+// Triggers the sim runs before recipe/schema.ts lists them (the interpreter adds them to the
+// Trigger union): keyed by name, so their rules fire here the moment normalize lets them through.
+/** The crouch key's press edge, at the feet. */
+export const ON_CROUCH = 'onCrouch' as Trigger;
+/** Twice a second while crouched on the ground (sliding counts), at the feet. */
+export const WHILE_CROUCHING = 'whileCrouching' as Trigger;
+/** Every Nth kill of a kill streak (see KILL_STREAK_N), at the kill. */
+export const ON_KILL_STREAK = 'onKillStreak' as Trigger;
+/** Rules whose n is a streak length, not a count of dispatches (nth() leaves them alone). */
+const OWN_N = new Set<string>([ON_KILL_STREAK]);
 
 const EPS = 1e-9;
 
@@ -57,6 +70,7 @@ const ruleCounts = new WeakMap<object, WeakMap<Rule, number>>();
 
 /** True on the rule's every n-th call (rules without n: always). */
 function nth(sim: Sim, rule: Rule): boolean {
+  if (OWN_N.has(rule.trigger)) return true;
   const n = rule.n ?? (rule.trigger === 'everyNthShot' ? 3 : 0);
   if (n <= 1) return true;
   let m = ruleCounts.get(sim);
@@ -126,6 +140,7 @@ function stepPlayer(sim: Sim): void {
   if (active(sim, 'freezeTime')) sim.timeScale = 0;
   else if (sim.timeScale === 0) sim.timeScale = sim.slowTimeS > 0 ? SLOW_TIME_SCALE : 1;
   if (sim.healCooldownS > 0) sim.healCooldownS = Math.max(0, sim.healCooldownS - DT);
+  if (sim.shieldRearmS > 0) sim.shieldRearmS = Math.max(0, sim.shieldRearmS - DT);
   const p = sim.player;
   if (p.shieldS > 0) {
     p.shieldS -= DT;
@@ -272,15 +287,17 @@ function stepTimedTriggers(sim: Sim, events: SimEvent[]): void {
     if (mo.doubleJumped && want.has(ON_DOUBLE_JUMP)) dispatch(sim, r, ON_DOUBLE_JUMP, feetCtx(sim), events, -1);
     if (mo.landed && want.has('onLand')) dispatch(sim, r, 'onLand', feetCtx(sim), events, -1);
     if (mo.slid && want.has('onSlide')) dispatch(sim, r, 'onSlide', feetCtx(sim), events, -1);
+    if (mo.crouched && want.has(ON_CROUCH)) dispatch(sim, r, ON_CROUCH, feetCtx(sim), events, -1);
     clearEdges(mo);
   }
   const st = T.state;
   const cond = (t: Trigger, c: boolean): void => {
-    if (want.has(t)) st[t] = gate(sim, r, t, c, st[t] ?? 0, STATE_PERIOD_S, events, t === 'whileSliding' || t === 'whileMoving' ? feetCtx(sim) : undefined);
+    if (want.has(t)) st[t] = gate(sim, r, t, c, st[t] ?? 0, STATE_PERIOD_S, events, t === 'whileSliding' || t === 'whileMoving' || t === WHILE_CROUCHING ? feetCtx(sim) : undefined);
   };
   cond('whileMoving', speed > MOVING_SPEED);
   cond('whileStill', speed < STILL_SPEED && !p.airborne);
   cond('whileSliding', !!mo?.sliding);
+  cond(WHILE_CROUCHING, !!mo?.crouching);
   cond('whenFullHealth', p.pips >= maxPips(sim));
   cond('always', true);
 }
@@ -289,7 +306,7 @@ function stepTimedTriggers(sim: Sim, events: SimEvent[]): void {
 export const ON_DOUBLE_JUMP = 'onDoubleJump' as Trigger;
 
 function clearEdges(mo: NonNullable<Sim['player']['motion']>): void {
-  mo.dashed = false; mo.jumped = false; mo.landed = false; mo.slid = false; mo.doubleJumped = false;
+  mo.dashed = false; mo.jumped = false; mo.landed = false; mo.slid = false; mo.doubleJumped = false; mo.crouched = false;
 }
 
 /** Event context at the player's feet, along the aim (dash mines, landing shockwaves, slide trails). */
@@ -300,7 +317,7 @@ function feetCtx(sim: Sim): TriggerCtx {
 }
 
 /** Per sim: kill times for onMultiKill, and whether onRoomStart has fired. */
-interface EventState { kills: number[]; roomStarted: boolean; summonedFor: Recipe | null }
+interface EventState { kills: number[]; roomStarted: boolean; summonedFor: Recipe | null; streak: number; /** Pips last step (a drop ends the streak). */ pips: number }
 
 /** The companion summons (companions.ts): a gun's room-start summons come with it the moment it is equipped. */
 const SUMMONS = new Set<string>(['summonDrone', 'summonPet', 'summonTurret', 'summonOrbs', 'summonDecoy']);
@@ -314,7 +331,7 @@ const eventStates = new WeakMap<object, EventState>();
 export function afterStep(sim: Sim, events: SimEvent[]): void {
   const r = sim.recipe;
   let es = eventStates.get(sim);
-  if (!es) { es = { kills: [], roomStarted: false, summonedFor: null }; eventStates.set(sim, es); }
+  if (!es) { es = { kills: [], roomStarted: false, summonedFor: null, streak: 0, pips: sim.player.pips }; eventStates.set(sim, es); }
   if (!es.roomStarted && sim.targets.some((t) => t.alive && isEnemyTarget(t))) {
     es.roomStarted = true;
     es.summonedFor = r;
@@ -328,21 +345,37 @@ export function afterStep(sim: Sim, events: SimEvent[]): void {
       if (rule.trigger === 'onRoomStart' && SUMMONS.has(rule.effect.kind)) dispatch(sim, r, 'onRoomStart', gunCtx(sim), events, i);
     }
   }
-  if (r.rules.length === 0) return;
-  let multi = false, near = false, pick = false;
+  // The kill streak runs whatever the gun (a gun changed mid-streak keeps it); a pip lost ends it.
+  const n = events.length;
+  const pips = sim.player.pips;
+  if (pips < es.pips) es.streak = 0;
+  es.pips = pips;
+  if (r.rules.length === 0) {
+    for (let i = 0; i < n; i++) { const ev = events[i]!; if (ev.t === 'kill' && isEnemyKill(sim, ev.target)) es.streak++; }
+    return;
+  }
+  let multi = false, near = false, pick = false, streak = false;
   for (const rule of r.rules) {
     if (rule.trigger === 'onMultiKill') multi = true;
     else if (rule.trigger === 'onEnemyDeathNear') near = true;
     else if (rule.trigger === 'onPickup') pick = true;
+    else if (rule.trigger === ON_KILL_STREAK) streak = true;
   }
-  if (!multi && !near && !pick) return;
-  const n = events.length;
   const p = sim.player.pos;
   for (let i = 0; i < n; i++) {
     const ev = events[i]!;
     if (ev.t === 'kill') {
       const tg = sim.targets.find((t) => t.id === ev.target);
       if (tg && !isEnemyTarget(tg)) continue;
+      es.streak++;
+      if (streak) {
+        for (let j = 0; j < r.rules.length; j++) {
+          const rule = r.rules[j]!;
+          if (rule.trigger !== ON_KILL_STREAK) continue;
+          const every = Math.max(2, Math.round(rule.n ?? KILL_STREAK_N));
+          if (es.streak % every === 0) dispatch(sim, r, ON_KILL_STREAK, { ...gunCtx(sim), pos: [ev.pos[0], ev.pos[1], ev.pos[2]], target: tg }, events, j);
+        }
+      }
       if (multi) {
         const k = es.kills.filter((t) => sim.time - t <= MULTI_KILL_S);
         k.push(sim.time);
@@ -356,6 +389,12 @@ export function afterStep(sim: Sim, events: SimEvent[]): void {
       dispatch(sim, r, 'onPickup', gunCtx(sim), events, -1);
     }
   }
+}
+
+/** Is `id` an enemy (not a dummy or a barrel)? A kill whose target has already left the list counts. */
+function isEnemyKill(sim: Sim, id: number): boolean {
+  const tg = sim.targets.find((t) => t.id === id);
+  return !tg || isEnemyTarget(tg);
 }
 
 /**

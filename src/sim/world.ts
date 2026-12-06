@@ -98,12 +98,18 @@ export interface RunTune {
   dropChanceMul: number;
   /** Enemies the room may still add past its plan (boss summons): the run keeps a room at its unit cap. Infinity = no cap. */
   summonBudget: number;
+  /**
+   * Burst grace: at most `burstPips` pips lost within any `burstWindowS` seconds (0 = off). Past the
+   * cap the player stays invulnerable until the oldest hit in the window ages out (Sim.hurtPlayer).
+   */
+  burstPips: number;
+  burstWindowS: number;
 }
 
 export const NEUTRAL_TUNE: Readonly<RunTune> = Object.freeze({
   maxPips: 5, damageMul: 1, fireRateMul: 1, reloadSpeedMul: 1, magazineMul: 1, critMul: 1, spreadMul: 1, shotSpeedMul: 1,
   effectPowerMul: 1, effectRadiusMul: 1, enemyHpMul: 1, bossHpMul: 1, enemySpeedMul: 1, enemyFireRateMul: 1, orbSpeedMul: 1,
-  telegraphMul: 1, dropChanceMul: 1, summonBudget: Infinity,
+  telegraphMul: 1, dropChanceMul: 1, summonBudget: Infinity, burstPips: 0, burstWindowS: 0,
 });
 
 /** No wind-up is ever shorter than this, whatever the tune (the progression layer's accessibility floor). */

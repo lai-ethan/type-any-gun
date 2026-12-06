@@ -29,6 +29,8 @@ export interface Target {
   affix?: Affix;
   /** Sim time of the last damage taken (regenerating waits for a quiet spell). */
   hurtAt?: number;
+  /** Seconds (enemy time) left of a hit stagger (enemies.ts HIT_STAGGER_S): it moves at HIT_STAGGER_SLOW. */
+  staggerS?: number;
   /** A warding ally's one-hit ward: the next player hit is absorbed (blocked). */
   ward?: boolean;
   /** A boss's weak point now (enemies.ts BOSS_WEAK_ZONES index: its phase); absent = the first. */
@@ -195,6 +197,10 @@ export interface MotionFlags {
   doubleJumped?: boolean;
   /** Horizontal speed, m/s. */
   speed: number;
+  /** The crouch key went down this step (onCrouch). */
+  crouched?: boolean;
+  /** Crouched on the ground now, sliding or not (whileCrouching). */
+  crouching?: boolean;
 }
 
 /** Run-long gains: bonus max pips (maxPipUp), spare lives (extraLife), stacked damage (rampDamage), banked pickups. */

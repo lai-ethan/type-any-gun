@@ -528,12 +528,40 @@ export function spawnCalls(e: WaveEntry): number {
 }
 
 /**
- * The k-th spawn point (cycling) among the layout's spawns at least MIN_SPAWN_DIST
- * from `from` in xz; if none is that far, the farthest one.
+ * Spawns within this many metres (xz) of the player are preferred by pickSpawn's `near`: an
+ * enemy telegraphed there is in the fight within a couple of seconds (a chaser covers 20 m in
+ * under 4 s), where one from the far wall (50+ m) took 8–9 s to arrive and left the room empty.
  */
-export function pickSpawn(layout: Layout, from: Vec3, k: number): Vec3 {
+export const SPAWN_NEAR_M = 26;
+/** pickSpawn's `facing`: spawns within this angle of the facing direction (radians, 70°). */
+export const SPAWN_FRONT_RAD = (70 * Math.PI) / 180;
+
+export interface SpawnPick {
+  /** Prefer spawns no farther than SPAWN_NEAR_M (still at least MIN_SPAWN_DIST). */
+  near?: boolean;
+  /** Prefer spawns within SPAWN_FRONT_RAD of this direction (xz) from the player: an opening wave the player sees. */
+  facing?: Vec3;
+}
+
+/**
+ * The k-th spawn point (cycling) among the layout's spawns at least MIN_SPAWN_DIST
+ * from `from` in xz; if none is that far, the farthest one. With `near` and `facing` the
+ * candidates are narrowed to the near band and the front cone when any are left there.
+ */
+export function pickSpawn(layout: Layout, from: Vec3, k: number, opts: SpawnPick = {}): Vec3 {
   const d = (p: Vec3) => Math.hypot(p[0] - from[0], p[2] - from[2]);
-  const far = layout.spawns.filter((p) => d(p) >= MIN_SPAWN_DIST);
+  let far = layout.spawns.filter((p) => d(p) >= MIN_SPAWN_DIST);
+  if (opts.near) {
+    const band = far.filter((p) => d(p) <= SPAWN_NEAR_M);
+    if (band.length > 0) far = band;
+  }
+  const f = opts.facing;
+  const fl = f ? Math.hypot(f[0], f[2]) : 0;
+  if (f && fl > 1e-9) {
+    const cos = Math.cos(SPAWN_FRONT_RAD);
+    const front = far.filter((p) => ((p[0] - from[0]) * f[0] + (p[2] - from[2]) * f[2]) / (d(p) * fl) >= cos - 1e-9);
+    if (front.length > 0) far = front;
+  }
   if (far.length > 0) return far[((k % far.length) + far.length) % far.length]!;
   let best = layout.spawns[0] ?? layout.playerStart;
   for (const p of layout.spawns) if (d(p) > d(best)) best = p;

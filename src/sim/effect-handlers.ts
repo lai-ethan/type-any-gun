@@ -50,6 +50,11 @@ export const SPLIT_HALF_ANGLE_DEG = 15;
 export const SPLIT_DAMAGE_TOTAL = 1.2;
 export const MAX_PIPS = 5;
 export const HEAL_COOLDOWN_S = 10;
+/**
+ * A gun's shield (a held shield's block, "shield on fire") blocks the next hit; once a hit breaks it, it
+ * cannot be raised again for this long, so holding fire is a block every couple of seconds, not invulnerability.
+ */
+export const SHIELD_REARM_S = 2.5;
 export const SHIELD_S = 5;
 export const ZONE_DPS = 8;
 export const MAX_ZONES = 24;
@@ -138,7 +143,7 @@ export function runEffect(sim: Sim, recipe: Recipe, e: Effect, ctx: TriggerCtx, 
       return;
     case 'shield':
       emit(events, e.kind, ctx.pos, 0);
-      sim.player.shieldS = Math.max(sim.player.shieldS, SHIELD_S);
+      if (sim.shieldRearmS <= EPS) sim.player.shieldS = Math.max(sim.player.shieldS, SHIELD_S);
       return;
     case 'damageBoost':
       emit(events, e.kind, ctx.pos, 0);

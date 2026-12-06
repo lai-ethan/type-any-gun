@@ -133,7 +133,9 @@ export type MoveEvent =
   | { t: 'land'; impact: number }
   | { t: 'dash' }
   | { t: 'slide'; speed: number }
-  | { t: 'slideEnd' };
+  | { t: 'slideEnd' }
+  /** The crouch key went down (the gun's onCrouch). */
+  | { t: 'crouch' };
 
 /** Movement state kept beside a PlayerState, plus what the renderer and sound read. */
 export interface PlayerMotion {
@@ -153,6 +155,8 @@ export interface PlayerMotion {
   dashGraceS: number;
   sliding: boolean;
   slideS: number;
+  /** The crouch key is held (its press is a 'crouch' event). */
+  crouchHeld: boolean;
   slideBoostCooldown: number;
   bobPhase: number;
   /** Air jumps used since the ground (PlayerMods.airJumps). */
@@ -242,7 +246,7 @@ function newMotion(): PlayerMotion {
   return {
     coyote: 0, jumpBuffer: 0, jumpHeld: false, jumpRising: false,
     dashLeft: 0, dashCooldown: 0, dashDx: 0, dashDz: 0, dashEntry: 0, dashGraceS: 0,
-    sliding: false, slideS: 0, slideBoostCooldown: 0, bobPhase: 0,
+    sliding: false, slideS: 0, crouchHeld: false, slideBoostCooldown: 0, bobPhase: 0,
     airJumpsUsed: 0, jetFuel: PLAYER.jetFuelS, dashResetsSeen: 0, dashCharges: 1, flying: false,
     speed01: 0, hSpeed: 0, fovKick: 0, dashT: 0, dashReady01: 1, landImpulse: 0, strafeTilt: 0,
     bob: 0, bobSide: 0, crouch: 0, stepSmooth: 0, eyeOffset: 0, events: [],
@@ -283,14 +287,16 @@ export function syncToSim(me: PlayerState, sp: PlayerState): void {
   const grace = mo.dashGraceS;
   if (grace > sp.invulnS) sp.invulnS = grace;
   const f = sp.motion ?? (sp.motion = { dashed: false, jumped: false, landed: false, slid: false, sliding: false, speed: 0 });
-  f.dashed = false; f.jumped = false; f.landed = false; f.slid = false; f.doubleJumped = false;
+  f.dashed = false; f.jumped = false; f.landed = false; f.slid = false; f.doubleJumped = false; f.crouched = false;
   for (const e of mo.events) {
     if (e.t === 'dash') f.dashed = true;
     else if (e.t === 'jump') { f.jumped = true; if (e.air) f.doubleJumped = true; }
     else if (e.t === 'land') f.landed = true;
     else if (e.t === 'slide') f.slid = true;
+    else if (e.t === 'crouch') f.crouched = true;
   }
   f.sliding = mo.sliding;
+  f.crouching = mo.crouchHeld && !me.airborne;
   f.speed = mo.hSpeed;
   if (sp.mods) me.mods = sp.mods;
 }
@@ -447,6 +453,8 @@ export function stepPlayer(p: PlayerState, m: MoveInput, solids: readonly AABB[]
   const len = Math.hypot(wx, wz);
   if (len > 1) { wx /= len; wz /= len; }
   const crouch = !!m.crouch;
+  if (crouch && !mo.crouchHeld) ev.push({ t: 'crouch' });
+  mo.crouchHeld = crouch;
 
   // Upward speed while marked grounded comes from an effect (recoil jump): treat it as air.
   const wasAirborne = p.airborne;

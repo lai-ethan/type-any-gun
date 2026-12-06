@@ -28,7 +28,7 @@
 // cap. Player hits (hitPlayer) respect invulnS and shieldS. Contact is horizontal,
 // lands after the kind's CONTACT_WINDUP_S, and knocks the enemy back.
 
-import { dealDamage } from './effect-handlers';
+import { SHIELD_REARM_S, dealDamage } from './effect-handlers';
 import { flightHitWall } from './flight';
 import { DT, type Sim } from './sim';
 import { sweepSphereSphere } from './collide';
@@ -174,6 +174,8 @@ export const SHOOTER_MIN = 12;
 export const SHOOTER_MAX = 22;
 export const SHOOTER_STRAFE = 0.7;
 export const SHOOTER_FIRE_S = 2;
+/** The last this many seconds before a shooter's orb, it shows a wind-up ring (world telegraph 'lunge'). */
+export const SHOOTER_TELL_S = 0.45;
 /** Shooters aim this fraction of the way to where the player will be when the orb arrives. */
 export const SHOOTER_LEAD = 0.6;
 export const ORB_SPEED = 12;
@@ -276,6 +278,36 @@ export const KNOCKBACK_SPEED = 15;
 export const KNOCKBACK_S = 0.5;
 export const PLAYER_RADIUS = 0.4;
 export const PLAYER_HEIGHT = 1.8;
+/**
+ * Hit reactions. A player hit worth at least STAGGER_MIN_FRAC of an enemy's max hp staggers it for
+ * HIT_STAGGER_S (enemy time): it moves at HIT_STAGGER_SLOW of its speed. A hit worth HEAVY_HIT_FRAC
+ * or more also shoves it HEAVY_SHOVE m/s along the shot. Elites take STAGGER_ELITE of it, mini-bosses
+ * STAGGER_MINIBOSS, bosses none. A beam's ticks are too small to stagger on their own.
+ */
+export const HIT_STAGGER_S = 0.16;
+export const HIT_STAGGER_SLOW = 0.3;
+export const STAGGER_MIN_FRAC = 0.08;
+export const HEAVY_HIT_FRAC = 0.35;
+export const HEAVY_SHOVE = 6;
+export const STAGGER_ELITE = 0.6;
+export const STAGGER_MINIBOSS = 0.3;
+
+/** A player hit of `damage` on `t` along `dir` (xz used): its stagger and, if heavy, its shove. */
+export function staggerHit(t: Target, damage: number, dir: Vec3): void {
+  if (!t.alive || t.kind === 'dummy' || t.kind === 'boss' || !(t.maxHp > 0)) return;
+  const frac = damage / t.maxHp;
+  if (frac < STAGGER_MIN_FRAC) return;
+  const k = t.rank === 'miniboss' ? STAGGER_MINIBOSS : t.rank === 'elite' ? STAGGER_ELITE : 1;
+  t.staggerS = Math.max(t.staggerS ?? 0, HIT_STAGGER_S * k);
+  if (frac >= HEAVY_HIT_FRAC) {
+    const l = Math.hypot(dir[0], dir[2]);
+    if (l > EPS) {
+      t.vel[0] += (dir[0] / l) * HEAVY_SHOVE * k;
+      t.vel[2] += (dir[2] / l) * HEAVY_SHOVE * k;
+    }
+  }
+}
+
 /** Seconds of invulnerability after any playerHurt. */
 export const PLAYER_INVULN_S = 1;
 /** Bosses and mini-bosses lose freeze and charm this many times faster. */
@@ -761,7 +793,9 @@ function stepEnemy(sim: Sim, w: World, t: Target, edt: number, events: SimEvent[
   const d = Math.hypot(pdx, pdz);
   const ux = d > EPS ? pdx / d : 0;
   const uz = d > EPS ? pdz / d : 0;
-  const speed = ENEMY_STATS[kind].speed * (ai.speedMul ?? 1) * (ai.enraged ? LAST_STAND_SPEED : 1) * w.mods.enemySpeed * statusSpeed(sim, t);
+  let stagger = 1;
+  if (t.staggerS !== undefined && t.staggerS > 0) { t.staggerS = Math.max(0, t.staggerS - dt); stagger = HIT_STAGGER_SLOW; }
+  const speed = ENEMY_STATS[kind].speed * (ai.speedMul ?? 1) * (ai.enraged ? LAST_STAND_SPEED : 1) * w.mods.enemySpeed * statusSpeed(sim, t) * stagger;
   const fireMul = ai.fireMul ?? 1;
   // First notice of the player (in sight within ALERT_RANGE_M, or close): one 'alert' for audio and the renderer.
   if (!ai.alerted && !charmed && (d < ALERT_NEAR_M || (d < ALERT_RANGE_M && canSee(sim, t)))) {
@@ -1187,6 +1221,7 @@ export function hitPlayer(sim: Sim, events: SimEvent[]): boolean {
   }
   if (p.shieldS > 0) {
     p.shieldS = 0;
+    sim.shieldRearmS = SHIELD_REARM_S;
     p.invulnS = PLAYER_INVULN_S;
     events.push({ t: 'playerHurt', pips: p.pips, absorbed: true });
     sim.trigger(sim.recipe, 'onShieldBreak', sim.muzzlePos(), p.aim, 1, events);
@@ -2041,6 +2076,9 @@ function buildTelegraphs(sim: Sim, w: World): void {
       } else if (k === 'sniper') {
         tell(w, 'sniper', p[0], p[1], p[2], SNIPER_RADIUS, ai.actS!, t.id, ai.actX!, ai.actY!, ai.actZ!).locked = ai.actS! <= SNIPER_LOCK_S;
       }
+    } else if (k === 'shooter' && ai.fireS <= SHOOTER_TELL_S && ai.fireS > 0 && t.status.charm === undefined && t.status.freeze === undefined) {
+      // The shot's wind-up: a ring under the shooter the last SHOOTER_TELL_S before its orb leaves.
+      tell(w, 'lunge', p[0], p[1], p[2], t.radius, ai.fireS, t.id);
     } else if (k === 'healer') {
       for (const o of sim.targets) {
         if (o === t || !healable(o) || o.hp >= o.maxHp) continue;

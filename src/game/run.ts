@@ -19,8 +19,8 @@
 // objective and the boss. Room time runs from the start of the fight in sim
 // seconds, so time spent typing, building or on a screen never skips a wave. Each
 // wave entry arrives at its atS (or early, EARLY_GAP_S after the room is emptied),
-// telegraphed for SPAWN_TELL_S at spawn points at least MIN_SPAWN_DIST from the
-// player. At most LIVE_CAP enemies are alive at once.
+// telegraphed for SPAWN_TELL_S at spawn points MIN_SPAWN_DIST to SPAWN_NEAR_M from the
+// player (the opening wave in front of them). At most LIVE_CAP enemies are alive at once.
 //
 // RunMods (progress.mods, with the gun's synergies) reach the sim as its RunTune
 // (fire-time gun numbers, enemy numbers, max pips) and the player as `bodyMods`.
@@ -48,7 +48,7 @@ import {
   startRun, stepObjective, tally, buy as buyP, bossNext, composeRoom, subRng, generateActMap, nodeById, applyDelta, clampMods, grantPerk,
   type ActNumber, type GunTags, type ObjectiveEvent, type ObjectiveKind, type ObjectiveState, type RestChoice, type RoomSetup, type RunMods, type RunProgress,
   type RunStart, type RunSummary, type TallyEvent, type WorkshopBuy, type NodeType, type ModDelta,
-  ARENA_TUNE, AFFIXES, CURSES, objectiveScrap, chooseEvent as chooseEventP, curseLine, hashSeed, lavaTideState, LAVA_WARN_S, withSwarmSurge,
+  ARENA_TUNE, AFFIXES, CURSES, OPENER_FIRE_MUL, isOpener, objectiveScrap, chooseEvent as chooseEventP, curseLine, hashSeed, lavaTideState, LAVA_WARN_S, withSwarmSurge,
 } from './progress/index';
 import {
   ARENA_BOUNDS, LIVE_CAP, actModifiers, doubled, entryUnits, hash01, layoutNamed, pickSpawn, spawnCalls, unitsPerSpawn, LAYOUTS,
@@ -312,7 +312,7 @@ export class Run {
   /** Wave entries due so far (spawned, or queued behind the cap). */
   private nextWave = 0;
   /** Spawn calls that are due but held back by LIVE_CAP, oldest first. */
-  private queued: { kind: SpawnKind; rank?: EnemyRank; affix?: WaveEntry['affix'] }[] = [];
+  private queued: { kind: SpawnKind; rank?: EnemyRank; affix?: WaveEntry['affix']; opening?: boolean }[] = [];
   /** Enemies this room has sent or queued (the MAX_ROOM_UNITS cap for endless objectives). */
   private roomUnits = 0;
   /** Endless objectives: plans appended so far. */
@@ -725,7 +725,9 @@ export class Run {
     const clock = this.fightClock();
     while (this.nextWave < this.waves.length && this.waves[this.nextWave]!.atS <= clock + EPS) {
       const e = this.waves[this.nextWave]!;
-      for (let i = spawnCalls(e); i > 0; i--) this.queued.push({ kind: e.kind, ...(e.rank ? { rank: e.rank } : {}), ...(e.affix ? { affix: e.affix } : {}) });
+      // The room's opening wave arrives where the player is looking (rooms.ts pickSpawn facing).
+      const opening = e.atS <= this.waves[0]!.atS + EPS;
+      for (let i = spawnCalls(e); i > 0; i--) this.queued.push({ kind: e.kind, ...(e.rank ? { rank: e.rank } : {}), ...(e.affix ? { affix: e.affix } : {}), ...(opening ? { opening } : {}) });
       this.nextWave++;
     }
     this.spawnQueued();
@@ -875,6 +877,9 @@ export class Run {
     const act = ACT_SPECS[this.progress.act];
     w.tune.enemyHpMul *= act.enemyHpMul * (this.state.modifiers.includes('plated') ? ARENA_TUNE.platedHpMul : 1);
     w.tune.enemyFireRateMul *= act.enemyFireMul;
+    if (this.setup && isOpener({ act: this.progress.act, step: this.state.step, node: this.setup.node })) w.tune.enemyFireRateMul *= OPENER_FIRE_MUL;
+    w.tune.burstPips = act.burstPips;
+    w.tune.burstWindowS = act.burstWindowS;
     if (this.state.modifiers.includes('overcharged')) w.tune.dropChanceMul *= ARENA_TUNE.overchargedDropMul;
     w.tune.summonBudget = budget;
     // The act's boss runs from its spec (sim/bosses.ts): every attack telegraphed.
@@ -1232,7 +1237,11 @@ export class Run {
       this.queued.shift();
       const k = this.spawnCount++;
       // A boss arena says where its boss arrives (rooms.ts BOSS_ARENAS).
-      const at = q.kind === 'boss' && this.layout.bossSpawn ? this.layout.bossSpawn : pickSpawn(this.layout, this.sim.player.pos, k);
+      // The room's opening wave comes from the near band in front of the player (in the fight within a
+      // couple of seconds, never 50 m off); later waves come from anywhere, to flank.
+      const aim = this.sim.player.aim;
+      const at = q.kind === 'boss' && this.layout.bossSpawn ? this.layout.bossSpawn
+        : pickSpawn(this.layout, this.sim.player.pos, k, q.opening ? { near: true, facing: [aim[0], 0, aim[2]] } : {});
       const elite = !q.rank && q.kind !== 'swarm' && q.kind !== 'boss' && hash01(seed, room, k, 7) < chance;
       queueSpawn(this.sim, q.kind, [at[0], 0, at[2]], scaling, SPAWN_TELL_S, q.rank ?? (elite ? 'elite' : undefined), q.affix);
       alive += units;

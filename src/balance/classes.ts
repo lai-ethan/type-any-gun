@@ -37,13 +37,47 @@ export const CLASS_BOUNDS: Readonly<Record<string, ClassBounds>> = {
   harpoon: { magazine: [1, 3], reloadS: [0.8, 2.5], rate: [0.5, 1.5], count: [1, 1] },
 };
 
+/**
+ * Named guns whose handling IS their identity, matched on the gun's name (Recipe.look.name, the
+ * weapon noun) or its class id: a revolver holds six, a bolt action cycles one heavy round at a
+ * time, a double barrel fires two and reloads long, an assault rifle is full auto, a blade is one
+ * strong slash. Their bounds are not widened by the reading's defaults (a "bolt action rifle" read
+ * as a 30-round burst rifle comes back a bolt action); numbers the player asked for come back
+ * through the run's pins (game/gunbudget.ts), and a drawback (a smaller magazine, a slower reload)
+ * widens them. Calibration then spends the budget on damage, so a
+ * slower or smaller-magazine class hits harder per shot.
+ */
+export interface SubClass { id: string; match: RegExp; kinds?: readonly Emitter['kind'][]; bounds: ClassBounds }
+export const SUBCLASSES: readonly SubClass[] = [
+  { id: 'doublebarrel', match: /\b(double[- ]?barrel(?:l?ed)?|coach ?gun|sawn[- ]?off|sawed[- ]?off|side[- ]?by[- ]?side)\b/i, kinds: ['spread', 'single', 'burst'],
+    bounds: { magazine: [2, 2], reloadS: [2.2, 3], rate: [2.5, 4], spreadDeg: [12, 26], count: [6, 12] } },
+  { id: 'revolver', match: /\b(revolver|six[- ]?shooter|six[- ]?gun|colt|peacemaker)\b/i, kinds: ['single', 'burst'],
+    bounds: { magazine: [6, 6], reloadS: [1.8, 2.6], rate: [1.5, 3], spreadDeg: [0, 2], count: [1, 1] } },
+  { id: 'bolt', match: /\bbolt[- ]?(action)?\b|\b(lever[- ]?action|musket|hunting rifle)\b/i, kinds: ['single', 'burst', 'charge'],
+    bounds: { magazine: [1, 5], reloadS: [0.9, 2.4], rate: [0.6, 1], spreadDeg: [0, 1], count: [1, 1] } },
+  { id: 'assault', match: /\b(assault( rifle)?|ak[- ]?47|ak|m4|m16|carbine|battle rifle|auto(matic)? rifle|machine ?gun)\b/i, kinds: ['single', 'burst'],
+    bounds: { magazine: [25, 40], reloadS: [1.6, 2.4], rate: [8, 12], spreadDeg: [1, 4], count: [1, 1] } },
+  { id: 'blade', match: /\b(katana|sword|blade|sabre|saber|machete|axe|cleaver|scythe|dagger|knife|claymore|rapier|scimitar|slash)\b/i, kinds: ['melee'],
+    bounds: { rate: [0.9, 1.6] } },
+];
+
+/** The named sub-class `r` belongs to (its name first, then its class id), or null. */
+export function subclassOf(r: Pick<Recipe, 'cls' | 'look' | 'emitter'>): SubClass | null {
+  const name = r.look?.name ?? '';
+  for (const s of SUBCLASSES) {
+    if (s.kinds && !s.kinds.includes(r.emitter.kind)) continue;
+    if (s.match.test(name) || r.cls === s.id) return s;
+  }
+  return null;
+}
+
 const widen = (r: Range, v: number): Range => [Math.min(r[0], v), Math.max(r[1], v)];
 const clamp = (x: number, [lo, hi]: Range): number => Math.min(hi, Math.max(lo, x));
 
 /**
  * The emitter ranges `typed` may move in: its class's, widened to take in what the typed gun already
- * has; a charge never winds up longer than CHARGE_AUTO_S (or the typed charge, if longer).
- * Fields the class does not bound are absent.
+ * has; a named sub-class's (SUBCLASSES) as they are; a charge never winds up longer than CHARGE_AUTO_S
+ * (or the typed charge, if longer). Fields the class does not bound are absent.
  */
 export function boundsFor(typed: Recipe): Partial<Record<'magazine' | 'reloadS' | 'rate' | 'spreadDeg' | 'count' | 'chargeS', Range>> {
   const c = typed.cls ? CLASS_BOUNDS[typed.cls] : undefined;
@@ -51,6 +85,13 @@ export function boundsFor(typed: Recipe): Partial<Record<'magazine' | 'reloadS' 
   const out: Partial<Record<'magazine' | 'reloadS' | 'rate' | 'spreadDeg' | 'count' | 'chargeS', Range>> = {};
   // A charge gun's wind-up already paces it: its class does not bound its fire rate as well.
   if (c) for (const k of ['magazine', 'reloadS', 'rate', 'spreadDeg', 'count'] as const) if (c[k] && !(k === 'rate' && e.kind === 'charge')) out[k] = widen(c[k]!, e[k]);
+  const sub = subclassOf(typed);
+  if (sub) {
+    for (const k of ['magazine', 'reloadS', 'rate', 'spreadDeg', 'count'] as const) if (sub.bounds[k] && !(k === 'rate' && e.kind === 'charge')) out[k] = sub.bounds[k];
+    // A drawback typed on top (a tiny magazine, a slow reload) still widens the range: it is paid back in damage.
+    if (out.magazine && e.magazine < out.magazine[0]) out.magazine = [e.magazine, out.magazine[1]];
+    if (out.reloadS && e.reloadS > out.reloadS[1]) out.reloadS = [out.reloadS[0], e.reloadS];
+  }
   if (e.kind === 'charge') out.chargeS = [LIMITS.chargeS[0], Math.max(CHARGE_AUTO_S, e.chargeS)];
   return out;
 }

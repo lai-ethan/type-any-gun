@@ -5,6 +5,7 @@ import { priceItems, statDiff, tradeLine } from '../../src/balance/ledger';
 import { SHORT_REACH_M, calibrate, measure, rangeTargetDps } from '../../src/balance/range';
 import { describe as describeRecipe } from '../../src/recipe/describe';
 import { arm } from '../../src/game/arm';
+import { boundsFor, withinBounds } from '../../src/balance/classes';
 import { interpret } from '../../src/interpret/index';
 import { LEXICON } from '../../src/interpret/lexicon';
 import type { Recipe } from '../../src/recipe/schema';
@@ -192,6 +193,8 @@ describe('budget properties', () => {
         const typed = (await read(`${p} with ${x}`)).recipe;
         // A drawback the gun already has (a crossbow's one-bolt magazine) changes nothing to pay back.
         if (play(typed) === play(plain)) continue;
+        // Nor does one a named sub-class already fixes (a revolver holds six: "tiny magazine" read as six).
+        if (play(withinBounds(typed, boundsFor(typed))) === play(withinBounds(plain, boundsFor(plain)))) continue;
         // "short range" on a sniper or a beam still reaches past any fight (range.SHORT_REACH_M): nothing to pay back.
         if (x === 'short range' && (typed.emitter.kind === 'beam' || typed.projectile.speed * typed.projectile.lifeS >= SHORT_REACH_M)) continue;
         const b = arm(typed);

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   ARENA_BOUNDS, BOSS_ROOM, LAYOUTS, MIN_SPAWN_DIST, MODIFIERS, MODIFIER_INFO, RANGE_LAYOUT, SPAWN_CLEARANCE, STEP_H,
-  eliteChance, freeSpot, isBossRoom, layoutFor, layoutIndex, modifiersFor, pickSpawn, roomLabel, spawnCalls, unitsPerSpawn, wavesFor, type WaveEntry,
+  eliteChance, freeSpot, isBossRoom, layoutFor, layoutIndex, modifiersFor, pickSpawn, roomLabel, SPAWN_NEAR_M, SPAWN_FRONT_RAD, spawnCalls, unitsPerSpawn, wavesFor, type WaveEntry,
 } from '../../src/game/rooms';
 import { PLAYER } from '../../src/game/player';
 import { BARREL_RADIUS, ENEMY_KINDS, SWARM_GROUP } from '../../src/sim/enemies';
@@ -196,6 +196,42 @@ describe('pickSpawn', () => {
   it('falls back to the farthest spawn when none is far enough', () => {
     const layout = { name: 't', solids: [], spawns: [[1, 0, 0], [3, 0, 0], [-2, 0, 0]] as Vec3[], playerStart: [0, 0, 0] as Vec3 };
     expect(pickSpawn(layout, [0, 0, 0], 0)).toEqual([3, 0, 0]);
+  });
+});
+
+describe('pickSpawn near band and facing', () => {
+  const ang = (p: Vec3, from: Vec3, f: Vec3) => {
+    const dx = p[0] - from[0], dz = p[2] - from[2];
+    return Math.acos((dx * f[0] + dz * f[2]) / (Math.hypot(dx, dz) * Math.hypot(f[0], f[2])));
+  };
+  it(`with near: picks spawns between ${MIN_SPAWN_DIST} m and SPAWN_NEAR_M from the player whenever any exist (every layout, its start)`, () => {
+    for (const layout of LAYOUTS) {
+      const from = layout.playerStart;
+      const band = layout.spawns.filter((p) => xz(p, from) >= MIN_SPAWN_DIST && xz(p, from) <= SPAWN_NEAR_M);
+      expect(band.length, layout.name).toBeGreaterThan(0);
+      for (let k = 0; k < 12; k++) {
+        const p = pickSpawn(layout, from, k, { near: true });
+        expect(xz(p, from), layout.name).toBeGreaterThanOrEqual(MIN_SPAWN_DIST);
+        expect(xz(p, from), layout.name).toBeLessThanOrEqual(SPAWN_NEAR_M);
+      }
+    }
+  });
+  it('with facing: the opening spawns are in front of the player at the start of every layout', () => {
+    for (const layout of LAYOUTS) {
+      const from = layout.playerStart;
+      const facing: Vec3 = [0, 0, -1];
+      for (let k = 0; k < 4; k++) {
+        const p = pickSpawn(layout, from, k, { near: true, facing });
+        expect(ang(p, from, facing), `${layout.name} k${k} at ${p}`).toBeLessThanOrEqual(SPAWN_FRONT_RAD + 1e-9);
+        expect(xz(p, from), layout.name).toBeLessThanOrEqual(SPAWN_NEAR_M);
+      }
+    }
+  });
+  it('without options it behaves as before (any far spawn, cycling)', () => {
+    const layout = LAYOUTS[0]!;
+    const from = layout.playerStart;
+    const far = layout.spawns.filter((p) => xz(p, from) >= MIN_SPAWN_DIST);
+    expect(pickSpawn(layout, from, 0)).toBe(far[0]);
   });
 });
 

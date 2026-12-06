@@ -23,7 +23,7 @@ import { stepCompanions } from './companions';
 import { sweepSphereAABBInto, sweepSphereExit, sweepSphereSphere } from './collide';
 import { MAX_PIPS, dealDamage } from './effect-handlers';
 import { afterStep, fireTrigger, stepStatuses, targetDamageTaken } from './effects';
-import { ARMORED_TAKEN, PLAYER_INVULN_S, blockShot, critMultiplier, headHit, headZone, hitPlayer, shieldBlocks, shotNoise, stepEnemies, sweepPlayerShot } from './enemies';
+import { ARMORED_TAKEN, PLAYER_INVULN_S, blockShot, critMultiplier, headHit, headZone, hitPlayer, shieldBlocks, shotNoise, staggerHit, stepEnemies, sweepPlayerShot } from './enemies';
 import {
   FLIGHT_AIRDROP, FLIGHT_ORBITING, FLIGHT_SLIDING, canHitTarget, flightHitTarget, flightHitWall, ignoresSolids, ignoresWalls, initFlight, stepFlight,
 } from './flight';
@@ -150,6 +150,8 @@ export class Sim {
   rateBoostMult = 1;
   /** `heal`: seconds until heal may add a pip again. */
   healCooldownS = 0;
+  /** `shield` (a rule's, not a pickup's): seconds until a broken block may be raised again. */
+  shieldRearmS = 0;
   /** `leech`: fraction of a pip earned so far (damage × power / 500). */
   leechCredit = 0;
   /** `slowTime`: seconds left at timeScale 0.3. */
@@ -350,7 +352,7 @@ export class Sim {
     const p = this.player;
     if (p.pips <= 0 || amount <= 0) return;
     p.pips = Math.max(0, p.pips - amount);
-    p.invulnS = PLAYER_INVULN_S;
+    p.invulnS = Math.max(PLAYER_INVULN_S, this.burstGrace(amount));
     events.push({ t: 'playerHurt', pips: p.pips });
     // extraLife: a spare life brings the player back on the spot with REVIVE_PIPS and a moment of safety.
     if (p.pips === 0 && (p.perks?.lives ?? 0) > 0) {
@@ -360,6 +362,25 @@ export class Sim {
       events.push({ t: 'revive', pips: p.pips });
     }
     this.trigger(this.recipe, 'onDamaged', this.muzzlePos(), p.aim, 1, events);
+  }
+
+  /** Sim times of recent pips lost (RunTune.burstPips), oldest first. */
+  private recentHurts: number[] = [];
+
+  /**
+   * Records `amount` pips lost now; returns the invulnerability the burst grace asks for: once
+   * RunTune.burstPips pips have gone within burstWindowS, until the oldest of them ages out (0 if off).
+   */
+  private burstGrace(amount: number): number {
+    const { burstPips, burstWindowS } = tuneOf(this);
+    if (!(burstPips > 0) || !(burstWindowS > 0)) return 0;
+    const h = this.recentHurts;
+    let drop = 0;
+    while (drop < h.length && h[drop]! <= this.time - burstWindowS + 1e-9) drop++;
+    if (drop > 0) h.splice(0, drop);
+    for (let i = 0; i < amount; i++) h.push(this.time);
+    if (h.length < burstPips) return 0;
+    return h[h.length - burstPips]! + burstWindowS - this.time;
   }
 
   /** Shots alive now, including ones spawned this step that join `shots` at cleanup. */
@@ -502,8 +523,10 @@ export class Sim {
     const tune = tuneOf(this);
     const critMul = crit ? critMultiplier(tg) * tune.critMul * (1 + (s.recipe.emitter.critBonus ?? 0) * CRIT_BONUS_SHARE) : 1;
     const damage = s.damage * (s.hostile ? 1 : this.damageBoostMult * this.playerDamageMult() * tune.damageMul) * targetDamageTaken(tg) * critMul;
-    tg.hp -= tg.affix === 'armored' && !crit ? damage * ARMORED_TAKEN : damage;
+    const dealt = tg.affix === 'armored' && !crit ? damage * ARMORED_TAKEN : damage;
+    tg.hp -= dealt;
     tg.hurtAt = this.time;
+    if (!s.hostile) staggerHit(tg, dealt, s.vel);
     const i = s.hitIds.indexOf(tg.id);
     if (i < 0) {
       s.hitIds.push(tg.id);

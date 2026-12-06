@@ -78,13 +78,13 @@ describe('boss hp', () => {
     expect(BOSS_HP_PER_ROOM).toBe(HP_PER_ROOM);
   });
 
-  it('climbs about ×2.2 from act I to II and ×1.8 from II to III (it was ×4.5 and ×2.5)', () => {
+  it('climbs about ×1.9 from act I to II and ×1.7 from II to III (it was ×4.5 and ×2.5, then ×2.2 and ×1.8: spongey)', () => {
     const [a, b, c] = ACTS.map((act) => bossHp(act));
     expect(a).toBe(2250);
-    expect(b! / a!).toBeGreaterThan(2.1);
-    expect(b! / a!).toBeLessThan(2.3);
-    expect(c! / b!).toBeGreaterThan(1.7);
-    expect(c! / b!).toBeLessThan(1.9);
+    expect(b! / a!).toBeGreaterThan(1.8);
+    expect(b! / a!).toBeLessThan(2);
+    expect(c! / b!).toBeGreaterThan(1.6);
+    expect(c! / b!).toBeLessThan(1.8);
   });
 
   it('the boss the run spawns has that hp', async () => {

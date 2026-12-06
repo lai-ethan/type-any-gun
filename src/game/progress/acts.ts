@@ -117,6 +117,12 @@ export interface ActSpec {
    */
   enemyHpMul: number;
   enemyFireMul: number;
+  /**
+   * Burst grace (sim RunTune.burstPips / burstWindowS): at most this many pips lost within
+   * burstWindowS seconds; 0 = only the usual second of invulnerability after a hit.
+   */
+  burstPips: number;
+  burstWindowS: number;
 }
 
 export const ACT_SPECS: Readonly<Record<ActNumber, ActSpec>> = {
@@ -126,18 +132,20 @@ export const ACT_SPECS: Readonly<Record<ActNumber, ActSpec>> = {
     threat0: 12, threatPerStep: 3, eliteShare: 0.05, affixChance: 0, minibosses: ['shield', 'charger'], waves: 3, budget0: 100, boss: 'warden',
     // The first room is chasers and shooters; swarm and the rest a step or two after (shields need flanking: step 2).
     intro: { swarm: 1, splitter: 1, charger: 1, shield: 2, bomber: 2 }, enemyHpMul: 1, enemyFireMul: 1,
+    // Act I never takes most of the health bar in a couple of seconds: two pips in any 4 s at most.
+    burstPips: 2, burstWindowS: 4,
   },
   2: {
     act: 2, name: 'Act II', roster: { chaser: 12, shooter: 16, shield: 14, swarm: 12, sniper: 12, bomber: 12, splitter: 12, healer: 8, charger: 8 },
     // 26 ≈ today's rooms 5–6 in threat, but with half the bodies.
     threat0: 26, threatPerStep: 3, eliteShare: 0.12, affixChance: 0.3, minibosses: ['bomber', 'shield', 'sniper'], waves: 4, budget0: 200, boss: 'lamplighter',
-    enemyHpMul: 2, enemyFireMul: 1.2,
+    enemyHpMul: 2, enemyFireMul: 1.2, burstPips: 0, burstWindowS: 0,
   },
   3: {
     act: 3, name: 'Act III', roster: { chaser: 8, shooter: 6, shield: 14, swarm: 12, sniper: 14, bomber: 12, splitter: 10, healer: 10, charger: 14 },
     // 36 at step 0, 48 by step 4: hard because of who comes, under 64 bodies.
     threat0: 36, threatPerStep: 3, eliteShare: 0.18, affixChance: 0.5, minibosses: ['charger', 'healer', 'sniper'], waves: 5, budget0: 320, boss: 'foundry-mind',
-    enemyHpMul: 2.6, enemyFireMul: 1.35,
+    enemyHpMul: 2.6, enemyFireMul: 1.35, burstPips: 0, burstWindowS: 0,
   },
 };
 
@@ -249,6 +257,8 @@ export const SECOND_ROOM_THREAT = 12;
 
 /** The run's first room (act 1, step 0): at most this many threat points (12 → about 7 enemies). */
 export const OPENER_THREAT = 9;
+/** The run's first room: enemy fire rate × this (its shooters teach dodging before they punish standing still). */
+export const OPENER_FIRE_MUL = 0.7;
 /** The only kinds the first room sends. */
 export const OPENER_KINDS: readonly RosterKind[] = ['chaser', 'shooter'];
 /** True for the run's first room: act 1 step 0 (always a Fight, the tutorial room). */
@@ -329,6 +339,8 @@ export function composeRoom(rng: Rng, o: ComposeOptions): RoomPlan {
   const nWaves = Math.max(1, o.node === 'boss' ? 2 : spec.waves);
   const mini = picks.filter((p) => p.rank === 'miniboss');
   const rest = picks.filter((p) => p.rank !== 'miniboss');
+  // The run's first room ramps: chasers (melee, slow to land a hit) open it, the shooters come after.
+  if (opener) rest.sort((a, b) => (a.kind === 'chaser' ? 0 : 1) - (b.kind === 'chaser' ? 0 : 1));
   const waves: Pick[][] = Array.from({ length: nWaves }, () => []);
   rest.forEach((p, i) => waves[Math.min(nWaves - 1, Math.floor((i * nWaves) / Math.max(1, rest.length)))]!.push(p));
   for (const m of mini) waves[nWaves - 1]!.push(m);
@@ -438,8 +450,9 @@ export const BOSSES: readonly BossSpec[] = [
     ],
   },
   {
-    // hpMul 0.79: 1500 × 0.79 × 2.1 (room 12) × 2 (act II enemy hp) = 4977, ×2.2 the Warden (it was 1.6: 10080, ×4.5).
-    id: 'lamplighter', name: 'The Lamplighter', title: 'Tender of the Works', act: 2, hpMul: 0.79, speed: 4, radius: 1.3, arena: 'lamplighter-bastion',
+    // hpMul 0.68: 1500 × 0.68 × 2.1 (room 12) × 2 (act II enemy hp) = 4284, ×1.9 the Warden (it was 0.79: 4977, a
+    // 29 s fight at perfect aim with a pistol at the act's budget, ~45 s for a player; now ~25 s / ~38 s).
+    id: 'lamplighter', name: 'The Lamplighter', title: 'Tender of the Works', act: 2, hpMul: 0.68, speed: 4, radius: 1.3, arena: 'lamplighter-bastion',
     weakPoint: 'the lantern it carries (crit ×1.5; hitting it during Lantern Toss staggers it for 1.5 s)',
     notes: 'A walking boss that controls space with fire. It moves between the arena’s quadrants, leaves burning trails, '
       + 'and lobs mortars whose landing circles are drawn first. Burning ground uses the existing hazard tiles (lava kind, '
@@ -465,8 +478,9 @@ export const BOSSES: readonly BossSpec[] = [
     ],
   },
   {
-    // hpMul 0.85: 1500 × 0.85 × 2.7 (room 18) × 2.6 (act III enemy hp) = 8951, ×1.8 the Lamplighter (it was 2.4: 25272).
-    id: 'foundry-mind', name: 'The Foundry Mind', title: 'Heart of the Core', act: 3, hpMul: 0.85, speed: 0, radius: 2.2, arena: 'foundry-caldera',
+    // hpMul 0.68: 1500 × 0.68 × 2.7 (room 18) × 2.6 (act III enemy hp) = 7160, ×1.7 the Lamplighter (it was 0.85: 8951,
+    // a 35 s fight at perfect aim with a pistol at the act's budget; now ~28 s).
+    id: 'foundry-mind', name: 'The Foundry Mind', title: 'Heart of the Core', act: 3, hpMul: 0.68, speed: 0, radius: 2.2, arena: 'foundry-caldera',
     weakPoint: 'the core, exposed only while an arm is down or during Overload (crit ×1.5; armored otherwise: 50% less damage)',
     notes: 'A stationary core with two arm turrets (separate targets, 25% of boss hp each). Destroying an arm exposes the core '
       + 'for 6 s and removes that arm’s patterns until the next phase rebuilds it. Phase 3 shrinks the safe floor: the outer '
@@ -500,7 +514,7 @@ export const BOSS_HP_PER_ROOM = 0.1;
 
 /**
  * The act's boss max hp before RunMods (tier, perks): base × hpMul × the room scaling at the boss's
- * scalingRoom × the act's enemyHpMul. Act I 2250, II ≈ 4980 (×2.2), III ≈ 8950 (×1.8).
+ * scalingRoom × the act's enemyHpMul. Act I 2250, II ≈ 4280 (×1.9), III ≈ 7160 (×1.7).
  */
 export function bossHp(act: ActNumber): number {
   const room = scalingRoom(act, STEPS_PER_ACT);
