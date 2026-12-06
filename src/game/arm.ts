@@ -17,3 +17,8 @@ export type Calibrator = (r: Recipe, budget: number) => Recipe;
 export function arm(r: Recipe, room: number = RANGE_ROOM, calibrator: Calibrator = calibrate): Recipe {
   return calibrator(r, budgetForRoom(room));
 }
+
+/** The progression's arm: a recipe fitted to an explicit power budget (roomSetup's budget, act × step × budgetMul). */
+export function armFor(r: Recipe, budget: number, calibrator: Calibrator = calibrate): Recipe {
+  return calibrator(r, budget);
+}

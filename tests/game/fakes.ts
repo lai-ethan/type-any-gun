@@ -6,6 +6,8 @@ import { ARENA_BOUNDS, type Layout } from '../../src/game/rooms';
 import type { InterpretDeps, InterpretResult } from '../../src/interpret/index';
 import { STARTER, normalize, type Recipe } from '../../src/recipe/schema';
 import { Sim } from '../../src/sim/sim';
+import type { Run } from '../../src/game/run';
+import { mapChoices } from '../../src/game/progress/index';
 
 export interface FakeHud extends Hud {
   room: string; lines: string[]; description: string; readNotes: string[]; enemies: number | null; banner: string | null; pips: number;
@@ -59,4 +61,29 @@ export function fakeInterpreter(): FakeInterpreter {
 
 export function makeSim(layout: Layout, seed: number): Sim {
   return new Sim({ seed, bounds: ARENA_BOUNDS, solids: layout.solids });
+}
+
+/**
+ * Between rooms, takes the first perk offered, leaves any shop, heals at a rest and
+ * picks a map node (the first of `prefer` on offer, else the first choice; the boss
+ * when it is next) until the run is in a room again.
+ */
+export function toNextRoom(run: Run, prefer: readonly string[] = ['fight', 'elite', 'challenge']): void {
+  for (let i = 0; i < 20 && run.state.phase === 'between'; i++) {
+    const p = run.progress;
+    switch (p.phase) {
+      case 'draft': run.pickPerk(p.draft!.offers[0]!); break;
+      case 'workshop': run.leaveWorkshop(); break;
+      case 'rest': run.rest('heal'); break;
+      case 'cache': run.leaveCache(); break;
+      case 'map': {
+        if (run.bossNext()) { run.enterBoss(); break; }
+        const c = mapChoices(p);
+        const pick = prefer.map((t) => c.find((n) => n.type === t)).find((n) => n) ?? c[0]!;
+        run.chooseNode(pick.id);
+        break;
+      }
+      default: throw new Error(`unexpected progress phase ${p.phase}`);
+    }
+  }
 }

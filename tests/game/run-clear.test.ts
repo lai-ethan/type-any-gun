@@ -9,7 +9,7 @@ import { ORB_RADIUS, spawnEnemy } from '../../src/sim/enemies';
 import { worldOf } from '../../src/sim/world';
 import type { Phase } from '../../src/game/run';
 import type { FireInput, SimEvent } from '../../src/sim/types';
-import { fakeHud, fakeInterpreter, makeSim } from './fakes';
+import { fakeHud, fakeInterpreter, makeSim, toNextRoom } from './fakes';
 
 const IDLE: FireInput = { held: false, pressed: false, reload: false };
 
@@ -104,7 +104,12 @@ describe('no harm outside a fight', () => {
     const next = run.answer('');
     expect(worldOf(run.sim).mods.harmless).toBe(true);
     await next;
+    // The perk draft and the map between rooms: still harmless.
+    expect(run.state.phase).toBe('between');
+    expect(worldOf(run.sim).mods.harmless).toBe(true);
+    toNextRoom(run);
     expect(run.state.room).toBe(2);
+    expect(run.state.phase).toBe('fighting');
     expect(worldOf(run.sim).mods.harmless).toBe(false);
   });
 

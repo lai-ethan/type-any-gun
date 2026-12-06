@@ -38,7 +38,8 @@ import {
 import { Input, PITCH_LIMIT } from './input';
 import { PLAYER, motionOf, resetMotion, stepPlayer, syncToSim, type MoveInput } from './player';
 import { Range } from './range';
-import { ARENA_BOUNDS, LAYOUTS, MODIFIERS, MODIFIER_INFO, RANGE_LAYOUT, WALL_HEIGHT, isBossRoom, wavesFor, type Layout, type RoomModifier, type WaveEntry } from './rooms';
+import { ARENA_BOUNDS, BOSS_ROOM, LAYOUTS, MODIFIERS, MODIFIER_INFO, RANGE_LAYOUT, WALL_HEIGHT, type Layout, type RoomModifier } from './rooms';
+import { bossFor } from './progress/index';
 import { COMBO_WINDOW_S, FIRST_GUN_LABEL, Run, comboMultiplier } from './run';
 import { debugSpawn, overrideInput, type DebugInput, type Mode } from './tag';
 import { Audio as GunAudio } from './render/audio';
@@ -131,6 +132,8 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     gun.assemble(interpretDeps.model?.ready ? MODEL_BUILD_S : MATCHER_BUILD_S);
   };
 
+  /** The room number the theme and the music read: the boss room's for a boss, else the rooms in turn. */
+  const themeRoom = () => (run.state.kind === 'boss' ? BOSS_ROOM : ((Math.max(1, run.state.room) - 1) % (BOSS_ROOM - 1)) + 1);
   const run = new Run({
     hud, interpretDeps, makeSim,
     ask: (label) => void openBox(label),
@@ -167,7 +170,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
 
   /** The player, camera and arena move into `sim`'s world (a new room, or switching run ↔ range). */
   function enterSim(sim: Sim, layout: Layout, faceForward: boolean): void {
-    view.setArena({ ...arenaOf(layout), room: mode === 'run' ? run.state.room : 0 });
+    view.setArena({ ...arenaOf(layout), room: mode === 'run' ? themeRoom() : 0 });
     hud.arena.reset();
     heat = 0;
     shownCombo = 0;
@@ -411,8 +414,6 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   let shownCombo = 0;
   let bannerRoom = -1;
   const hf = emptyFrame();
-  let waveRoom = -1;
-  let roomWaves: readonly WaveEntry[] = [];
   function updateHud(dt: number): void {
     const sim = active().sim;
     const st = run.state;
@@ -448,13 +449,10 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
       hf.combo01 = st.comboS / COMBO_WINDOW_S;
       const fighting = st.phase === 'fighting';
       if (fighting) {
-        // The room's wave list (rooms.ts) against the run's room clock: entries due so far of all.
-        if (waveRoom !== st.room) { waveRoom = st.room; roomWaves = wavesFor(st.room); }
-        const clock = run.fightClock();
-        let due = 0;
-        for (const w of roomWaves) if (w.atS <= clock + 1e-9) due++;
-        hf.wave = due;
-        hf.waves = roomWaves.length;
+        // The room's wave entries due so far of all.
+        const wp = run.waveProgress();
+        hf.wave = wp.due;
+        hf.waves = wp.of;
       } else { hf.wave = 0; hf.waves = 0; }
       hf.boss = st.boss !== null;
       hf.bossHp01 = st.boss ? Math.max(0, st.boss.hp / st.boss.maxHp) : 0;
@@ -468,7 +466,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
       if (fighting && bannerRoom !== st.room) {
         bannerRoom = st.room;
         const items = st.modifiers.map((k) => MODIFIER_INFO[k]);
-        if (isBossRoom(st.room)) items.unshift({ label: 'BOSS', blurb: 'The Warden is coming' });
+        if (st.kind === 'boss') { const b = bossFor(st.act); items.unshift({ label: b.name.toUpperCase(), blurb: b.title }); }
         hud.arena.modifiers(items);
         if (items.length > 0) audio.banner();
       }
@@ -527,7 +525,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     fx.update(dt);
     fx.syncZones(active().sim.zones, dt * fx.timeScale);
     const sim = active().sim;
-    audio.frame(dt, { sim, phase: phase(), room: mode === 'run' ? run.state.room : 0, enemies: mode === 'run' ? run.enemiesLeft() : 0, charge01: chargeFraction(), speed: motionOf(me).hSpeed, combo: mode === 'run' ? run.state.combo : 0 });
+    audio.frame(dt, { sim, phase: phase(), room: mode === 'run' ? themeRoom() : 0, enemies: mode === 'run' ? run.enemiesLeft() : 0, charge01: chargeFraction(), speed: motionOf(me).hSpeed, combo: mode === 'run' ? run.state.combo : 0 });
   }
 
   const eye: Vec3 = [0, 0, 0];

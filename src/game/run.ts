@@ -1,52 +1,75 @@
-// The run (Task 14): type a gun, clear a room, type one change, next room;
-// eight rooms with the boss last, then overtime until the player dies. Pure
-// game logic: no three.js, no DOM, no clock. The caller (main.ts) steps
-// `run.sim`, hands each step's events to `onSimEvents`, calls `update` after
-// every step, and draws whatever `sim` and `layout` are now.
+// The run: three acts, each a branching map of five steps and a boss (the
+// progression layer, src/game/progress). Type a gun, clear a room, type one
+// change, take a perk, pick the next node on the map. Pure game logic: no
+// three.js, no DOM, no clock. The caller (main.ts) steps `run.sim`, hands each
+// step's events to `onSimEvents`, calls `update` after every step, draws
+// whatever `sim` and `layout` are now, and shows the screen for `progress.phase`
+// while the run is between rooms.
 //
 // Phases: typing (asking for the first gun) → building → fighting → cleared
-// (asking for one change) → building → fighting in the next room …, and dead
-// once the player has no pips left. While the first gun builds the player
-// holds the starter in room 1; a change builds in the cleared room, then the
-// next room loads: a new Sim from makeSim with that room's layout, the player
-// at its start, pips carried over (+1 after a boss room, at most 5), no shots.
+// (asking for the change(s) after a clear) → building (the perk draft shows
+// meanwhile) → between (draft, map, workshop, rest, cache: `progress.phase` says
+// which) → fighting in the next combat room … → dead, or won after act III's boss.
+// `progress` (RunProgress) is replaced by the return value of every progression
+// call; `summary` (RunSummary) is tallied as things happen, for the career.
 //
-// Room time runs from the start of the fight in sim seconds, so time spent
-// typing, building or paused never skips a wave. Each wave entry arrives at its
-// atS (or early, EARLY_GAP_S after the room is emptied), telegraphed for
-// SPAWN_TELL_S at spawn points at least MIN_SPAWN_DIST from where the player is
-// then. At most LIVE_CAP enemies are alive at once: what is due waits and arrives
-// as others die. Some spawns are elites (eliteChance); rooms carry modifiers
-// (modifiersFor). The run keeps a score and a kill combo for the HUD.
+// A combat room is built from roomSetup(progress): its layout (the node's, or the
+// boss's arena), its spawn rows (composeRoom: at most MAX_ROOM_UNITS in the room
+// and LIVE_CAP a wave), the gun's power budget (arm), the enemy scaling room, an
+// objective and the boss. Room time runs from the start of the fight in sim
+// seconds, so time spent typing, building or on a screen never skips a wave. Each
+// wave entry arrives at its atS (or early, EARLY_GAP_S after the room is emptied),
+// telegraphed for SPAWN_TELL_S at spawn points at least MIN_SPAWN_DIST from the
+// player. At most LIVE_CAP enemies are alive at once.
+//
+// RunMods (progress.mods, with the gun's synergies) reach the sim as its RunTune
+// (fire-time gun numbers, enemy numbers, max pips) and the player as `bodyMods`.
 
 import { interpret as interpretText, type InterpretDeps, type InterpretResult } from '../interpret/index';
 import { STARTER, normalize, type Recipe } from '../recipe/schema';
 import { deathsPending, endFight, kindOf, pendingUnits, queueSpawn, setupRoom, type SpawnKind } from '../sim/enemies';
-import { maxPips, perksOf, power } from '../sim/buffs';
+import { buffsOf, perksOf, power } from '../sim/buffs';
 import { clearCompanions } from '../sim/companions';
 import type { Sim } from '../sim/sim';
-import type { EnemyRank, SimEvent } from '../sim/types';
-import { PICKUP_KINDS, addDrop, worldOf, type DropKind } from '../sim/world';
-import { arm, type Calibrator } from './arm';
+import type { EnemyRank, SimEvent, Target, Vec3 } from '../sim/types';
+import { NEUTRAL_TUNE, PICKUP_KINDS, addDrop, worldOf, type DropKind, type RunTune } from '../sim/world';
+import { armFor, type Calibrator } from './arm';
 import type { Hud } from './hud';
 import { PLAYER } from './player';
 import {
-  LIVE_CAP, eliteChance, hash01, isBossRoom, layoutFor, modifiersFor, pickSpawn, roomLabel, spawnCalls, unitsPerSpawn, wavesFor,
+  ACT_SPECS, BIOME_BY_ID, MAX_ROOM_UNITS, OBJECTIVES, STEPS_PER_ACT, bossFor, changesAllowed, chooseNode as chooseNodeP, clearRoom, comboScrap,
+  die as dieP, earn, emptySummary, endsRoomOnWin, enterBoss as enterBossP, killScrap, leaveCache as leaveCacheP, leaveWorkshop as leaveWorkshopP,
+  mapChoices, modsForGun, objectiveLine, pickPerk as pickPerkP, rerollOffer, restAt, roomSetup, setGun, setPips, skipDraft, spendChanges, startObjective,
+  startRun, stepObjective, tally, buy as buyP, bossNext, composeRoom, subRng, generateActMap, nodeById,
+  type ActNumber, type GunTags, type ObjectiveEvent, type ObjectiveState, type RestChoice, type RoomSetup, type RunMods, type RunProgress,
+  type RunStart, type RunSummary, type TallyEvent, type WorkshopBuy, type NodeType,
+} from './progress/index';
+import {
+  LIVE_CAP, actModifiers, doubled, entryUnits, hash01, layoutNamed, pickSpawn, spawnCalls, unitsPerSpawn, LAYOUTS,
   type Layout, type RoomModifier, type WaveEntry,
 } from './rooms';
+import { HookRunner } from './hooks';
 
-export type Phase = 'typing' | 'building' | 'fighting' | 'cleared' | 'dead';
+export type Phase = 'typing' | 'building' | 'fighting' | 'cleared' | 'between' | 'dead' | 'won';
+/** What kind of room the run is in (or was last in). */
+export type RoomKind = 'fight' | 'elite' | 'challenge' | 'boss';
+
 /**
- * `fightS`: sim seconds spent fighting, summed over the run's rooms (the death card's time).
- * For the HUD: `score`; `combo` kills chained (each within COMBO_WINDOW_S of the last; 0 when
- * the chain broke) and `comboS` seconds left to extend it; `bestCombo`; `modifiers` of the
- * current room (MODIFIER_INFO in rooms.ts names them); `boss` while a boss is alive.
+ * `room`: combat rooms entered this run (1 = the first). `act` and `step` place it on the
+ * map (step 5 = the boss). `fightS`: sim seconds spent fighting, summed over the run's rooms.
+ * For the HUD: `score`; `combo` kills chained and `comboS` seconds left to extend it;
+ * `bestCombo`; `modifiers` of the current room (MODIFIER_INFO in rooms.ts names them); `boss`
+ * while a boss is alive; `objective` in a challenge room.
  */
 export interface RunState {
-  phase: Phase; room: number; prompts: string[]; recipe: Recipe; kills: number; startedAt: number; fightS: number; seed: number;
+  phase: Phase; room: number; act: ActNumber; step: number; kind: RoomKind;
+  prompts: string[]; recipe: Recipe; kills: number; startedAt: number; fightS: number; seed: number;
   score: number; combo: number; comboS: number; bestCombo: number;
   modifiers: RoomModifier[];
-  boss: { hp: number; maxHp: number; phase: number } | null;
+  boss: { hp: number; maxHp: number; phase: number; name: string; title: string } | null;
+  objective: ObjectiveState | null;
+  /** Gun changes still to type at this clear. */
+  changesLeft: number;
 }
 
 /** Kills within this many seconds of the last chain the combo. */
@@ -69,6 +92,10 @@ export const BANKED_RING_M = 3;
 export const EARLY_GAP_S = 1.5;
 /** Seconds a spawn is telegraphed before it arrives. */
 export const SPAWN_TELL_S = 1;
+/** A holdPad objective's pad: radius in metres. */
+export const PAD_RADIUS = 3;
+/** Chance a plain spawn is made elite in an ELITE SQUAD room (the act's own elites come from the plan). */
+export const ELITE_SQUAD_CHANCE = 0.25;
 
 export type Interpreter = (text: string, previous: Recipe | undefined, deps: InterpretDeps) => Promise<InterpretResult>;
 export type { Calibrator } from './arm';
@@ -84,6 +111,8 @@ export interface RunListener extends GunListener {
   onRoom?(sim: Sim, layout: Layout): void;
   /** The player's last pip went: the run is over (state.phase is 'dead'). */
   onDead?(state: RunState): void;
+  /** Act III's boss fell and its draft is done: the run is won (state.phase is 'won'). */
+  onWon?(state: RunState): void;
 }
 
 export interface RunDeps {
@@ -100,9 +129,16 @@ export interface RunDeps {
   on?: RunListener;
 }
 
+/** How a run starts: the career's loadout (RunStart without the seed) and the slots it uses. */
+export type RunOptions = Omit<RunStart, 'seed'> & { chipSlotsUsed?: number };
+
 export const FIRST_GUN_LABEL = 'Describe your gun';
-export const clearedLabel = (room: number) => `Room ${room} cleared — type one change`;
-export const deathNotice = (room: number) => `You died in room ${room} · press Enter to type a new gun`;
+const ROMAN = ['', 'I', 'II', 'III'] as const;
+export const actName = (act: number) => `Act ${ROMAN[act] ?? act}`;
+/** "Act II · step 3" (steps counted from 1; the boss is "boss"). */
+export const depthLabel = (act: number, step: number) => (step >= STEPS_PER_ACT ? `${actName(act)} · boss` : `${actName(act)} · step ${step + 1}`);
+export const clearedLabel = (left = 1) => (left > 1 ? `Room cleared — type a change (${left} left, blank to keep)` : 'Room cleared — type one change');
+export const deathNotice = (act: number, step: number) => `You died in ${depthLabel(act, step)} · press Enter to type a new gun`;
 
 /** The corner lines: the original prompt in quotes, then each change; prompts still building end in an ellipsis. */
 export function promptLines(prompts: readonly string[], pending: readonly string[]): string[] {
@@ -111,7 +147,7 @@ export function promptLines(prompts: readonly string[], pending: readonly string
   return [...prompts.map(line), ...pending.map((p, i) => `${line(p, n + i)}…`)];
 }
 
-/** Corner lines past this many changes are cut (the HUD corner and the death card). */
+/** Corner lines past this many changes are cut (the range corner and the death card). */
 export const KEEP_LAST_PROMPTS = 4;
 
 /**
@@ -124,11 +160,49 @@ export function clipPrompts(lines: readonly string[], keep: number = KEEP_LAST_P
   return hidden >= 2 ? [lines[0]!, `+${hidden} more`, ...lines.slice(-keep)] : [...lines];
 }
 
+/**
+ * The run's HUD corner, kept to one line however many changes were typed: the first prompt
+ * in quotes and a change count, then the change still building (if any). The whole list is
+ * on the pause screen and the death card.
+ */
+export function compactPrompts(prompts: readonly string[], pending: string | null): string[] {
+  if (prompts.length === 0) return pending === null ? [] : [`“${pending}”…`];
+  const n = prompts.length - 1;
+  const first = `“${prompts[0]}”${n > 0 ? ` +${n} change${n === 1 ? '' : 's'}` : ''}`;
+  return pending === null ? [first] : [first, `+ ${pending}…`];
+}
+
 /** The description line under the prompts. */
 export function gunDescription(r: Recipe, building: boolean): string {
   const d = `${r.look.name}: ${r.description}`;
   return building ? `Building… (${d})` : d;
 }
+
+/** The tags of a typed gun the synergy perks read (progress/mods.ts GunTags). */
+export function gunTags(r: Recipe): GunTags {
+  return {
+    emitter: r.emitter.kind,
+    flights: [...r.projectile.flight],
+    effects: [...new Set(r.rules.map((x) => x.effect.kind))],
+    triggers: [...new Set(r.rules.map((x) => x.trigger))],
+  };
+}
+
+/** The sim's RunTune for these mods (the gun's synergies already applied) and the room's boss hp factor. */
+export function tuneFor(m: RunMods, maxPips: number, bossHpMul = 1): RunTune {
+  return {
+    ...NEUTRAL_TUNE, maxPips, damageMul: m.damageMul, fireRateMul: m.fireRateMul, reloadSpeedMul: m.reloadSpeedMul, magazineMul: m.magazineMul,
+    critMul: m.critMul, spreadMul: m.spreadMul, shotSpeedMul: m.shotSpeedMul, effectPowerMul: m.effectPowerMul, effectRadiusMul: m.effectRadiusMul,
+    enemyHpMul: m.enemyHpMul, bossHpMul: m.bossHpMul * bossHpMul, enemySpeedMul: m.enemySpeedMul, enemyFireRateMul: m.enemyFireRateMul,
+    orbSpeedMul: m.orbSpeedMul, telegraphMul: m.telegraphMul, dropChanceMul: m.dropChanceMul,
+  };
+}
+
+/** The body's share of RunMods, for player.ts (main.ts and the bot merge it into PlayerMods). */
+export interface BodyMods { speedMul: number; jumpMul: number; airJumps: number; dashCharges: number; dashCooldownMul: number; dashGraceMul: number }
+export const bodyOf = (m: RunMods): BodyMods => ({
+  speedMul: m.speedMul, jumpMul: m.jumpMul, airJumps: m.airJumps, dashCharges: m.dashCharges, dashCooldownMul: m.dashCooldownMul, dashGraceMul: m.dashGraceMul,
+});
 
 const EPS = 1e-9;
 
@@ -136,16 +210,33 @@ export class Run {
   state: RunState;
   sim!: Sim;
   layout!: Layout;
+  /** The run's progression (acts, map, perks, scrap, health); replaced by every progression call. */
+  progress!: RunProgress;
+  /** What the run did, for the career (applyRun) once it ends. */
+  summary!: RunSummary;
+  /** progress.mods with the gun in hand's synergies (what the sim and the body honour). */
+  mods!: RunMods;
+  /** The perks' and chips' event hooks, on the sim's rng. */
+  readonly hooks = new HookRunner();
   private readonly deps: RunDeps;
   /** The prompt being built, if any. */
   private pending: string | null = null;
   /** How the last gun's words outside the lexicon were read (InterpretResult.readNotes), for the HUD. */
   private readNotes: readonly string[] = [];
+  /** The typed gun as interpreted, before calibration: each room arms it at its own budget. */
+  private typed: Recipe = normalize(STARTER);
+  /** A gun has been typed this run (the starter is held until then). */
+  private gunTyped = false;
+  private setup: RoomSetup | null = null;
   private waves: WaveEntry[] = [];
-  /** Wave entries due so far (spawned, or queued behind the overtime cap). */
+  /** Wave entries due so far (spawned, or queued behind the cap). */
   private nextWave = 0;
-  /** Spawn calls that are due but held back by OVERTIME_LIVE_CAP, oldest first. */
-  private queued: { kind: SpawnKind; rank?: EnemyRank }[] = [];
+  /** Spawn calls that are due but held back by LIVE_CAP, oldest first. */
+  private queued: { kind: SpawnKind; rank?: EnemyRank; affix?: WaveEntry['affix'] }[] = [];
+  /** Enemies this room has sent or queued (the MAX_ROOM_UNITS cap for endless objectives). */
+  private roomUnits = 0;
+  /** Endless objectives: plans appended so far. */
+  private loops = 0;
   /** Seconds the room clock was moved forward (waves brought early when the room was emptied). */
   private skipS = 0;
   /** Sim time of the last kill (combo), and pips when the fight started (clear bonus). */
@@ -161,6 +252,11 @@ export class Run {
   private shownEnemies: number | null | undefined = undefined;
   /** What the build in progress answers. */
   private buildingFrom: 'typing' | 'cleared' = 'typing';
+  /** Changes typed (non-blank) at this clear so far. */
+  private typedThisClear = 0;
+  /** The objective's pad (holdPad) and carrier target id (carrier). */
+  pad: Vec3 | null = null;
+  carrier = -1;
   /**
    * False while the range has the HUD (main.ts switches it): the run then writes nothing
    * to the HUD and asks nothing; setActive(true) repaints and asks what is owed.
@@ -169,26 +265,53 @@ export class Run {
 
   constructor(deps: RunDeps) {
     this.deps = deps;
+    this.hooks.sink = {
+      scrap: (n) => this.earnScrap(n),
+      score: (n) => { this.state.score += Math.round(n * this.mods.scoreMul); },
+    };
     this.state = this.fresh(0, 0);
-    this.loadRoom(1, false);
+    this.begin(0, {});
+    this.enterCombat(false);
   }
 
-  /** A fresh run in room 1 with the starter gun and 5 pips, asking for the first gun. */
-  start(seed: number, startedAt: number): Promise<void> {
+  /** A fresh run on act I's map with the starter gun, asking for the first gun in the first room. */
+  start(seed: number, startedAt: number, opts: RunOptions = {}): Promise<void> {
     this.generation++;
     this.pending = null;
     this.state = this.fresh(seed, startedAt);
     this.readNotes = [];
-    this.loadRoom(1);
-    this.showHud();
-    this.ask(FIRST_GUN_LABEL);
+    this.begin(seed, opts);
+    if (this.progress.phase === 'room') this.enterCombat(true);
+    else {
+      // A start bonus's draft comes first: the first room loads (harmless) behind it.
+      this.loadFirstLayout();
+      this.setPhase('between');
+      this.showHud();
+    }
     return Promise.resolve();
+  }
+
+  private begin(seed: number, opts: RunOptions): void {
+    this.progress = startRun({ ...opts, seed });
+    this.state.seed = this.progress.seed;
+    this.summary = emptySummary(this.progress.seed, this.progress.tier, this.progress.daily, this.progress.chips, opts.chipSlotsUsed ?? this.progress.chips.length);
+    this.typed = normalize(STARTER);
+    this.gunTyped = false;
+    this.hooks.reset(this.progress.mods.hooks);
+    this.refreshMods();
+    // Act I step 0 is always a Fight (runmap guarantees it): the run picks the first one.
+    if (this.progress.phase === 'map') this.progress = this.pickFirst(this.progress);
+  }
+
+  private pickFirst(p: RunProgress): RunProgress {
+    const first = mapChoices(p)[0]!;
+    this.tally({ t: 'node', act: p.act, step: first.step, type: first.type });
+    return chooseNodeP(p, first.id);
   }
 
   /**
    * The run gets (true) or gives up (false) the HUD and the text box. Becoming active
-   * repaints the whole HUD and asks the question still owed, if any (the first gun, the
-   * change after a clear, or either again after a build failed while inactive).
+   * repaints the whole HUD and asks the question still owed, if any.
    */
   setActive(on: boolean): void {
     if (on === this.active) return;
@@ -201,38 +324,48 @@ export class Run {
 
   /** The question the run is waiting on (the text box label), or null when it is not asking. */
   prompt(): string | null {
-    const { phase, room } = this.state;
-    return phase === 'typing' ? FIRST_GUN_LABEL : phase === 'cleared' ? clearedLabel(room) : null;
+    const { phase } = this.state;
+    return phase === 'typing' ? FIRST_GUN_LABEL : phase === 'cleared' ? clearedLabel(this.state.changesLeft) : null;
+  }
+
+  /** The screen the run is showing between rooms (progress.phase), or null in a room. */
+  screen(): RunProgress['phase'] | null {
+    const ph = this.state.phase;
+    if (ph === 'between' || (ph === 'building' && this.buildingFrom === 'cleared')) {
+      const p = this.progress.phase;
+      return p === 'room' || p === 'boss' ? null : p;
+    }
+    return ph === 'won' ? 'won' : null;
   }
 
   /**
-   * The player's answer to the current question: the first gun (typing) or one
-   * change (cleared; blank keeps the gun as it is, calibrated for the next
-   * room). Rejects when the run is not asking. A blank first gun builds nothing
-   * and asks again.
+   * The player's answer to the current question: the first gun (typing) or a change
+   * (cleared; blank keeps the gun as it is). Rejects when the run is not asking. A blank
+   * first gun builds nothing and asks again.
    */
   async answer(text: string): Promise<InterpretResult> {
     const from = this.state.phase;
     if (from !== 'typing' && from !== 'cleared') throw new Error(`the run is not asking for a gun (phase ${from})`);
     const t = text.trim();
-    const current = this.state.recipe;
+    const current = this.typed;
     if (from === 'typing' && t === '') {
       this.ask(FIRST_GUN_LABEL);
-      return { recipe: current, via: 'matcher', ms: 0, coverage: 1, modelMs: null, unreadWords: [], readNotes: [] };
+      return { recipe: this.state.recipe, via: 'matcher', ms: 0, coverage: 1, modelMs: null, unreadWords: [], readNotes: [] };
     }
     const gen = this.generation;
-    const room = from === 'typing' ? this.state.room : this.state.room + 1;
     this.buildingFrom = from;
     this.setPhase('building');
     this.pending = t === '' ? null : t;
     this.showPrompts();
+    this.showBanner();
     this.deps.on?.onBuild?.(t);
 
     let result: InterpretResult;
     let recipe: Recipe;
     try {
-      result = await (this.deps.interpret ?? interpretText)(t, from === 'typing' ? undefined : current, this.deps.interpretDeps);
-      recipe = arm(result.recipe, room, this.deps.calibrate);
+      result = t === '' ? { recipe: current, via: 'matcher', ms: 0, coverage: 1, modelMs: null, unreadWords: [], readNotes: [] }
+        : await (this.deps.interpret ?? interpretText)(t, from === 'typing' ? undefined : current, this.deps.interpretDeps);
+      recipe = this.arm(result.recipe);
     } catch (err) {
       if (gen === this.generation && this.state.phase === 'building') {
         this.pending = null;
@@ -247,30 +380,149 @@ export class Run {
     if (gen !== this.generation || this.state.phase !== 'building') return { ...result, recipe };
 
     this.pending = null;
-    this.readNotes = result.readNotes ?? [];
-    if (t !== '') this.state.prompts.push(t);
-    if (from === 'cleared') this.loadRoom(room);
+    if (t !== '') {
+      this.readNotes = result.readNotes ?? [];
+      this.state.prompts.push(t);
+      this.typed = result.recipe;
+      this.tally({ t: 'prompt', text: t, act: this.progress.act, first: from === 'typing' });
+    }
+    this.gunTyped = true;
     this.sim.setRecipe(recipe);
     this.state.recipe = this.sim.recipe;
+    this.progress = setGun(this.progress, gunTags(this.typed));
+    this.refreshMods();
     this.deps.on?.onGun?.(this.sim.recipe);
-    this.startFight();
+    if (from === 'typing') {
+      this.startFight();
+    } else {
+      if (t !== '') this.typedThisClear++;
+      this.state.changesLeft = t === '' ? 0 : Math.max(0, this.state.changesLeft - 1);
+      if (this.state.changesLeft > 0) {
+        this.setPhase('cleared');
+        this.ask(this.prompt()!);
+      } else {
+        this.progress = spendChanges(this.progress, this.typedThisClear);
+        this.typedThisClear = 0;
+        this.afterProgress();
+      }
+    }
     this.showHud();
     return { ...result, recipe: this.sim.recipe };
   }
 
-  /** Events of one sim step: kills are counted and scored; a hurt breaks the combo; the player's last pip ends the run. */
+  // ------------------------------------------------------------ between rooms (the screens call these)
+
+  /** Takes perk `id` from the open draft. */
+  pickPerk(id: string): void { this.progressStep(() => pickPerkP(this.progress, id), { t: 'perk', id }); }
+  /** Rerolls the open draft (a free reroll). */
+  reroll(): void { this.progressStep(() => rerollOffer(this.progress)); }
+  /** Skips the draft for a little scrap. */
+  skipPerk(): void { this.progressStep(() => skipDraft(this.progress)); }
+  /** Picks map node `id` (fight, elite, challenge, cache, workshop, rest). */
+  chooseNode(id: string): void {
+    if (this.state.phase === 'building') throw new Error('the gun is still building');
+    const node = mapChoices(this.progress).find((n) => n.id === id);
+    this.progressStep(() => chooseNodeP(this.progress, id), node ? { t: 'node', act: this.progress.act, step: node.step, type: node.type } : undefined);
+  }
+  /** Starts the act's boss (after the fifth step). */
+  enterBoss(): void {
+    if (this.state.phase === 'building') throw new Error('the gun is still building');
+    this.progressStep(() => enterBossP(this.progress), { t: 'node', act: this.progress.act, step: STEPS_PER_ACT, type: 'fight' });
+  }
+  /** Buys at the open workshop (throws with the reason when it cannot). */
+  buy(b: WorkshopBuy): void {
+    const before = this.progress.scrap;
+    this.progressStep(() => buyP(this.progress, b));
+    this.tally({ t: 'scrap', delta: this.progress.scrap - before, held: this.progress.scrap });
+  }
+  leaveWorkshop(): void { this.progressStep(() => leaveWorkshopP(this.progress)); }
+  rest(choice: RestChoice): void { this.progressStep(() => restAt(this.progress, choice)); }
+  leaveCache(): void { this.progressStep(() => leaveCacheP(this.progress)); }
+
+  private progressStep(f: () => RunProgress, ev?: TallyEvent): void {
+    if (this.state.phase !== 'between' && !(this.state.phase === 'building' && this.buildingFrom === 'cleared')) {
+      throw new Error(`not between rooms (phase ${this.state.phase})`);
+    }
+    const before = this.progress;
+    this.progress = f();
+    if (ev) this.tally(ev);
+    if (this.progress.scrap > before.scrap) this.tally({ t: 'scrap', delta: this.progress.scrap - before.scrap, held: this.progress.scrap });
+    // Health changed on a screen (a rest, a repair, a max pip): the sim follows.
+    this.syncHealth();
+    if (this.progress.perks !== before.perks) {
+      this.hooks.reset(this.progress.mods.hooks, true);
+      this.refreshMods();
+    }
+    if (this.state.phase === 'between') this.afterProgress();
+    this.showHud();
+  }
+
+  /** Where the run goes now that progress moved: a combat room, the win, or the next screen. */
+  private afterProgress(): void {
+    const ph = this.progress.phase;
+    if (ph === 'room' || ph === 'boss') { this.enterCombat(true); return; }
+    if (ph === 'won') { this.win(); return; }
+    this.setPhase('between');
+  }
+
+  // ------------------------------------------------------------ in a room
+
+  /** Events of one sim step: kills are counted, scored and paid; a hurt breaks the combo; the player's last pip ends the run. */
   onSimEvents(events: SimEvent[]): void {
-    if (this.state.phase === 'dead') return;
+    if (this.state.phase === 'dead' || this.state.phase === 'won') return;
+    const fighting = this.state.phase === 'fighting';
     for (const e of events) {
-      if (e.t === 'kill') this.onKill(e.target);
+      if (e.t === 'kill') this.onKill(e.target, e.crit === true);
       else if (e.t === 'playerHurt' && !e.absorbed) {
-        this.state.combo = 0;
+        this.breakCombo();
+        if (fighting) {
+          const lost = Math.max(0, this.progress.health.pips - e.pips);
+          this.tally({ t: 'hurt', act: this.progress.act, pips: lost });
+          this.objective({ t: 'hurt' });
+          this.hooks.fire('hurt', this.sim, events);
+          if (e.pips === 1) this.hooks.fire('lowHealth', this.sim, events);
+        }
+        this.progress = setPips(this.progress, e.pips);
         if (e.pips <= 0) { this.die(); return; }
+      } else if (e.t === 'playerHurt' && e.absorbed) {
+        this.hooks.fire('shieldBreak', this.sim, events);
+      } else if (e.t === 'revive' || e.t === 'pickup') {
+        if (e.t === 'revive') this.hooks.onRevive(this.sim);
+        this.progress = setPips(this.progress, this.sim.player.pips);
+        if (e.t === 'pickup') this.hooks.fire('pickup', this.sim, events);
+      } else if (fighting && (e.t === 'reload' || e.t === 'fire')) {
+        this.hooks.fire(e.t, this.sim, events);
+      } else if (e.t === 'bossPhase') {
+        this.hooks.fire('bossPhase', this.sim, events);
       }
     }
   }
 
-  private onKill(id: number): void {
+  /** Movement moments from the player (main.ts and the bot call it): dash, slide, jump, land. */
+  onMove(kind: 'dash' | 'slide' | 'jump' | 'land'): void {
+    if (this.state.phase !== 'fighting') return;
+    if (kind === 'dash') this.tally({ t: 'dash', act: this.progress.act });
+    const events: SimEvent[] = [];
+    this.hooks.fire(kind, this.sim, events);
+  }
+
+  private breakCombo(): void {
+    const n = this.state.combo;
+    if (n >= 2) {
+      this.tally({ t: 'combo', n });
+      this.earnScrap(comboScrap(n, this.mods.scrapMul));
+    }
+    this.state.combo = 0;
+  }
+
+  private earnScrap(n: number): void {
+    if (n <= 0) return;
+    const before = this.progress.scrap;
+    this.progress = earn(this.progress, n);
+    if (this.progress.scrap > before) this.tally({ t: 'scrap', delta: this.progress.scrap - before, held: this.progress.scrap });
+  }
+
+  private onKill(id: number, crit: boolean): void {
     const t = this.sim.targets.find((x) => x.id === id);
     if (t && t.kind === 'dummy') return; // barrels and range dummies are not kills
     const st = this.state;
@@ -279,25 +531,57 @@ export class Run {
     st.combo = now - this.lastKillAt <= COMBO_WINDOW_S && st.combo > 0 ? st.combo + 1 : 1;
     this.lastKillAt = now;
     st.bestCombo = Math.max(st.bestCombo, st.combo);
-    const base = t ? KILL_POINTS[kindOf(t)] * (t.rank ? RANK_POINTS[t.rank] : 1) : 100;
+    const kind = t ? kindOf(t) : 'chaser';
+    const base = t ? KILL_POINTS[kind] * (t.rank ? RANK_POINTS[t.rank] : 1) : 100;
     // A score boost (the score pickup, a scoreMult effect) multiplies kills by 1 + its strength.
-    st.score += Math.round(base * comboMultiplier(st.combo) * (1 + power(this.sim, 'score')));
+    st.score += Math.round(base * comboMultiplier(st.combo) * (1 + power(this.sim, 'score')) * this.mods.scoreMul);
+    if (this.state.phase !== 'fighting') return;
+    this.earnScrap(killScrap(kind, t?.rank, this.mods.scrapMul));
+    this.tally(t?.rank ? { t: 'kill', kind, rank: t.rank, crit } : { t: 'kill', kind, crit });
+    if (t && t.kind === 'boss') {
+      this.tally({ t: 'bossKill', act: this.progress.act, emitter: this.sim.recipe.emitter.kind, clean: this.sim.player.pips >= this.pipsAtFight, pips: this.sim.player.pips });
+    }
+    const events: SimEvent[] = [];
+    this.hooks.fire('kill', this.sim, events, t?.pos);
+    if (t?.rank) this.hooks.fire('eliteKill', this.sim, events, t.pos);
+    if (crit) this.hooks.fire('headshotKill', this.sim, events, t?.pos);
+    if (this.sim.player.airborne) this.hooks.fire('airKill', this.sim, events, t?.pos);
+    if (st.combo > 0 && st.combo % 10 === 0) this.hooks.fire('comboTier', this.sim, events);
+    this.objective({ t: 'kill', carrier: id === this.carrier, headshot: crit });
+    this.objective({ t: 'combo', n: st.combo });
   }
 
-  /** After each sim step: waves that are due arrive, the counter updates, the room clears. */
+  private objective(e: ObjectiveEvent): void {
+    const o = this.state.objective;
+    if (!o || o.status !== 'active') return;
+    this.state.objective = stepObjective(o, e);
+    if (this.state.objective.status === 'won') this.hooks.fire('objectiveComplete', this.sim, []);
+  }
+
+  /** After each sim step: waves that are due arrive, the objective runs, the counter updates, the room clears. */
   update(): void {
-    if (this.state.phase === 'dead') return;
+    if (this.state.phase === 'dead' || this.state.phase === 'won') return;
     if (this.sim.player.pips <= 0) { this.die(); return; }
     if (this.state.phase !== 'fighting') return;
     const st = this.state;
     const w = worldOf(this.sim);
+    // A hook may have healed: the progression follows the sim's pips.
+    if (this.sim.player.pips !== this.progress.health.pips) this.progress = setPips(this.progress, this.sim.player.pips);
     // A bounty pays its own points (the feed item's value); other pickups PICKUP_POINTS.
     for (const f of w.feed) if (f.t === 'pickup') st.score += f.kind === 'bounty' ? f.value ?? 0 : PICKUP_POINTS;
     st.comboS = st.combo > 0 ? Math.max(0, COMBO_WINDOW_S - (this.sim.time - this.lastKillAt)) : 0;
-    if (st.comboS <= 0) st.combo = 0;
+    if (st.comboS <= 0 && st.combo > 0) this.breakCombo();
     let boss: RunState['boss'] = null;
-    for (const t of this.sim.targets) if (t.alive && t.kind === 'boss') { boss = { hp: t.hp, maxHp: t.maxHp, phase: t.ai?.phase ?? 1 }; break; }
+    for (const t of this.sim.targets) {
+      if (t.alive && t.kind === 'boss') {
+        const spec = bossFor(this.progress.act);
+        boss = { hp: t.hp, maxHp: t.maxHp, phase: t.ai?.phase ?? 1, name: spec.name, title: spec.title };
+        break;
+      }
+    }
     st.boss = boss;
+    this.stepObjective();
+    if (this.state.phase !== 'fighting') return;
 
     // The room is empty: the next entry comes soon instead of at its time.
     const empty = this.queued.length === 0 && this.living() === 0 && pendingUnits(this.sim) === 0;
@@ -309,7 +593,7 @@ export class Run {
     const clock = this.fightClock();
     while (this.nextWave < this.waves.length && this.waves[this.nextWave]!.atS <= clock + EPS) {
       const e = this.waves[this.nextWave]!;
-      for (let i = spawnCalls(e); i > 0; i--) this.queued.push(e.rank ? { kind: e.kind, rank: e.rank } : { kind: e.kind });
+      for (let i = spawnCalls(e); i > 0; i--) this.queued.push({ kind: e.kind, ...(e.rank ? { rank: e.rank } : {}), ...(e.affix ? { affix: e.affix } : {}) });
       this.nextWave++;
     }
     this.spawnQueued();
@@ -318,6 +602,62 @@ export class Run {
     // splits and blast come on the step after it dies).
     if (this.nextWave >= this.waves.length && this.queued.length === 0 && this.living() === 0 && pendingUnits(this.sim) === 0
       && !deathsPending(this.sim)) this.clear();
+  }
+
+  /** The objective's clock, pad, carrier and endless waves; a won room-ending objective ends the room. */
+  private stepObjective(): void {
+    const o = this.state.objective;
+    if (!o) return;
+    if (o.status === 'active') {
+      if (this.pad) {
+        const p = this.sim.player.pos;
+        const on = Math.hypot(p[0] - this.pad[0], p[2] - this.pad[2]) <= PAD_RADIUS && p[1] < this.pad[1] + 2;
+        if (on !== o.onPad) this.objective({ t: 'pad', on });
+      }
+      const before = this.state.objective!;
+      this.objective({ t: 'time', dt: this.sim.time - (this.lastObjectiveAt ?? this.sim.time) });
+      this.lastObjectiveAt = this.sim.time;
+      const after = this.state.objective!;
+      if (o.kind === 'carrier' && before.status === 'active' && after.status === 'failed') this.escapeCarrier();
+      // Endless rooms: once the plan is spent, another one (re-rolled) follows, within the unit cap.
+      if (after.status === 'active' && OBJECTIVES[o.kind].spawnMode === 'endless' && this.nextWave >= this.waves.length) this.appendLoop();
+    }
+    if (endsRoomOnWin(this.state.objective!)) this.endRoomNow();
+  }
+  private lastObjectiveAt: number | null = null;
+
+  private appendLoop(): void {
+    const left = MAX_ROOM_UNITS - this.roomUnits;
+    if (left <= 0 || !this.setup) return;
+    this.loops++;
+    const rng = subRng(this.progress.seed, 'endless', this.progress.act, this.state.step, this.loops);
+    const plan = composeRoom(rng, { act: this.progress.act, step: this.state.step, node: 'challenge', threatMul: this.mods.threatMul * 0.6 });
+    const at = this.fightClock() + 2;
+    let budget = left;
+    for (const r of plan.rows) {
+      const per = entryUnits({ kind: r.kind as SpawnKind, count: 1 }) * (r.kind === 'swarm' ? 8 : 1);
+      const calls = r.kind === 'swarm' ? r.count / 8 : r.count;
+      const n = Math.min(calls, Math.floor(budget / per));
+      if (n <= 0) continue;
+      budget -= n * per;
+      const count = r.kind === 'swarm' ? n * 8 : n;
+      this.waves.push({ kind: r.kind as SpawnKind, count, atS: at + r.atS, ...(r.rank ? { rank: r.rank } : {}), ...(r.affix ? { affix: r.affix } : {}) });
+    }
+    this.roomUnits = MAX_ROOM_UNITS - budget;
+  }
+
+  /** A room-ending objective was won: what is left leaves the room (no score), then it clears. */
+  private endRoomNow(): void {
+    worldOf(this.sim).spawns.length = 0;
+    for (const t of this.sim.targets) if (t.alive && t.kind !== 'dummy') { t.alive = false; t.hp = 0; }
+    this.queued = [];
+    this.nextWave = this.waves.length;
+  }
+
+  private escapeCarrier(): void {
+    const c = this.sim.targets.find((t) => t.id === this.carrier);
+    if (c && c.alive) { c.alive = false; c.hp = 0; }
+    this.carrier = -1;
   }
 
   /** Seconds of room time since the fight in this room started (0 before it has); jumps ahead when a wave is brought early. */
@@ -338,59 +678,183 @@ export class Run {
     return n;
   }
 
+  /** Wave entries due so far and in all (the HUD's wave counter). */
+  waveProgress(): { due: number; of: number } {
+    return { due: this.nextWave, of: this.waves.length };
+  }
+
+  /** The current room's waves (a copy), for checks. */
+  roomWaves(): WaveEntry[] {
+    return this.waves.map((w) => ({ ...w }));
+  }
+
   /** Puts the run's room, enemies, banner and prompts on the HUD (only while active). */
   showHud(): void {
     if (!this.active) return;
     const { hud } = this.deps;
-    hud.setRoom(roomLabel(this.state.room));
+    hud.setRoom(this.roomLabel());
     hud.setBanner(this.banner());
     this.shownEnemies = undefined;
     this.showEnemies();
     this.showPrompts();
   }
 
+  /** The HUD's room label: "ACT I · 2/5 · 37 scrap", or the boss. */
+  roomLabel(): string {
+    const { act, step, kind } = this.state;
+    const where = kind === 'boss' ? `${actName(act).toUpperCase()} · BOSS` : `${actName(act).toUpperCase()} · ${Math.min(STEPS_PER_ACT, step + 1)}/${STEPS_PER_ACT}`;
+    return `${where} · ${this.progress.scrap} scrap`;
+  }
+
   // ---------------------------------------------------------------- inside
 
   private fresh(seed: number, startedAt: number): RunState {
     return {
-      phase: 'typing', room: 1, prompts: [], recipe: normalize(STARTER), kills: 0, startedAt, fightS: 0, seed,
-      score: 0, combo: 0, comboS: 0, bestCombo: 0, modifiers: [], boss: null,
+      phase: 'typing', room: 0, act: 1, step: 0, kind: 'fight', prompts: [], recipe: normalize(STARTER), kills: 0, startedAt, fightS: 0, seed,
+      score: 0, combo: 0, comboS: 0, bestCombo: 0, modifiers: [], boss: null, objective: null, changesLeft: 0,
     };
   }
 
+  private tally(e: TallyEvent): void {
+    this.summary = tally(this.summary, e);
+  }
+
+  /** progress.mods with the gun's synergies; the sim's tune follows. */
+  private refreshMods(): void {
+    this.mods = modsForGun(this.progress.mods, gunTags(this.typed));
+    if (this.sim) this.applyTune();
+  }
+
+  private applyTune(): void {
+    const w = worldOf(this.sim);
+    const boss = this.setup?.boss ? bossFor(this.progress.act).hpMul : 1;
+    const budget = w.tune.summonBudget;
+    w.tune = tuneFor(this.mods, this.progress.health.maxPips, boss);
+    const act = ACT_SPECS[this.progress.act];
+    w.tune.enemyHpMul *= act.enemyHpMul;
+    w.tune.enemyFireRateMul *= act.enemyFireMul;
+    w.tune.summonBudget = budget;
+  }
+
+  /** The sim's pips follow the progression's health (a rest, a repair, a heal at a clear). */
+  private syncHealth(): void {
+    if (!this.sim) return;
+    worldOf(this.sim).tune.maxPips = this.progress.health.maxPips;
+    this.sim.player.pips = this.progress.health.pips;
+  }
+
+  /** The typed gun calibrated for the current room's budget. */
+  private arm(r: Recipe): Recipe {
+    return armFor(r, this.setup?.budget ?? 100, this.deps.calibrate);
+  }
+
   /**
-   * For automated checks (window.__tag.debug.room): drops whatever is building and
-   * starts the fight in `room` now, on `layout` (default: the run's own for that
-   * room) with `mods` (default: the run's own), keeping the gun and pips.
+   * For automated checks (window.__tag.debug.room): drops whatever is building and starts
+   * a fight now: `room` 1–18 is act ⌈room/6⌉, step (room − 1) mod 6 (6 = the boss), as a
+   * plain Fight on `layout` (default the node's) with `mods` (default none), keeping the gun and pips.
    */
   debugRoom(room: number, layout?: Layout, mods?: RoomModifier[]): void {
-    if (this.state.phase === 'dead') return;
+    if (this.state.phase === 'dead' || this.state.phase === 'won') return;
+    const r = Math.max(1, Math.min(18, Math.trunc(room)));
+    const act = Math.ceil(r / 6) as ActNumber;
+    const step = (r - 1) % 6;
+    this.debugJump(act, step >= STEPS_PER_ACT ? 'boss' : 'fight', step, layout, mods);
+  }
+
+  /**
+   * Jumps to act `act` and the given node type (a fight-like room starts at once; a cache,
+   * workshop or rest opens its screen; 'boss' starts the act's boss). For window.__tag.debug.
+   */
+  debugJump(act: ActNumber, type: RoomKind | 'cache' | 'workshop' | 'rest', step = 2, layout?: Layout, mods?: RoomModifier[]): void {
+    if (this.state.phase === 'dead' || this.state.phase === 'won') return;
     this.generation++;
     this.pending = null;
-    this.loadRoom(Math.max(1, Math.trunc(room)), true, layout, mods);
-    this.startFight();
+    const base = this.progress;
+    let map = act === base.act ? base.map : generateActMap(base.seed, act, { biomes: new Set(base.biomes), objectives: base.objectives });
+    const s = type === 'boss' ? STEPS_PER_ACT : Math.max(0, Math.min(STEPS_PER_ACT - 1, Math.trunc(step)));
+    // A path through the map's left edges up to step s.
+    const path: string[] = [];
+    let node = map.steps[0]![0]!;
+    for (let i = 0; i < s; i++) {
+      path.push(node.id);
+      if (i < STEPS_PER_ACT - 1) node = nodeById(map, node.next[0]!)!;
+    }
+    let p: RunProgress = { ...base, act, map, path, phase: 'map', node: null, draft: null, workshop: null, cache: null };
+    if (type === 'boss') {
+      p = enterBossP(p);
+    } else {
+      const forced = { ...node, type: type as NodeType };
+      if (type === 'challenge') forced.objective = node.objective ?? 'survive';
+      map = { ...map, steps: map.steps.map((row) => row.map((n) => (n.id === forced.id ? forced : n))) };
+      p = chooseNodeP({ ...p, map }, forced.id);
+    }
+    this.progress = p;
+    if (p.phase === 'room' || p.phase === 'boss') {
+      if (this.state.phase === 'building') this.setPhase(this.gunTyped ? 'between' : 'typing');
+      this.enterCombat(true, layout, mods);
+    } else {
+      this.setPhase('between');
+    }
     this.showHud();
   }
 
-  /** A new sim for `room`: its layout, the player at the start, pips and gun carried over from the last sim. */
-  private loadRoom(room: number, notify = true, forceLayout?: Layout, forceMods?: RoomModifier[]): void {
-    const pips = this.sim ? this.sim.player.pips : PLAYER.pips;
-    // Run-long perks (bonus pips, spare lives, ramp, banked pickups) go with the player; a new run starts without.
-    const perks = this.sim && room > 1 ? perksOf(this.sim) : undefined;
-    this.state.room = room;
-    this.layout = forceLayout ?? layoutFor(this.state.seed, room);
-    this.sim = this.deps.makeSim(this.layout, this.state.seed + room);
+  /** The first node's layout, loaded harmless (a start bonus's draft shows over it). */
+  private loadFirstLayout(): void {
+    const first = this.progress.map.steps[0]![0]!;
+    this.setup = null;
+    this.loadRoom(layoutNamed(first.layout) ?? LAYOUTS[0]!, [], true);
+  }
+
+  /** Enters the combat room progress is in: its layout, sim, tune, gun and waves; the fight starts (or the first gun is asked for). */
+  private enterCombat(notify: boolean, forceLayout?: Layout, forceMods?: RoomModifier[]): void {
+    const setup = roomSetup(this.progress);
+    this.setup = setup;
+    const p = this.progress;
+    const boss = setup.node === 'boss';
+    const node = p.node;
+    this.state.act = p.act;
+    this.state.step = boss ? STEPS_PER_ACT : node!.step;
+    this.state.kind = setup.node;
+    this.state.room++;
+    const layout = forceLayout ?? layoutNamed(setup.layout ?? bossFor(p.act).arena) ?? LAYOUTS[0]!;
+    const bias = BIOME_BY_ID.get(p.map.biome)?.modifierBias;
+    const mods = forceMods ?? actModifiers(p.seed, p.act, this.state.step, node?.lane ?? 0, boss, bias);
+    this.loadRoom(layout, mods, notify);
+    // The gun for this room's budget (the typed gun; the starter until one is typed).
+    const recipe = this.arm(this.typed);
+    this.sim.setRecipe(this.gunTyped ? recipe : normalize(STARTER));
+    this.state.recipe = this.sim.recipe;
+    if (this.gunTyped) {
+      this.deps.on?.onGun?.(this.sim.recipe);
+      this.startFight();
+    } else {
+      this.setPhase('typing');
+      this.showHud();
+      // The constructor's harmless first room asks nothing: start() does.
+      if (notify) this.ask(FIRST_GUN_LABEL);
+    }
+  }
+
+  /** A new sim on `layout`: the player at the start, pips, perks and tune carried over. */
+  private loadRoom(layout: Layout, mods: RoomModifier[], notify: boolean): void {
+    const perks = this.sim && this.state.room > 1 ? perksOf(this.sim) : undefined;
+    this.layout = layout;
+    this.sim = this.deps.makeSim(this.layout, this.state.seed + this.state.room + 100 * this.progress.act);
     this.sim.setRecipe(this.state.recipe);
-    const p = this.sim.player;
-    p.pos = [...this.layout.playerStart];
-    p.vel = [0, 0, 0];
-    if (perks) p.perks = { ...perks, banked: [...perks.banked] };
-    p.pips = room === 1 ? PLAYER.pips : pips;
-    const mods = forceMods ? [...forceMods] : modifiersFor(this.state.seed, room);
+    const pl = this.sim.player;
+    pl.pos = [...this.layout.playerStart];
+    pl.vel = [0, 0, 0];
+    if (perks) pl.perks = { ...perks, banked: [...perks.banked] };
     this.state.modifiers = mods;
     this.state.boss = null;
     this.state.combo = 0;
     this.state.comboS = 0;
+    this.state.objective = null;
+    this.pad = null;
+    this.carrier = -1;
+    this.applyTune();
+    worldOf(this.sim).tune.summonBudget = Infinity;
+    this.syncHealth();
     setupRoom(this.sim, {
       hazards: this.layout.hazards, barrels: this.layout.barrels,
       mods: {
@@ -399,7 +863,7 @@ export class Run {
         lift: mods.includes('lowGravity') ? PLAYER.gravity * 0.55 : 0,
         harmless: this.state.phase !== 'fighting',
       },
-      pickups: 1 + Math.floor(hash01(this.state.seed, room, 0, 11) * PLACED_PICKUPS_MAX),
+      pickups: 1 + Math.floor(hash01(this.state.seed, this.state.room, 0, 11) * PLACED_PICKUPS_MAX),
     });
     this.waves = [];
     this.nextWave = 0;
@@ -408,19 +872,28 @@ export class Run {
     this.fightStartS = 0;
     this.skipS = 0;
     this.lastKillAt = -Infinity;
+    this.roomUnits = 0;
+    this.loops = 0;
+    this.lastObjectiveAt = null;
     if (notify) this.deps.on?.onRoom?.(this.sim, this.layout);
   }
 
   private startFight(): void {
-    const double = this.state.modifiers.includes('double');
-    this.waves = wavesFor(this.state.room).map((e) => (double && e.kind !== 'boss' && !e.rank ? { ...e, count: e.count * 2 } : e));
+    const setup = this.setup;
+    const rows: WaveEntry[] = (setup?.plan.rows ?? []).map((r) => ({
+      kind: r.kind as SpawnKind, count: r.count, atS: r.atS, ...(r.rank ? { rank: r.rank } : {}), ...(r.affix ? { affix: r.affix } : {}),
+    }));
+    if (setup?.boss) rows.unshift({ kind: 'boss', count: 1, atS: 0 });
+    this.waves = this.state.modifiers.includes('double') ? doubled(rows, MAX_ROOM_UNITS, LIVE_CAP) : rows;
+    this.roomUnits = this.waves.reduce((n, e) => n + (e.kind === 'boss' ? 0 : entryUnits(e)), 0);
+    // A boss's summons share the room's unit cap.
+    worldOf(this.sim).tune.summonBudget = Math.max(0, MAX_ROOM_UNITS - this.roomUnits);
     this.nextWave = 0;
     this.queued = [];
     this.skipS = 0;
     this.fightStartS = this.sim.time;
     this.pipsAtFight = this.sim.player.pips;
-    // Timed pickups banked at the last clear wait on the floor in a ring a few metres from the start, for the
-    // player to take when they choose (they do not age away). Started at once, they would be spent on an empty room.
+    // Timed pickups banked at the last clear wait on the floor in a ring a few metres from the start.
     const perks = perksOf(this.sim);
     const kinds = perks.banked.filter((k): k is DropKind => (PICKUP_KINDS as readonly string[]).includes(k));
     const at = this.layout.playerStart;
@@ -429,20 +902,69 @@ export class Run {
       addDrop(worldOf(this.sim), k, [at[0] + Math.cos(a) * BANKED_RING_M, 0.5, at[2] + Math.sin(a) * BANKED_RING_M], true);
     });
     perks.banked = [];
+    // Start shield charges (RunMods.startShield): each absorbs one hit.
+    buffsOf(this.sim).armor += Math.max(0, Math.round(this.mods.startShield));
+    if (setup?.objective) {
+      this.state.objective = startObjective(setup.objective, this.progress.act);
+      this.tally({ t: 'objective', won: false });
+      if (setup.objective === 'holdPad') this.pad = this.padSpot();
+    }
     this.setPhase('fighting');
+    if (setup?.objective === 'carrier') this.spawnCarrier();
+    this.hooks.roomStart();
+    this.hooks.armLethal(this.sim);
+    this.hooks.fire('roomStart', this.sim, []);
+  }
+
+  /** The holdPad pad: the layout's spawn point nearest the middle at least 8 m from the start. */
+  private padSpot(): Vec3 {
+    const st = this.layout.playerStart;
+    let best: Vec3 = [0, 0, 0];
+    let bd = Infinity;
+    for (const s of this.layout.spawns) {
+      if (Math.hypot(s[0] - st[0], s[2] - st[2]) < 8) continue;
+      const d = Math.hypot(s[0], s[2]);
+      if (d < bd) { bd = d; best = [s[0], 0, s[2]]; }
+    }
+    return best;
+  }
+
+  /** The carrier: a hasted elite that runs from the player and never fires, far from the start. */
+  private spawnCarrier(): void {
+    const at = pickSpawn(this.layout, this.sim.player.pos, 3);
+    const before = this.sim.targets.length;
+    queueSpawn(this.sim, 'shooter', [at[0], 0, at[2]], this.setup?.scalingRoom ?? 1, SPAWN_TELL_S, 'elite', 'hasted');
+    void before;
+    this.carrierPending = true;
+  }
+  private carrierPending = false;
+
+  /** The carrier arrived: mark it (it flees for the whole room). */
+  private markCarrier(): void {
+    if (!this.carrierPending) return;
+    for (const t of this.sim.targets) {
+      if (t.alive && t.rank === 'elite' && t.affix === 'hasted' && t.kind === 'shooter' && !t.variant) {
+        t.carrier = true;
+        t.status.fear = 1e6;
+        this.carrier = t.id;
+        this.carrierPending = false;
+        return;
+      }
+    }
   }
 
   /**
-   * Telegraphs what is due, oldest first, each at the next far spawn point (swarm
-   * in groups); it arrives SPAWN_TELL_S later. A spawn waits while it would take
-   * the living (and arriving) count over LIVE_CAP (a swarm group always fits an
-   * empty room). Unranked spawns may be made elite (eliteChance, hashed from the
-   * seed, room and spawn number).
+   * Telegraphs what is due, oldest first, each at the next far spawn point (swarm in groups);
+   * it arrives SPAWN_TELL_S later. A spawn waits while it would take the living (and arriving)
+   * count over LIVE_CAP (a swarm group always fits an empty room). In an ELITE SQUAD room an
+   * unranked spawn may be made elite.
    */
   private spawnQueued(): void {
+    this.markCarrier();
     let alive = this.living() + pendingUnits(this.sim);
     const { seed, room, modifiers } = this.state;
-    const chance = eliteChance(room, modifiers);
+    const chance = modifiers.includes('elites') ? ELITE_SQUAD_CHANCE : 0;
+    const scaling = this.setup?.scalingRoom ?? 1;
     while (this.queued.length > 0) {
       const q = this.queued[0]!;
       const units = unitsPerSpawn(q.kind);
@@ -451,45 +973,74 @@ export class Run {
       const k = this.spawnCount++;
       const at = pickSpawn(this.layout, this.sim.player.pos, k);
       const elite = !q.rank && q.kind !== 'swarm' && q.kind !== 'boss' && hash01(seed, room, k, 7) < chance;
-      queueSpawn(this.sim, q.kind, [at[0], 0, at[2]], room, SPAWN_TELL_S, q.rank ?? (elite ? 'elite' : undefined));
+      queueSpawn(this.sim, q.kind, [at[0], 0, at[2]], scaling, SPAWN_TELL_S, q.rank ?? (elite ? 'elite' : undefined), q.affix);
       alive += units;
     }
   }
 
   private clear(): void {
-    const room = this.state.room;
+    const kind = this.state.kind;
     // Leftover orbs and shells go, drops still on the floor are taken (the next room is a new sim).
     this.state.score += PICKUP_POINTS * endFight(this.sim);
     clearCompanions(this.sim);
-    this.state.score += CLEAR_POINTS * room * (this.sim.player.pips >= this.pipsAtFight ? 2 : 1);
-    this.state.combo = 0;
+    const clean = this.sim.player.pips >= this.pipsAtFight;
+    this.state.score += Math.round(CLEAR_POINTS * this.state.room * (clean ? 2 : 1) * this.mods.scoreMul);
+    this.breakCombo();
     this.state.comboS = 0;
     this.state.boss = null;
-    if (isBossRoom(this.state.room)) {
-      const p = this.sim.player;
-      p.pips = Math.min(maxPips(this.sim), p.pips + 1);
-    }
     this.state.fightS += this.fightSeconds();
-    this.setPhase('cleared');
-    this.showBanner();
-    this.ask(clearedLabel(this.state.room));
+    let objectiveWon: boolean | undefined;
+    if (this.state.objective) {
+      this.objective({ t: 'clear' });
+      objectiveWon = this.state.objective.status === 'won';
+      if (objectiveWon) this.summary = { ...this.summary, objectivesWon: this.summary.objectivesWon + 1 };
+    }
+    this.progress = setPips(this.progress, this.sim.player.pips);
+    const scrapBefore = this.progress.scrap;
+    this.progress = clearRoom(this.progress, objectiveWon === undefined ? { clean } : { clean, objectiveWon });
+    if (this.progress.scrap > scrapBefore) this.tally({ t: 'scrap', delta: this.progress.scrap - scrapBefore, held: this.progress.scrap });
+    this.syncHealth();
+    this.tally({ t: 'nodeDone', act: this.state.act });
+    this.tally({ t: 'roomClear', seconds: this.fightSeconds() || this.state.fightS });
+    this.hooks.fire('roomClear', this.sim, []);
+    void kind;
+    this.state.changesLeft = changesAllowed(this.progress);
+    this.typedThisClear = 0;
+    if (this.state.changesLeft > 0) {
+      this.setPhase('cleared');
+      this.showBanner();
+      this.ask(this.prompt()!);
+    } else {
+      this.afterProgress();
+      this.showHud();
+    }
   }
 
   private die(): void {
     this.pending = null;
     this.state.fightS += this.fightSeconds();
+    this.breakCombo();
+    this.progress = dieP(setPips(this.progress, 0));
+    this.tally({ t: 'end', won: false, score: this.state.score, fightS: this.state.fightS });
     this.setPhase('dead');
     this.showBanner();
     this.showPrompts();
     this.deps.on?.onDead?.(this.state);
   }
 
+  private win(): void {
+    this.tally({ t: 'end', won: true, score: this.state.score, fightS: this.state.fightS });
+    this.setPhase('won');
+    this.showBanner();
+    this.deps.on?.onWon?.(this.state);
+  }
+
   private banner(): string | null {
-    const { phase, room } = this.state;
-    if (phase === 'dead') return deathNotice(room);
-    if (phase === 'cleared') return clearedLabel(room);
-    // While a change builds the cleared banner stays up until the next room loads.
-    if (phase === 'building' && this.buildingFrom === 'cleared') return clearedLabel(room);
+    const { phase, act, step } = this.state;
+    if (phase === 'dead') return deathNotice(act, step);
+    if (phase === 'won') return 'Victory';
+    // The room-cleared prompt stays out of the way: the text box asks, the banner is one short line.
+    if (phase === 'cleared' || (phase === 'building' && this.buildingFrom === 'cleared')) return 'Room cleared';
     return null;
   }
 
@@ -526,8 +1077,23 @@ export class Run {
   private showPrompts(): void {
     if (!this.active) return;
     const { hud } = this.deps;
-    hud.setPrompts(clipPrompts(promptLines(this.state.prompts, this.pending === null ? [] : [this.pending])));
+    hud.setPrompts(compactPrompts(this.state.prompts, this.pending));
     hud.setDescription(gunDescription(this.sim.recipe, this.state.phase === 'building'));
     hud.setReadNotes(this.state.phase === 'building' ? [] : this.readNotes);
+    hud.setRoom(this.roomLabel());
   }
+
+  /** The objective's HUD line, or null. */
+  objectiveText(): string | null {
+    return this.state.objective ? objectiveLine(this.state.objective) : null;
+  }
+
+  /** The carrier target, if it is alive (the renderer marks it). */
+  carrierTarget(): Target | null {
+    return this.sim.targets.find((t) => t.id === this.carrier && t.alive) ?? null;
+  }
+
+  /** The act's spec (name) for the screens. */
+  actSpec() { return ACT_SPECS[this.progress.act]; }
+  bossNext(): boolean { return bossNext(this.progress); }
 }

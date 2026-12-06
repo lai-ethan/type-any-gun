@@ -231,7 +231,9 @@ export function rerollOffer(p: RunProgress): RunProgress {
 function refold(p: RunProgress, perks: Record<string, number>): RunProgress {
   const mods = foldMods({ chips: p.chips, perks, tier: p.tier, startBonus: p.startBonus, overclocked: p.overclocked, twist: p.twist });
   const extraRerolls = Math.max(0, Math.round(mods.draftRerolls - p.mods.draftRerolls));
-  return { ...p, perks, mods, health: setMaxPips(p.health, mods.maxPips), rerolls: p.rerolls + extraRerolls };
+  // Max pips move by what the mods changed: a pip fortified at a Rest or bought at a workshop stays.
+  const health = mods.maxPips === p.mods.maxPips ? p.health : setMaxPips(p.health, p.health.maxPips + mods.maxPips - p.mods.maxPips);
+  return { ...p, perks, mods, health, rerolls: p.rerolls + extraRerolls };
 }
 
 /** Takes perk `id` from the open draft. */

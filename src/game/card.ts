@@ -7,8 +7,7 @@
 // that saves it as a PNG on this machine (no network).
 
 import { describe } from '../recipe/describe';
-import { isBossRoom } from './rooms';
-import { KEEP_LAST_PROMPTS, clipPrompts, promptLines, type RunState } from './run';
+import { KEEP_LAST_PROMPTS, clipPrompts, depthLabel, promptLines, type RunState } from './run';
 
 export const CARD_W = 1200;
 export const CARD_H = 675;
@@ -41,7 +40,7 @@ export function scoreLine(score: number, bestCombo: number): string {
 /** The card's text, by part. The time is fight time (sim seconds in rooms), not wall-clock. */
 export function cardParts(s: RunState): CardParts {
   const prompts = clipPrompts(promptLines(s.prompts, []), CARD_MAX_PROMPTS - 1);
-  const room = isBossRoom(s.room) ? `Room ${s.room} (boss)` : `Room ${s.room}`;
+  const room = s.phase === 'won' ? 'Victory' : depthLabel(s.act ?? 1, s.step ?? 0);
   const kills = `${s.kills} ${s.kills === 1 ? 'kill' : 'kills'}`;
   return {
     name: s.recipe.look.name,

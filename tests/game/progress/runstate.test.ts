@@ -218,3 +218,16 @@ describe('run progress', () => {
     expect(acts.slice(10).every((a) => a === 'a3')).toBe(true);
   });
 });
+
+describe('max pips from a Rest survive a later perk', () => {
+  it('fortify at a rest, then take a perk: the extra max pip stays', async () => {
+    const rs = await import('../../../src/game/progress/runstate');
+    let p = rs.restAt({ ...rs.startRun({ seed: 11 }), phase: 'rest' }, 'fortify');
+    expect(p.health.maxPips).toBe(6);
+    p = rs.chooseNode(p, rs.mapChoices(p)[0]!.id);
+    p = rs.clearRoom(p, { clean: true });
+    expect(p.phase).toBe('draft');
+    p = rs.pickPerk(p, p.draft!.offers[0]!);
+    expect(p.health.maxPips).toBeGreaterThanOrEqual(6);
+  });
+});

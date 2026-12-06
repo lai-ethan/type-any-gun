@@ -16,7 +16,7 @@
 
 import { SWARM_GROUP, type SpawnKind } from '../sim/enemies';
 import type { Hazard } from '../sim/world';
-import type { AABB, EnemyRank, Vec3 } from '../sim/types';
+import type { AABB, Affix, EnemyRank, Vec3 } from '../sim/types';
 
 export interface Layout {
   name: string; solids: AABB[]; spawns: Vec3[]; playerStart: Vec3;
@@ -310,7 +310,7 @@ export function roomLabel(room: number): string {
 
 // ---------------------------------------------------------------- waves
 
-export interface WaveEntry { kind: SpawnKind; count: number; atS: number; rank?: EnemyRank }
+export interface WaveEntry { kind: SpawnKind; count: number; atS: number; rank?: EnemyRank; affix?: Affix }
 
 type Row = readonly [SpawnKind, number, number] | readonly [SpawnKind, number, number, EnemyRank];
 
@@ -428,4 +428,54 @@ export function modifiersFor(seed: number, room: number): RoomModifier[] {
 export function eliteChance(room: number, mods: readonly RoomModifier[] = []): number {
   const base = room < 3 ? 0 : Math.min(0.4, 0.05 + 0.025 * (room - 3));
   return Math.min(0.6, base + (mods.includes('elites') ? 0.25 : 0));
+}
+
+// ---------------------------------------------------------------- acts (progression)
+
+/** The layout called `name` (a map node's or a boss arena's), or null. */
+export function layoutNamed(name: string | null | undefined): Layout | null {
+  return LAYOUTS.find((l) => l.name === name) ?? null;
+}
+
+/**
+ * The modifiers of a combat room on the act map: none in act 1's first two steps or a boss
+ * room; else one about half the time (more often in later acts). The act's biome
+ * `bias` modifier is twice as likely as any other. Hashed from the seed, act, step and lane.
+ */
+export function actModifiers(seed: number, act: number, step: number, lane: number, boss: boolean, bias?: string): RoomModifier[] {
+  if (boss || (act === 1 && step < 2)) return [];
+  const chance = 0.4 + 0.1 * act;
+  if (hash01(seed, act, step, lane, 21) >= chance) return [];
+  const weights = MODIFIERS.map((m) => (m === bias ? 2 : 1));
+  const total = weights.reduce((a, b) => a + b, 0);
+  let r = hash01(seed, act, step, lane, 22) * total;
+  for (let i = 0; i < MODIFIERS.length; i++) {
+    r -= weights[i]!;
+    if (r < 0) return [MODIFIERS[i]!];
+  }
+  return [MODIFIERS[MODIFIERS.length - 1]!];
+}
+
+/** Units one wave entry brings (a splitter counts with its two splitlings). */
+export function entryUnits(e: Pick<WaveEntry, 'kind' | 'count'>): number {
+  return e.count * (e.kind === 'splitter' ? 3 : 1);
+}
+
+/**
+ * DOUBLE TROUBLE under the caps: each plain (unranked, not swarm, not boss) entry gets up to
+ * its count again, as long as the room stays within `maxUnits` and each arrival time within `maxWave`.
+ */
+export function doubled(entries: readonly WaveEntry[], maxUnits: number, maxWave: number): WaveEntry[] {
+  let units = entries.reduce((n, e) => n + entryUnits(e), 0);
+  const byWave = new Map<number, number>();
+  for (const e of entries) byWave.set(e.atS, (byWave.get(e.atS) ?? 0) + entryUnits(e));
+  return entries.map((e) => {
+    if (e.rank || e.kind === 'swarm' || e.kind === 'boss') return { ...e };
+    const per = entryUnits({ kind: e.kind, count: 1 });
+    const room = Math.min(maxUnits - units, maxWave - (byWave.get(e.atS) ?? 0));
+    const extra = Math.max(0, Math.min(e.count, Math.floor(room / per)));
+    units += extra * per;
+    byWave.set(e.atS, (byWave.get(e.atS) ?? 0) + extra * per);
+    return { ...e, count: e.count + extra };
+  });
 }

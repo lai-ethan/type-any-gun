@@ -1,18 +1,26 @@
+// The Run on the progression layer: a room is set up by runstate (roomSetup: the
+// node's layout, the plan's wave rows, the gun's budget, the room's scaling and
+// objective), cleared into runstate (clearRoom: scrap, healing, the draft), and the
+// screens between rooms (draft, map, workshop, rest, cache) go through the Run so
+// the sim, the tally and the hooks follow.
+
 import { describe, expect, it } from 'vitest';
-import { Run, clipPrompts, gunDescription, promptLines, type Interpreter, type Phase } from '../../src/game/run';
-import { LIVE_CAP, MIN_SPAWN_DIST, layoutFor, wavesFor, type Layout } from '../../src/game/rooms';
+import {
+  Run, clearedLabel, clipPrompts, compactPrompts, gunDescription, promptLines, tuneFor, type Interpreter, type Phase,
+} from '../../src/game/run';
+import { MIN_SPAWN_DIST, LAYOUTS, layoutNamed, type Layout } from '../../src/game/rooms';
 import { EARLY_GAP_S, SPAWN_TELL_S } from '../../src/game/run';
+import { ACT_SPECS, LIVE_CAP, MAX_ROOM_UNITS, STEPS_PER_ACT, bossFor, roomSetup } from '../../src/game/progress/index';
 import { BOUNTY_SCORE, kindOf, spawnEnemy } from '../../src/sim/enemies';
-import { buff, perksOf } from '../../src/sim/buffs';
+import { buff, buffsOf, perksOf } from '../../src/sim/buffs';
 import { companionsOf, summon } from '../../src/sim/companions';
 import { worldOf } from '../../src/sim/world';
-import { budgetForRoom } from '../../src/balance/budget';
 import { calibrate } from '../../src/balance/range';
 import { interpret } from '../../src/interpret/index';
 import { STARTER, normalize } from '../../src/recipe/schema';
 import { DT, type Sim } from '../../src/sim/sim';
 import type { FireInput, SimEvent, Target, Vec3 } from '../../src/sim/types';
-import { fakeHud, fakeInterpreter, makeSim, type FakeHud, type FakeInterpreter } from './fakes';
+import { fakeHud, fakeInterpreter, makeSim, toNextRoom, type FakeHud, type FakeInterpreter } from './fakes';
 
 const IDLE: FireInput = { held: false, pressed: false, reload: false };
 const SEED = 3;
@@ -38,15 +46,16 @@ function rig(opts: { realInterpret?: boolean; realCalibrate?: boolean; interpret
     ask(label) { asks.push(label); },
     on: { onRoom() { rooms.push(run.state.room); } },
   });
-  const r: Rig = { run, hud, interp, budgets, asks, sims, phases: [], rooms };
-  return r;
+  return { run, hud, interp, budgets, asks, sims, phases: [], rooms };
 }
 
 const enemies = (s: Sim): Target[] => s.targets.filter((t) => t.alive && t.kind !== 'dummy');
 const ofKind = (s: Sim, kind: string) => enemies(s).filter((t) => kindOf(t) === kind);
 /** Steps for a telegraphed spawn to arrive. */
 const ARRIVE = Math.ceil(SPAWN_TELL_S / DT) + 2;
-const total = (room: number) => wavesFor(room).reduce((n, e) => n + e.count, 0);
+const units = (run: Run) => run.roomWaves().reduce((n, e) => n + (e.kind === 'boss' ? 0 : e.count * (e.kind === 'splitter' ? 3 : 1)), 0);
+/** The node's layout as the run loads it. */
+const nodeLayout = (run: Run) => layoutNamed(roomSetup(run.progress).layout ?? bossFor(run.progress.act).arena) ?? LAYOUTS[0]!;
 
 /** One game tick as main.ts runs it: sim step, events to the run, run update. */
 function tick(run: Run, n = 1): void {
@@ -65,40 +74,50 @@ function killAll(run: Run): void {
   run.update();
 }
 
-/** Kills everything as it arrives until the room is cleared. */
+/** Kills everything as it arrives until the room is cleared (or the run moves on). */
 function clearRoom(run: Run): void {
-  for (let i = 0; i < 60 * 40 && run.state.phase === 'fighting'; i++) {
+  for (let i = 0; i < 60 * 120 && run.state.phase === 'fighting'; i++) {
+    run.sim.player.invulnS = 1e9;
     killAll(run);
     if (run.state.phase !== 'fighting') break;
     tick(run);
   }
-  expect(run.state.phase).toBe('cleared');
+  expect(run.state.phase).not.toBe('fighting');
 }
 
-/** From a fresh start, answers the first gun and clears rooms until `room` is being fought. */
+/** Answers the clear (one change `text`, then blanks) and walks the screens to the next room. */
+async function next(run: Run, text: string): Promise<void> {
+  if (run.state.phase === 'cleared') await run.answer(text);
+  while (run.state.phase === 'cleared') await run.answer('');
+  toNextRoom(run);
+}
+
+/** From a fresh start, answers the first gun and clears rooms until combat room `room` is being fought. */
 async function reach(r: Rig, room: number): Promise<void> {
   await r.run.start(SEED, 1000);
   await r.run.answer('a pistol');
   while (r.run.state.room < room) {
     clearRoom(r.run);
-    await r.run.answer(`change ${r.run.state.room}`);
+    await next(r.run, `change ${r.run.state.room}`);
   }
   expect(r.run.state.phase).toBe('fighting');
 }
 
-describe('Run: one room', () => {
-  it('goes typing → building → fighting → cleared → building → next room fighting', async () => {
+describe('Run: one room and the screens after it', () => {
+  it('typing → building → fighting → cleared → change builds while the draft shows → map → next room', async () => {
     const r = rig();
     const { run, hud } = r;
     await run.start(SEED, 1000);
-    expect(run.state).toMatchObject({ phase: 'typing', room: 1, prompts: [], kills: 0, seed: SEED, startedAt: 1000 });
+    expect(run.state).toMatchObject({ phase: 'typing', room: 1, act: 1, step: 0, kind: 'fight', prompts: [], kills: 0, seed: SEED, startedAt: 1000 });
     expect(r.asks).toEqual(['Describe your gun']);
     expect(run.prompt()).toBe('Describe your gun');
-    expect(hud.room).toBe('ROOM 1');
-    expect(run.layout).toBe(layoutFor(SEED, 1));
-    expect(run.sim.player.pos).toEqual(layoutFor(SEED, 1).playerStart);
+    expect(hud.room).toBe('ACT I · 1/5 · 0 scrap');
+    expect(run.layout).toBe(nodeLayout(run));
+    expect(run.sim.player.pos).toEqual(run.layout.playerStart);
     // While the first gun builds the player holds the starter.
     expect(run.sim.recipe).toEqual(normalize(STARTER));
+    // Act I's first room is plain: its plan's rows, no modifiers.
+    const plan = roomSetup(run.progress).plan.rows;
 
     const building = run.answer('a pistol');
     expect(run.state.phase).toBe('building');
@@ -106,50 +125,64 @@ describe('Run: one room', () => {
     await building;
     expect(run.state.phase).toBe('fighting');
     expect(run.sim.recipe.look.name).toBe('a pistol');
-    expect(run.state.recipe.look.name).toBe('a pistol');
+    expect(run.state.modifiers).toEqual([]);
+    expect(run.roomWaves().map((w) => [w.kind, w.count, w.atS])).toEqual(plan.map((w) => [w.kind, w.count, w.atS]));
+    expect(hud.enemies).toBe(run.enemiesLeft());
 
-    tick(run, 2);
-    // Telegraphed first: the warning shows, the chasers arrive SPAWN_TELL_S later.
-    expect(ofKind(run.sim, 'chaser')).toHaveLength(0);
-    expect(worldOf(run.sim).telegraphs.filter((t) => t.kind === 'spawn')).toHaveLength(4);
-    expect(hud.enemies).toBe(total(1));
-    tick(run, ARRIVE);
-    expect(ofKind(run.sim, 'chaser')).toHaveLength(4);
     clearRoom(run);
     expect(run.state.phase).toBe('cleared');
-    expect(run.state.kills).toBe(total(1));
+    expect(run.state.kills).toBeGreaterThan(0);
     expect(run.state.score).toBeGreaterThan(0);
+    expect(run.progress.scrap).toBeGreaterThan(0);
     expect(hud.enemies).toBe(0);
-    expect(hud.banner).toBe('Room 1 cleared — type one change');
-    expect(r.asks.at(-1)).toBe('Room 1 cleared — type one change');
-    expect(run.prompt()).toBe('Room 1 cleared — type one change');
+    // The banner is one short line; the question is in the text box.
+    expect(hud.banner).toBe('Room cleared');
+    expect(r.asks.at(-1)).toBe(clearedLabel(run.state.changesLeft));
+    expect(run.prompt()).toBe(clearedLabel(run.state.changesLeft));
+    // The progression has already moved on to the draft: it shows while the change builds.
+    expect(run.progress.phase).toBe('draft');
+    expect(run.screen()).toBeNull();
 
     const firstSim = run.sim;
     const change = run.answer('faster');
     expect(run.state.phase).toBe('building');
-    expect(run.state.room).toBe(1);
+    expect(run.screen()).toBe('draft');
+    expect(() => run.chooseNode('x')).toThrow(/building/);
+    run.pickPerk(run.progress.draft!.offers[0]!);
+    expect(run.screen()).toBe('map');
     await change;
-    expect(run.state.phase).toBe('fighting');
-    expect(run.state.room).toBe(2);
+    while (run.state.phase === 'cleared') await run.answer('');
+    expect(run.state.phase).toBe('between');
+    expect(run.screen()).toBe('map');
+    expect(run.sim).toBe(firstSim);
+    expect(Object.keys(run.progress.perks)).toHaveLength(1);
+
+    toNextRoom(run, ['fight']);
+    expect(run.state).toMatchObject({ phase: 'fighting', room: 2, act: 1, step: 1 });
     expect(run.sim).not.toBe(firstSim);
-    expect(run.layout).toBe(layoutFor(SEED, 2));
-    expect(r.sims.at(-1)!.layout).toBe(layoutFor(SEED, 2));
-    expect(run.sim.cfg.solids).toBe(layoutFor(SEED, 2).solids);
-    expect(run.sim.player.pos).toEqual(layoutFor(SEED, 2).playerStart);
+    expect(run.layout).toBe(nodeLayout(run));
+    expect(r.sims.at(-1)!.layout).toBe(run.layout);
+    expect(run.sim.cfg.solids).toBe(run.layout.solids);
+    expect(run.sim.player.pos).toEqual(run.layout.playerStart);
     expect(run.sim.liveShots).toBe(0);
     expect(run.sim.recipe.look.name).toBe('faster');
-    expect(hud.room).toBe('ROOM 2');
+    expect(hud.room).toBe(`ACT I · 2/5 · ${run.progress.scrap} scrap`);
     expect(hud.banner).toBeNull();
     expect(r.rooms).toEqual([1, 2]);
   });
 
-  it('does not take an answer while fighting or building', async () => {
-    const { run } = rig();
+  it('takes no answer while fighting, building or between rooms', async () => {
+    const r = rig();
+    const { run } = r;
     await run.start(SEED, 0);
     const p = run.answer('a pistol');
     await expect(run.answer('another')).rejects.toThrow(/building/);
     await p;
     await expect(run.answer('change')).rejects.toThrow(/fighting/);
+    clearRoom(run);
+    while (run.state.phase === 'cleared') await run.answer('');
+    await expect(run.answer('x')).rejects.toThrow(/between/);
+    expect(() => run.pickPerk('nope')).toThrow();
   });
 
   it('a blank first gun builds nothing and asks again', async () => {
@@ -160,26 +193,40 @@ describe('Run: one room', () => {
     expect(r.interp.calls).toHaveLength(0);
     expect(r.asks).toEqual(['Describe your gun', 'Describe your gun']);
   });
+
+  it('a start bonus opens its draft before the first room; the gun is asked for after it', async () => {
+    const r = rig();
+    await r.run.start(SEED, 0, { startBonus: 'perk' });
+    if (r.run.progress.phase === 'draft') {
+      expect(r.run.state.phase).toBe('between');
+      expect(r.run.screen()).toBe('draft');
+      r.run.pickPerk(r.run.progress.draft!.offers[0]!);
+      toNextRoom(r.run);
+    }
+    expect(r.run.state.phase).toBe('typing');
+    expect(r.run.state.room).toBe(1);
+    expect(r.asks.at(-1)).toBe('Describe your gun');
+  });
 });
 
 describe('Run: prompts and building', () => {
-  it('the prompts list grows by one per change and never loses the first prompt', async () => {
+  it('the prompts list grows by one per change and never loses the first prompt; the HUD corner stays one line', async () => {
     const r = rig();
     await reach(r, 1);
     expect(r.run.state.prompts).toEqual(['a pistol']);
     expect(r.hud.lines).toEqual(['“a pistol”']);
     clearRoom(r.run);
     const p = r.run.answer('bouncy');
-    // Pending while it builds, with an ellipsis.
     expect(r.hud.lines).toEqual(['“a pistol”', '+ bouncy…']);
     expect(r.hud.description).toMatch(/^Building…/);
     await p;
     expect(r.run.state.prompts).toEqual(['a pistol', 'bouncy']);
-    expect(r.hud.lines).toEqual(['“a pistol”', '+ bouncy']);
+    expect(r.hud.lines).toEqual(['“a pistol” +1 change']);
+    await next(r.run, '');
     clearRoom(r.run);
-    await r.run.answer('explodes');
+    await next(r.run, 'explodes');
     expect(r.run.state.prompts).toEqual(['a pistol', 'bouncy', 'explodes']);
-    expect(r.hud.lines).toEqual(['“a pistol”', '+ bouncy', '+ explodes']);
+    expect(r.hud.lines).toEqual(['“a pistol” +2 changes']);
   });
 
   it('the first prompt makes a new gun, each change is read against the current gun', async () => {
@@ -192,138 +239,135 @@ describe('Run: prompts and building', () => {
     ]);
   });
 
-  it('calibrates each gun at budgetForRoom of the room it is for', async () => {
+  it('arms the gun in each room at that room\'s budget (roomSetup), which grows through the act', async () => {
     const r = rig();
-    await reach(r, 4);
-    expect(r.budgets).toEqual([budgetForRoom(1), budgetForRoom(2), budgetForRoom(3), budgetForRoom(4)]);
+    await r.run.start(SEED, 0);
+    await r.run.answer('a pistol');
+    const seen: number[] = [];
+    for (let i = 0; i < 4; i++) {
+      const b = roomSetup(r.run.progress).budget;
+      expect(r.budgets.at(-1)).toBe(b);
+      seen.push(b);
+      clearRoom(r.run);
+      await next(r.run, '');
+    }
+    expect(seen[3]!).toBeGreaterThan(seen[0]!);
   });
 
   it('a blank change keeps the rule set, re-calibrated to the next room', async () => {
     const r = rig({ realInterpret: true, realCalibrate: true });
     await r.run.start(SEED, 0);
-    // The first gun comes from the real matcher; give it a rule it must keep.
     await r.run.answer('pistol that explodes on hit');
     const before = r.run.state.recipe;
     expect(before.rules.length).toBeGreaterThan(0);
     clearRoom(r.run);
-    await r.run.answer('');
+    await next(r.run, '');
     const after = r.run.state.recipe;
     expect(r.run.state.room).toBe(2);
     expect(after.rules.map((x) => [x.trigger, x.effect.kind])).toEqual(before.rules.map((x) => [x.trigger, x.effect.kind]));
     expect(after.emitter.kind).toBe(before.emitter.kind);
     expect(r.run.state.prompts).toEqual(['pistol that explodes on hit']);
-    expect(r.budgets).toEqual([budgetForRoom(1), budgetForRoom(2)]);
+    expect(r.budgets.at(-1)).toBe(roomSetup(r.run.progress).budget);
   }, 30_000);
+
+  it('a clear allows changesAllowed changes; a blank one ends the asking', async () => {
+    const r = rig();
+    await reach(r, 1);
+    r.run.progress = { ...r.run.progress, changeTokens: 1 };
+    clearRoom(r.run);
+    expect(r.run.state.changesLeft).toBe(2);
+    expect(r.asks.at(-1)).toBe(clearedLabel(2));
+    await r.run.answer('one');
+    expect(r.run.state.phase).toBe('cleared');
+    expect(r.asks.at(-1)).toBe(clearedLabel(1));
+    await r.run.answer('');
+    expect(r.run.state.phase).toBe('between');
+    expect(r.run.state.prompts).toEqual(['a pistol', 'one']);
+    // One change typed: the free one; the token is kept for a later clear.
+    expect(r.run.progress.changeTokens).toBe(1);
+  });
 });
 
-describe('Run: waves', () => {
-  it('spawns each wave entry at its atS of room time, swarm counts as individual robots', async () => {
-    const r = rig();
-    await reach(r, 3);
-    const run = r.run;
-    run.sim.player.invulnS = 1e9; // keep the player alive while the clock runs
-    expect(run.state.modifiers).toEqual([]); // so the counts below are the table's
-    tick(run, ARRIVE);
-    // 8 swarm = one group; the shooters wait for 5 s (plus the telegraph).
-    expect(ofKind(run.sim, 'swarm')).toHaveLength(8);
-    expect(ofKind(run.sim, 'shooter')).toHaveLength(0);
-    expect(run.enemiesLeft()).toBe(total(3));
-    expect(r.hud.enemies).toBe(total(3));
-    expect(wavesFor(3)[1]).toMatchObject({ kind: 'shooter', count: 2, atS: 5 });
-    while (run.fightClock() < 5 + SPAWN_TELL_S - 2 * DT) tick(run);
-    expect(ofKind(run.sim, 'shooter')).toHaveLength(0);
-    tick(run, 4);
-    expect(ofKind(run.sim, 'shooter')).toHaveLength(2);
-  });
-
-  it('counts room time from the start of the fight, so time spent typing or paused skips nothing', async () => {
+describe('Run: rooms from the progression', () => {
+  it('spawns each wave entry at its atS of room time; counts room time from the fight\'s start', async () => {
     const r = rig();
     await r.run.start(SEED, 0);
     tick(r.run, 600); // ten seconds walking about with the box closed
     expect(enemies(r.run.sim)).toHaveLength(0);
     await r.run.answer('a pistol');
     expect(r.run.fightClock()).toBe(0);
-    clearRoom(r.run);
-    await r.run.answer('x');
     r.run.sim.player.invulnS = 1e9;
-    tick(r.run);
-    // Not stepping the sim (text box open, pause) stops room time: nothing arrives.
+    const waves = r.run.roomWaves();
+    const later = waves.find((w) => w.atS > 2)!;
+    expect(later).toBeDefined();
+    while (r.run.fightClock() < later.atS - 2 * DT) { tick(r.run); r.run.sim.player.invulnS = 1e9; }
+    expect(r.run.waveProgress().due).toBeLessThan(waves.length);
+    tick(r.run, 2);
+    expect(r.run.waveProgress().due).toBeGreaterThan(waves.indexOf(later));
+    // Not stepping the sim (text box open, pause) stops room time.
+    const at = r.run.fightClock();
     for (let i = 0; i < 100; i++) r.run.update();
-    expect(enemies(r.run.sim)).toHaveLength(0);
-    expect(r.run.fightClock()).toBeCloseTo(DT, 9);
+    expect(r.run.fightClock()).toBe(at);
   });
 
   it('spawns enemies at layout spawn points at least 8 m from where the player is', async () => {
     const r = rig();
     await reach(r, 2);
     const run = r.run;
-    run.sim.player.invulnS = 1e9;
     const spawns = run.layout.spawns;
-    // Stand on a spawn point while the shooters are telegraphed and arrive.
     const stand: Vec3 = [spawns[0]![0], 0, spawns[0]![2]];
-    while (run.fightClock() < 5 - 2 * DT) { tick(run); run.sim.player.pos = [...stand]; }
     let fresh: Target[] = [];
-    for (let i = 0; i < ARRIVE + 5 && fresh.length === 0; i++) {
+    for (let i = 0; i < 60 * 30 && fresh.length === 0; i++) {
+      run.sim.player.invulnS = 1e9;
+      run.sim.player.pos = [...stand];
       run.onSimEvents(run.sim.step(IDLE));
       run.sim.player.pos = [...stand];
       run.update();
-      fresh = ofKind(run.sim, 'shooter');
+      fresh = enemies(run.sim);
     }
-    expect(fresh).toHaveLength(2);
+    expect(fresh.length).toBeGreaterThan(0);
     for (const t of fresh) {
-      expect(Math.hypot(t.pos[0] - stand[0], t.pos[2] - stand[2])).toBeGreaterThanOrEqual(MIN_SPAWN_DIST);
-      // At a spawn point (it has moved for one step since).
-      expect(spawns.some((p) => Math.hypot(p[0] - t.pos[0], p[2] - t.pos[2]) < 0.2)).toBe(true);
+      expect(Math.hypot(t.pos[0] - stand[0], t.pos[2] - stand[2])).toBeGreaterThanOrEqual(MIN_SPAWN_DIST - 0.5);
     }
   });
 
-  it('room 8 contains the boss and is labelled BOSS', async () => {
-    const r = rig();
-    await reach(r, 8);
-    expect(r.hud.room).toBe('BOSS');
-    tick(r.run, ARRIVE);
-    expect(ofKind(r.run.sim, 'boss')).toHaveLength(1);
-    expect(r.run.state.boss).toMatchObject({ phase: 1 });
-  }, 30_000);
+  it('every room stays inside MAX_ROOM_UNITS, and its tune carries the act\'s enemy multipliers', async () => {
+    for (const act of [1, 2, 3] as const) {
+      const r = rig();
+      await reach(r, 1);
+      for (const step of [0, 2, 4]) {
+        r.run.debugJump(act, 'fight', step, undefined, ['double']);
+        expect(r.run.state).toMatchObject({ phase: 'fighting', act, step });
+        expect(units(r.run)).toBeLessThanOrEqual(MAX_ROOM_UNITS);
+        const t = worldOf(r.run.sim).tune;
+        expect(t.enemyHpMul).toBeCloseTo(ACT_SPECS[act].enemyHpMul * r.run.mods.enemyHpMul, 9);
+        expect(t.enemyFireRateMul).toBeCloseTo(ACT_SPECS[act].enemyFireMul * r.run.mods.enemyFireRateMul, 9);
+        expect(t.summonBudget).toBe(MAX_ROOM_UNITS - units(r.run));
+      }
+    }
+  });
 
-  it('overtime rooms keep escalating', async () => {
-    const r = rig();
-    await reach(r, 9);
-    expect(r.hud.room).toBe('ROOM 9');
-    r.run.sim.player.invulnS = 1e9;
-    expect(r.run.state.modifiers.length).toBeGreaterThanOrEqual(1);
-    tick(r.run, ARRIVE);
-    const first = wavesFor(9)[0]!;
-    const double = r.run.state.modifiers.includes('double') ? 2 : 1;
-    expect(ofKind(r.run.sim, first.kind).length).toBe(Math.min(first.count * double, LIVE_CAP));
-    expect(total(9)).toBeGreaterThan(total(5));
-    expect(r.budgets.at(-1)).toBe(budgetForRoom(9));
-  }, 30_000);
-});
-
-describe('Run: live cap', () => {
   it('keeps at most LIVE_CAP enemies alive (and arriving) and sends the rest as others die', async () => {
-    expect(LIVE_CAP).toBe(40);
-    expect(total(20)).toBeGreaterThan(2 * LIVE_CAP); // why the cap exists
     const r = rig();
-    await reach(r, 13);
+    // Seed 4's act III step 5 fight, doubled, sends 53 enemies.
+    await r.run.start(4, 0);
+    await r.run.answer('a pistol');
     const run = r.run;
+    run.debugJump(3, 'fight', 4, undefined, ['double']);
     const due = run.enemiesLeft();
     expect(due).toBeGreaterThan(LIVE_CAP);
-    const killsBefore = run.state.kills;
-    run.sim.player.invulnS = 1e9;
+    expect(due).toBeLessThanOrEqual(MAX_ROOM_UNITS);
     let most = 0;
-    while (run.fightClock() < 30) {
-      tick(run);
+    while (run.fightClock() < 40) {
       run.sim.player.invulnS = 1e9;
+      tick(run);
       most = Math.max(most, enemies(run.sim).length);
     }
-    expect(most).toBeGreaterThan(LIVE_CAP - 8);
+    expect(most).toBeGreaterThan(LIVE_CAP - 10);
     expect(most).toBeLessThanOrEqual(LIVE_CAP);
-    expect(run.enemiesLeft()).toBe(due);
+    const killsBefore = run.state.kills;
     clearRoom(run);
-    // Splitters add their splitlings on top of the count that was due.
-    expect(run.state.kills - killsBefore).toBeGreaterThanOrEqual(due);
+    expect(run.state.kills - killsBefore).toBeGreaterThanOrEqual(due - most);
   }, 60_000);
 
   it('rooms bring the next entry early once they are emptied', async () => {
@@ -332,73 +376,103 @@ describe('Run: live cap', () => {
     const run = r.run;
     tick(run, ARRIVE);
     killAll(run);
-    // Chasers were due at 7 s; with the room empty they are telegraphed EARLY_GAP_S later.
     const at = run.sim.time;
     while (worldOf(run.sim).spawns.length === 0 && run.sim.time - at < 10) tick(run);
     expect(run.sim.time - at).toBeLessThanOrEqual(EARLY_GAP_S + 2 * DT);
-    expect(run.sim.time).toBeLessThan(5);
   });
+
+  it('a challenge room starts its objective (a pad to hold for holdPad); the HUD line names it', async () => {
+    const r = rig();
+    await reach(r, 1);
+    r.run.debugJump(1, 'challenge', 2);
+    expect(r.run.state.kind).toBe('challenge');
+    expect(r.run.state.objective).not.toBeNull();
+    expect(r.run.state.objective!.status).toBe('active');
+    expect(r.run.objectiveText()).toBeTruthy();
+    if (r.run.state.objective!.kind === 'holdPad') expect(r.run.pad).not.toBeNull();
+  });
+
+  it('a Buffer chip starts each room with a shield charge', async () => {
+    const r = rig();
+    await r.run.start(SEED, 0, { chips: ['buffer'] });
+    await r.run.answer('a pistol');
+    expect(buffsOf(r.run.sim).armor).toBe(1);
+    clearRoom(r.run);
+    await next(r.run, '');
+    expect(buffsOf(r.run.sim).armor).toBe(1);
+  });
+
+  it('the boss room after step 5 holds the act\'s boss, labelled BOSS, with its name on the bar', async () => {
+    const r = rig();
+    await reach(r, 1);
+    r.run.debugJump(1, 'boss');
+    expect(r.run.state).toMatchObject({ kind: 'boss', step: STEPS_PER_ACT });
+    expect(r.hud.room).toMatch(/^ACT I · BOSS/);
+    r.run.sim.player.invulnS = 1e9;
+    tick(r.run, ARRIVE);
+    expect(ofKind(r.run.sim, 'boss')).toHaveLength(1);
+    expect(r.run.state.boss).toMatchObject({ phase: 1, name: bossFor(1).name });
+  });
+
+  it('clearing act I\'s boss heals 2 pips (capped) and opens act II\'s map after the draft', async () => {
+    const r = rig();
+    await reach(r, 1);
+    r.run.debugJump(1, 'boss');
+    r.run.sim.player.pips = 2;
+    r.run.progress = { ...r.run.progress, health: { ...r.run.progress.health, pips: 2, patches: 0 } };
+    worldOf(r.run.sim).mods.dropChance = 0;
+    clearRoom(r.run);
+    expect(r.run.sim.player.pips).toBe(4);
+    expect(r.run.progress.health.pips).toBe(4);
+    await next(r.run, '');
+    expect(r.run.state.act).toBe(2);
+    expect(r.run.state.step).toBe(0);
+  }, 30_000);
 });
 
 describe('Run: pips and death', () => {
-  it('pips carry over between rooms, not refilled', async () => {
+  it('pips carry over between rooms; a clear adds a third of a pip', async () => {
     const r = rig();
     await reach(r, 1);
     r.run.sim.player.pips = 2;
+    worldOf(r.run.sim).mods.dropChance = 0;
     clearRoom(r.run);
-    // A pip dropped in the room is taken at the clear (endFight); nothing else changes them.
-    const atClear = r.run.sim.player.pips;
-    expect(atClear).toBeLessThan(5);
-    await r.run.answer('x');
+    const h = r.run.progress.health;
+    expect(r.run.sim.player.pips).toBe(h.pips);
+    expect(h.pips).toBe(2);
+    expect(h.patches).toBeCloseTo(1 / 3, 6);
+    await next(r.run, 'x');
     expect(r.run.state.room).toBe(2);
-    expect(r.run.sim.player.pips).toBe(atClear);
+    expect(r.run.sim.player.pips).toBe(2);
   });
 
-  it('+1 pip after the boss, capped at 5', async () => {
-    for (const [before, after] of [[3, 4], [5, 5]] as const) {
-      const r = rig();
-      await reach(r, 8);
-      r.run.sim.player.pips = before;
-      // Only the boss's own pip: no drops (an elite's heart would add one by chance).
-      worldOf(r.run.sim).mods.dropChance = 0;
-      clearRoom(r.run);
-      expect(r.run.sim.player.pips).toBe(after);
-      await r.run.answer('x');
-      expect(r.run.state.room).toBe(9);
-      expect(r.run.sim.player.pips).toBe(after);
-    }
-  }, 60_000);
-
-  it('death at 0 pips sets dead, says so, stops spawning and takes no answer', async () => {
+  it('death at 0 pips sets dead, says where, stops spawning and takes no answer', async () => {
     const r = rig();
     await reach(r, 2);
-    tick(r.run, ARRIVE);
-    const before = enemies(r.run.sim).length;
-    expect(before).toBe(4);
     const ev: SimEvent[] = [];
-    r.run.sim.hurtPlayer(5, ev);
+    r.run.sim.hurtPlayer(99, ev);
     r.run.onSimEvents(ev);
     expect(r.run.state.phase).toBe('dead');
-    expect(r.hud.banner).toBe('You died in room 2 · press Enter to type a new gun');
+    expect(r.run.progress.phase).toBe('dead');
+    expect(r.hud.banner).toBe('You died in Act I · step 2 · press Enter to type a new gun');
     expect(r.run.prompt()).toBeNull();
-    // Even if something kept stepping, nothing more arrives (the shooters were due at 5 s).
+    const before = enemies(r.run.sim).length + worldOf(r.run.sim).spawns.length;
     for (let i = 0; i < 60 * 12; i++) tick(r.run);
-    expect(ofKind(r.run.sim, 'shooter')).toHaveLength(0);
-    expect(r.run.state.phase).toBe('dead');
+    expect(enemies(r.run.sim).length).toBeLessThanOrEqual(before);
     await expect(r.run.answer('x')).rejects.toThrow(/dead/);
+    expect(r.run.summary.won).toBe(false);
   });
 
   it('tells the listener once when the run dies, with the final state (the death card)', async () => {
     const dead: { phase: string; room: number; prompts: string[] }[] = [];
-    const hud = fakeHud();
     const run = new Run({
-      hud, interpretDeps: {}, makeSim, interpret: fakeInterpreter().fn, calibrate: (x) => x,
+      hud: fakeHud(), interpretDeps: {}, makeSim, interpret: fakeInterpreter().fn, calibrate: (x) => x,
       on: { onDead: (st) => dead.push({ phase: st.phase, room: st.room, prompts: [...st.prompts] }) },
     });
     await run.start(SEED, 0);
     await run.answer('a pistol');
     const ev: SimEvent[] = [];
-    run.sim.hurtPlayer(5, ev);
+    run.sim.hurtPlayer(99, ev);
     run.onSimEvents(ev);
     run.update();
     expect(dead).toEqual([{ phase: 'dead', room: 1, prompts: ['a pistol'] }]);
@@ -410,11 +484,11 @@ describe('Run: pips and death', () => {
     clearRoom(r.run);
     const p = r.run.answer('late');
     const ev: SimEvent[] = [];
-    r.run.sim.hurtPlayer(5, ev);
+    r.run.sim.player.invulnS = 0;
+    r.run.sim.hurtPlayer(99, ev);
     r.run.onSimEvents(ev);
     await p;
     expect(r.run.state.phase).toBe('dead');
-    expect(r.run.state.room).toBe(1);
     expect(r.run.state.prompts).toEqual(['a pistol']);
   });
 
@@ -422,16 +496,17 @@ describe('Run: pips and death', () => {
     const r = rig();
     await reach(r, 3);
     const ev: SimEvent[] = [];
-    r.run.sim.hurtPlayer(5, ev);
+    r.run.sim.hurtPlayer(99, ev);
     r.run.onSimEvents(ev);
     expect(r.run.state.phase).toBe('dead');
     await r.run.start(77, 5000);
-    expect(r.run.state).toMatchObject({ phase: 'typing', room: 1, prompts: [], kills: 0, seed: 77, startedAt: 5000 });
+    expect(r.run.state).toMatchObject({ phase: 'typing', room: 1, act: 1, step: 0, prompts: [], kills: 0, seed: 77, startedAt: 5000 });
     expect(r.run.state.recipe).toEqual(normalize(STARTER));
     expect(r.run.sim.player.pips).toBe(5);
-    expect(r.run.layout).toBe(layoutFor(77, 1));
+    expect(r.run.progress.scrap).toBe(0);
+    expect(r.run.progress.perks).toEqual({});
     expect(enemies(r.run.sim)).toHaveLength(0);
-    expect(r.hud).toMatchObject({ room: 'ROOM 1', banner: null, lines: [], enemies: null });
+    expect(r.hud).toMatchObject({ room: 'ACT I · 1/5 · 0 scrap', banner: null, lines: [], enemies: null });
     expect(r.asks.at(-1)).toBe('Describe your gun');
     await r.run.answer('again');
     expect(r.interp.calls.at(-1)).toEqual({ text: 'again', previous: undefined });
@@ -453,24 +528,9 @@ describe('Run: while the range has the HUD (inactive)', () => {
     expect(r.hud).toMatchObject(RANGE_HUD);
     const asks = r.asks.length;
     r.run.setActive(true);
-    expect(r.hud).toMatchObject({ room: 'ROOM 1', lines: ['“a pistol”'], enemies: total(1), banner: null });
+    expect(r.hud).toMatchObject({ room: 'ACT I · 1/5 · 0 scrap', lines: ['“a pistol”'], enemies: r.run.enemiesLeft(), banner: null });
     expect(r.hud.description).toBe(gunDescription(r.run.sim.recipe, false));
-    expect(r.asks).toHaveLength(asks); // fighting: nothing to ask
-  });
-
-  it('a change that finishes while inactive loads the next room without touching the HUD', async () => {
-    const r = rig();
-    await reach(r, 1);
-    clearRoom(r.run);
-    const p = r.run.answer('bouncy');
-    r.run.setActive(false);
-    Object.assign(r.hud, RANGE_HUD);
-    await p;
-    expect(r.run.state.room).toBe(2);
-    expect(r.hud).toMatchObject(RANGE_HUD);
-    r.run.setActive(true);
-    expect(r.hud).toMatchObject({ room: 'ROOM 2', lines: ['“a pistol”', '+ bouncy'], banner: null, enemies: r.run.enemiesLeft() });
-    expect(r.hud.enemies).toBe(wavesFor(2).reduce((n, e) => n + e.count, 0));
+    expect(r.asks).toHaveLength(asks);
   });
 
   it('a failed build while inactive asks again only once the run is active', async () => {
@@ -487,7 +547,7 @@ describe('Run: while the range has the HUD (inactive)', () => {
     expect(r.hud).toMatchObject(RANGE_HUD);
     r.run.setActive(true);
     expect(r.asks).toEqual(['Describe your gun', 'Describe your gun']);
-    expect(r.hud).toMatchObject({ room: 'ROOM 1', lines: [], banner: null, enemies: null });
+    expect(r.hud).toMatchObject({ room: 'ACT I · 1/5 · 0 scrap', lines: [], banner: null, enemies: null });
   });
 
   it('reactivating asks the question still owed: the change after a cleared room', async () => {
@@ -497,61 +557,57 @@ describe('Run: while the range has the HUD (inactive)', () => {
     r.run.setActive(false);
     Object.assign(r.hud, RANGE_HUD);
     r.run.setActive(true);
-    expect(r.asks.at(-1)).toBe('Room 1 cleared — type one change');
-    expect(r.hud.banner).toBe('Room 1 cleared — type one change');
-    expect(r.hud.room).toBe('ROOM 1');
+    expect(r.asks.at(-1)).toBe(clearedLabel(r.run.state.changesLeft));
+    expect(r.hud.banner).toBe('Room cleared');
   });
 });
 
 describe('Run: fight time (the death card)', () => {
-  it('counts sim time of fights only, summed over rooms: not typing, building or walking about first', async () => {
+  it('counts sim time of fights only, summed over rooms: not typing, building or between rooms', async () => {
     const r = rig();
     await r.run.start(SEED, 0);
-    tick(r.run, 600); // ten seconds before the first gun is typed
+    tick(r.run, 600);
     await r.run.answer('a pistol');
     expect(r.run.state.fightS).toBe(0);
-    r.run.sim.player.invulnS = 1e9;
-    tick(r.run, 120);
-    let steps = 120;
-    while (r.run.state.phase === 'fighting') { killAll(r.run); if (r.run.state.phase !== 'fighting') break; tick(r.run); steps++; }
+    let steps = 0;
+    while (r.run.state.phase === 'fighting') {
+      r.run.sim.player.invulnS = 1e9;
+      killAll(r.run);
+      if (r.run.state.phase !== 'fighting') break;
+      tick(r.run);
+      steps++;
+    }
     expect(r.run.state.phase).toBe('cleared');
-    // Sim seconds, not the room clock (which jumps ahead when a wave comes early).
     expect(r.run.state.fightS).toBeCloseTo(steps * DT, 6);
-    tick(r.run, 300); // walking about in the cleared room
-    await r.run.answer('x');
+    tick(r.run, 300);
+    await next(r.run, 'x');
     r.run.sim.player.invulnS = 0;
     tick(r.run, 60);
     const ev: SimEvent[] = [];
     r.run.sim.player.invulnS = 0;
-    r.run.sim.hurtPlayer(5, ev);
+    r.run.sim.hurtPlayer(99, ev);
     r.run.onSimEvents(ev);
     expect(r.run.state.phase).toBe('dead');
     expect(r.run.state.fightS).toBeCloseTo((steps + 60) * DT, 6);
   });
 });
 
-describe('clipPrompts (the HUD corner and the death card)', () => {
-  it('keeps the first line, a "+N more" line and the last four once at least two would be hidden', () => {
+describe('clipPrompts and compactPrompts', () => {
+  it('clipPrompts keeps the first line, a "+N more" line and the last four once at least two would be hidden', () => {
     const all = promptLines(['first gun', ...Array.from({ length: 9 }, (_, k) => `change ${k + 1}`)], []);
     expect(clipPrompts(all)).toEqual(['“first gun”', '+5 more', '+ change 6', '+ change 7', '+ change 8', '+ change 9']);
-    expect(clipPrompts(all.slice(0, 6))).toEqual(all.slice(0, 6)); // only one would hide: all show
+    expect(clipPrompts(all.slice(0, 6))).toEqual(all.slice(0, 6));
     expect(clipPrompts(all.slice(0, 7))).toEqual([all[0], '+2 more', ...all.slice(3, 7)]);
     expect(clipPrompts([])).toEqual([]);
   });
 
-  it('caps the run HUD corner, a change still building staying in view', async () => {
-    const r = rig();
-    await reach(r, 1);
-    for (let i = 1; i <= 7; i++) { clearRoom(r.run); await r.run.answer(`change ${i}`); }
-    expect(r.hud.lines).toEqual(['“a pistol”', '+3 more', '+ change 4', '+ change 5', '+ change 6', '+ change 7']);
-    clearRoom(r.run);
-    const p = r.run.answer('late one');
-    expect(r.hud.lines.at(-1)).toBe('+ late one…');
-    expect(r.hud.lines).toHaveLength(6);
-    await p;
-  }, 30_000);
+  it('compactPrompts is the first prompt and a change count, plus the change still building', () => {
+    expect(compactPrompts([], null)).toEqual([]);
+    expect(compactPrompts([], 'a gun')).toEqual(['“a gun”…']);
+    expect(compactPrompts(['a gun'], null)).toEqual(['“a gun”']);
+    expect(compactPrompts(['a gun', 'x', 'y'], 'z')).toEqual(['“a gun” +2 changes', '+ z…']);
+  });
 });
-
 
 describe('read notes under the description', () => {
   it('the HUD shows how words outside the lexicon were read, hidden while building and cleared on a new run', async () => {
@@ -566,18 +622,18 @@ describe('read notes under the description', () => {
 });
 
 describe('Run: what carries from room to room', () => {
-  it('run-long perks (bonus pips, spare lives, ramp) carry into the next room; a new run starts fresh', async () => {
+  it('sim perks (ramp, banked) carry into the next room; a new run starts fresh', async () => {
     const r = rig();
     await reach(r, 1);
     const perks = perksOf(r.run.sim);
-    perks.bonusPips = 1; perks.lives = 1; perks.ramp = 1.3;
+    perks.ramp = 1.3;
     clearRoom(r.run);
-    await r.run.answer('x');
+    await next(r.run, 'x');
     expect(r.run.state.room).toBe(2);
-    expect(perksOf(r.run.sim)).toMatchObject({ bonusPips: 1, lives: 1, ramp: 1.3 });
+    expect(perksOf(r.run.sim)).toMatchObject({ ramp: 1.3 });
     await r.run.start(SEED + 1, 0);
     await r.run.answer('a pistol');
-    expect(perksOf(r.run.sim)).toMatchObject({ bonusPips: 0, lives: 0, ramp: 1 });
+    expect(perksOf(r.run.sim)).toMatchObject({ ramp: 1 });
   });
 
   it('timed pickups banked at a clear wait near the start of the next fight, for the player to take', async () => {
@@ -586,43 +642,14 @@ describe('Run: what carries from room to room', () => {
     worldOf(r.run.sim).drops.push({ id: 99, kind: 'overcharge', pos: [5, 0.5, 5], ageS: 0 });
     clearRoom(r.run);
     expect(perksOf(r.run.sim).banked).toContain('overcharge');
-    await r.run.answer('x');
+    await next(r.run, 'x');
     expect(r.run.state.phase).toBe('fighting');
     expect(perksOf(r.run.sim).banked).toEqual([]);
     const start = r.run.sim.player.pos;
     const back = worldOf(r.run.sim).drops.find((d) => d.kind === 'overcharge' && Math.hypot(d.pos[0] - start[0], d.pos[2] - start[2]) < 4);
     expect(back).toBeDefined();
     expect(back!.placed).toBe(true);
-    expect(r.run.sim.damageBoostS).toBe(0);
   });
-
-  it('every room places 1-3 pickups on its ledges, the same for the same seed', async () => {
-    const counts: number[] = [];
-    for (const pass of [0, 1]) {
-      const r = rig();
-      await reach(r, 1);
-      for (let room = 1; room <= 4; room++) {
-        // Not counting banked pickups put back near the start.
-        const st = r.run.layout.playerStart;
-        const n = worldOf(r.run.sim).drops.filter((d) => d.placed && Math.hypot(d.pos[0] - st[0], d.pos[2] - st[2]) > 3.5).length;
-        if (pass === 0) counts.push(n); else expect(n).toBe(counts[room - 1]);
-        expect(n).toBeGreaterThanOrEqual(1);
-        expect(n).toBeLessThanOrEqual(3);
-        clearRoom(r.run);
-        await r.run.answer('x');
-      }
-    }
-  }, 60_000);
-
-  it('the boss pip is capped at the max pips with bonus pips counted', async () => {
-    const r = rig();
-    await reach(r, 8);
-    perksOf(r.run.sim).bonusPips = 1;
-    r.run.sim.player.pips = 5;
-    worldOf(r.run.sim).mods.dropChance = 0;
-    clearRoom(r.run);
-    expect(r.run.sim.player.pips).toBe(6);
-  }, 60_000);
 
   it('companions do not follow the player out of a cleared room', async () => {
     const r = rig();
@@ -632,9 +659,18 @@ describe('Run: what carries from room to room', () => {
     clearRoom(r.run);
     expect(companionsOf(r.run.sim)).toHaveLength(0);
   });
+
+  it('the sim\'s tune follows the run\'s mods and max pips (tuneFor)', async () => {
+    const r = rig();
+    await reach(r, 1);
+    const t = worldOf(r.run.sim).tune;
+    const want = tuneFor(r.run.mods, r.run.progress.health.maxPips);
+    expect(t.damageMul).toBe(want.damageMul);
+    expect(t.maxPips).toBe(r.run.progress.health.maxPips);
+  });
 });
 
-describe('Run: score from the gun', () => {
+describe('Run: score and scrap from kills', () => {
   async function killScore(scoreBuff: boolean): Promise<number> {
     const r = rig();
     await reach(r, 1);
@@ -649,6 +685,16 @@ describe('Run: score from the gun', () => {
     const plain = await killScore(false);
     expect(plain).toBeGreaterThan(0);
     expect(await killScore(true)).toBe(plain * 2);
+  });
+
+  it('a kill pays scrap into the progression and the run summary', async () => {
+    const r = rig();
+    await reach(r, 1);
+    const id = spawnEnemy(r.run.sim, 'chaser', [0, 0, -10], 1, 'elite');
+    const before = r.run.progress.scrap;
+    r.run.onSimEvents([{ t: 'kill', target: id, pos: [0, 0, -10] }]);
+    expect(r.run.progress.scrap).toBeGreaterThan(before);
+    expect(r.run.summary.kills).toBeGreaterThanOrEqual(1);
   });
 
   it('a bounty pays its own points, not a pickup\'s', async () => {

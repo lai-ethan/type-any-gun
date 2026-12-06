@@ -108,23 +108,36 @@ export interface ActSpec {
   /** Gun power budget at step 0 (run.ts arm()); +BUDGET_PER_STEP a step. */
   budget0: number;
   boss: string;
+  /** The first step a kind may appear at in this act (absent = from step 0): act 1 introduces kinds one step at a time. */
+  intro?: Readonly<Partial<Record<RosterKind, number>>>;
+  /**
+   * Enemy hp and fire rate in this act, on top of the sim's per-room scaling (the run folds them
+   * into the sim's tune). The gun's budget grows ×3–4 over the run while the room scaling grows
+   * enemy hp ×2.7: without this, later acts would get easier.
+   */
+  enemyHpMul: number;
+  enemyFireMul: number;
 }
 
 export const ACT_SPECS: Readonly<Record<ActNumber, ActSpec>> = {
   1: {
     act: 1, name: 'Act I', roster: { chaser: 30, shooter: 20, swarm: 18, splitter: 10, charger: 8, bomber: 6, shield: 8 },
-    // 16 threat ≈ 10 chasers and a shooter pair: today's room 1–2 pressure.
-    threat0: 16, threatPerStep: 2.5, eliteShare: 0.05, affixChance: 0, minibosses: ['shield', 'charger'], waves: 3, budget0: 100, boss: 'warden',
+    // 12 threat ≈ 7 chasers and two shooters (the old room 1); 24 by step 4.
+    threat0: 12, threatPerStep: 3, eliteShare: 0.05, affixChance: 0, minibosses: ['shield', 'charger'], waves: 3, budget0: 100, boss: 'warden',
+    // The first room is chasers and shooters; swarm and the rest a step or two after (shields need flanking: step 2).
+    intro: { swarm: 1, splitter: 1, charger: 1, shield: 2, bomber: 2 }, enemyHpMul: 1, enemyFireMul: 1,
   },
   2: {
     act: 2, name: 'Act II', roster: { chaser: 12, shooter: 16, shield: 14, swarm: 12, sniper: 12, bomber: 12, splitter: 12, healer: 8, charger: 8 },
     // 26 ≈ today's rooms 5–6 in threat, but with half the bodies.
     threat0: 26, threatPerStep: 3, eliteShare: 0.12, affixChance: 0.3, minibosses: ['bomber', 'shield', 'sniper'], waves: 4, budget0: 200, boss: 'lamplighter',
+    enemyHpMul: 2, enemyFireMul: 1.2,
   },
   3: {
     act: 3, name: 'Act III', roster: { chaser: 8, shooter: 6, shield: 14, swarm: 12, sniper: 14, bomber: 12, splitter: 10, healer: 10, charger: 14 },
     // 36 at step 0, 48 by step 4: hard because of who comes, under 64 bodies.
     threat0: 36, threatPerStep: 3, eliteShare: 0.18, affixChance: 0.5, minibosses: ['charger', 'healer', 'sniper'], waves: 5, budget0: 320, boss: 'foundry-mind',
+    enemyHpMul: 2.6, enemyFireMul: 1.35,
   },
 };
 
@@ -235,7 +248,10 @@ export function composeRoom(rng: Rng, o: ComposeOptions): RoomPlan {
 
   const wantsMiniboss = o.node === 'elite' || (o.node === 'fight' && step >= 4 && o.act >= 2 && rng.next() < 0.5);
   if (wantsMiniboss) {
-    const kind = spec.minibosses[Math.floor(rng.next() * spec.minibosses.length)]!;
+    // A mini-boss the room can afford (an early elite room cannot pay for a charger's).
+    const fit = spec.minibosses.filter((k) => THREAT[k] * MINIBOSS_THREAT <= budget + 1.5);
+    const pool = fit.length > 0 ? fit : spec.minibosses;
+    const kind = pool[Math.floor(rng.next() * pool.length)]!;
     const cost = THREAT[kind] * MINIBOSS_THREAT;
     picks.push({ kind, rank: 'miniboss' });
     units += unitsOf(kind);
@@ -243,7 +259,7 @@ export function composeRoom(rng: Rng, o: ComposeOptions): RoomPlan {
     budget -= cost;
   }
 
-  const kinds = ROSTER_KINDS.filter((k) => (spec.roster[k] ?? 0) > 0);
+  const kinds = ROSTER_KINDS.filter((k) => (spec.roster[k] ?? 0) > 0 && step >= (spec.intro?.[k] ?? 0));
   // A boss calls its own adds: its escorts get one swarm group at most.
   const maxSwarm = o.node === 'boss' ? 1 : MAX_SWARM_GROUPS;
   for (let guard = 0; guard < 200 && budget > 0.5; guard++) {

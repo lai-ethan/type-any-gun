@@ -17,6 +17,7 @@
 // at a sim-time cap so a test can never hang.
 
 import { Run } from '../../src/game/run';
+import { changesAllowed, mapChoices, priceOf, cannotBuy, PERK_BY_ID, type NodeType } from '../../src/game/progress/index';
 import { resetMotion, stepPlayer, syncToSim, PLAYER, type MoveInput } from '../../src/game/player';
 import { ARENA_BOUNDS } from '../../src/game/rooms';
 import { DT, EYE_HEIGHT } from '../../src/sim/sim';
@@ -44,6 +45,9 @@ export const MOVE_SCALE = 1;
 
 export interface RoomLog {
   room: number;
+  act: number;
+  step: number;
+  kind: string;
   /** Pips lost in this room (contact, orbs, self-damage). */
   pipsLost: number;
   /** Sim seconds from the start of the fight to the clear (or death, or the cap). */
@@ -59,6 +63,23 @@ export interface BotResult {
   /** Highest room cleared (0 for none). */
   roomCleared: number;
   died: boolean;
+  /** Won: act III's boss fell. */
+  won: boolean;
+  /** Where the run ended (or was when it stopped): act and step (5 = the boss). */
+  act: number;
+  step: number;
+  /** Bosses killed (acts). */
+  bosses: number[];
+  /** Scrap earned in each act, and workshop buys made in each act. */
+  scrapByAct: [number, number, number];
+  buysByAct: [number, number, number];
+  /** The run's summary at the end (for the career). */
+  summary: Run['summary'] | null;
+  /** When the run stopped alive: what was left in the room (for a report). */
+  left?: string[];
+  /** Most enemy units a room sent, and most alive at once. */
+  maxRoomUnits: number;
+  maxAlive: number;
   rooms: RoomLog[];
   simSeconds: number;
   maxLiveShots: number;
@@ -87,7 +108,8 @@ export async function playRun(gun: string, seed: number, opts: BotOptions = {}):
   const run = new Run({ hud: fakeHud(), interpretDeps: {}, makeSim });
   const me: PlayerState = { pos: [0, 0, 0], vel: [0, 0, 0], aim: [0, 0, -1], pips: PLAYER.pips, airborne: false, shieldS: 0, invulnS: 0 };
   const res: BotResult = {
-    gun, seed, roomReached: 1, roomCleared: 0, died: false, rooms: [], simSeconds: 0,
+    gun, seed, roomReached: 1, roomCleared: 0, died: false, won: false, act: 1, step: 0, bosses: [], scrapByAct: [0, 0, 0], buysByAct: [0, 0, 0],
+    summary: null, maxRoomUnits: 0, maxAlive: 0, rooms: [], simSeconds: 0,
     maxLiveShots: 0, maxOrbs: 0, promptsKeepFirst: true, error: null, kills: 0, hurts: [],
   };
   let steps = 0;
@@ -112,19 +134,42 @@ export async function playRun(gun: string, seed: number, opts: BotOptions = {}):
     await run.start(seed, 0);
     await run.answer(gun);
     enter();
-    let log: RoomLog = { room: run.state.room, pipsLost: 0, seconds: 0, cleared: false };
+    const newLog = (): RoomLog => ({ room: run.state.room, act: run.state.act, step: run.state.step, kind: run.state.kind, pipsLost: 0, seconds: 0, cleared: false });
+    let log: RoomLog = newLog();
     res.rooms.push(log);
+    let roomUnits = 0;
+    let lastRoom = run.state.room;
+    let scrapSeen = run.progress.scrap;
     while (steps < maxSteps) {
       const st = run.state;
       if (st.prompts[0] !== gun) res.promptsKeepFirst = false;
       if (st.phase === 'dead') { res.died = true; break; }
+      if (st.phase === 'won') { res.won = true; break; }
+      const gained = run.progress.scrap - scrapSeen;
+      if (gained > 0) res.scrapByAct[run.progress.act - 1]! += gained;
+      scrapSeen = run.progress.scrap;
       if (st.phase === 'cleared') {
-        log.cleared = true;
-        res.roomCleared = st.room;
-        await run.answer(changes[changeIndex++] ?? '');
-        enter();
-        log = { room: run.state.room, pipsLost: 0, seconds: 0, cleared: false };
-        res.rooms.push(log);
+        if (!log.cleared) {
+          log.cleared = true;
+          res.roomCleared = st.room;
+          if (st.kind === 'boss') res.bosses.push(st.act);
+        }
+        // The change list in order (one per clear); any further change this clear is left blank.
+        await run.answer(run.state.changesLeft === changesAllowedAtClear(run) ? changes[changeIndex++] ?? '' : '');
+        continue;
+      }
+      if (st.phase === 'between') {
+        if (!log.cleared && st.kind === 'boss') { log.cleared = true; res.roomCleared = st.room; res.bosses.push(st.act); }
+        const bought = betweenRooms(run);
+        if (bought) res.buysByAct[run.progress.act - 1]! += bought;
+        scrapSeen = run.progress.scrap;
+        if (run.state.phase === 'fighting' && run.state.room !== lastRoom) {
+          lastRoom = run.state.room;
+          enter();
+          log = newLog();
+          res.rooms.push(log);
+          roomUnits = 0;
+        }
         continue;
       }
       if (st.phase !== 'fighting') throw new Error(`unexpected phase ${st.phase}`);
@@ -146,6 +191,11 @@ export async function playRun(gun: string, seed: number, opts: BotOptions = {}):
         }
       }
       for (const e of events) if (e.t === 'playerHurt' && !e.absorbed) res.hurts.push(`r${run.state.room}:${hurtCause(sim, me)}`);
+      for (const e of events) if (e.t === 'enemySpawn') roomUnits++;
+      if (roomUnits > res.maxRoomUnits) res.maxRoomUnits = roomUnits;
+      let alive = 0;
+      for (const t of sim.targets) if (t.alive && t.kind !== 'dummy') alive++;
+      if (alive > res.maxAlive) res.maxAlive = alive;
       run.onSimEvents(events);
       run.update();
       steps++;
@@ -157,7 +207,14 @@ export async function playRun(gun: string, seed: number, opts: BotOptions = {}):
   } catch (err) {
     res.error = err;
   }
+  if (!res.died && !res.won) {
+    res.left = run.sim.targets.filter((t) => t.alive && t.kind !== 'dummy').map((t) => `${kindOf(t)}@${t.pos.map((v) => v.toFixed(1)).join(',')}`);
+    res.left.push(`left ${run.enemiesLeft()} phase ${run.state.phase} me@${me.pos.map((v) => v.toFixed(1)).join(',')} layout ${run.layout.name}`);
+  }
   res.roomReached = run.state.room;
+  res.act = run.state.act;
+  res.step = run.state.step;
+  res.summary = run.summary;
   res.kills = run.state.kills;
   res.simSeconds = steps * DT;
   return res;
@@ -481,6 +538,55 @@ function decide(targets: readonly Target[], me: PlayerState, sim: Run['sim'], so
 
 /** The bot's results as table rows for a report. */
 export function describeResult(r: BotResult): string {
-  const rooms = r.rooms.map((l) => `${l.room}:${l.cleared ? '' : 'x'}-${l.pipsLost}p/${l.seconds.toFixed(0)}s`).join(' ');
-  return `${r.gun} | seed ${r.seed} | reached ${r.roomReached} | cleared ${r.roomCleared} | ${r.died ? 'died' : 'alive'} | kills ${r.kills} | maxLive ${r.maxLiveShots} | maxOrbs ${r.maxOrbs} | ${r.simSeconds.toFixed(0)} s | ${rooms}${r.error ? ` | ERROR ${String(r.error)}` : ''}`;
+  const rooms = r.rooms.map((l) => `${l.act}.${l.step}${l.kind[0]}:${l.cleared ? '' : 'x'}-${l.pipsLost}p/${l.seconds.toFixed(0)}s`).join(' ');
+  return `${r.gun} | seed ${r.seed} | ${r.won ? 'WON' : `act ${r.act} step ${r.step}`} | rooms ${r.roomCleared} | ${r.died ? 'died' : r.won ? 'won' : 'alive'} | kills ${r.kills} | scrap ${r.scrapByAct.join('/')} buys ${r.buysByAct.join('/')} | units ${r.maxRoomUnits} alive ${r.maxAlive} | maxLive ${r.maxLiveShots} | maxOrbs ${r.maxOrbs} | ${r.simSeconds.toFixed(0)} s | ${rooms}${r.error ? ` | ERROR ${String(r.error)}` : ''}`;
+}
+
+/** Changes the run allows at a clear (the first answer of a clear types from the list). */
+function changesAllowedAtClear(run: Run): number {
+  return changesAllowed(run.progress);
+}
+
+/** Map preference by a fixed rule: rest when hurt, else fights before the rest of the map. */
+const MAP_ORDER: readonly NodeType[] = ['fight', 'challenge', 'workshop', 'cache', 'elite', 'rest'];
+
+/**
+ * One screen between rooms, by a fixed rule: the first perk offered; on the map the boss when
+ * it is next, a Rest when at 2 pips or fewer, else the first node in MAP_ORDER; at a workshop
+ * a repair when hurt, then the cheapest perk it can afford; a rest heals when hurt, else
+ * fortifies; a cache is left. Returns the workshop buys made.
+ */
+function betweenRooms(run: Run): number {
+  const p = run.progress;
+  switch (p.phase) {
+    case 'draft': run.pickPerk(p.draft!.offers[0]!); return 0;
+    case 'map': {
+      if (run.bossNext()) { run.enterBoss(); return 0; }
+      const choices = mapChoices(p);
+      const hurt = p.health.pips <= 2;
+      const rest = choices.find((n) => n.type === 'rest');
+      const pick = hurt && rest ? rest : [...choices].sort((a, b) => MAP_ORDER.indexOf(a.type) - MAP_ORDER.indexOf(b.type))[0]!;
+      run.chooseNode(pick.id);
+      return 0;
+    }
+    case 'workshop': {
+      const w = p.workshop!;
+      let buys = 0;
+      if (p.health.pips < p.health.maxPips && !cannotBuy(w, { t: 'heal' }, p.scrap, p.health.pips, p.health.maxPips)) { run.buy({ t: 'heal' }); buys++; }
+      const q = run.progress;
+      const shelf = q.workshop!.shelf.map((id) => ({ id, rarity: PERK_BY_ID.get(id)!.rarity }))
+        .map((x) => ({ ...x, price: priceOf(q.workshop!, { t: 'perk', id: x.id, rarity: x.rarity }) }))
+        .sort((a, b) => a.price - b.price);
+      const cheap = shelf[0];
+      if (cheap && !cannotBuy(q.workshop!, { t: 'perk', id: cheap.id, rarity: cheap.rarity }, q.scrap, q.health.pips, q.health.maxPips)) {
+        run.buy({ t: 'perk', id: cheap.id, rarity: cheap.rarity });
+        buys++;
+      }
+      run.leaveWorkshop();
+      return buys;
+    }
+    case 'rest': run.rest(p.health.pips < p.health.maxPips ? 'heal' : 'fortify'); return 0;
+    case 'cache': run.leaveCache(); return 0;
+    default: throw new Error(`unexpected progress phase ${p.phase}`);
+  }
 }

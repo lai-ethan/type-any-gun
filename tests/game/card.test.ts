@@ -9,7 +9,7 @@ import { STARTER, normalize } from '../../src/recipe/schema';
 
 function state(over: Partial<RunState> = {}): RunState {
   const recipe = normalize({ ...STARTER, look: { ...STARTER.look, name: 'Shotgun of Shotguns' } });
-  return { phase: 'dead', room: 5, prompts: ['shotgun that fires smaller shotguns', 'it also bounces', 'bigger bullets'], recipe, kills: 42, startedAt: 1_000, fightS: 187, seed: 3,
+  return { phase: 'dead', room: 5, act: 2, step: 2, kind: 'fight', objective: null, changesLeft: 0, prompts: ['shotgun that fires smaller shotguns', 'it also bounces', 'bigger bullets'], recipe, kills: 42, startedAt: 1_000, fightS: 187, seed: 3,
     score: 0, combo: 0, comboS: 0, bestCombo: 0, modifiers: [], boss: null, ...over };
 }
 
@@ -22,12 +22,12 @@ group('cardLines', () => {
     expect(i).toBeGreaterThan(0);
     expect(lines.slice(i, i + 3)).toEqual(['“shotgun that fires smaller shotguns”', '+ it also bounces', '+ bigger bullets']);
     expect(lines).toContain(describe(s.recipe));
-    const stats = lines.find((l) => l.includes('Room 5'));
+    const stats = lines.find((l) => l.includes('Act II · step 3'));
     expect(stats).toBeDefined();
     expect(stats).toContain('42 kills');
     expect(stats).toContain('3:07');
     // Fight time only: the wall-clock start of the run plays no part.
-    expect(cardLines(state({ startedAt: 0, fightS: 59.9 })).find((l) => l.includes('Room 5'))).toContain('0:59');
+    expect(cardLines(state({ startedAt: 0, fightS: 59.9 })).find((l) => l.includes('Act II'))).toContain('0:59');
   });
 
   it('cuts long prompt lists to the first and the last four, with a "+N more" line', () => {
@@ -49,16 +49,17 @@ group('cardLines', () => {
     expect(seven).toContain('+2 more');
   });
 
-  it('says BOSS for the boss room, 1 kill in the singular, and a run with no prompt yet', () => {
-    expect(cardLines(state({ room: 8, kills: 1 })).find((l) => l.includes('Room 8'))).toMatch(/Room 8 \(boss\).*1 kill\b/);
-    const lines = cardLines(state({ prompts: [], room: 1, kills: 0 }));
+  it('says where the run ended (the boss, a victory), 1 kill in the singular, and a run with no prompt yet', () => {
+    expect(cardLines(state({ act: 1, step: 5, kind: 'boss', kills: 1 })).find((l) => l.includes('Act I '))).toMatch(/Act I · boss.*1 kill\b/);
+    expect(cardLines(state({ phase: 'won', act: 3, step: 5 })).some((l) => l.startsWith('Victory'))).toBe(true);
+    const lines = cardLines(state({ prompts: [], act: 1, step: 0, kills: 0 }));
     expect(lines[0]).toBe('Shotgun of Shotguns');
-    expect(lines.find((l) => l.includes('Room 1'))).toContain('0 kills');
+    expect(lines.find((l) => l.includes('Act I · step 1'))).toContain('0 kills');
   });
 
   it('shows the score and the best combo under the stats', () => {
     const lines = cardLines(state({ score: 123456, bestCombo: 9 }));
-    const i = lines.findIndex((l) => l.includes('Room 5'));
+    const i = lines.findIndex((l) => l.includes('Act II · step 3'));
     expect(lines[i + 1]).toBe('Score 123,456 · best combo ×9');
     // No chain yet: only the score.
     expect(cardLines(state({ score: 900, bestCombo: 1 }))).toContain('Score 900');
