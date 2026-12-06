@@ -19,6 +19,7 @@ const WHEN: Record<Exclude<Trigger, 'onTimer'>, string> = {
   onPickup: 'when you pick something up', onEnemyDeathNear: 'when an enemy dies near you', whenFullHealth: 'at full health',
   onShieldBreak: 'when your shield breaks', everyNthShot: 'every 3rd shot', onLastShot: 'on the last shot',
   onFirstShot: 'on the first shot after a reload', onMiss: 'on a miss', always: 'always',
+  onCrouch: 'when you crouch', whileCrouching: 'while you crouch', onKillStreak: 'on a kill streak',
 };
 
 /** Pickup names by dropPickup count (sim/world.ts PICKUP_KINDS order). */
@@ -165,6 +166,8 @@ function doing(e: Effect, parent: Recipe): string {
 function whenOf(rule: Rule): string {
   if (rule.trigger === 'onTimer') return `every ${n(rule.everyS)} s`;
   if (rule.trigger === 'everyNthShot') return `every ${ordinal(rule.n ?? 3)} shot`;
+  if (rule.trigger === 'onKillStreak') return `on a kill streak (${rule.n ?? 3} kills without being hit)`;
+  if (rule.trigger === 'onKill' && rule.n !== undefined && rule.n > 1) return `every ${ordinal(rule.n)} kill`;
   if (rule.n !== undefined && rule.n > 1) return `${WHEN[rule.trigger]} (every ${ordinal(rule.n)} time)`;
   return WHEN[rule.trigger];
 }
@@ -361,6 +364,8 @@ export function describe(r: Recipe): string {
     const terse = compose(r, shortFireClause(r), tail, true);
     if (terse.said > best.said) best = terse;
   }
-  const line = best.line;
+  // A companion gun names its creature ("summons a golden retriever").
+  const c = r.look.companion;
+  const line = c && c !== 'pet' ? best.line.replace(/\bsummons a (?:pet|drone)\b/, `summons a ${c}`).replace(/\bplaces a turret\b/, `places a ${c}`) : best.line;
   return line.length <= MAX ? line : line.slice(0, MAX - 1) + ELLIPSIS;
 }

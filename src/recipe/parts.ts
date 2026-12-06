@@ -162,6 +162,9 @@ export const TRIGGERS: Record<Trigger, TriggerPart> = {
   onLastShot: { trigger: 'onLastShot', meaning: 'The last shot in the magazine.', freq: 1, per: 'reload' },
   onFirstShot: { trigger: 'onFirstShot', meaning: 'The first shot after a reload.', freq: 1, per: 'reload' },
   onMiss: { trigger: 'onMiss', meaning: 'When a shot ends without hitting anything.', freq: 0.3, per: 'shot' },
+  onCrouch: { trigger: 'onCrouch', meaning: 'When the player crouches.', freq: 0.2, per: 'second' },
+  whileCrouching: { trigger: 'whileCrouching', meaning: 'Only while the player crouches.', freq: 0.3, per: 'second' },
+  onKillStreak: { trigger: 'onKillStreak', meaning: 'When the player kills n enemies (default 3) without being hit.', freq: 0.05, per: 'second' },
   always: { trigger: 'always', meaning: 'All the time while the gun is held.', freq: 2, per: 'second' },
 };
 

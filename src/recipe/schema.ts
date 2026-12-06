@@ -16,6 +16,9 @@ export type Trigger = 'onFire' | 'onHit' | 'onBounce' | 'onKill' | 'onExpire' | 
   // Combat and run events.
   | 'onHeadshot' | 'onMultiKill' | 'onRoomStart' | 'onPickup' | 'onEnemyDeathNear' | 'whenFullHealth' | 'onShieldBreak'
   | 'everyNthShot' | 'onLastShot' | 'onFirstShot' | 'onMiss'
+  // Crouching (game/player.ts crouch without a slide) and a run of kills without being hit (rule.n, default 3).
+  // NOTE: the sim does not fire these yet (sim/effects.ts must dispatch them); they are read and described.
+  | 'onCrouch' | 'whileCrouching' | 'onKillStreak'
   // Always on while the gun is equipped (refreshed twice a second): passives such as "makes me faster".
   | 'always';
 export type EffectKind = 'spawn' | 'explode' | 'freeze' | 'burn' | 'shock' | 'pull' | 'push' | 'swap' | 'shrink'
@@ -71,6 +74,11 @@ export interface Projectile {
   shape: 'sphere' | 'cube' | 'shard' | 'disc' | 'glyph' | 'wave'; glyph: string;
   speed: number; size: number; gravity: number; lifeS: number; damage: number; flight: Flight[];
   model?: string;
+  /**
+   * What the shot IS, as a plain noun ("anvil", "hot dog", "wasp", "yo-yo"): a key the renderer may draw a
+   * hand-made model for (shotmodels.ts findShotModel by noun) before falling back to `model` or the glyph.
+   */
+  thing?: string;
 }
 /**
  * `fuel` (optional, 1): the puddle, cloud or zone this effect leaves is flammable: fire touching it
@@ -107,9 +115,16 @@ export interface Look {
   silent?: 1;
   /** 0.4-3: how big the gun and its shot models are drawn, relative to normal ("make it huge"). Absent = 1. */
   scale?: number;
+  /**
+   * The creature or machine a companion gun summons, as a plain noun ("dog", "golden retriever", "shark", "drone",
+   * "turret"): what the renderer draws its companions as. Absent: no companion of its own.
+   */
+  companion?: string;
 }
 export type Hold = 'launcher' | 'gun' | 'cannon' | 'sprayer' | 'hose' | 'hands' | 'teeth' | 'glove' | 'boot' | 'held' | 'wand' | 'bow'
-  | 'blade' | 'hammer' | 'whip' | 'megaphone' | 'box' | 'none';
+  | 'blade' | 'hammer' | 'whip' | 'megaphone' | 'box' | 'none'
+  /** A companion's caller: a dog whistle, a drone or turret remote. A held shield (a block). */
+  | 'whistle' | 'remote' | 'shield';
 export type TrailKind = 'none' | 'drips' | 'stink' | 'sparkle' | 'fire' | 'frost' | 'spark' | 'smoke' | 'bubbles' | 'confetti'
   | 'leaves' | 'feathers' | 'dust' | 'hearts' | 'notes';
 export type ImpactKind = 'splat' | 'shatter' | 'puff' | 'bonk' | 'slice' | 'scorch' | 'zap' | 'blast' | 'crunch' | 'splash'
@@ -177,7 +192,7 @@ export const TRIGGER_KINDS: readonly Trigger[] = ['onFire', 'onHit', 'onBounce',
   'onReload', 'onEmpty', 'whenLowHealth', 'whenAirborne', 'onDamaged',
   'onDash', 'onJump', 'onDoubleJump', 'onLand', 'onSlide', 'whileMoving', 'whileStill', 'whileSliding',
   'onHeadshot', 'onMultiKill', 'onRoomStart', 'onPickup', 'onEnemyDeathNear', 'whenFullHealth', 'onShieldBreak',
-  'everyNthShot', 'onLastShot', 'onFirstShot', 'onMiss', 'always'];
+  'everyNthShot', 'onLastShot', 'onFirstShot', 'onMiss', 'onCrouch', 'whileCrouching', 'onKillStreak', 'always'];
 export const EFFECT_KINDS: readonly EffectKind[] = ['spawn', 'explode', 'freeze', 'burn', 'shock', 'pull', 'push', 'swap',
   'shrink', 'grow', 'slowTime', 'split', 'teleport', 'heal', 'shield', 'zone', 'charm', 'damageBoost', 'rateBoost',
   'recoilJump', 'ricochet', 'leech', 'mark', 'gravityFlip', 'confetti',
@@ -196,7 +211,7 @@ export const FUEL_KINDS: readonly EffectKind[] = ['puddle', 'gasCloud', 'zone'];
 export const SUMMON_KINDS: readonly EffectKind[] = ['summonDrone', 'summonPet', 'summonTurret', 'summonOrbs', 'summonDecoy'];
 export const SHAPE_KINDS: readonly Projectile['shape'][] = ['sphere', 'cube', 'shard', 'disc', 'glyph', 'wave'];
 export const HOLD_KINDS: readonly Hold[] = ['launcher', 'gun', 'cannon', 'sprayer', 'hose', 'hands', 'teeth', 'glove', 'boot', 'held', 'wand', 'bow',
-  'blade', 'hammer', 'whip', 'megaphone', 'box', 'none'];
+  'blade', 'hammer', 'whip', 'megaphone', 'box', 'none', 'whistle', 'remote', 'shield'];
 export const TRAIL_KINDS: readonly TrailKind[] = ['none', 'drips', 'stink', 'sparkle', 'fire', 'frost', 'spark', 'smoke', 'bubbles', 'confetti',
   'leaves', 'feathers', 'dust', 'hearts', 'notes'];
 export const IMPACT_KINDS: readonly ImpactKind[] = ['splat', 'shatter', 'puff', 'bonk', 'slice', 'scorch', 'zap', 'blast', 'crunch', 'splash',
@@ -204,6 +219,9 @@ export const IMPACT_KINDS: readonly ImpactKind[] = ['splat', 'shatter', 'puff', 
 /** A model descriptor (recipe/model.ts): at most this long, of these characters. */
 export const MODEL_MAX = 40;
 const MODEL_RE = /^[a-z0-9:.#-]+$/;
+/** A thing or companion noun: a few lower-case words (hyphens allowed: "yo-yo"). */
+const NOUN_RE = /^[a-z][a-z -]{0,22}[a-z]$/;
+const noun = (x: unknown): string | undefined => (typeof x === 'string' && NOUN_RE.test(x) && !/ {2}/.test(x) ? x : undefined);
 export const SOUND_KINDS: readonly Look['sound'][] = ['thump', 'zap', 'pew', 'boom', 'whir', 'chime'];
 export const RECOIL_KINDS: readonly Look['recoil'][] = ['snap', 'heavy', 'float', 'none'];
 export const BODY_KINDS: readonly Look['body'][] = ['pistol', 'long', 'wide', 'orb', 'blocky', 'blade', 'hammer', 'fist', 'saw'];
@@ -313,6 +331,7 @@ function normalizeProjectile(input: unknown, kind: EmitterKind, cls?: string): P
     flight: flight.length > 0 ? flight : [...d.flight],
     // A model descriptor is kept only when it is well formed, so old recipes and stray text load unchanged.
     ...(typeof p.model === 'string' && p.model.length > 0 && p.model.length <= MODEL_MAX && MODEL_RE.test(p.model) ? { model: p.model } : {}),
+    ...(noun(p.thing) ? { thing: noun(p.thing)! } : {}),
   };
 }
 
@@ -360,6 +379,7 @@ function normalizeLook(input: unknown): Look {
     ...(l.glow === 1 ? { glow: 1 as const } : {}),
     ...(l.silent === 1 ? { silent: 1 as const } : {}),
     ...passive('scale', l.scale, 1, LIMITS.scale),
+    ...(noun(l.companion) ? { companion: noun(l.companion)! } : {}),
   };
 }
 
@@ -386,6 +406,8 @@ function normalizeRecipe(input: unknown, depth: number): Recipe {
     description: typeof r.description === 'string' ? r.description : STARTER.description,
   };
   if (typeof r.cls === 'string' && CLS_RE.test(r.cls)) out.cls = r.cls;
+  // A companion is named only while something summons it.
+  if (out.look.companion !== undefined && !rules.some((x) => SUMMON_KINDS.includes(x.effect.kind))) delete out.look.companion;
   // Only the gun itself keeps a history, and only UNDO_DEPTH changes of it.
   if (depth === 1 && isObj(r.undo) && undoDepth > 0) {
     undoDepth--;
