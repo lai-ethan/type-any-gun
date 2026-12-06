@@ -213,7 +213,7 @@ function fireClause(r: Recipe): string {
       const rest = flights.filter((f) => !/pierc/.test(f));
       const reach = r.emitter.reach ?? 0;
       const lunge = reach >= 5.5 ? 'Swings a long lash' : reach >= 4.5 ? 'Swings a long thrust' : (r.emitter.lunge ?? 0) > 0 ? 'Lunges in and swings' : 'Swings up close';
-      return rest.length > 0 ? `${lunge} (${rest.join(', ')}), knocking shots away` : `${lunge}, cutting through and knocking shots away`;
+      return rest.length > 0 ? `${lunge} (${rest.join(', ')}), knocking shots away` : `${lunge}, hitting everything in reach and knocking shots away`;
     }
     case 'stream': return flights.length > 0 ? `Squirts a ${flights.join(', ')} stream` : 'Squirts an arcing stream';
   }
