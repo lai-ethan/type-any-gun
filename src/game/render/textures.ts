@@ -39,6 +39,8 @@ export interface WorldTextures {
   floor: THREE.CanvasTexture;
   wall: THREE.CanvasTexture;
   crate: THREE.CanvasTexture;
+  /** Crate variants beside `crate`: plank slats, a ribbed steel cargo box, a supply crate with a stencil band. */
+  crates: THREE.CanvasTexture[];
   metal: THREE.CanvasTexture;
   hazard: THREE.CanvasTexture;
 }
@@ -88,6 +90,38 @@ export function worldTextures(): WorldTextures {
     for (let i = 3; i < PX - 3; i++) c.fillRect(i, i + 2, 1, 1);
   }, 37);
 
+  // Slat crate: horizontal planks with gaps and nail heads, no brace.
+  const slat = make((c, rnd) => {
+    speckle(c, rnd, 215, 18, 220);
+    for (let y = 0; y < PX; y += 8) {
+      c.fillStyle = 'rgba(0,0,0,0.45)'; c.fillRect(0, y + 6, PX, 2);
+      c.fillStyle = 'rgba(255,255,255,0.3)'; c.fillRect(0, y, PX, 1);
+      c.fillStyle = 'rgba(0,0,0,0.4)'; c.fillRect(3, y + 3, 1, 1); c.fillRect(PX - 4, y + 3, 1, 1);
+    }
+    c.fillStyle = g(240); c.fillRect(0, 0, 3, PX); c.fillRect(PX - 3, 0, 3, PX);
+  }, 59);
+
+  // Cargo box: ribbed steel, vertical corrugations and a dark lip.
+  const cargo = make((c, rnd) => {
+    speckle(c, rnd, 205, 10, 120);
+    for (let x = 2; x < PX; x += 4) {
+      c.fillStyle = 'rgba(255,255,255,0.3)'; c.fillRect(x, 0, 1, PX);
+      c.fillStyle = 'rgba(0,0,0,0.3)'; c.fillRect(x + 2, 0, 1, PX);
+    }
+    c.fillStyle = 'rgba(0,0,0,0.45)'; c.fillRect(0, 0, PX, 2); c.fillRect(0, PX - 2, PX, 2);
+  }, 61);
+
+  // Supply crate: the braced frame with a painted band and a square stencil across the middle.
+  const supply = make((c, rnd) => {
+    speckle(c, rnd, 225, 14, 200);
+    c.fillStyle = g(250); c.fillRect(0, 0, PX, 3); c.fillRect(0, PX - 3, PX, 3); c.fillRect(0, 0, 3, PX); c.fillRect(PX - 3, 0, 3, PX);
+    c.fillStyle = 'rgba(0,0,0,0.35)'; c.fillRect(0, 3, PX, 1); c.fillRect(0, PX - 4, PX, 1);
+    c.fillStyle = 'rgba(0,0,0,0.5)'; c.fillRect(3, PX / 2 - 5, PX - 6, 10);
+    c.fillStyle = g(250);
+    c.fillRect(PX / 2 - 3, PX / 2 - 3, 6, 6);
+    c.fillStyle = 'rgba(0,0,0,0.5)'; c.fillRect(PX / 2 - 1, PX / 2 - 1, 2, 2);
+  }, 67);
+
   // Metal plate: a riveted square with a cross seam.
   const metal = make((c, rnd) => {
     speckle(c, rnd, 210, 10, 120);
@@ -105,6 +139,6 @@ export function worldTextures(): WorldTextures {
     for (let y = 0; y < PX; y++) for (let x = 0; x < PX; x++) if (((x + y) >> 3) % 2 === 0) c.fillRect(x, y, 1, 1);
   }, 53);
 
-  cached = { floor, wall, crate, metal, hazard };
+  cached = { floor, wall, crate, crates: [crate, slat, cargo, supply], metal, hazard };
   return cached;
 }

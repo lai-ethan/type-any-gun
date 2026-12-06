@@ -97,6 +97,15 @@ export function buildWorld(bounds: AABB, wallHeight: number, solids: readonly AA
   const wallMat = lambert(theme.wall, tex.wall);
   const trimMat = lambert(theme.wallTrim, tex.metal);
   const crateMat = lambert(theme.block, tex.crate);
+  // Crate variety (per theme, from its own colours): braced, slatted, steel cargo, supply. Picked by position, so
+  // a room always dresses the same and the room's random stream is untouched.
+  const crateMats = [
+    crateMat,
+    lambert(shade(theme.block, -0.12), tex.crates[1]),
+    lambert(shade(theme.wallTrim, 0.25), tex.crates[2]),
+    lambert(shade(theme.block, 0.08), tex.crates[3]),
+  ];
+  const crateAt = (x: number, z: number) => crateMats[Math.abs(Math.floor(x * 7.3 + z * 13.1)) % crateMats.length]!;
   const towerMat = lambert(shade(theme.wall, 0.25), tex.metal);
   const plinthMat = lambert(shade(theme.wallTrim, 0.1), tex.metal);
   const accentMat = glow(theme.accent, 1.3);
@@ -150,7 +159,7 @@ export function buildWorld(bounds: AABB, wallHeight: number, solids: readonly AA
       continue;
     }
     if (sh <= 1.2) {
-      group.add(worldBox(s.min as V3, s.max as V3, crateMat, Math.max(0.7, Math.min(1.5, sh))));
+      group.add(worldBox(s.min as V3, s.max as V3, crateAt(mx, mz), Math.max(0.7, Math.min(1.5, sh))));
       continue;
     }
     group.add(worldBox(s.min as V3, s.max as V3, towerMat, 2));
@@ -190,9 +199,11 @@ export function buildWorld(bounds: AABB, wallHeight: number, solids: readonly AA
       barrel.position.set(x, y0 + 0.4, z);
       group.add(barrel);
       group.add(plainBox(0.58, 0.06, 0.58, x, y0 + 0.6, z, barrelBand));
+      // Every other barrel by position carries a second band low down (fuel drum rather than plain keg).
+      if (Math.floor(x * 3 + z * 5) % 2 === 0) group.add(plainBox(0.58, 0.06, 0.58, x, y0 + 0.2, z, barrelBand));
     } else if (r < 0.75) {
-      group.add(worldBox([x - 0.35, y0, z - 0.35], [x + 0.35, y0 + 0.7, z + 0.35], crateMat, 0.7));
-      if (rnd() < 0.5) group.add(worldBox([x - 0.22, y0 + 0.7, z - 0.22], [x + 0.22, y0 + 1.14, z + 0.22], crateMat, 0.44));
+      group.add(worldBox([x - 0.35, y0, z - 0.35], [x + 0.35, y0 + 0.7, z + 0.35], crateAt(x, z), 0.7));
+      if (rnd() < 0.5) group.add(worldBox([x - 0.22, y0 + 0.7, z - 0.22], [x + 0.22, y0 + 1.14, z + 0.22], crateAt(z, x), 0.44));
     }
   }
 
