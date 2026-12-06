@@ -189,8 +189,8 @@ export function parseTags(value: unknown): TagRead | null {
 
 // ── Merging ──────────────────────────────────────────────────────────────────
 
-/** Every level gets its description from describe(). */
-function withDescriptions(r: Recipe): Recipe {
+/** Every level gets its description from describe(); whatever was there is replaced. */
+export function withDescriptions(r: Recipe): Recipe {
   for (const rule of r.rules) {
     if (rule.effect.child) rule.effect.child = withDescriptions(rule.effect.child);
   }

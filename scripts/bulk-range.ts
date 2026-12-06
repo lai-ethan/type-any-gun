@@ -52,6 +52,9 @@ interface Row { text: string; ratio: number; coverage: number; costRaw: number; 
 
 const quantile = (xs: number[], q: number): number => xs[Math.min(xs.length - 1, Math.floor(q * xs.length))]!;
 
+/** The script's own clock for Measure.ms (the balance code has none). */
+const clock = (): number => performance.now();
+
 async function main(): Promise<void> {
   const rng = makeRng(SEED);
   const target = targetDps(BUDGET);
@@ -61,9 +64,9 @@ async function main(): Promise<void> {
     const text = samplePrompt(rng);
     const raw = await matchRecipe(text);
     const fitted = fitToBudget(raw, BUDGET);
-    const m = measure(fitted);
+    const m = measure(fitted, undefined, clock);
     const row: Row = { text, ratio: m.dps / target, coverage: m.coverage, costRaw: cost(raw), perPoint: m.dps / Math.max(1e-9, cost(fitted)), recipe: fitted };
-    if (CALIBRATE) row.calibrated = measure(calibrate(raw, BUDGET)).dps / target;
+    if (CALIBRATE) row.calibrated = measure(calibrate(raw, BUDGET), undefined, clock).dps / target;
     rows.push(row);
   }
   const secs = (performance.now() - t0) / 1000;

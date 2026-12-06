@@ -70,4 +70,74 @@ describe('loadModel', () => {
     expect(engine.unloaded).toBe(1);
     expect(model.ready).toBe(false);
   });
+
+  it('runs one generate at a time: a second call waits for the first reply', async () => {
+    const model = await loadModel('fake-model', () => {});
+    const original = engine.chat.completions.create;
+    const pending: { text: string; resolve: (r: unknown) => void }[] = [];
+    let live = 0;
+    let most = 0;
+    engine.chat.completions.create = (req: Record<string, unknown>) => {
+      live++;
+      most = Math.max(most, live);
+      const msgs = req.messages as { content: string }[];
+      return new Promise((resolve) => {
+        pending.push({ text: msgs[msgs.length - 1]!.content, resolve: (r) => { live--; resolve(r as Record<string, unknown>); } });
+      });
+    };
+    try {
+      const a = model.generate('first');
+      const b = model.generate('second');
+      await flush();
+      expect(pending).toHaveLength(1);
+      pending[0]!.resolve(reply('{"a":1}'));
+      expect(await a).toEqual({ a: 1 });
+      await flush();
+      expect(pending).toHaveLength(2);
+      pending[1]!.resolve(reply('{"b":2}'));
+      expect(await b).toEqual({ b: 2 });
+      expect(most).toBe(1);
+    } finally {
+      engine.chat.completions.create = original;
+    }
+  });
+
+  it('a call aborted (timed out) while queued never runs, and the queue keeps going', async () => {
+    const model = await loadModel('fake-model', () => {});
+    const original = engine.chat.completions.create;
+    const pending: ((r: unknown) => void)[] = [];
+    let live = 0;
+    let most = 0;
+    engine.chat.completions.create = () => {
+      live++;
+      most = Math.max(most, live);
+      return new Promise((resolve) => { pending.push((r) => { live--; resolve(r as Record<string, unknown>); }); });
+    };
+    try {
+      const a = model.generate('first');
+      const c = new AbortController();
+      const b = model.generate('second', undefined, c.signal);
+      const d = model.generate('third');
+      await flush();
+      c.abort();
+      await expect(b).rejects.toThrow(/abort/);
+      await flush();
+      // The aborted call left the queue, but the third still waits for the first.
+      expect(pending).toHaveLength(1);
+      pending[0]!(reply('{"a":1}'));
+      expect(await a).toEqual({ a: 1 });
+      await flush();
+      expect(pending).toHaveLength(2);
+      pending[1]!(reply('{"d":4}'));
+      expect(await d).toEqual({ d: 4 });
+      expect(most).toBe(1);
+    } finally {
+      engine.chat.completions.create = original;
+    }
+  });
 });
+
+/** Lets pending promise callbacks run. */
+async function flush(): Promise<void> {
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+}

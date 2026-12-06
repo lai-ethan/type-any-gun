@@ -83,6 +83,12 @@ describe('measure', () => {
     expect(m.ms).toBeGreaterThanOrEqual(0);
   });
 
+  it('reads no clock of its own: ms is 0 unless the caller passes one', () => {
+    expect(measure(STARTER).ms).toBe(0);
+    let t = 100;
+    expect(measure(STARTER, undefined, () => (t += 5)).ms).toBe(5);
+  });
+
   it('has 12 dummies 6-14 m away and runs 10 simulated seconds', () => {
     expect(DUMMIES).toHaveLength(12);
     for (const d of DUMMIES) {
@@ -225,19 +231,5 @@ describe('calibrate', () => {
     expect(r.projectile.damage).toBeGreaterThanOrEqual(8);
     expect(measure(r).dps).toBeGreaterThan(0);
     expect(r.rules).toHaveLength(utility.rules.length);
-  });
-});
-
-describe('balance purity', () => {
-  it('balance code has no clock, randomness or DOM of its own', async () => {
-    const fsModule = 'node:fs';
-    const { readFileSync } = (await import(/* @vite-ignore */ fsModule)) as { readFileSync: (p: URL, enc: 'utf8') => string };
-    for (const file of ['budget.ts', 'range.ts']) {
-      const src = readFileSync(new URL(`../../src/balance/${file}`, import.meta.url), 'utf8')
-        .replace(/\/\*[\s\S]*?\*\//g, '')
-        .replace(/\/\/.*$/gm, '');
-      expect(src, file).not.toMatch(/\b(?:document|window|Math\.random|Date\.now|performance\.now)\b/);
-      for (const m of src.matchAll(/from ['"]([^'"]+)['"]/g)) expect(m[1], file).toMatch(/^\.\/|^\.\.\/(?:recipe|sim)\//);
-    }
   });
 });

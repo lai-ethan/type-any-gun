@@ -21,11 +21,7 @@ export interface GunModel {
  * The model the game downloads in the background (chosen by the reading test, gate round 3).
  * null means matcher only.
  */
-export let DEFAULT_MODEL: string | null = 'Qwen2.5-1.5B-Instruct-q4f16_1-MLC';
-
-export function setDefaultModel(id: string | null): void {
-  DEFAULT_MODEL = id;
-}
+export const DEFAULT_MODEL: string | null = 'Qwen2.5-1.5B-Instruct-q4f16_1-MLC';
 
 export function webgpuAvailable(): boolean {
   return typeof navigator !== 'undefined' && Boolean((navigator as { gpu?: unknown }).gpu);
@@ -64,6 +60,16 @@ export async function listCandidateModels(): Promise<{ id: string; sizeMB: numbe
   return candidatesFrom(prebuiltAppConfig.model_list);
 }
 
+/** Resolves once `turn` settles, or rejects as soon as `signal` aborts (whichever comes first). */
+function waitTurn(turn: Promise<void>, signal: AbortSignal | undefined): Promise<void> {
+  if (!signal) return turn;
+  return new Promise<void>((resolve, reject) => {
+    const abort = () => reject(new Error('aborted'));
+    signal.addEventListener('abort', abort, { once: true });
+    void turn.then(() => { signal.removeEventListener('abort', abort); resolve(); });
+  });
+}
+
 function parse(content: string): unknown {
   try {
     return JSON.parse(content) as unknown;
@@ -80,6 +86,9 @@ export async function loadModel(modelId: string, onProgress: (fraction: number, 
   });
   // Qwen3 models think out loud unless told not to; the reply must be the tags alone.
   const noThinking = /^qwen3/i.test(modelId) ? { extra_body: { enable_thinking: false } } : {};
+  // One generate at a time on the engine (a run build and a range build can overlap):
+  // each call waits for every call before it. It settles only, never rejects.
+  let queue: Promise<void> = Promise.resolve();
 
   const model: GunModel = {
     ready: true,
@@ -90,9 +99,17 @@ export async function loadModel(modelId: string, onProgress: (fraction: number, 
     },
     async generate(text, previous, signal) {
       if (signal?.aborted) throw new Error('aborted');
+      const before = queue;
+      let done!: () => void;
+      const mine = new Promise<void>((resolve) => { done = resolve; });
+      // The next call waits for this one and, if this one leaves early, for the ones before it.
+      queue = before.then(() => mine);
       const stop = () => { void engine.interruptGenerate(); };
-      signal?.addEventListener('abort', stop, { once: true });
       try {
+        // Aborted (timed out) while waiting: it never runs.
+        await waitTurn(before, signal);
+        if (signal?.aborted) throw new Error('aborted');
+        signal?.addEventListener('abort', stop, { once: true });
         const reply = await engine.chat.completions.create({
           messages: buildTagMessages(text, previous),
           temperature: TEMPERATURE,
@@ -104,6 +121,7 @@ export async function loadModel(modelId: string, onProgress: (fraction: number, 
         return parse(reply.choices[0]?.message.content ?? '');
       } finally {
         signal?.removeEventListener('abort', stop);
+        done();
       }
     },
   };

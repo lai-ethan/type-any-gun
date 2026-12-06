@@ -47,11 +47,6 @@ function dashOf(p: PlayerState): DashState {
   return d;
 }
 
-/** Seconds until a dash is possible again (0 when ready). For the HUD. */
-export function dashCooldown(p: PlayerState): number {
-  return dashes.get(p)?.cooldown ?? 0;
-}
-
 const EPS = 1e-9;
 
 /** Does the player's box at its current position overlap solid `s` (touching does not count)? */

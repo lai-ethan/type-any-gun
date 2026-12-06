@@ -30,6 +30,8 @@ In the practice range, typing a change edits the gun you are holding. Start with
 
 A rule-based matcher reads every prompt first and turns the words it knows into a recipe: how the gun fires, what its shots do in flight, and what happens on hit. When the matcher is unsure and the in-browser model has loaded, the model adds a few tags that are merged over the matcher's reading. Every gun is then test-fired at dummies in a quick headless simulation and scaled to the room's power budget. Everything runs on your machine: nothing you type leaves it, and there are no paid services.
 
+The original plan also gave the matcher a small embedding model to match words it does not know by meaning. The shipped matcher uses only its rules and word lists, and the game never loads an embedder, although the matcher still accepts one for later use.
+
 ## Tests
 
 ```
@@ -40,7 +42,7 @@ npm run build
 
 `tests/game/fullrun.test.ts` plays whole runs through the real game loop with a simple bot, three guns over five seeds each. For every gun it checks that each run reaches room 3 and ends in death rather than stalling, that at least four of the five reach room 4 and at least one reaches room 6, and that no run clears the boss room (room 8) without losing a pip. It also checks that player shots stay at or under 400 and enemy orbs at or under 96 on every step.
 
-The three test files with wall-clock limits (calibration, a runaway sim step, the matcher) run after all the others, one at a time, so a busy machine is less likely to fail them.
+The four test files with wall-clock limits (calibration, a runaway sim step, stepping 400 live shots, the matcher) run after all the others, one at a time, so a busy machine is less likely to fail them.
 
 ### Balance script
 

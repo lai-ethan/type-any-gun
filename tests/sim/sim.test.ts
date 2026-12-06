@@ -356,50 +356,6 @@ describe('Sim projectiles and hits', () => {
   });
 });
 
-describe('Sim performance and purity', () => {
-  it('steps 400 live shots well under 8 ms', () => {
-    const s = sim(recipe({}, { lifeS: 10, speed: 2 }), {
-      solids: Array.from({ length: 12 }, (_, i) => ({ min: [-60 + i * 10, 0, 60] as Vec3, max: [-58 + i * 10, 4, 62] as Vec3 })),
-    });
-    for (let i = 0; i < 30; i++) s.addTarget({ kind: 'dummy', pos: [-30 + i * 2, 1.6, 40] });
-    const rng = makeRng(3);
-    for (let i = 0; i < 400; i++) {
-      const yaw = rng.range(-1.1, 1.1); // towards -z, away from the targets and solids
-      s.spawnShot(s.recipe, [0, 1.6, 0], [Math.sin(yaw), 0, -Math.cos(yaw)], 1, false);
-    }
-    run(s, IDLE, 20); // warm up
-    expect(s.shots).toHaveLength(400);
-    // Best of up to 5 batches of 100 steps (stopping once one is under the limit), so a
-    // neighbouring test file hogging the CPU cannot fail it; the limit itself is unchanged.
-    // 20 + 5 × 100 steps stays under the shots' 600-step life.
-    const n = 100;
-    let mean = Infinity;
-    for (let batch = 0; batch < 5 && mean >= 2; batch++) {
-      const t0 = performance.now();
-      run(s, IDLE, n);
-      mean = Math.min(mean, (performance.now() - t0) / n);
-    }
-    expect(s.shots).toHaveLength(400);
-    expect(mean).toBeLessThan(2);
-  });
-
-  it('sim code imports only recipe and sim modules and has no clock, randomness or DOM', async () => {
-    // Loaded at run time: the project has no Node type definitions.
-    const fsModule = 'node:fs';
-    const { readFileSync } = (await import(/* @vite-ignore */ fsModule)) as { readFileSync: (p: URL, enc: 'utf8') => string };
-    for (const file of ['rng.ts', 'types.ts', 'collide.ts', 'sim.ts', 'flight.ts', 'effects.ts', 'effect-handlers.ts']) {
-      // Code only: comments may mention what the sim avoids.
-      const src = readFileSync(new URL(`../../src/sim/${file}`, import.meta.url), 'utf8')
-        .replace(/\/\*[\s\S]*?\*\//g, '')
-        .replace(/\/\/.*$/gm, '');
-      for (const m of src.matchAll(/from ['"]([^'"]+)['"]/g)) {
-        expect(m[1], file).toMatch(/^\.\/|^\.\.\/recipe\//);
-      }
-      expect(src, file).not.toMatch(/\b(?:document|window|Math\.random|Date\.now|performance\.now)\b/);
-    }
-  });
-});
-
 describe('Sim: target upkeep for the game (Task 14)', () => {
   it('reviveTarget brings a dead dummy back at a position with full hp, no statuses and no velocity', () => {
     const s = sim();

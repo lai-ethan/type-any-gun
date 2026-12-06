@@ -3,11 +3,10 @@
 // the answer; otherwise the language model (when loaded) picks a few tags that are
 // merged over the matcher's reading. Any model failure leaves the matcher's gun.
 
-import { describe } from '../recipe/describe';
 import { STARTER, normalize, type Recipe } from '../recipe/schema';
 import { matchDetailed, type Embedder, type MatchDetail } from './matcher';
 import type { GunModel } from './model';
-import { mergeTags, parseTags, type TagRead } from './tags';
+import { mergeTags, parseTags, withDescriptions, type TagRead } from './tags';
 
 /**
  * `coverage` is the matcher's share of understood content words; `modelMs` is how long
@@ -30,15 +29,6 @@ const isObj = (x: unknown): x is Obj => typeof x === 'object' && x !== null && !
 /** First `max` characters by code point, so emoji are never split. */
 function cut(s: string, max: number): string {
   return Array.from(s).slice(0, max).join('');
-}
-
-/** Every level gets its description from describe(); whatever was there is replaced. */
-function withDescriptions(r: Recipe): Recipe {
-  for (const rule of r.rules) {
-    if (rule.effect.child) rule.effect.child = withDescriptions(rule.effect.child);
-  }
-  r.description = describe(r);
-  return r;
 }
 
 const finish = (input: unknown): Recipe => withDescriptions(normalize(input));

@@ -64,11 +64,8 @@ export function targetDps(budget: number): number {
   return budget * 0.7;
 }
 
-/** A clock if the host has one; only Measure.ms uses it. */
-function hostClock(): number {
-  const perf = (globalThis as { performance?: { now(): number } }).performance;
-  return perf ? perf.now() : 0;
-}
+/** No clock: the balance code never reads one. Callers that want Measure.ms pass their own. */
+const noClock = (): number => 0;
 
 /**
  * Unit aim from `eye` to `to` for a shot of recipe `r`: straight at it, or for
@@ -117,10 +114,10 @@ function aimAt(r: Recipe, eye: Vec3, to: Vec3, out: Vec3): void {
  * dps counts all damage the dummies took (shots, explosions, burn and zone
  * ticks) / RANGE_S; coverage is the fraction of dummies damaged at all;
  * selfPips the pips the player lost; maxLive the peak of live shots.
- * Deterministic for a recipe and seed, apart from `ms` (wall-clock time of the
- * run, read from `now`).
+ * Deterministic for a recipe and seed, apart from `ms` (time of the run as read
+ * from `now`, which the caller supplies; 0 without one).
  */
-export function measure(r: Recipe, seed = DEFAULT_SEED, now: () => number = hostClock): Measure {
+export function measure(r: Recipe, seed = DEFAULT_SEED, now: () => number = noClock): Measure {
   const t0 = now();
   const sim = new Sim({ seed, bounds: BOUNDS, solids: [] });
   sim.setRecipe(r);
