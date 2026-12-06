@@ -178,15 +178,57 @@ export function chargeWhine(v: GunVoice, c01: number): { f: number; vol: number 
 
 // ------------------------------------------------------------------ hits and kills
 
-/** Hit marker: a crisp tick on every hit, a touch lower and fuller for big hits. */
+/**
+ * The hit tick for a hit of `damage`, on a log scale from 1 to HIT_TICK_FULL: its pitch
+ * falls, and its loudness, length and low body grow with the damage, so a scratch is
+ * a thin click and a heavy hit a fat tock. `body` (0..1) fades in from 60% of the scale (about 18 damage).
+ */
+export const HIT_TICK_FULL = 120;
+export function hitTick(damage: number): { f: number; vol: number; dur: number; body: number } {
+  const d = clamp01(Math.log10(Math.max(1, Number.isFinite(damage) ? damage : 1)) / Math.log10(HIT_TICK_FULL));
+  return { f: 3000 - 1300 * d, vol: 0.09 + 0.13 * d, dur: 0.022 + 0.03 * d, body: d > 0.6 ? (d - 0.6) / 0.4 : 0 };
+}
+
+/** Hit marker: a crisp tick on every hit, scaled by its damage (hitTick). */
 export function hitSound(damage: number, rand: Rand): Sound {
-  const big = clamp01(damage / 40);
+  const k = hitTick(damage);
   const p = 1 + (rand() - 0.5) * 0.06;
+  const layers: Layer[] = [
+    osc('square', k.f * p, k.f * 0.85 * p, k.dur, k.vol, 0, 0.001),
+    noise('highpass', 6000, 6000, 0.015, 0.12 + 0.08 * k.body, 0, 1, 0.001),
+  ];
+  if (k.body > 0) layers.push(osc('triangle', 760 * p, 380 * p, 0.06, 0.12 * k.body), osc('sine', 190 * p, 90, 0.08, 0.22 * k.body));
+  return { cat: 'hit', priority: k.body > 0.5 ? 2 : 1, layers };
+}
+
+/**
+ * A weak-point hit (crit): the hit tick plus a bright metallic "tink" a fifth above
+ * and a short ring, so it is told apart from a body hit without looking.
+ */
+export function critSound(damage: number, rand: Rand): Sound {
+  const k = hitTick(damage);
+  const p = 1 + (rand() - 0.5) * 0.04;
   return {
-    cat: 'hit', priority: 1, layers: [
-      osc('square', 2600 * p * (1 - 0.2 * big), 2200 * p * (1 - 0.2 * big), 0.03, 0.12 + 0.06 * big, 0, 0.001),
-      noise('highpass', 6000, 6000, 0.015, 0.18, 0, 1, 0.001),
-      ...(big > 0.5 ? [osc('triangle', 900, 500, 0.05, 0.1 * big)] : []),
+    cat: 'hit', priority: 2, layers: [
+      osc('square', k.f * p, k.f * 0.9 * p, k.dur, k.vol * 0.8, 0, 0.001),
+      osc('square', 3520 * p, 3400 * p, 0.05, 0.13, 0, 0.001),
+      osc('sine', 5274 * p, 5200 * p, 0.14, 0.07, 0.01, 0.001),
+      noise('bandpass', 7000, 6000, 0.04, 0.2, 0, 6, 0.001),
+      ...(k.body > 0 ? [osc('sine', 200 * p, 90, 0.08, 0.2 * k.body)] : []),
+    ],
+  };
+}
+
+/** A headshot kill: a high ding with a glassy crack over a sub drop (plays on top of the kill sound). */
+export function headshotSound(rand: Rand): Sound {
+  const p = 1 + (rand() - 0.5) * 0.03;
+  return {
+    cat: 'kill', priority: 3, layers: [
+      osc('sine', hz(96) * p, hz(96) * p, 0.35, 0.12, 0, 0.001),
+      osc('triangle', hz(103) * p, hz(103) * p, 0.25, 0.06, 0.03, 0.001),
+      osc('square', 1760 * p, 880 * p, 0.08, 0.08, 0, 0.001),
+      osc('sine', 95, 38, 0.25, 0.4),
+      noise('highpass', 4000, 9000, 0.2, 0.15, 0, 1, 0.001),
     ],
   };
 }
@@ -210,12 +252,15 @@ const baseOf = (k: EnemyKindName): BaseEnemyName | 'dummy' => (k in VARIANT_BASE
 /** Kill confirm (the same for every kill, so it reads at once) plus a death layer per kind. */
 export function killSound(real: EnemyKindName, rand: Rand): Sound {
   const kind = baseOf(real);
+  const p = 0.95 + rand() * 0.1;
   const confirm: Layer[] = [
     osc('square', 1318, 1318, 0.05, 0.12, 0, 0.001),
     osc('square', 1975, 1975, 0.09, 0.11, 0.045, 0.001),
     osc('sine', 3950, 3950, 0.08, 0.05, 0.045, 0.001),
+    // The crunch: a mid noise bite and a falling buzz under the confirm.
+    noise('bandpass', 1100 * p, 320, 0.12, 0.32, 0, 1.6, 0.002),
+    osc('square', 190 * p, 60, 0.09, 0.12, 0, 0.002),
   ];
-  const p = 0.95 + rand() * 0.1;
   let death: Layer[];
   switch (kind) {
     case 'chaser':
@@ -228,7 +273,9 @@ export function killSound(real: EnemyKindName, rand: Rand): Sound {
       death = [osc('sine', 523 * p, 510 * p, 0.35, 0.12), osc('sine', 1247 * p, 1230 * p, 0.25, 0.08), noise('bandpass', 1800, 600, 0.25, 0.3, 0, 2)];
       break;
     case 'swarm':
-      return { cat: 'kill', priority: 1, layers: [osc('square', 1900 * p, 700, 0.04, 0.1, 0, 0.001), noise('highpass', 3000, 3000, 0.03, 0.12)] };
+      return { cat: 'kill', priority: 1, layers: [
+        osc('square', 1900 * p, 700, 0.04, 0.1, 0, 0.001), noise('highpass', 3000, 3000, 0.03, 0.12), noise('bandpass', 1400 * p, 500, 0.06, 0.18, 0, 2, 0.002),
+      ] };
     case 'boss':
       return {
         cat: 'kill', priority: 3, layers: [
@@ -479,6 +526,87 @@ export function roomSound(cue: RoomCue, rand: Rand): Sound {
   }
 }
 
+/** Root midi note of the multi-kill sting for a chain of `n` kills: up 3 semitones a kill, from DOUBLE to RAMPAGE (×7). */
+export function multiKillRoot(n: number): number {
+  return 74 + 3 * Math.max(0, Math.min(5, Math.floor(n) - 2));
+}
+
+/**
+ * Multi-kill sting (DOUBLE, TRIPLE, … RAMPAGE): a rising arpeggio of min(n, 6) notes on
+ * multiKillRoot(n), so each kill in a chain lands higher; from QUAD a shimmer and a sub
+ * hit join it, and RAMPAGE holds an octave on top.
+ */
+export function multiKillSound(n: number): Sound {
+  const k = Math.max(2, Math.floor(n));
+  const root = multiKillRoot(k);
+  const steps = [0, 4, 7, 12, 16, 19];
+  const notes = Math.min(6, k);
+  const layers: Layer[] = [];
+  for (let i = 0; i < notes; i++) {
+    const m = root + steps[i]!;
+    const last = i === notes - 1;
+    layers.push(osc('square', hz(m), hz(m), last ? 0.2 : 0.07, 0.065, i * 0.055));
+    if (last) layers.push(osc('triangle', hz(m + 12), hz(m + 12), 0.24, 0.035, i * 0.055));
+  }
+  if (k >= 4) layers.push(noise('highpass', 4000, 9000, 0.3, 0.06, 0, 1, 0.05), osc('sine', 110, 45, 0.25, 0.3));
+  if (k >= 6) layers.push(osc('sawtooth', hz(root + 24), hz(root + 24), 0.35, 0.03, notes * 0.055, 0.02));
+  return { cat: 'ui', priority: 3, layers };
+}
+
+/** The kill chain ran out after `chain` kills: a short falling "womp", louder for a longer chain. */
+export function comboBreakSound(chain: number): Sound {
+  const k = clamp01(chain / 20);
+  return { cat: 'ui', priority: 2, layers: [
+    osc('sawtooth', hz(64), hz(52), 0.35, 0.05 + 0.05 * k, 0, 0.01),
+    osc('square', hz(59), hz(47), 0.3, 0.03 + 0.03 * k, 0.06, 0.01),
+    noise('lowpass', 1200, 150, 0.25, 0.06 + 0.04 * k),
+  ] };
+}
+
+/** An airdrop strike starts its fall (`fallS` seconds to impact): a falling whistle with a slow beat. */
+export function airdropWhistle(fallS: number): Sound {
+  const d = clamp(fallS, 0.15, 2.5);
+  return { cat: 'effect', priority: 2, layers: [
+    osc('sine', 2600, 700, d, 0.07, 0, Math.min(0.12, d * 0.3)),
+    osc('sine', 2640, 710, d, 0.04, 0, Math.min(0.12, d * 0.3)),
+    noise('bandpass', 3000, 1200, d, 0.03, 0, 4, Math.min(0.1, d * 0.3)),
+  ] };
+}
+
+/** An airdrop strike lands: a crack and a deep thud with a dusty tail. */
+export function airdropImpact(rand: Rand): Sound {
+  const p = 0.95 + rand() * 0.1;
+  return { cat: 'effect', priority: 2, layers: [
+    noise('highpass', 3500, 1500, 0.03, 0.4), osc('sine', 85 * p, 28, 0.45, 0.6), noise('lowpass', 2000, 60, 0.45, 0.45),
+  ] };
+}
+
+/** A phasing shot slips through a wall: a quick airy shimmer. */
+export function phaseShimmer(rand: Rand): Sound {
+  const p = 0.95 + rand() * 0.1;
+  return { cat: 'effect', priority: 0, layers: [
+    osc('sine', 1800 * p, 2400 * p, 0.18, 0.05, 0, 0.02), osc('sine', 2700 * p, 3600 * p, 0.14, 0.03, 0.02, 0.02),
+    noise('highpass', 6000, 8000, 0.12, 0.04, 0, 2, 0.02),
+  ] };
+}
+
+/** A charge gun reaches full charge: a bright ping (pitched with the gun). */
+export function chargeFullPing(v: Pick<GunVoice, 'pitch'>): Sound {
+  const p = clamp(v.pitch, 0.6, 1.6);
+  return { cat: 'player', priority: 2, layers: [
+    osc('sine', hz(96) * p, hz(96) * p, 0.14, 0.1, 0, 0.001), osc('sine', hz(103) * p, hz(103) * p, 0.2, 0.05, 0.05, 0.001),
+    noise('highpass', 7000, 7000, 0.02, 0.06, 0, 1, 0.001),
+  ] };
+}
+
+/** Wind loop at horizontal speed `speed` m/s: silent at a run (≤ WIND_FROM), up to full at WIND_FULL; brighter as it rises. */
+export const WIND_FROM = 7;
+export const WIND_FULL = 17;
+export function windParams(speed: number): { vol: number; filterHz: number; q: number } {
+  const s = clamp01(((Number.isFinite(speed) ? speed : 0) - WIND_FROM) / (WIND_FULL - WIND_FROM));
+  return { vol: 0.16 * s * s, filterHz: 350 + 1650 * s, q: 0.8 + 0.6 * s };
+}
+
 /** A combo milestone sting: higher and fuller the longer the chain (n = the milestone, 5, 10, …). */
 export function comboSound(n: number): Sound {
   const step = Math.min(6, Math.floor(n / 5));
@@ -507,9 +635,11 @@ export function playerSound(cue: PlayerCue, amount: number, rand: Rand): Sound {
     case 'jump':
       return { cat: 'player', priority: 1, layers: [noise('bandpass', 500, 1800, 0.12, 0.1, 0, 1.5, 0.01), osc('triangle', 260 * p, 420 * p, 0.08, 0.05)] };
     case 'land':
-      return { cat: 'player', priority: 1, layers: [
+      // A hard landing (past 40% impact) adds a deep thump the body feels.
+      return { cat: 'player', priority: a > 0.4 ? 2 : 1, layers: [
         osc('sine', 130 * p, 45, 0.08 + 0.1 * a, 0.12 + 0.3 * a),
         noise('lowpass', 1200, 150, 0.06 + 0.08 * a, 0.08 + 0.2 * a),
+        ...(a > 0.4 ? [osc('sine', 72 * p, 30, 0.16 + 0.12 * a, 0.45 * (a - 0.4) / 0.6 + 0.15)] : []),
       ] };
     case 'dash':
       return { cat: 'player', priority: 2, layers: [noise('bandpass', 3000, 400, 0.22, 0.3, 0, 1.2, 0.01), osc('sine', 220, 80, 0.15, 0.12)] };

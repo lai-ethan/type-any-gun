@@ -496,6 +496,11 @@ export class GameScene {
     }
   }
 
+  /** Debug: the enemies' weak points as wire spheres (robots.ts). */
+  setHeadZones(on: boolean): void {
+    this.targets.robots.setHeadZones(on);
+  }
+
   /** Extra field of view in degrees (speed and dash kick, player.ts motion). */
   setFovKick(deg: number): void {
     const k = Number.isFinite(deg) ? Math.max(0, Math.min(20, deg)) : 0;

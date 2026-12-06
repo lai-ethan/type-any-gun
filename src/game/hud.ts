@@ -101,12 +101,15 @@ export interface ArenaHud {
   kill(text: string, tone: FeedTone): void;
   /** A short notice that rises and fades (pickups, hazards, boss phases). */
   toast(text: string, tone: ToastTone): void;
-  /** A hit landed: the marker flashes, sized by `scale` (feel.hitMarkerScale); gold when `crit`. */
-  hit(scale: number, crit: boolean): void;
-  /** A kill: the marker snaps into a red X and the crosshair flashes. */
-  killMark(): void;
-  /** A big callout above the crosshair (multi-kills, combo milestones); `tier` 1–3 sets its heat. */
-  callout(text: string, tier: number): void;
+  /**
+   * A hit landed: the marker flashes, sized by `scale` (feel.hitMarkerScale); thick gold
+   * bars when `crit` (a weak-point hit), magenta when the target is `marked` (both can show).
+   */
+  hit(scale: number, crit: boolean, marked?: boolean): void;
+  /** A kill: the marker snaps into a red X (gold-hot for a `head`shot) and the crosshair flashes. */
+  killMark(head?: boolean): void;
+  /** A big callout above the crosshair (multi-kills, combo milestones); `tier` 1–3 sets its heat; 'head' is the headshot look. */
+  callout(text: string, tier: number | 'head'): void;
   /** A hit came from `angle` (radians, 0 ahead, π/2 right; hudmodel.hurtAngle). */
   hurt(angle: number): void;
   /** Arrows for the first `n` of `points` (off-screen ones only); screen size in px. */
@@ -185,7 +188,7 @@ export function createHud(root: HTMLElement): GameHud {
   const hitEl = div(root, 'hud-hit');
   for (let i = 0; i < 4; i++) div(hitEl, `hud-hit-bar hud-hit-${i}`);
   hitEl.style.opacity = '0';
-  const hitState = { t: 0, dur: 0.12, scale: 1, kill: false, crit: false, cls: '' };
+  const hitState = { t: 0, dur: 0.12, scale: 1, kill: false, crit: false, marked: false, head: false, cls: '' };
   const calloutEl = div(root, 'hud-callout');
   calloutEl.hidden = true;
   let calloutAnim: Animation | null = null;
@@ -398,12 +401,13 @@ export function createHud(root: HTMLElement): GameHud {
       if (hitState.t > 0) {
         hitState.t = Math.max(0, hitState.t - dt);
         const u = 1 - hitState.t / hitState.dur;
-        const pop = hitState.kill ? 1.7 - 0.55 * Math.min(1, u * 4) : 1.25 - 0.25 * Math.min(1, u * 5);
-        const cls = hitState.kill ? 'hud-hit kill' : hitState.crit ? 'hud-hit crit' : 'hud-hit';
+        const pop = hitState.kill ? 1.7 - 0.55 * Math.min(1, u * 4) : hitState.crit ? 1.55 - 0.45 * Math.min(1, u * 4) : 1.25 - 0.25 * Math.min(1, u * 5);
+        const cls = hitState.kill ? (hitState.head ? 'hud-hit kill head' : 'hud-hit kill')
+          : `hud-hit${hitState.crit ? ' crit' : ''}${hitState.marked ? ' marked' : ''}`;
         if (cls !== hitState.cls) { hitState.cls = cls; hitEl.className = cls; }
         hitEl.style.transform = `translate(-50%, -50%) scale(${(hitState.scale * pop).toFixed(3)})`;
         hitEl.style.opacity = hitState.t > 0 ? Math.min(1, (hitState.t / hitState.dur) * 2.5).toFixed(2) : '0';
-        if (hitState.t <= 0) { hitState.kill = false; hitState.crit = false; }
+        if (hitState.t <= 0) { hitState.kill = false; hitState.crit = false; hitState.marked = false; hitState.head = false; }
       }
 
       const sh = f.shieldS > 0;
@@ -435,23 +439,27 @@ export function createHud(root: HTMLElement): GameHud {
       }
     },
     kill(t, tone) { feed.push(t, tone); },
-    hit(scale, crit) {
+    hit(scale, crit, marked = false) {
       if (hitState.kill && hitState.t > 0) return; // a kill X is showing: let it finish
-      hitState.t = hitState.dur = crit ? 0.2 : 0.13;
-      hitState.scale = scale;
+      // A crit holds over plain hits that follow it within its time (a shotgun's other pellets).
+      if (!crit && hitState.crit && hitState.t > 0) { hitState.scale = Math.max(hitState.scale, scale); return; }
+      hitState.t = hitState.dur = crit ? 0.24 : 0.13;
+      hitState.scale = crit ? scale * 1.15 : scale;
       hitState.crit = crit;
+      hitState.marked = marked;
     },
-    killMark() {
-      hitState.t = hitState.dur = 0.34;
-      hitState.scale = 1.15;
+    killMark(head = false) {
+      hitState.t = hitState.dur = head ? 0.42 : 0.34;
+      hitState.scale = head ? 1.3 : 1.15;
       hitState.kill = true;
+      hitState.head = head;
       cross.classList.remove('flash');
       void cross.offsetWidth; // restart the flash
       cross.classList.add('flash');
     },
     callout(t, tier) {
       calloutEl.textContent = t;
-      calloutEl.className = `hud-callout tier-${Math.max(1, Math.min(3, tier))}`;
+      calloutEl.className = tier === 'head' ? 'hud-callout head' : `hud-callout tier-${Math.max(1, Math.min(3, tier))}`;
       calloutEl.hidden = false;
       calloutAnim?.cancel();
       calloutAnim = calloutEl.animate([

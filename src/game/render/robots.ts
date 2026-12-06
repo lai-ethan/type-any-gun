@@ -33,9 +33,10 @@
 import * as THREE from 'three';
 import type { SimEvent, Target } from '../../sim/types';
 import {
-  CHARGE_TELL_S, CONTACT_WINDUP_S, ENEMY_BODY, ENEMY_STATS, KNOCKBACK_S, LUNGE_TELL_S, MAX_ENEMIES, SNIPER_TELL_S, kindOf,
+  CHARGE_TELL_S, CONTACT_WINDUP_S, ENEMY_BODY, ENEMY_STATS, HEAD_ZONES, KNOCKBACK_S, LUNGE_TELL_S, MAX_ENEMIES, SNIPER_TELL_S, headZone, kindOf,
   type EnemyKind, type SpawnKind,
 } from '../../sim/enemies';
+import type { Vec3 } from '../../sim/types';
 import { closeFade, enemyFar01, outlineMetres } from './feel';
 import { sharedFx, type SharedFx } from './particles';
 import { Spring } from './spring';
@@ -193,6 +194,8 @@ interface Rig {
   outlines: { mesh: THREE.Mesh; w: number; h: number; d: number }[];
   /** Outline shown (far enough away, not in darkness). */
   outlined: boolean;
+  /** Killed by a weak-point hit: the head popped off (head-pop death). */
+  headPop: boolean;
 }
 
 function add(parent: THREE.Object3D, mat: THREE.Material, w: number, h: number, d: number, x: number, y: number, z: number,
@@ -208,6 +211,18 @@ function pivot(parent: THREE.Object3D, x: number, y: number, z: number): THREE.G
   const g = new THREE.Group();
   g.position.set(x, y, z);
   parent.add(g);
+  return g;
+}
+
+/**
+ * The rig's weak point: a group at the kind's HEAD_ZONES centre (pose space is
+ * metres at the kind's standard radius, like the zone), stored as `r.p.weak`.
+ * Head parts are added to it, so the drawn head is where the sim's zone is.
+ */
+function weakPoint(r: Rig): THREE.Group {
+  const z = HEAD_ZONES[r.real];
+  const g = pivot(r.pose, 0, z.up, z.fwd);
+  r.p.weak = g;
   return g;
 }
 
@@ -228,8 +243,11 @@ function buildChaser(r: Rig): void {
   add(P, r.dark, 0.6, 0.12, 0.7, 0, 0.29, -0.1); // back plate
   add(P, r.dark, 0.12, 0.22, 0.12, 0, 0.42, -0.25).rotation.x = -0.6; // fin
   add(P, r.dark, 0.1, 0.18, 0.1, 0, 0.4, 0.02).rotation.x = -0.6;
-  const head = pivot(P, 0, 0.1, 0.48);
+  add(P, r.dark, 0.2, 0.3, 0.2, 0, 0.26, 0.4); // neck
+  // The head (the weak point, HEAD_ZONES.chaser) is held up on the neck: its box centres on the zone.
+  const head = pivot(P, 0, 0.37, 0.42);
   r.p.head = head;
+  r.p.weak = head;
   add(head, r.body, 0.5, 0.36, 0.42, 0, 0.05, 0.18);
   add(head, r.eye, 0.44, 0.09, 0.05, 0, 0.1, 0.4); // visor
   const jaw = pivot(head, 0, -0.12, 0.0);
@@ -265,8 +283,12 @@ function buildShooter(r: Rig): void {
     const flame = add(P, FLAME_MAT, 0.09, 0.3, 0.09, x, -0.22, 0, CONE);
     r.flames.push(flame);
   }
-  add(P, r.dark, 0.04, 0.3, 0.04, 0.18, 0.55, -0.1);
-  r.p.tip = add(P, r.glow, 0.08, 0.08, 0.08, 0.18, 0.72, -0.1);
+  // A sensor head on top (the weak point, HEAD_ZONES.shooter) with the antenna.
+  const H = weakPoint(r);
+  add(H, r.dark, 0.34, 0.3, 0.32, 0, 0, 0);
+  add(H, r.eye, 0.26, 0.05, 0.02, 0, 0.03, 0.165);
+  add(H, r.dark, 0.04, 0.22, 0.04, 0.1, 0.24, -0.08);
+  r.p.tip = add(H, r.glow, 0.08, 0.08, 0.08, 0.1, 0.37, -0.08);
 }
 
 function buildShield(r: Rig): void {
@@ -274,8 +296,12 @@ function buildShield(r: Rig): void {
   add(P, r.body, 1.0, 0.78, 0.62, 0, 0.08, -0.18);
   add(P, r.dark, 0.34, 0.3, 0.5, -0.62, 0.3, -0.18);
   add(P, r.dark, 0.34, 0.3, 0.5, 0.62, 0.3, -0.18);
-  add(P, r.body, 0.4, 0.26, 0.34, 0, 0.6, -0.12);
-  add(P, r.eye, 0.3, 0.06, 0.04, 0, 0.62, 0.06);
+  // The head stands on a neck above the plate (the weak point, HEAD_ZONES.shield): open from the front.
+  add(P, r.dark, 0.22, 0.4, 0.22, 0, 0.64, -0.1);
+  const H = weakPoint(r);
+  add(H, r.body, 0.42, 0.36, 0.4, 0, 0, 0);
+  add(H, r.dark, 0.46, 0.08, 0.44, 0, 0.17, 0);
+  add(H, r.eye, 0.3, 0.06, 0.04, 0, 0.02, 0.21);
   add(P, r.dark, 0.14, 0.14, 0.62, -0.5, 0.05, 0.18); // arms reaching to the plate
   add(P, r.dark, 0.14, 0.14, 0.62, 0.5, 0.05, 0.18);
   const plate = pivot(P, 0, 0.02, 0.56);
@@ -296,9 +322,10 @@ function buildShield(r: Rig): void {
 function buildSwarm(r: Rig): void {
   const P = r.pose;
   add(P, r.body, 0.34, 0.26, 0.42, 0, 0, 0);
-  add(P, r.body, 0.26, 0.2, 0.18, 0, 0.02, 0.27);
-  add(P, r.eye, 0.07, 0.07, 0.04, -0.07, 0.05, 0.37);
-  add(P, r.eye, 0.07, 0.07, 0.04, 0.07, 0.05, 0.37);
+  const H = weakPoint(r);
+  add(H, r.body, 0.26, 0.22, 0.2, 0, 0, 0);
+  add(H, r.eye, 0.07, 0.07, 0.04, -0.07, 0.02, 0.1);
+  add(H, r.eye, 0.07, 0.07, 0.04, 0.07, 0.02, 0.1);
   add(P, r.dark, 0.32, 0.06, 0.3, 0, 0.15, -0.02);
   r.p.stinger = add(P, r.glow, 0.08, 0.08, 0.22, 0, -0.04, -0.3);
   for (const s of [-1, 1]) {
@@ -318,10 +345,16 @@ function buildBoss(r: Rig): void {
   add(P, r.dark, 1.2, 0.12, 0.08, 0, -0.22, 0.92);
   for (let i = 0; i < 5; i++) {
     const a = -0.6 + i * 0.3;
-    const spike = add(P, i === 2 ? r.glow : r.dark, 0.2, 0.6 + (i === 2 ? 0.3 : 0), 0.2, -0.7 + i * 0.35, 0.95, 0.3);
+    const spike = add(P, i === 2 ? r.glow : r.dark, 0.2, 0.6 + (i === 2 ? 0.3 : 0), 0.2, -0.7 + i * 0.35, 0.95, -0.4);
     spike.rotation.z = -a;
   }
-  const hatch = add(P, r.dark, 0.7, 0.12, 0.7, 0, 0.84, -0.35);
+  // The crowned head on a thick neck (the weak point, HEAD_ZONES.boss), in front of the crown.
+  add(P, r.dark, 0.5, 0.4, 0.5, 0, 0.95, 0.28);
+  const H = weakPoint(r);
+  add(H, r.body, 0.8, 0.62, 0.72, 0, 0, 0);
+  add(H, r.glow, 0.6, 0.14, 0.06, 0, 0.04, 0.37);
+  add(H, r.dark, 0.86, 0.1, 0.78, 0, 0.3, 0);
+  const hatch = add(P, r.dark, 0.6, 0.12, 0.45, 0, 0.84, -0.62);
   r.p.hatch = hatch;
   const left = pivot(P, -1.12, 0, 0);
   add(left, r.dark, 0.3, 1.3, 1.3, 0, 0, 0);
@@ -351,6 +384,10 @@ function buildBomber(r: Rig): void {
   for (const x of [-0.45, -0.15, 0.15, 0.45]) add(P, r.glow, 0.14, 0.12, 0.03, x, -0.05, 0.46); // hazard stripes
   r.p.eye = add(P, r.eye, 0.5, 0.08, 0.04, 0, 0.08, 0.47); // visor slit
   r.eyeAt = [0, 0.08, 0.5];
+  // The gunner's cab on the deck (the weak point, HEAD_ZONES.bomber).
+  const H = weakPoint(r);
+  add(H, r.dark, 0.4, 0.34, 0.36, 0, 0, 0);
+  add(H, r.eye, 0.3, 0.06, 0.03, 0, 0.03, 0.19);
   const tube = pivot(P, 0, 0.25, -0.05);
   tube.rotation.x = -0.45;
   add(tube, r.dark, 0.38, 0.75, 0.38, 0, 0.36, 0);
@@ -369,9 +406,10 @@ function buildBomber(r: Rig): void {
 function buildSniper(r: Rig): void {
   const P = r.pose;
   add(P, r.body, 0.32, 1.0, 0.32, 0, -0.1, 0); // column
-  add(P, r.dark, 0.42, 0.3, 0.42, 0, 0.42, 0); // head
-  add(P, r.dark, 0.26, 0.26, 0.08, 0, 0.42, 0.22);
-  r.p.eye = add(P, r.eye, 0.18, 0.18, 0.06, 0, 0.42, 0.26);
+  const H = weakPoint(r); // the head (HEAD_ZONES.sniper)
+  add(H, r.dark, 0.42, 0.36, 0.42, 0, 0, -0.02);
+  add(H, r.dark, 0.26, 0.26, 0.08, 0, 0, 0.2);
+  r.p.eye = add(H, r.eye, 0.18, 0.18, 0.06, 0, 0, 0.24);
   r.eyeAt = [0, 0.42, 0.3];
   const barrel = add(P, r.dark, 0.07, 0.07, 1.5, 0.12, 0.3, 0.85);
   r.p.barrel = barrel;
@@ -399,8 +437,9 @@ function buildHealer(r: Rig): void {
     const b = add(ring, i % 2 ? r.glow : r.dark, 0.16, 0.08, 0.16, Math.sin(a) * 0.62, 0, Math.cos(a) * 0.62);
     b.rotation.y = a;
   }
-  add(P, r.glow, 0.4, 0.12, 0.12, 0, 0.62, 0); // cross
-  add(P, r.glow, 0.12, 0.4, 0.12, 0, 0.62, 0);
+  const H = weakPoint(r); // the cross beacon (HEAD_ZONES.healer)
+  add(H, r.glow, 0.4, 0.12, 0.12, 0, 0, 0);
+  add(H, r.glow, 0.12, 0.4, 0.12, 0, 0, 0);
   add(P, r.dark, 0.05, 0.22, 0.05, 0, 0.38, 0);
   r.p.charge = add(P, r.glow, 1, 1, 1, 0, 0, 0.5);
   r.p.charge.visible = false;
@@ -416,13 +455,16 @@ function buildSplitter(r: Rig): void {
     add(P, r.dark, 0.36, 0.2, 0.6, s * 0.27, 0.42, -0.05); // hump
   }
   add(P, r.glow, 0.08, 0.66, 1.1, 0, 0.05, 0); // the seam
-  const head = pivot(P, 0, 0.12, 0.55);
+  add(P, r.dark, 0.3, 0.3, 0.24, 0, 0.3, 0.46); // neck
+  // Twin heads held up on the neck (the weak point, HEAD_ZONES.splitter).
+  const head = pivot(P, 0, 0.42, 0.5);
   r.p.head = head;
+  r.p.weak = head;
   for (const s of [-1, 1]) {
     add(head, r.body, 0.3, 0.34, 0.36, s * 0.18, 0.05, 0.16);
     add(head, r.eye, 0.22, 0.08, 0.05, s * 0.18, 0.1, 0.35);
   }
-  r.eyeAt = [0, 0.22, 0.9];
+  r.eyeAt = [0, 0.52, 0.86];
   const jaw = pivot(head, 0, -0.13, 0);
   r.p.jaw = jaw;
   add(jaw, r.dark, 0.6, 0.09, 0.36, 0, -0.03, 0.18);
@@ -452,6 +494,11 @@ function buildCharger(r: Rig): void {
     add(head, r.glow, 0.1, 0.1, 0.1, s * 0.56, 0.42, 0.72);
   }
   r.eyeAt = [0, 0.12, 0.8];
+  // The driver's head over the ram plate (the weak point, HEAD_ZONES.charger).
+  const H = weakPoint(r);
+  add(H, r.body, 0.36, 0.3, 0.34, 0, 0, 0);
+  add(H, r.dark, 0.4, 0.07, 0.38, 0, 0.15, 0);
+  add(H, r.eye, 0.26, 0.05, 0.03, 0, 0.02, 0.18);
   const jaw = pivot(head, 0, -0.35, 0.05);
   r.p.jaw = jaw;
   add(jaw, r.dark, 0.9, 0.1, 0.2, 0, 0, 0.05);
@@ -471,8 +518,10 @@ function buildSplitling(r: Rig): void {
   c.rotation.set(0.6, 0.4, 0.6);
   r.p.crystal = c;
   add(P, r.glow, 0.2, 0.2, 0.2, 0, 0, 0).rotation.set(0.2, 0.8, 0.1);
-  add(P, r.eye, 0.06, 0.06, 0.04, -0.06, 0.04, 0.24);
-  add(P, r.eye, 0.06, 0.06, 0.04, 0.06, 0.04, 0.24);
+  const H = weakPoint(r); // the face (HEAD_ZONES.splitling)
+  add(H, r.body, 0.2, 0.16, 0.12, 0, 0, 0);
+  add(H, r.eye, 0.06, 0.06, 0.04, -0.06, -0.01, 0.06);
+  add(H, r.eye, 0.06, 0.06, 0.04, 0.06, -0.01, 0.06);
   r.eyeAt = [0, 0.04, 0.26];
   r.p.stinger = add(P, r.glow, 0.06, 0.06, 0.16, 0, -0.04, -0.24);
   for (const s of [-1, 1]) {
@@ -489,7 +538,7 @@ const BUILD: Record<SpawnKind, (r: Rig) => void> = {
 };
 /** Where the base bodies' eyes are (for the darkness halo). */
 const EYE_AT: Record<EnemyKind, [number, number, number]> = {
-  chaser: [0, 0.25, 0.9], shooter: [0, 0.02, 0.42], shield: [0, 0.62, 0.1], swarm: [0, 0.05, 0.4], boss: [0, 0.18, 0.98],
+  chaser: [0, 0.47, 0.84], shooter: [0, 0.02, 0.42], shield: [0, 1.04, 0.15], swarm: [0, 0.06, 0.4], boss: [0, 0.18, 0.98],
 };
 
 /** Pooled light beams for spawn-ins. */
@@ -579,6 +628,7 @@ export class RobotLayer {
         if (r && r.dying < 0) {
           r.dying = 0;
           r.root.position.set(e.pos[0], e.pos[1], e.pos[2]);
+          if (e.crit) this.popHead(r);
         }
         break;
       }
@@ -627,7 +677,7 @@ export class RobotLayer {
       squash: new Spring(260, 12), tilt: new Spring(90, 10), recoil: new Spring(200, 16),
       facing: Math.atan2(tg.facing[0], tg.facing[2]), spawnT: 0, dying: -1, burnAcc: 0,
       lastX: tg.pos[0], lastZ: tg.pos[2], hover: tg.ai?.hover ?? ENEMY_STATS[real].height,
-      eyeAt: EYE_AT[kind], halo: new THREE.Sprite(), bossPhase: 1, outlines: [], outlined: true, far: 0,
+      eyeAt: EYE_AT[kind], halo: new THREE.Sprite(), bossPhase: 1, outlines: [], outlined: true, far: 0, headPop: false,
     };
     BUILD[real](r);
     this.dress(r, tg);
@@ -720,13 +770,15 @@ export class RobotLayer {
       const gold = new THREE.MeshBasicMaterial({ color: ELITE_TRIM });
       r.mats.push(gold);
       add(P, gold, R * 2.1, 0.07, R * 2.1, 0, -R * 0.2, 0);
-      const top = R + (tg.rank === 'miniboss' ? 0.75 : 0.45);
+      // Above the body and the head, whichever is higher.
+      const hz = HEAD_ZONES[r.real];
+      const top = Math.max(R, hz.up + hz.r) + (tg.rank === 'miniboss' ? 0.75 : 0.45);
       add(P, gold, 0.32, 0.08, 0.08, -0.12, top, 0).rotation.z = -0.6;
       add(P, gold, 0.32, 0.08, 0.08, 0.12, top, 0).rotation.z = 0.6;
       if (tg.rank === 'miniboss') {
         for (let i = 0; i < 4; i++) {
           const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
-          add(P, gold, 0.12, 0.3, 0.12, Math.sin(a) * R * 0.6, R + 0.25, Math.cos(a) * R * 0.6);
+          add(P, gold, 0.12, 0.3, 0.12, Math.sin(a) * R * 0.6, top - 0.5, Math.cos(a) * R * 0.6);
         }
       }
     }
@@ -767,6 +819,71 @@ export class RobotLayer {
     }
   }
 
+  /**
+   * Head-pop death (a kill on the weak point): the head flies off spinning, the
+   * neck spits sparks in the eye colour, then the body bursts as usual.
+   */
+  private popHead(r: Rig): void {
+    const head = r.p.weak;
+    if (!head) return;
+    r.headPop = true;
+    r.root.updateMatrixWorld(true);
+    head.getWorldPosition(this.v);
+    head.visible = false;
+    const z = HEAD_ZONES[r.real];
+    const size = z.r * 1.5 * r.root.scale.x;
+    const a = Math.random() * Math.PI * 2;
+    this.fx.chunks.spawn(this.v.x, this.v.y, this.v.z, Math.cos(a) * 2.5, 7 + Math.random() * 3, Math.sin(a) * 2.5,
+      size, size * 0.85, size, r.baseBody, 2.2);
+    const spark = this.c2;
+    for (let i = 0; i < 26; i++) {
+      spark.copy(i % 3 ? r.baseEye : TINT.white);
+      const b = Math.random() * Math.PI * 2;
+      const sp = 3 + Math.random() * 6;
+      this.fx.sparks.spawn(this.v.x, this.v.y, this.v.z, Math.cos(b) * sp * 0.5, 4 + Math.random() * 8, Math.sin(b) * sp * 0.5,
+        spark, 0.35 + Math.random() * 0.3, 0.08 + size * 0.1, 14, 1.2);
+    }
+  }
+
+  // ------------------------------------------------------------ debug: weak-point overlay
+
+  private zoneMeshes: THREE.Mesh[] | null = null;
+  private zonesOn = false;
+  private readonly zoneAt: Vec3 = [0, 0, 0];
+  /** Draws every living enemy's sim weak point (enemies.ts headZone) as a wire sphere, to check against the rigs' heads. */
+  setHeadZones(on: boolean): void {
+    this.zonesOn = on;
+    if (on && !this.zoneMeshes) {
+      const geo = new THREE.IcosahedronGeometry(1, 2);
+      const mat = new THREE.MeshBasicMaterial({ color: 0xffe040, wireframe: true, depthTest: false, transparent: true, opacity: 0.9 });
+      this.zoneMeshes = [];
+      for (let i = 0; i < MAX_ENEMIES * 2; i++) {
+        const m = new THREE.Mesh(geo, mat);
+        m.visible = false;
+        m.renderOrder = 40;
+        this.scene.add(m);
+        this.zoneMeshes.push(m);
+      }
+    }
+    if (!on && this.zoneMeshes) for (const m of this.zoneMeshes) m.visible = false;
+  }
+
+  private syncZones(targets: Target[]): void {
+    const ms = this.zoneMeshes;
+    if (!this.zonesOn || !ms) return;
+    let n = 0;
+    for (const tg of targets) {
+      if (!tg.alive || n >= ms.length) continue;
+      const r = headZone(tg, this.zoneAt);
+      if (r <= 0) continue;
+      const m = ms[n++]!;
+      m.visible = true;
+      m.position.set(this.zoneAt[0], this.zoneAt[1], this.zoneAt[2]);
+      m.scale.setScalar(r);
+    }
+    for (let i = n; i < ms.length; i++) ms[i]!.visible = false;
+  }
+
   clear(): void {
     this.frame++;
     for (const r of this.rigs.values()) r.dying = -1;
@@ -800,6 +917,7 @@ export class RobotLayer {
     }
     this.shadows.count = shadows;
     if (shadows > 0) this.shadows.instanceMatrix.needsUpdate = true;
+    this.syncZones(targets);
     for (const b of this.beams) {
       if (!b.mesh.visible) continue;
       b.t += dt;
@@ -1078,6 +1196,14 @@ export class RobotLayer {
     r.eye.color.copy(TINT.white);
     r.ice.visible = false;
     r.mark.visible = false;
+    if (r.headPop && r.p.weak && dt > 0) {
+      // Sparks keep spitting from the neck until the body bursts.
+      r.p.weak.getWorldPosition(this.v);
+      this.c.copy(r.baseEye);
+      for (let i = 0; i < 3; i++) {
+        this.fx.sparks.spawn(this.v.x, this.v.y, this.v.z, (Math.random() - 0.5) * 3, 5 + Math.random() * 4, (Math.random() - 0.5) * 3, this.c, 0.3, 0.07, 14, 1);
+      }
+    }
     if (r.kind === 'boss' && Math.random() < dt * 14) {
       // Small bursts across the boss's body while it dies.
       const p = r.root.position;

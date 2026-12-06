@@ -54,6 +54,8 @@ export interface Tag {
     teleport(x: number, y: number, z: number): void;
     /** Takes every pip through the sim's hurt path, so the run goes to 'dead' and the death card shows. Switches to the run first. */
     die(): void;
+    /** Draws every living enemy's weak point (the sim's head zone) as a wire sphere, to check against the robots' heads. */
+    headZones(on: boolean): void;
   };
 }
 

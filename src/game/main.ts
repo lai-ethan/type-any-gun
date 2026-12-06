@@ -240,16 +240,19 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
       // A killed enemy stays in sim.targets until the next step: its kind and rank are still there.
       const t = sim.targets.find((x) => x.id === e.target);
       if (t && t.kind !== 'dummy') { const l = killLine(kindOf(t), t.rank); hud.arena.kill(l.text, l.tone); }
-      hud.arena.killMark();
+      const head = e.crit === true && !!t && t.kind !== 'dummy';
+      hud.arena.killMark(head);
       killAt[0] = e.pos[0]; killAt[1] = e.pos[1]; killAt[2] = e.pos[2];
       killedThisStep = true;
       const n = multi.kill();
-      if (n >= 2) { hud.arena.callout(multiKillName(n), n >= 4 ? 3 : n >= 3 ? 2 : 1); }
+      // A multi-kill outranks the headshot callout (the sting and the gold X still say headshot).
+      if (n >= 2) { hud.arena.callout(multiKillName(n), n >= 4 ? 3 : n >= 3 ? 2 : 1); audio.multiKill(n); }
+      else if (head) hud.arena.callout('HEADSHOT', 'head');
     } else if (e.t === 'hit') {
-      // A hit on a marked target counts as a crit (the mark adds damage): the marker goes gold.
-      let crit = false;
-      for (const x of sim.targets) if (x.id === e.target) { crit = (x.status.mark ?? 0) > 0; break; }
-      hud.arena.hit(hitMarkerScale(e.damage), crit);
+      // Gold for a weak-point crit; a marked target (the mark adds damage) shows as a second, magenta cue.
+      let marked = false;
+      for (const x of sim.targets) if (x.id === e.target) { marked = (x.status.mark ?? 0) > 0; break; }
+      hud.arena.hit(hitMarkerScale(e.damage), e.crit === true, marked);
     } else if (e.t === 'fire') {
       heat = fireHeat(heat, sim.recipe.emitter.kick, sim.recipe.emitter.rate);
     } else if (e.t === 'playerHurt') {
@@ -418,6 +421,8 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
       // Combo milestones, and the room's modifiers as its fight starts.
       const m = comboMilestone(shownCombo, st.combo);
       if (m > 0) { hud.arena.callout(`${m} KILL COMBO`, m >= 20 ? 3 : m >= 10 ? 2 : 1); audio.comboMilestone(m); }
+      // A chain of 3 or more running out mid-fight (its timer, or a hit taken) is heard breaking.
+      if (fighting && shownCombo >= 3 && st.combo === 0) audio.comboBreak(shownCombo);
       shownCombo = st.combo;
       if (fighting && bannerRoom !== st.room) {
         bannerRoom = st.room;
@@ -481,7 +486,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     fx.update(dt);
     fx.syncZones(active().sim.zones, dt * fx.timeScale);
     const sim = active().sim;
-    audio.frame(dt, { sim, phase: phase(), room: mode === 'run' ? run.state.room : 0, enemies: mode === 'run' ? run.enemiesLeft() : 0, charge01: chargeFraction() });
+    audio.frame(dt, { sim, phase: phase(), room: mode === 'run' ? run.state.room : 0, enemies: mode === 'run' ? run.enemiesLeft() : 0, charge01: chargeFraction(), speed: motionOf(me).hSpeed });
   }
 
   const eye: Vec3 = [0, 0, 0];
@@ -629,6 +634,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
         run.sim.hurtPlayer(run.sim.player.pips, events);
         settle(run, events);
       },
+      headZones(on) { view.setHeadZones(on); },
     },
   };
 

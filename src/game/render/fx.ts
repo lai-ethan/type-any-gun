@@ -89,6 +89,8 @@ interface Ring { group: THREE.Group; ring: THREE.Mesh; shell: THREE.Mesh; mat: T
 /** `t`: seconds since the last hit merged in; `age`: since it appeared; `dirty`: redraw the canvas in update. */
 interface DamageNumber { sprite: THREE.Sprite; ctx: CanvasRenderingContext2D; tex: THREE.CanvasTexture; mat: THREE.SpriteMaterial;
   t: number; age: number; target: number; total: number; big: boolean; dirty: boolean;
+  /** Some hit merged into it was a crit (weak point): drawn bigger, in hot gold. */
+  crit: boolean;
   /** A score pop's text (drawn gold, bigger); null for a damage number. */
   label: string | null }
 
@@ -213,7 +215,7 @@ export class Fx {
       sprite.renderOrder = 20;
       sprite.visible = false;
       scene.add(sprite);
-      this.numbers.push({ sprite, ctx: canvas.getContext('2d')!, tex, mat, t: NUMBER_LIFE_S, age: 0, target: -1, total: 0, big: false, dirty: false, label: null });
+      this.numbers.push({ sprite, ctx: canvas.getContext('2d')!, tex, mat, t: NUMBER_LIFE_S, age: 0, target: -1, total: 0, big: false, dirty: false, label: null, crit: false });
     }
 
     // Zones: one per possible zone (the sim keeps at most MAX_ZONES), shown by syncZones.
@@ -437,7 +439,12 @@ export class Fx {
         // The hitting shot's own colour (a child shot sparks in the child's); effect damage has none.
         this.burst(e.pos, e.color ? colorOf(e.color) : primary, n, 3, 9, 0.3, 0.07, 9, true);
         this.burst(e.pos, this.c2.setRGB(1, 1, 1), 3, 1, 3, 0.12, 0.14, 0, true);
-        this.damageNumber(e.target, e.pos, e.damage);
+        if (e.crit) {
+          // A weak-point hit: a hot gold spray and a small flash ring on top.
+          this.burst(e.pos, this.c2.setRGB(1, 0.82, 0.2), 14, 4, 12, 0.35, 0.08, 6, true);
+          this.ring(e.pos, 0.7, 0.16, '#ffd23f', false, 0);
+        }
+        this.damageNumber(e.target, e.pos, e.damage, e.crit === true);
         break;
       }
       case 'kill':
@@ -449,7 +456,8 @@ export class Fx {
         this.burst(e.pos, primary, 30, 4, 11, 0.6, 0.09, 10, false);
         this.burst(e.pos, this.c2.setRGB(1, 1, 1), 14, 2, 7, 0.35, 0.13, 3, false);
         this.ring(e.pos, 1.8, 0.3, '#ffffff', false, 0.15);
-        this.screenTint('#fff0c8', 0.2, 0.2);
+        this.screenTint(e.crit ? '#ffd860' : '#fff0c8', e.crit ? 0.26 : 0.2, 0.2);
+        if (e.crit) { this.punch = Math.min(0.035, this.punch + 0.008); this.ring(e.pos, 2.6, 0.35, '#ffd23f', false, 0.1); }
         break;
       case 'bounce':
         this.burst(e.pos, secondary, 6, 2, 6, 0.25, 0.05, 9, false);
@@ -545,7 +553,7 @@ export class Fx {
       const pop = d.t < 0.06 ? 1 + 8 * d.t : 1.48 - Math.min(0.48, (d.t - 0.06) * 3);
       // A score pop keeps a readable size on screen however far away the kill was.
       if (d.label !== null && !eyeKnown) { this.camera.getWorldPosition(this.eyeP); eyeKnown = true; }
-      const s = (d.label !== null ? Math.max(1.05, this.eyeP.distanceTo(d.sprite.position) * 0.09) : d.big ? 0.8 : 0.55) * pop;
+      const s = (d.label !== null ? Math.max(1.05, this.eyeP.distanceTo(d.sprite.position) * 0.09) : d.crit ? (d.big ? 1.15 : 0.95) : d.big ? 0.8 : 0.55) * pop;
       d.sprite.scale.set(s, s / 2, 1);
       d.mat.opacity = numberOpacity(d.t);
     }
@@ -1019,7 +1027,7 @@ export class Fx {
     this.tint.visible = true;
   }
 
-  private damageNumber(target: number, pos: Vec3, damage: number): void {
+  private damageNumber(target: number, pos: Vec3, damage: number, crit = false): void {
     // Hits on the same target in quick succession add up in one number, until it is NUMBER_MAX_AGE_S old.
     let d: DamageNumber | null = null;
     for (const x of this.numbers) {
@@ -1027,6 +1035,7 @@ export class Fx {
     }
     if (d) {
       d.total += damage;
+      d.crit ||= crit;
     } else {
       // A new number; an older one on this target (a beam past 0.6 s) fades out where it is.
       d = this.numbers[this.nextNumber]!;
@@ -1035,6 +1044,7 @@ export class Fx {
       d.target = target;
       d.age = 0;
       d.label = null;
+      d.crit = crit;
       d.sprite.position.set(pos[0] + rand(-0.3, 0.3), pos[1] + 0.55, pos[2] + rand(-0.3, 0.3));
     }
     d.t = 0;
@@ -1052,6 +1062,7 @@ export class Fx {
     d.age = 0;
     d.t = 0;
     d.label = text;
+    d.crit = false;
     d.big = true;
     d.sprite.position.set(pos[0], pos[1] + 0.9, pos[2]);
     d.sprite.visible = true;
@@ -1063,14 +1074,16 @@ export class Fx {
     const text = d.label ?? String(Math.round(d.total));
     const c = d.ctx;
     c.clearRect(0, 0, 128, 64);
-    c.font = d.label !== null ? `italic 900 ${text.length > 5 ? 34 : 42}px system-ui, sans-serif` : '900 46px system-ui, sans-serif';
+    c.font = d.label !== null ? `italic 900 ${text.length > 5 ? 34 : 42}px system-ui, sans-serif`
+      : d.crit ? `italic 900 ${text.length > 3 ? 44 : 52}px system-ui, sans-serif` : '900 46px system-ui, sans-serif';
     c.textAlign = 'center';
     c.textBaseline = 'middle';
     c.lineJoin = 'round';
     c.lineWidth = 9;
-    c.strokeStyle = 'rgba(0,0,0,0.95)';
+    c.strokeStyle = d.crit ? 'rgba(90,20,0,0.98)' : 'rgba(0,0,0,0.95)';
     c.strokeText(text, 64, 34);
-    c.fillStyle = d.label !== null ? '#ffe14a' : d.big ? '#ffd23f' : '#ffffff';
+    // Crits in hot gold; plain hits white (big ones warm white), so gold always means a crit.
+    c.fillStyle = d.label !== null ? '#ffe14a' : d.crit ? '#ffc21a' : d.big ? '#fff2cc' : '#ffffff';
     c.fillText(text, 64, 34);
     d.tex.needsUpdate = true;
   }

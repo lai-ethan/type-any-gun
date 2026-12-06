@@ -13,7 +13,11 @@
 //                     boss's pre-fire tells, contact buzz, boss stomps, sticky shots landing
 //                     and their fuse beep, the beam hum, the charge whine, the heartbeat,
 //                     phase changes for the stings and the build jingle) and runs the music
-//   comboMilestone(n), banner(), typeTick(), toggleMute()
+//   comboMilestone(n), multiKill(n), comboBreak(chain), banner(), typeTick(), toggleMute()
+//   airdropFall(s), airdropLand(), phaseThrough()   from the shot layer (shots.ts cues)
+// Hits tick by damage (a crit adds a metallic tink); a headshot kill adds a ding over the
+// kill crunch; a charge gun pings when it is full; a wind loop rises with the player's
+// speed (frame's `speed`).
 //
 // The graph: sounds → sfx bus, music → music bus, both → master (0 when muted) →
 // compressor → limiter → speakers. A VoiceLimiter caps how many layers sound at
@@ -30,8 +34,9 @@ import type { MoveEvent } from '../player';
 import { PLAYER } from '../player';
 import { musicIntensity, musicStep, musicTempo, stepSeconds, type MusicNote } from '../audio/music';
 import {
-  beamHum, blockedSound, chargeWhine, comboSound, effectSound, enemySound, fireSound, gunVoice, heartbeatPeriod, hitSound,
-  killSound, loadMuted, playerSound, reloadSound, roomSound, saveMuted, uiSound, VoiceLimiter,
+  airdropImpact, airdropWhistle, beamHum, blockedSound, chargeFullPing, chargeWhine, comboBreakSound, comboSound, critSound, effectSound,
+  enemySound, fireSound, gunVoice, headshotSound, heartbeatPeriod, hitSound, killSound, loadMuted, multiKillSound, phaseShimmer, playerSound,
+  reloadSound, roomSound, saveMuted, uiSound, VoiceLimiter, windParams,
   type EnemyKindName, type GunVoice, type Layer, type Sound, type UiCue,
 } from '../audio/sounds';
 
@@ -57,6 +62,8 @@ export interface AudioFrame {
   enemies: number;
   /** Charge gun held: 0..1 of the way to full. */
   charge01: number;
+  /** The player's horizontal speed, m/s (the wind loop); 0 when absent. */
+  speed?: number;
 }
 
 interface EnemySeen { kind: EnemyKindName; fireS: number; contactS: number; x: number; z: number; walked: number }
@@ -85,6 +92,7 @@ export class Audio {
   // Continuous voices.
   private hum: { a: OscillatorNode; b: OscillatorNode; filter: BiquadFilterNode; gain: GainNode; key: string } | null = null;
   private whine: { osc: OscillatorNode; gain: GainNode } | null = null;
+  private wind: { src: AudioBufferSourceNode; filter: BiquadFilterNode; gain: GainNode } | null = null;
 
   // Polled state.
   private sim: Sim | null = null;
@@ -198,11 +206,15 @@ export class Audio {
           break;
         }
         case 'hit':
-          this.play(hitSound(e.damage, rand), 'hit');
+          if (e.crit) this.play(critSound(e.damage, rand), 'crit');
+          else this.play(hitSound(e.damage, rand), 'hit');
           break;
-        case 'kill':
-          this.play(killSound(kindOf(sim, e.target), rand), `kill:${kindOf(sim, e.target)}`);
+        case 'kill': {
+          const k = kindOf(sim, e.target);
+          this.play(killSound(k, rand), `kill:${k}`);
+          if (e.crit && k !== 'dummy') this.play(headshotSound(rand), 'headshot');
           break;
+        }
         case 'blocked':
           this.play(blockedSound(rand), 'blocked');
           break;
@@ -279,6 +291,31 @@ export class Audio {
     if (this.live()) this.play(comboSound(n), 'combo');
   }
 
+  /** A chain of `n` kills close together (DOUBLE … RAMPAGE): a sting that climbs with n. */
+  multiKill(n: number): void {
+    if (this.live() && n >= 2) this.play(multiKillSound(n), 'multi');
+  }
+
+  /** The kill chain ran out after `chain` kills. */
+  comboBreak(chain: number): void {
+    if (this.live()) this.play(comboBreakSound(chain), 'comboBreak');
+  }
+
+  /** An airdrop strike started falling; it lands in `fallS` seconds. */
+  airdropFall(fallS: number): void {
+    if (this.live()) this.play(airdropWhistle(fallS), 'airdropFall');
+  }
+
+  /** An airdrop strike landed. */
+  airdropLand(): void {
+    if (this.live()) this.play(airdropImpact(rand), 'airdropLand');
+  }
+
+  /** A phasing shot slipped into a solid. */
+  phaseThrough(): void {
+    if (this.live()) this.play(phaseShimmer(rand), 'phase');
+  }
+
   /** The room's modifier banner came up. */
   banner(): void {
     if (this.live()) this.play(roomSound('banner', rand), 'banner');
@@ -310,7 +347,10 @@ export class Audio {
     try {
       const t = ctx.currentTime;
       const fighting = f.phase === 'fighting' || f.phase === 'playing';
+      // Full charge: one ping as it gets there.
+      if (fighting && f.charge01 >= 0.999 && this.lastCharge < 0.999) this.play(chargeFullPing(this.voiceOf(f.sim.recipe)), 'chargeFull');
       this.lastCharge = f.charge01;
+      this.setWind(fighting ? f.speed ?? 0 : 0);
       this.pollPhase(f, dt);
       this.pollEnemies(f.sim, fighting);
       this.pollSticky(f.sim);
@@ -465,6 +505,29 @@ export class Audio {
     const t = ctx.currentTime;
     this.whine.osc.frequency.setTargetAtTime(w.f, t, 0.03);
     this.whine.gain.gain.setTargetAtTime(c01 > 0 ? w.vol : 0, t, c01 > 0 ? 0.03 : 0.02);
+  }
+
+  /** The wind loop: looping noise through a bandpass, louder and brighter with speed (sounds.ts windParams). */
+  private setWind(speed: number): void {
+    const ctx = this.ctx!;
+    const w = windParams(speed);
+    if (!this.wind && w.vol <= 0) return;
+    if (!this.wind) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noise;
+      src.loop = true;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      src.connect(filter); filter.connect(gain); gain.connect(this.sfx!);
+      src.start();
+      this.wind = { src, filter, gain };
+    }
+    const t = ctx.currentTime;
+    this.wind.gain.gain.setTargetAtTime(w.vol, t, 0.12);
+    this.wind.filter.frequency.setTargetAtTime(w.filterHz, t, 0.12);
+    this.wind.filter.Q.setTargetAtTime(w.q, t, 0.12);
   }
 
   private stopNodes(gain: GainNode, oscs: OscillatorNode[]): void {

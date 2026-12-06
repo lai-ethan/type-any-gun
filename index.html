@@ -82,7 +82,11 @@
     .hud-hit-1 { transform: rotate(135deg) translateX(11px); }
     .hud-hit-2 { transform: rotate(225deg) translateX(11px); }
     .hud-hit-3 { transform: rotate(315deg) translateX(11px); }
-    .hud-hit.crit .hud-hit-bar { background: #ffd23f; }
+    /* A crit (weak-point hit): longer, thicker gold bars with a hot glow. A marked target: magenta bars (stacks with crit as a ring). */
+    .hud-hit.crit .hud-hit-bar { background: #ffd23f; width: 13px; height: 4px; margin: -2px 0 0 -6.5px; box-shadow: 0 0 0 1.5px #000, 0 0 9px rgba(255, 170, 0, 0.95); }
+    .hud-hit.marked .hud-hit-bar { background: #ff5ad2; }
+    .hud-hit.crit.marked .hud-hit-bar { background: #ffd23f; box-shadow: 0 0 0 1.5px #000, 0 0 0 3.5px #ff5ad2; }
+    .hud-hit.kill.head .hud-hit-bar { background: #ffd23f; box-shadow: 0 0 0 1.5px #000, 0 0 12px rgba(255, 80, 0, 1); }
     .hud-hit.kill .hud-hit-bar { background: #ff2a2a; width: 14px; height: 4px; margin: -2px 0 0 -7px; box-shadow: 0 0 0 1.5px #000, 0 0 8px rgba(255, 40, 40, 0.9); }
     .hud-hit.kill .hud-hit-0 { transform: rotate(45deg) translateX(9px); }
     .hud-hit.kill .hud-hit-1 { transform: rotate(135deg) translateX(9px); }
@@ -93,6 +97,7 @@
       white-space: nowrap; font-style: italic; color: #fff; text-shadow: 0 2px 0 #000, 0 0 10px rgba(0, 0, 0, 0.6); pointer-events: none; }
     .hud-callout.tier-2 { color: #ffd23f; font-size: 34px; text-shadow: 0 2px 0 #000, 0 0 14px #ff9a00; }
     .hud-callout.tier-3 { color: #ff6a2a; font-size: 40px; text-shadow: 0 2px 0 #000, 0 0 18px #ff2a00; }
+    .hud-callout.head { color: #ffd23f; font-size: 32px; letter-spacing: 0.18em; text-shadow: 0 2px 0 #000, 0 0 12px #ff7a00; }
     @media (max-height: 720px) { .hud-callout { font-size: 24px; top: 29%; } .hud-callout.tier-2 { font-size: 27px; } .hud-callout.tier-3 { font-size: 31px; } }
     /* Damage direction: wedges on a ring round the crosshair, rotated to where the hit came from. */
     .hud-wedges { position: absolute; left: 50%; top: 50%; width: 0; height: 0; }
