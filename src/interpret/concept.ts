@@ -297,7 +297,11 @@ export async function mergeConcept(text: string, opts: MatchOptions, plain: Matc
     recipe.description = describe(recipe);
     return { ...plain, recipe, defaultName: recipe.look.name, readNotes: dedupe([...plain.readNotes, ...u.notes]) };
   }
-  if (!owned.any && !body) {
+  // "<thing> trap": the matcher hears "trap" only as a snare; the concept sets the thing on the floor.
+  const trap = !opts.previous && !plain.archetypeFound && u.delivery === 'trap' && (u.deliveryFrom === 'head' || u.deliveryFrom === 'verb')
+    && u.payloads.length > 0 && plain.kindWord !== true && u.payloads.every((p) => (p.source === 'typed' || p.source === 'donor') && TRUSTED.has(p.how)
+      && !splitWords(p.words.noun).some((w) => isWeaponWord(w) || isStructureWord(w) || isPartNoun(w) || GENERIC.has(singular(w))));
+  if (!owned.any && !body && !trap) {
     // The matcher made nothing of it but a plain gun ("heavy baby gun"): the concept's reading of the thing
     // still says what it does.
     const thing = u.payloads.some((p) => p.source === 'typed' && TRUSTED.has(p.how) && (p.props.shape || p.props.material)
@@ -314,7 +318,7 @@ export async function mergeConcept(text: string, opts: MatchOptions, plain: Matc
   const concept = { coverage: owned.tokens.size > 0 || body ? Math.max(plain.coverage, u.confidence) : plain.coverage, themed: undefined, readParts: true };
 
   // An edit, or a weapon noun the matcher keeps: the matcher's gun plus the concept's payload.
-  if (previous || !leads(u, plain, owned, body)) {
+  if (previous || (!trap && !leads(u, plain, owned, body))) {
     const rest = residual(text, owned.tokens);
     const base = blank(rest) ? (previous ? { ...plain, recipe: normalize(previous) } : plain) : await match(rest, opts);
     const head = u.words.delivery !== undefined ? norm(u.words.delivery) : '';
@@ -347,6 +351,8 @@ export async function mergeConcept(text: string, opts: MatchOptions, plain: Matc
   // The concept leads: its gun, then the rest of the text as an edit on it.
   const drop = new Set(owned.tokens);
   if (u.words.delivery) for (const w of splitWords(u.words.delivery)) drop.add(w);
+  // The trap's thing is the concept's whole (the matcher would read it again as a gun of its own).
+  if (trap) for (const p of u.payloads) for (const w of splitWords(p.words.noun)) drop.add(w);
   const rest = residual(cut, drop);
   let recipe = withLook(normalize({ ...toRecipe(u), look: { ...toRecipe(u).look, name: nameWith(u) } }), u, true);
   if (body && verbRules!.length) recipe = normalize({ ...recipe, rules: addRules(recipe, verbRules!) });

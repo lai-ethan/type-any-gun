@@ -130,6 +130,22 @@ describe('precedence: explicit words beat inferred ones', () => {
     expect((await matchRecipe('death ray')).emitter.kind).toBe('beam');
   });
 
+  it('a trap of something is set on the floor and does what the thing does: a banana peel trap slips them over', async () => {
+    const r = await matchRecipe('banana peel trap');
+    expect(r.emitter.kind).toBe('thrown');
+    expect(r.projectile.flight).toContain('sticky');
+    expect(r.projectile.flight).not.toContain('sliding');
+    expect(kinds(r)).toContain('knockDown');
+    expect(kinds(r)).not.toContain('freeze');
+    expect(r.look.name).toMatch(/Trap/);
+    expect(parseModel(r.projectile.model)).not.toBeNull();
+    const g = await matchRecipe('a trap made of glue');
+    expect(g.projectile.flight).toContain('sticky');
+    expect(kinds(g)).toContain('glue');
+    // "trap" alone is still the matcher's snare.
+    expect(kinds(await matchRecipe('pistol that traps enemies'))).toContain('freeze');
+  });
+
   it('a typed name wins over the concept\'s', async () => {
     const r = await matchRecipe('poop launcher called the stinker');
     expect(r.look.name).toBe('The Stinker');

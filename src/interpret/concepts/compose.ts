@@ -211,6 +211,8 @@ export function compose(input: ComposeInput): Composed {
       break;
     case 'trap':
       addFlight('sticky', 'delivery:trap', 'waits on the floor until something walks by');
+      // A slippery thing on the floor is what you slip on.
+      if (surf('slippery')) addRule({ trigger: 'onHit', kinds: ['knockDown', 'push'], power: 0.5, prio: 9, from: 'surface:slippery', note: 'they step on it and go flying' });
       break;
     case 'rain':
       addFlight('airdrop', 'delivery:rain', 'falls from the sky');
@@ -243,7 +245,7 @@ export function compose(input: ComposeInput): Composed {
   const thrownLike = !melee && delivery !== 'beam' && delivery !== 'cloud' && delivery !== 'aura';
 
   // Slides: a hard, smooth, flat or round thing skids along the floor and bowls things over.
-  if (thrownLike && surf('slippery') && hardish && (props.shape === 'disc' || props.shape === 'slab' || props.shape === 'ball' || props.shape === 'box')) {
+  if (thrownLike && delivery !== 'trap' && surf('slippery') && hardish && (props.shape === 'disc' || props.shape === 'slab' || props.shape === 'ball' || props.shape === 'box')) {
     gravity = Math.max(gravity, 1.6);
     speed = Math.max(speed, 26);
     lifeS = Math.max(lifeS, 4);
