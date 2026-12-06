@@ -246,6 +246,30 @@
     .scr-map-links { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
     .scr-map-col { position: relative; z-index: 1; }
     .scr-link { fill: none; stroke-linecap: round; }
+    /* The new pilot's hero screen (screens.ts hero). */
+    .scr-panel.scr-p-hero { width: min(620px, 92vw); text-align: center; padding: 34px 30px 26px; border-color: #ffd23f55;
+      background: linear-gradient(180deg, rgba(26, 22, 10, 0.95), rgba(10, 12, 18, 0.96)); }
+    .scr-hero-kicker { font-size: 12px; letter-spacing: 0.3em; text-transform: uppercase; opacity: 0.6; }
+    .scr-hero-title { font-size: clamp(34px, 7vw, 56px); margin: 6px 0 12px; text-shadow: 0 0 24px rgba(255, 210, 63, 0.35); }
+    .scr-hero-line { font-size: 16px; line-height: 1.5; opacity: 0.92; max-width: 30em; margin: 0 auto; }
+    .scr-hero-eg { display: flex; flex-wrap: wrap; gap: 6px 14px; justify-content: center; margin-top: 14px; font-size: 13px; color: #bff2ff; opacity: 0.8; font-style: italic; }
+    .scr-hero-go { margin-top: 22px; }
+    .scr-hero-go .scr-btn.go { font-size: 20px; padding: 18px 24px; }
+    .scr-hero-keys { margin-top: 14px; }
+    /* Long screens: the action row stays in view at the bottom (sticky) and the rest scrolls, with a visible bar. */
+    .scr-panel { scrollbar-width: thin; scrollbar-color: #6b7488 transparent; }
+    .scr-panel > .scr-row:last-child, .scr-panel > .scr-actions { position: sticky; bottom: -18px; z-index: 3; margin-bottom: -18px; padding: 10px 0 14px;
+      background: linear-gradient(180deg, rgba(10, 12, 18, 0), rgba(10, 12, 18, 0.97) 30%); }
+    .scr-p-hangar .scr-hangar-top { position: sticky; top: -18px; z-index: 3; margin-top: -18px; padding: 14px 0 10px; background: rgba(10, 12, 18, 0.98); }
+    .scr-cards { display: grid !important; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+    .scr-node.boss .scr-node-label { white-space: normal; }
+    @media (max-height: 760px) {
+      .scr-panel { padding-top: 14px; padding-bottom: 14px; max-height: 96vh; }
+      .scr-chips .scr-chip { padding-top: 3px; padding-bottom: 3px; }
+      .scr-p-hangar .scr-btn.opt { padding: 4px 10px; margin-top: 3px; }
+      .scr-p-hangar .scr-tab-body { min-height: 0; }
+      .scr-p-hangar .scr-tabs .scr-btn { padding-top: 5px; padding-bottom: 5px; }
+    }
     /* Narrow windows: the map tightens (no blurbs; the node's title says it) and scrolls sideways before it ever clips. */
     @media (max-width: 760px) {
       .scr-map { gap: 8px; overflow-x: auto; padding-bottom: 4px; }
@@ -259,8 +283,8 @@
     }
     .scr-link.walked { stroke: #4ad86a; stroke-width: 3; }
     .scr-link.open { stroke: #ffd23f; stroke-width: 2.5; stroke-dasharray: 6 5; }
-    .scr-link.ahead { stroke: #8a94a8; stroke-width: 1.5; opacity: 0.55; }
-    .scr-link.closed { stroke: #8a94a8; stroke-width: 1; opacity: 0.15; }
+    .scr-link.ahead { stroke: #aab4c8; stroke-width: 2; opacity: 0.8; }
+    .scr-link.closed { stroke: #8a94a8; stroke-width: 1.5; opacity: 0.35; }
     .scr-map-col { flex: 1; display: flex; flex-direction: column; gap: 8px; justify-content: center; }
     .scr-map-step { text-align: center; font-size: 11px; opacity: 0.5; letter-spacing: 0.2em; }
     .scr-node { font: inherit; color: #f2f2f2; background: #161b26; border: 1px solid #3a4252; border-radius: 8px; padding: 8px 6px; text-align: center; cursor: pointer; position: relative; }

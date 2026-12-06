@@ -146,6 +146,8 @@ export interface HangarView {
   bonuses: { id: string | null; name: string; blurb: string; on: boolean }[];
   tiers: { level: number; name: string; twist: string; locked: boolean; on: boolean; twists: string[] }[];
   features: { locker: boolean; challenges: boolean; daily: boolean };
+  /** A new pilot (level 1, no run finished yet): the Hangar opens as a clean hero screen, the loadout tucked away. */
+  newPilot: boolean;
 }
 
 /** The level a locked chip unlocks at (UNLOCK_TRACK), or null if never on the track. */
@@ -172,6 +174,7 @@ export function hangarView(save: SaveData): HangarView {
     ],
     tiers: TIERS.map((t) => ({ level: t.level, name: t.name, twist: t.twist, locked: t.level > pr.maxTier, on: lo.tier === t.level, twists: twistsUpTo(t.level) })),
     features: { locker: pr.features.has('locker'), challenges: pr.features.has('challenges'), daily: pr.features.has('daily') },
+    newPilot: pr.level <= 1 && save.stats.runs === 0,
   };
 }
 

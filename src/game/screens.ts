@@ -476,6 +476,7 @@ export class Screens {
   // ---------------------------------------------------------------- hangar
 
   hangar(v: HangarView, x: HangarExtras, h: HangarHandlers, tip: string | null): void {
+    if (v.newPilot) { this.hero(h); return; }
     const panel = this.open_('hangar', true);
     const top = el('div', 'scr-hangar-top');
     top.appendChild(el('div', 'scr-title', 'TYPE ANY GUN'));
@@ -545,6 +546,24 @@ export class Screens {
     panel.appendChild(body);
     if (x.error) panel.insertBefore(el('div', 'scr-error', x.error), tabs);
     if (tip) panel.appendChild(el('div', 'scr-tip', tip));
+  }
+
+  /**
+   * The first thing a new pilot sees: the title, one sentence of what this is, and one big
+   * call to action. Chips, tiers and tabs wait until the first run is over.
+   */
+  private hero(h: HangarHandlers): void {
+    const panel = this.open_('hero');
+    panel.appendChild(el('div', 'scr-hero-kicker', 'A first-person roguelike'));
+    panel.appendChild(el('div', 'scr-title scr-hero-title', 'Type Any Gun'));
+    panel.appendChild(el('div', 'scr-hero-line', 'Describe any gun in your own words and fight with it. Between rooms, type one change and watch it rebuild.'));
+    const eg = el('div', 'scr-hero-eg');
+    for (const t of ['“a shotgun that fires bees”', '“bouncy freezing minigun”', '“sniper that swaps places with what it hits”']) eg.appendChild(el('span', '', t));
+    panel.appendChild(eg);
+    const row = el('div', 'scr-row big scr-hero-go');
+    row.appendChild(this.button('Type a gun and start', h.start, { key: 'Enter', cls: 'go' }));
+    panel.appendChild(row);
+    panel.appendChild(el('div', 'scr-hint scr-hero-keys', 'WASD move · mouse aim · Space jump · Shift dash · Enter to start'));
   }
 
   private loadoutTab(body: HTMLElement, v: HangarView, x: HangarExtras, h: HangarHandlers): void {

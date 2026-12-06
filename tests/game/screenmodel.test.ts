@@ -87,6 +87,12 @@ describe('screen models', () => {
     expect(levelled.chips.filter((c) => c.lockedUntil === null).length).toBeGreaterThan(v.chips.filter((c) => c.lockedUntil === null).length);
   });
 
+  it('a new pilot (level 1, no runs) gets the hero screen; one run or a level later, the full hangar', () => {
+    expect(hangarView(SAVE).newPilot).toBe(true);
+    expect(hangarView({ ...SAVE, xp: xpForLevel(2) }).newPilot).toBe(false);
+    expect(hangarView({ ...SAVE, stats: { ...SAVE.stats, runs: 1 } }).newPilot).toBe(false);
+  });
+
   it('challenges hide hidden ones until done; stats and daily read the save', () => {
     const cs = challengesView(SAVE);
     expect(cs.length).toBeGreaterThan(0);
