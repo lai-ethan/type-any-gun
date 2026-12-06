@@ -153,10 +153,10 @@ export function stepAll(s: ObjectiveState, events: readonly ObjectiveEvent[]): O
   return events.reduce(stepObjective, s);
 }
 
-/** The HUD line: what to do and how far along (or the result). */
-export function objectiveLine(s: ObjectiveState): string {
+/** The HUD line: what to do and how far along (or the result; a win names its `reward` in scrap when given). */
+export function objectiveLine(s: ObjectiveState, reward?: number | null): string {
   const spec = OBJECTIVES[s.kind];
-  if (s.status === 'won') return `${spec.name}: complete`;
+  if (s.status === 'won') return `${spec.name}: complete${typeof reward === 'number' && reward > 0 ? ` · +${reward} scrap` : ''}`;
   if (s.status === 'failed') return `${spec.name}: failed`;
   const left = Math.max(0, Math.ceil(s.goal - s.progress));
   switch (s.kind) {

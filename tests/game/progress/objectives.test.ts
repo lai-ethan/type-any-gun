@@ -78,4 +78,10 @@ describe('objectives', () => {
     expect(objectiveLine(stepObjective(startObjective('noHit', 1), { t: 'hurt' }))).toBe('Untouched: failed');
     expect(objectiveLine(stepAll(startObjective('combo', 1), [{ t: 'combo', n: 99 }]))).toBe('Chain: complete');
   });
+
+  it('the win line names the reward when it is known', () => {
+    const won = stepAll(startObjective('combo', 1), [{ t: 'combo', n: 99 }]);
+    expect(objectiveLine(won, 24)).toBe('Chain: complete · +24 scrap');
+    expect(objectiveLine(stepObjective(startObjective('noHit', 1), { t: 'hurt' }), 24)).toBe('Untouched: failed');
+  });
 });

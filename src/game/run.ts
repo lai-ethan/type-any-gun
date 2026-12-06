@@ -1314,7 +1314,7 @@ export class Run {
 
   /** The objective's HUD line, or null. */
   objectiveText(): string | null {
-    return this.state.objective ? objectiveLine(this.state.objective) : null;
+    return this.state.objective ? objectiveLine(this.state.objective, this.objectiveReward()) : null;
   }
 
   /** The carrier target, if it is alive (the renderer marks it). */

@@ -618,7 +618,8 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     if (atHangar) want = 'hangar';
     else if (endView && (dead() || run.state.phase === 'won')) want = 'end';
     else if (run.screen()) want = run.screen()!;
-    else if (!hud.asking && heldAsk === null && !debugPlay && (!locked() || !focused) && !dead()) want = 'pause';
+    // The intro's held gun box (heldAsk) does not block the pause: Escape in the first seconds pauses too.
+    else if (!hud.asking && !debugPlay && (!locked() || !focused) && !dead()) want = 'pause';
     const key = `${want}|${want === 'hangar' ? hangarTab + (hangarError ?? '') : ''}|${run.state.phase}`;
     if (key !== shownScreen || (want !== 'pause' && want !== 'hangar' && want !== 'end' && shownProgress !== run.progress)) {
       shownScreen = key;
@@ -628,10 +629,9 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     // The objective line, the tutorial line.
     const o = run.state.objective;
     const inRoom = !atHangar && !screens.open && (run.state.phase === 'fighting' || run.state.phase === 'cleared');
-    // A won challenge says what it paid.
-    const reward = o?.status === 'won' ? run.objectiveReward() : null;
+    // A won challenge says what it paid (objectiveLine, from run.objectiveReward).
     const otext = inRoom && o ? run.objectiveText() : null;
-    screens.objective(otext && reward ? `${otext} · +${reward} scrap` : otext, o?.status ?? 'active');
+    screens.objective(otext, o?.status ?? 'active');
     // The run's curses, under the top-left block while they last.
     const curse = mode === 'run' && !atHangar ? run.curseText() : '';
     if (curse !== shownCurse) { shownCurse = curse; hud.setCurses(curse); }
@@ -681,7 +681,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
           depth: depthLabel(st.act, st.step), scrap: p.scrap, perks: perksLine(p.perks), prompts: st.prompts, objective: run.objectiveText(),
           volume: { ...audio.settings },
         }, {
-          resume: () => { screens.hide(); shownScreen = 'resumed'; const label = run.prompt(); if (label) void openBox(label); else lock(); },
+          resume: () => { screens.hide(); shownScreen = 'resumed'; const label = heldAsk === null ? run.prompt() : null; if (label) void openBox(label); else lock(); },
           abandon: () => { toHangar(); },
           volume: (ch, v) => audio.setVolume(ch, v),
           mute: () => { audio.toggleMute(); shownScreen = ''; },

@@ -300,7 +300,10 @@ function feetCtx(sim: Sim): TriggerCtx {
 }
 
 /** Per sim: kill times for onMultiKill, and whether onRoomStart has fired. */
-interface EventState { kills: number[]; roomStarted: boolean }
+interface EventState { kills: number[]; roomStarted: boolean; summonedFor: Recipe | null }
+
+/** The companion summons (companions.ts): a gun's room-start summons come with it the moment it is equipped. */
+const SUMMONS = new Set<string>(['summonDrone', 'summonPet', 'summonTurret', 'summonOrbs', 'summonDecoy']);
 const eventStates = new WeakMap<object, EventState>();
 
 /**
@@ -311,10 +314,19 @@ const eventStates = new WeakMap<object, EventState>();
 export function afterStep(sim: Sim, events: SimEvent[]): void {
   const r = sim.recipe;
   let es = eventStates.get(sim);
-  if (!es) { es = { kills: [], roomStarted: false }; eventStates.set(sim, es); }
+  if (!es) { es = { kills: [], roomStarted: false, summonedFor: null }; eventStates.set(sim, es); }
   if (!es.roomStarted && sim.targets.some((t) => t.alive && isEnemyTarget(t))) {
     es.roomStarted = true;
+    es.summonedFor = r;
     if (r.rules.length > 0) dispatch(sim, r, 'onRoomStart', gunCtx(sim), events, -1);
+  } else if (es.summonedFor !== r) {
+    // A gun just built or changed (before the room's enemies, or mid-room): its room-start
+    // companions come now, not at the next room. (Summoning again refreshes, never doubles.)
+    es.summonedFor = r;
+    for (let i = 0; i < r.rules.length; i++) {
+      const rule = r.rules[i]!;
+      if (rule.trigger === 'onRoomStart' && SUMMONS.has(rule.effect.kind)) dispatch(sim, r, 'onRoomStart', gunCtx(sim), events, i);
+    }
   }
   if (r.rules.length === 0) return;
   let multi = false, near = false, pick = false;
