@@ -38,9 +38,21 @@ export interface ModelPart {
  *   spin     flat, spinning about its up axis at `rate` (shuriken, disc, gear, coin, pizza);
  *   flap     faces its flight, bobbing and rocking as if flapping (chicken, bee, bird);
  *   wobble   faces its flight with a soft squash-and-wobble (frog, fish, ghost, heart, bubble);
- *   roll     rolls forward about its side axis at `rate` like a ball (snowball, rock, egg).
+ *   roll     rolls forward about its side axis at `rate` like a ball (snowball, rock, egg);
+ *   puff     a gas cloud: drifts, breathes in and out and turns slowly (fart, smoke, spores);
+ *   drip     goo: faces its flight, sagging and wobbling as it goes (slime, poop, jelly);
+ *   stream   liquid: a run of droplets along its flight, stretched with speed (water, juice);
+ *   scurry   a live thing: faces its flight, bobbing fast and wagging side to side (bugs, critters).
  */
-export type ModelMotion = 'face' | 'tumble' | 'spin' | 'flap' | 'wobble' | 'roll';
+export type ModelMotion = 'face' | 'tumble' | 'spin' | 'flap' | 'wobble' | 'roll' | 'puff' | 'drip' | 'stream' | 'scurry';
+
+/** What a procedural payload is made of (payloadmodel.ts), for trails and impacts by material. */
+export interface ModelMatter {
+  material: string;
+  surface: string | null;
+  colours: readonly [string, string, string];
+  alive: boolean;
+}
 
 export interface ShotModel {
   parts: readonly ModelPart[];
@@ -49,6 +61,8 @@ export interface ShotModel {
   rate?: number;
   /** Colour of its trail particles ('p' = the shot colour). */
   trail?: string;
+  /** Set on procedural payload models (payloadmodel.ts): material, surface and colours. */
+  matter?: ModelMatter;
 }
 
 /** Every model fits inside this radius (model units) round the origin. */

@@ -38,6 +38,8 @@ import { gunFamily } from './gunfamily';
 import { impactFx, type ImpactFx } from './impacts';
 import { overLava } from './impactpool';
 import { MuzzleFx } from './muzzlefx';
+import { matterFx, type MatterFx } from './matterfx';
+import { shotModelFor, type ModelMatter } from './shotmodels';
 
 const RINGS = 24;
 const NUMBERS = 24;
@@ -187,6 +189,9 @@ export class Fx {
 
   /** Impacts by what was hit (impacts.ts) and the muzzle by gun family (muzzlefx.ts). */
   readonly impacts: ImpactFx;
+  /** Trails, landings and zone puddles / clouds by what the payload is made of (matterfx.ts). */
+  readonly matter: MatterFx;
+  private payloadMatter: ModelMatter | null = null;
   private readonly muzzleFx: MuzzleFx;
 
   private trauma = 0;
@@ -211,6 +216,7 @@ export class Fx {
     this.sparks = this.shared.sparks;
     this.smoke = this.shared.smoke;
     this.impacts = impactFx(scene);
+    this.matter = matterFx(scene);
     this.muzzleFx = new MuzzleFx(this.shared, camera, this.light);
 
     const ringGeo = new THREE.RingGeometry(0.82, 1, 48).rotateX(-Math.PI / 2);
@@ -421,7 +427,8 @@ export class Fx {
   }
 
   /** The gun now in hand: colours for sparks, its kick, and the muzzle to flash at. */
-  setGun(look: Look, emitter: Emitter, muzzle: THREE.Object3D, shotSpeed = 60, recipe?: Pick<Recipe, 'rules'>): void {
+  setGun(look: Look, emitter: Emitter, muzzle: THREE.Object3D, shotSpeed = 60, recipe?: Pick<Recipe, 'rules'> & Partial<Pick<Recipe, 'projectile'>>): void {
+    this.payloadMatter = recipe?.projectile?.glyph ? shotModelFor(recipe.projectile.glyph).matter ?? null : null;
     this.look = look;
     this.emitter = emitter;
     this.shotSpeed = shotSpeed;
@@ -519,6 +526,7 @@ export class Fx {
     this.camera.getWorldPosition(this.shared.chunks.eye);
     updateSharedFx(this.shared, dt);
     this.impacts.update(dt);
+    this.matter.update(dt);
     this.muzzleFx.update(dt);
     this.updateHoles(dt);
     this.updatePuffs(dt);
@@ -611,6 +619,7 @@ export class Fx {
    * disc, a faint glowing column and rising motes; fades over its last 0.5 s.
    */
   syncZones(zones: readonly Zone[], dt: number): void {
+    this.matter.syncZones(zones, this.payloadMatter);
     if (dt > 0) { this.zoneTime += dt; this.zoneEmit += dt; }
     const n = Math.min(zones.length, MAX_ZONES);
     const pulse = 0.85 + 0.15 * Math.sin(this.zoneTime * 6);

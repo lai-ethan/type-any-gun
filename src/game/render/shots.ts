@@ -45,6 +45,7 @@ import {
   speedStretch, stickyOn,
 } from './projectile';
 import { impactFx, type ImpactFx } from './impacts';
+import { matterFx, type MatterFx } from './matterfx';
 
 const CAP = LIMITS.maxLive;
 const HOSTILE = '#ff3030';
@@ -188,6 +189,7 @@ export class ShotLayer implements ShotDrawer {
   private readonly models: ModelLayer;
   private readonly ribbon: THREE.InstancedMesh;
   private readonly impacts: ImpactFx;
+  private readonly matter: MatterFx;
   private readonly history = new TrailHistory(SLOTS);
   // Per shot by id & (SLOTS - 1): the id seen, its last flight direction, its last bounce
   // (time and the bounce normal), and what to pop when it ends (kind, model, colours, size).
@@ -318,6 +320,7 @@ export class ShotLayer implements ShotDrawer {
     this.ribbon.renderOrder = 5;
     scene.add(this.ribbon);
     this.impacts = impactFx(scene);
+    this.matter = matterFx(scene);
   }
 
   /**
@@ -737,11 +740,43 @@ export class ShotLayer implements ShotDrawer {
       case 'roll':
         this.q.setFromEuler(this.e.set(pitch, yaw, 0, 'YXZ')).multiply(this.q2.setFromAxisAngle(X_AXIS, (a * speed) / Math.max(0.1, R) + s.id));
         break;
+      case 'puff': {
+        // Gas: breathes in and out, lags and drifts up a little, turning slowly.
+        const b = Math.sin(a * rate * 3 + s.id);
+        this.q.setFromEuler(this.e.set(0.2 * Math.sin(a * rate + s.id), yaw + a * rate * 0.5, 0.15 * b, 'YXZ'));
+        sx = sz = R * (1 + 0.14 * b); sy = R * (1 - 0.08 * b);
+        this.p2.y += 0.06 * R * Math.sin(a * rate * 1.3 + s.id);
+        break;
+      }
+      case 'drip': {
+        // Goo: sags under its own weight and wobbles, a little behind its flight.
+        const w = Math.sin(a * rate * 2.4 + s.id);
+        this.q.setFromEuler(this.e.set(pitch * 0.5 + 0.12 * w, yaw, 0.1 * Math.sin(a * rate + s.id), 'YXZ'));
+        sx = sz = R * (1 + 0.12 * w); sy = R * (1 - 0.16 * w);
+        this.p2.y -= 0.08 * R * (1 + w);
+        break;
+      }
+      case 'stream': {
+        // Liquid: a run of droplets pointing along its flight, longer the faster it goes.
+        this.q.setFromUnitVectors(this.fwd, this.dir);
+        const st = speedStretch(speed);
+        sz = R * (0.8 + 0.4 * st); sx = sy = R * (1 - 0.1 * Math.sin(a * 20 + s.id));
+        break;
+      }
+      case 'scurry': {
+        // A live thing: faces its flight, legs going (a quick bob) and its body wagging.
+        const step = Math.sin(a * rate * 3 + s.id);
+        this.q.setFromEuler(this.e.set(pitch, yaw + 0.25 * Math.sin(a * rate * 1.5 + s.id), 0.12 * step, 'YXZ'));
+        this.p2.y += Math.abs(step) * 0.12 * R;
+        sy = R * (1 + 0.05 * step);
+        break;
+      }
     }
     this.sc.set(sx, sy, sz);
     this.m.compose(this.p2, this.q, this.sc);
     if (this.sqOn) this.squash();
     this.models.add(model, this.m, color, 1, headPulse(this.time, s.id, 3));
+    if (model.matter) this.matter.trail(this.p, this.dir, speed, model.matter, R);
   }
 
   /** Remembers what a player's shot pops into when it ends (themed models, crystals, blocks, bubbles). */
@@ -770,7 +805,10 @@ export class ShotLayer implements ShotDrawer {
       this.popPos[0] = this.lastPos[k3]!; this.popPos[1] = this.lastPos[k3 + 1]!; this.popPos[2] = this.lastPos[k3 + 2]!;
       this.popA.setRGB(this.popCol[k6]!, this.popCol[k6 + 1]!, this.popCol[k6 + 2]!);
       this.popB.setRGB(this.popCol[k6 + 3]!, this.popCol[k6 + 4]!, this.popCol[k6 + 5]!);
-      this.impacts.pop(this.popPos, this.popA, this.popB, this.popSize[k]! * (kind === POP_MODEL ? 2.2 : 1.2));
+      const pm = this.popModel[k];
+      // A payload with a material lands as what it is made of (matterfx.ts); others pop into bits.
+      if (kind === POP_MODEL && pm?.matter) this.matter.hit(this.popPos, pm.matter, this.popSize[k]! * 2.2);
+      else this.impacts.pop(this.popPos, this.popA, this.popB, this.popSize[k]! * (kind === POP_MODEL ? 2.2 : 1.2));
     }
   }
 
