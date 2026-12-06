@@ -164,6 +164,7 @@ export function bossStateLine(phase: number, hp01: number): string {
 export function createHud(root: HTMLElement): GameHud {
   root.classList.add('hud');
   const vignette = div(root, 'hud-vignette');
+  const dashBurst = div(root, 'hud-dashburst');
 
   // Top left.
   const topLeft = div(root, 'hud-tl');
@@ -414,7 +415,23 @@ export function createHud(root: HTMLElement): GameHud {
       const d01 = Math.round(f.dash01 * 40) / 40;
       if (d01 !== shown.dash) { shown.dash = d01; dashFill.style.transform = `scaleX(${d01})`; }
       const ready = f.dash01 >= 1;
-      if (ready !== shown.dashReady) { shown.dashReady = ready; dash.classList.toggle('ready', ready); }
+      if (ready !== shown.dashReady) {
+        const was = shown.dashReady;
+        shown.dashReady = ready;
+        dash.classList.toggle('ready', ready);
+        if (was === true && !ready) {
+          // A dash: speed streaks flare at the screen edges and the bar empties with a kick.
+          dashBurst.animate([{ opacity: 0 }, { opacity: 1, offset: 0.15 }, { opacity: 0 }], { duration: 320, easing: 'ease-out' });
+          dash.animate([{ transform: 'scaleX(1.12)' }, { transform: 'none' }], { duration: 200, easing: 'ease-out' });
+        } else if (was === false && ready) {
+          // Ready again: the bar flashes white and pops.
+          dash.animate([
+            { boxShadow: '0 0 0 2px #fff, 0 0 18px #4ad8ff', transform: 'scale(1.18)' },
+            { boxShadow: '0 0 0 0 transparent, 0 0 0 transparent', transform: 'none' },
+          ], { duration: 420, easing: 'ease-out' });
+          dashLabel.animate([{ color: '#ffffff', letterSpacing: '0.45em' }, { color: 'inherit', letterSpacing: '0.2em' }], { duration: 420 });
+        }
+      }
 
       const gap = Math.round(f.gap);
       if (gap !== shown.gap) { shown.gap = gap; cross.style.setProperty('--gap', `${gap}px`); }

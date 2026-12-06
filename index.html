@@ -164,6 +164,11 @@
     .hud-speed { font-size: 14px; font-weight: bold; opacity: 0.85; }
     .hud-move.fast .hud-speed { color: #7af0ff; opacity: 1; }
     .hud-dash { position: relative; width: 110px; height: 12px; background: rgba(0, 0, 0, 0.5); border: 1px solid rgba(255, 255, 255, 0.3); }
+    /* A dash: streaks at the edges only (the middle stays clear), flared by hud.ts for a moment. */
+    .hud-dashburst { position: absolute; inset: 0; opacity: 0; pointer-events: none;
+      background: radial-gradient(ellipse at center, transparent 55%, rgba(120, 220, 255, 0.10) 72%, rgba(170, 235, 255, 0.38) 100%),
+        repeating-conic-gradient(from 0deg at 50% 50%, rgba(220, 245, 255, 0.0) 0deg 5deg, rgba(220, 245, 255, 0.22) 5deg 6deg);
+      -webkit-mask-image: radial-gradient(ellipse at center, transparent 50%, #000 85%); mask-image: radial-gradient(ellipse at center, transparent 50%, #000 85%); }
     .hud-dash-fill { position: absolute; inset: 0; transform-origin: left; background: #5a6a80; }
     .hud-dash.ready .hud-dash-fill { background: #4ad8ff; }
     .hud-dash-label { position: absolute; inset: 0; font-size: 9px; line-height: 12px; text-align: center; font-weight: bold; letter-spacing: 0.2em; }
