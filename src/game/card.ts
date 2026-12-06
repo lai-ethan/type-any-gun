@@ -1,12 +1,14 @@
 // The death card (Task 15): what a player screenshots when a run ends. The gun's
 // name, the prompts that made it (the first in quotes, each change after a "+",
 // as the HUD corner shows them), its one-line description, the room reached,
-// kills and fight time, and the score with the best kill combo. cardLines is the text alone (pure, for tests); renderCard
+// kills and fight time, the score with the best kill combo, and in the bottom panel the gun drawn flat with its
+// key numbers (gunFacts). cardLines is the text alone (pure, for tests); renderCard
 // draws it on a 1200 × 675 canvas in the game's flat style, in the gun's
 // colours; cardElement wraps that canvas with the restart hint and a button
 // that saves it as a PNG on this machine (no network).
 
 import { describe } from '../recipe/describe';
+import type { Recipe } from '../recipe/schema';
 import { KEEP_LAST_PROMPTS, clipPrompts, depthLabel, promptLines, type RunState } from './run';
 
 export const CARD_W = 1200;
@@ -52,6 +54,20 @@ export function cardParts(s: RunState): CardParts {
   };
 }
 
+/** The gun's key numbers for the card's side column: damage, fire rate, magazine and reload, what it does. */
+export function gunFacts(r: Recipe): string[] {
+  const e = r.emitter;
+  const n = (x: number) => (x >= 10 ? x.toFixed(0) : x.toFixed(1).replace(/\.0$/, ''));
+  const shots = e.count > 1 ? ` × ${e.count}` : '';
+  const out = [`${n(r.projectile.damage)} damage${shots}`];
+  out.push(e.kind === 'beam' || e.kind === 'stream' ? `${e.kind}` : `${n(e.rate)} shots/s`);
+  if (e.kind === 'charge' && e.chargeS > 0) out.push(`${n(e.chargeS)} s charge`);
+  if (e.kind !== 'melee') out.push(`${e.magazine}-round mag · ${n(e.reloadS)} s reload`);
+  const does = [...new Set([...r.projectile.flight.filter((f) => f !== 'straight'), ...r.rules.map((x) => x.effect.kind)])].slice(0, 3);
+  if (does.length > 0) out.push(does.join(' · '));
+  return out;
+}
+
 /** The card's text, top to bottom: name, prompts, description, room · kills · time, score, footer. */
 export function cardLines(s: RunState): string[] {
   const p = cardParts(s);
@@ -87,6 +103,7 @@ export interface CardBox { role: CardRole; text: string; x: number; top: number;
 
 const LEFT = 90;
 const WIDTH = CARD_W - LEFT - 70;
+
 const TOP = 50;
 /** The stats panel (room · kills · time over the score): the text above it must end GAP px before its top. */
 export const CARD_PANEL_TOP = CARD_H - 170;
@@ -233,12 +250,78 @@ export function renderCard(s: RunState): HTMLCanvasElement {
   ctx.fillRect(LEFT - 20, CARD_PANEL_TOP, WIDTH + 40, PANEL_H);
 
   ctx.textBaseline = 'alphabetic';
+  let leftEnd = LEFT;
+  let bodyEnd = TOP;
   for (const b of layoutCard(p, measure)) {
+    if (b.role !== 'stats' && b.role !== 'score' && b.role !== 'footer') bodyEnd = Math.max(bodyEnd, b.top + b.lineH);
     ctx.font = font(b.size, b.bold);
     ctx.fillStyle = colours[b.role];
     ctx.fillText(b.text, b.x, b.top + (b.lineH + b.size * 0.7) / 2);
+    if (b.role === 'stats' || b.role === 'score') leftEnd = Math.max(leftEnd, b.x + measure(b.text, b.size, b.bold));
   }
+  drawSide(ctx, s.recipe, font, leftEnd, bodyEnd);
   return canvas;
+}
+
+/**
+ * In the bottom panel: the gun's key numbers right-aligned (up to three lines), and a flat silhouette of
+ * the gun in its colours with its shot in the room left between them and the room and score lines.
+ */
+function drawSide(ctx: CanvasRenderingContext2D, r: Recipe, font: (px: number, bold: boolean) => string, leftEnd: number, bodyEnd: number): void {
+  const facts = gunFacts(r).slice(0, 3);
+  let factsW = 0;
+  facts.forEach((l, i) => { ctx.font = font(18, i === 0); factsW = Math.max(factsW, ctx.measureText(l).width); });
+  ctx.textAlign = 'right';
+  facts.forEach((l, i) => {
+    ctx.font = font(18, i === 0);
+    ctx.fillStyle = i === 0 ? readable(r.look.primary) : TEXT;
+    ctx.fillText(l, CARD_W - 70, CARD_PANEL_TOP + 30 + i * 28);
+  });
+  ctx.textAlign = 'left';
+  // The silhouette: big in the open space above the panel when the text leaves it, else in the panel's gap.
+  const body = r.look.body;
+  const long = body === 'long' ? 1.15 : body === 'wide' ? 1 : body === 'pistol' ? 0.7 : 0.9;
+  const above = CARD_PANEL_TOP - GAP - (bodyEnd + 20);
+  if (above >= SILHOUETTE_MIN_H) {
+    const k = Math.min(SILHOUETTE_MAX_K, above / 70, 420 / (150 * long));
+    silhouette(ctx, r, font, CARD_W - 90 - 150 * long * k, bodyEnd + 20 + (above - 60 * k) / 2, k, long);
+    return;
+  }
+  const x0 = leftEnd + 30;
+  const room = CARD_W - 70 - factsW - 30 - x0;
+  if (room < 70) return;
+  silhouette(ctx, r, font, x0, CARD_PANEL_TOP + 32, Math.min(1, room / (150 * long)), long);
+}
+
+/** The space above the panel a large silhouette needs, and its largest scale. */
+const SILHOUETTE_MIN_H = 110;
+const SILHOUETTE_MAX_K = 3;
+
+/** A flat side view of the gun at scale `k` (1 ≈ 150 × 60 px), its shot in front of the muzzle, outlined so dark colours read. */
+function silhouette(ctx: CanvasRenderingContext2D, r: Recipe, font: (px: number, bold: boolean) => string, bx: number, by: number, k: number, long: number): void {
+  const body = r.look.body;
+  const bl = 110 * long * k;
+  const bh = 20 * (body === 'wide' ? 1.3 : 1) * k;
+  const parts: [number, number, number, number, string][] = [
+    [bx, by, bl, bh, r.look.primary],                                          // body
+    [bx + bl, by + bh * 0.25, bl * 0.16, bh * 0.4, r.look.primary],            // muzzle
+    [bx + 10 * k, by + bh, 18 * k, 34 * k, r.look.secondary],                  // grip
+    [bx + bl * 0.45, by - 7 * k, bl * 0.3, 7 * k, r.look.secondary],           // top rail
+  ];
+  if (r.emitter.magazine > 1 && r.emitter.kind !== 'melee') parts.push([bx + 36 * k, by + bh, 14 * k, (16 + Math.min(16, r.emitter.magazine / 6)) * k, r.look.secondary]);
+  ctx.lineWidth = Math.max(1.5, k);
+  ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+  for (const [x, y, w, h, c] of parts) { ctx.fillStyle = c; ctx.fillRect(x, y, w, h); ctx.strokeRect(x, y, w, h); }
+  ctx.fillStyle = r.look.primary;
+  const sx = bx + bl * 1.16 + 18 * k;
+  if (r.projectile.shape === 'glyph' && r.projectile.glyph) {
+    ctx.font = font(Math.round(24 * k), false);
+    ctx.fillText(r.projectile.glyph, sx - 12 * k, by + bh * 0.45 + 8 * k);
+  } else {
+    ctx.beginPath();
+    ctx.arc(sx, by + bh * 0.45, 6 * k, 0, Math.PI * 2);
+    ctx.fill();
+  }
 }
 
 /**

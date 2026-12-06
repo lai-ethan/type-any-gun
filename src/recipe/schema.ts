@@ -12,7 +12,7 @@ export type Flight = 'straight' | 'homing' | 'bouncing' | 'orbiting' | 'boomeran
 export type Trigger = 'onFire' | 'onHit' | 'onBounce' | 'onKill' | 'onExpire' | 'onTimer' | 'whileHeld'
   | 'onReload' | 'onEmpty' | 'whenLowHealth' | 'whenAirborne' | 'onDamaged'
   // The player's own movement (sim/types.ts PlayerState.motion, set by game/player.ts syncToSim).
-  | 'onDash' | 'onJump' | 'onLand' | 'onSlide' | 'whileMoving' | 'whileStill' | 'whileSliding'
+  | 'onDash' | 'onJump' | 'onDoubleJump' | 'onLand' | 'onSlide' | 'whileMoving' | 'whileStill' | 'whileSliding'
   // Combat and run events.
   | 'onHeadshot' | 'onMultiKill' | 'onRoomStart' | 'onPickup' | 'onEnemyDeathNear' | 'whenFullHealth' | 'onShieldBreak'
   | 'everyNthShot' | 'onLastShot' | 'onFirstShot' | 'onMiss'
@@ -173,7 +173,7 @@ export const FLIGHT_KINDS: readonly Flight[] = ['straight', 'homing', 'bouncing'
   'phasing', 'accelerating', 'airdrop', 'sliding'];
 export const TRIGGER_KINDS: readonly Trigger[] = ['onFire', 'onHit', 'onBounce', 'onKill', 'onExpire', 'onTimer', 'whileHeld',
   'onReload', 'onEmpty', 'whenLowHealth', 'whenAirborne', 'onDamaged',
-  'onDash', 'onJump', 'onLand', 'onSlide', 'whileMoving', 'whileStill', 'whileSliding',
+  'onDash', 'onJump', 'onDoubleJump', 'onLand', 'onSlide', 'whileMoving', 'whileStill', 'whileSliding',
   'onHeadshot', 'onMultiKill', 'onRoomStart', 'onPickup', 'onEnemyDeathNear', 'whenFullHealth', 'onShieldBreak',
   'everyNthShot', 'onLastShot', 'onFirstShot', 'onMiss', 'always'];
 export const EFFECT_KINDS: readonly EffectKind[] = ['spawn', 'explode', 'freeze', 'burn', 'shock', 'pull', 'push', 'swap',

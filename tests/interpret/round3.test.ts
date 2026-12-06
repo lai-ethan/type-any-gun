@@ -182,3 +182,15 @@ describe('chains of edits (round-3 #4)', () => {
     expect(bad).toEqual([]);
   }, 120_000);
 });
+
+describe('double jump trigger (sim doubleJump event)', () => {
+  it.each(['explodes when I double jump', 'heals me every time I air jump', 'shockwave when I mid-air jump', 'heals me on each double jump'])(
+    '"%s" fires on the double jump', async (t) => {
+      expect((await read(t)).rules.map((x) => x.trigger)).toContain('onDoubleJump');
+    });
+  it('a plain jump stays a jump', async () => {
+    const tr = (await read('heals me every time I jump')).rules.map((x) => x.trigger);
+    expect(tr).toContain('onJump');
+    expect(tr).not.toContain('onDoubleJump');
+  });
+});

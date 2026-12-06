@@ -13,7 +13,7 @@ const WHEN: Record<Exclude<Trigger, 'onTimer'>, string> = {
   onFire: 'each shot', onHit: 'on hit', onBounce: 'on bounce', onKill: 'on kill',
   onExpire: 'where it lands', whileHeld: 'while held', onReload: 'on reload',
   onEmpty: 'when empty', whenLowHealth: 'at low health', whenAirborne: 'in the air', onDamaged: 'when you are hit',
-  onDash: 'when you dash', onJump: 'when you jump', onLand: 'when you land', onSlide: 'when you slide',
+  onDash: 'when you dash', onJump: 'when you jump', onDoubleJump: 'when you double jump', onLand: 'when you land', onSlide: 'when you slide',
   whileMoving: 'while you move', whileStill: 'while you stand still', whileSliding: 'while you slide',
   onHeadshot: 'on a headshot', onMultiKill: 'on a multi-kill', onRoomStart: 'at the start of each room',
   onPickup: 'when you pick something up', onEnemyDeathNear: 'when an enemy dies near you', whenFullHealth: 'at full health',

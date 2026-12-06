@@ -180,7 +180,7 @@ export const REWRITES: readonly [RegExp, string][] = [
   // "… while I move faster": the player moves faster (a clause of its own), not the gun firing faster while moving.
   [/\b(?:while|and|as)\s+(?:i|you)\s+(?:move|run|walk|go)\s+(?:faster|quicker)\b/gi, ', makes me faster'],
   // "when I double jump": a jump trigger, and the double jump itself.
-  [/\b(when|whenever|every\s+time|each\s+time|if)\s+(i|you)\s+double\s+jumps?\b/gi, '$1 $2 jump, double jump'],
+  [/\b(when|whenever|every\s+time|each\s+time|if)\s+(i|you)\s+(?:double[- ]?jumps?|air[- ]?jumps?|mid[- ]?air\s+jumps?|jumps?\s+in\s+mid[- ]?air|jumps?\s+again\s+in\s+the\s+air)\b/gi, '$1 $2 double jump, double jump'],
   // Around corners: the shots steer to the target.
   [/\b(?:shoots?|fires?|goes|go|curves?|bends?|turns?)\s+(?:around|round)\s+(?:corners?|walls?|cover|obstacles?)\b/gi, 'homing'],
   [/\b(?:throws?|launch(?:es)?|knocks?|tosses|sends?|flings?|yeets?)\s+(?:enemies|them|targets|people|everyone)\s+(?:up\s+)?(?:into|in)\s+the\s+air\b/gi, 'uppercut'],
@@ -284,6 +284,9 @@ export const CONDITIONS: readonly Condition[] = [
     re: /\b(?:(?:when|whenever|while|as|after|if|every\s+time|each\s+time)\s+(?:i|you)\s+(?:dash|dashes|dashing|dodge|dodges|dodging|roll|rolls|rolling)|on\s+(?:a\s+|each\s+|every\s+)?(?:dash|dodge)|(?:each|every|per|after\s+a|after\s+each)\s+(?:dash|dodge))\b/ },
   { trigger: 'onLand', example: 'shockwave when I land',
     re: /\b(?:(?:when|whenever|as|after|if|every\s+time|each\s+time|once)\s+(?:i|you)\s+(?:land|lands|landing|hit\s+the\s+ground|touch\s+down|touches\s+down)|on\s+(?:my\s+)?(?:touchdown|touch\s+down)|(?:each|every|on)\s+landing\s+(?:from|after)\s+a\s+jump)\b/ },
+  // A jump in the air (the sim's doubleJump event): before the plain jump, which would read its "jump".
+  { trigger: 'onDoubleJump', example: 'explodes when I double jump',
+    re: /\b(?:(?:when|whenever|as|after|if|every\s+time|each\s+time)\s+(?:i|you)\s+double\s+jump|(?:on|each|every|per|with\s+each|with\s+every)\s+(?:double|air|mid[- ]?air)\s+jump)\b/ },
   { trigger: 'onJump', example: 'heals me every time I jump',
     re: /\b(?:(?:every|each)\s+time\s+(?:i|you)\s+(?:jump|jumps|hop|hops)|(?:on|each|every|per|with\s+each|with\s+every)\s+(?:jump|hop)|(?:when|whenever|as)\s+(?:i|you)\s+(?:start\s+a\s+jump|hop|hops|leave\s+the\s+ground))\b/ },
   { trigger: 'whileSliding', example: 'burns enemies while I slide',
@@ -560,7 +563,7 @@ const PASSIVES: ReadonlySet<string> = new Set(['aimAssist', 'zoom', 'hands', 'cr
  * Triggers that are not a shot's own (a player event or state, the gun's magazine, the room):
  * a thing that is shot ("mines") under one of these is released then, not fired as the gun's shot.
  */
-const SHOTLESS: ReadonlySet<Trigger> = new Set<Trigger>(['onDash', 'onJump', 'onLand', 'onSlide', 'whileMoving', 'whileStill',
+const SHOTLESS: ReadonlySet<Trigger> = new Set<Trigger>(['onDash', 'onJump', 'onDoubleJump', 'onLand', 'onSlide', 'whileMoving', 'whileStill',
   'whileSliding', 'onMultiKill', 'onRoomStart', 'onPickup', 'onEnemyDeathNear', 'whenFullHealth', 'onShieldBreak', 'onDamaged',
   'onReload', 'onEmpty', 'onTimer', 'whenLowHealth', 'whenAirborne', 'onKill', 'onHeadshot', 'everyNthShot', 'onLastShot',
   'onFirstShot', 'onMiss']);

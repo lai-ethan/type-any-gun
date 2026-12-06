@@ -81,3 +81,12 @@ describe('round-3 feel: one callout at a time, by priority, no repeats', () => {
     expect(RING_MAX_PX * 2).toBeLessThanOrEqual(90);
   });
 });
+
+describe('the boss goes by the run\'s boss name', () => {
+  it('kill feed and phase toast use it', async () => {
+    const { killLine, toastFor } = await import('../../src/game/hudmodel');
+    expect(killLine('boss', undefined, 'The Lamplighter').text).toBe('LAMPLIGHTER');
+    expect(killLine('boss').text).toBe('WARDEN');
+    expect(toastFor({ t: 'phase', value: 2 } as never, 'The Foundry Mind')!.text).toBe('FOUNDRY MIND · PHASE 2');
+  });
+});

@@ -58,7 +58,7 @@ import { Fx } from './render/fx';
 import { MultiKill, hitMarkerScale, multiKillName } from './render/feel';
 import { GunView, viewKey } from './render/gunview';
 import { setPlayerTyped } from './render/guntheme';
-import { budgetPanel, gunNote } from './hudmodel';
+import { bossLabel, budgetPanel, gunNote } from './hudmodel';
 import { GameScene, type ArenaLayout } from './render/scene';
 import { ShotLayer } from './render/shots';
 import { desperationLook } from './render/flightfx';
@@ -394,7 +394,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     if (e.t === 'kill') {
       // A killed enemy stays in sim.targets until the next step: its kind and rank are still there.
       const t = sim.targets.find((x) => x.id === e.target);
-      if (t && t.kind !== 'dummy') { const l = killLine(kindOf(t), t.rank); hud.arena.kill(l.text, l.tone); }
+      if (t && t.kind !== 'dummy') { const l = killLine(kindOf(t), t.rank, run.state.boss?.name); hud.arena.kill(l.text, l.tone); }
       const head = e.crit === true && !!t && t.kind !== 'dummy';
       hud.arena.killMark(head);
       killAt[0] = e.pos[0]; killAt[1] = e.pos[1]; killAt[2] = e.pos[2];
@@ -413,7 +413,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     } else if (e.t === 'playerHurt') {
       hurtThisStep = true;
     } else if (e.t === 'bossPhase') {
-      hud.arena.toast(`${(run.state.boss?.name ?? 'The Warden').replace(/^The /, '').toUpperCase()} · PHASE ${e.phase}`, 'phase');
+      hud.arena.toast(`${bossLabel(run.state.boss?.name)} · PHASE ${e.phase}`, 'phase');
     }
     if (e.t === 'playerMove') {
       me.pos[0] = e.pos[0]; me.pos[1] = e.pos[1]; me.pos[2] = e.pos[2];
@@ -449,7 +449,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     let hazardHurt = false;
     for (const f of feed) {
       audio.onFeed(f);
-      const toast = f.t === 'phase' ? null : toastFor(f); // a phase change toasts from its bossPhase event
+      const toast = f.t === 'phase' ? null : toastFor(f, run.state.boss?.name); // a phase change toasts from its bossPhase event
       if (toast) hud.arena.toast(toast.text, toast.tone);
       if (f.t === 'hazard') hazardHurt = true;
     }
@@ -750,7 +750,8 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     else if (heldAsk !== null) ctx = 'intro';
     else if (hud.asking) ctx = st.phase === 'typing' ? 'typingGun' : st.phase === 'cleared' ? 'typingChange' : 'other';
     else if (st.phase === 'fighting') ctx = 'fighting';
-    screens.tutorial(tutorialLine(save, ctx));
+    // A boss banner holds the centre: the hint waits under it (hud.centreBusy).
+    screens.tutorial(hud.arena.centreBusy() ? null : tutorialLine(save, ctx));
   }
 
   /** Arrows to the last few enemies when they are off screen. */
@@ -775,7 +776,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
         screenPoint(arrowPts[n++]!, eyeAt, yaw, pitch, enemyPos, view.camera.fov, aspect);
       }
     }
-    hud.arena.arrows(arrowPts, n, window.innerWidth, window.innerHeight);
+    hud.arena.arrows(arrowPts, n, window.innerWidth, window.innerHeight, boss !== undefined);
   }
 
   /** Charge gun being held: 0..1 of the way to full; 0 otherwise. */

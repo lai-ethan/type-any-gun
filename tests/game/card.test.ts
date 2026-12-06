@@ -142,3 +142,13 @@ group('layoutCard', () => {
     expect(boxes.find((b) => b.role === 'first')!.size).toBe(30); // nothing shrinks when it fits
   });
 });
+
+group('the card shows the gun, not just its name (round-3)', () => {
+  it('gunFacts gives damage, fire rate, magazine and reload', async () => {
+    const { gunFacts } = await import('../../src/game/card');
+    const f = gunFacts(STARTER);
+    expect(f[0]).toMatch(/damage/);
+    expect(f[1]).toMatch(/shots\/s/);
+    expect(f.join(' ')).toMatch(/mag .* reload/);
+  });
+});

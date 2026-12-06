@@ -24,9 +24,14 @@ export const ENEMY_NAMES: Record<SpawnKind, string> = {
 
 export type FeedTone = 'plain' | 'elite' | 'miniboss' | 'boss';
 
-/** One kill feed line: "ELITE SPOTTER", "MINIBOSS RAM", "WARDEN". */
-export function killLine(kind: SpawnKind, rank?: EnemyRank): { text: string; tone: FeedTone } {
-  const name = ENEMY_NAMES[kind].toUpperCase();
+/** A boss's HUD name: "The Lamplighter" → "LAMPLIGHTER" (the Warden when the run names none). */
+export function bossLabel(name?: string): string {
+  return (name ?? 'The Warden').replace(/^The\s+/i, '').toUpperCase();
+}
+
+/** One kill feed line: "ELITE SPOTTER", "MINIBOSS RAM", "LAMPLIGHTER" (a boss by the run's own boss name). */
+export function killLine(kind: SpawnKind, rank?: EnemyRank, bossName?: string): { text: string; tone: FeedTone } {
+  const name = kind === 'boss' ? bossLabel(bossName) : ENEMY_NAMES[kind].toUpperCase();
   if (kind === 'boss') return { text: name, tone: 'boss' };
   if (rank === 'miniboss') return { text: `MINIBOSS ${name}`, tone: 'miniboss' };
   if (rank === 'elite') return { text: `ELITE ${name}`, tone: 'elite' };
@@ -195,14 +200,14 @@ export function comboMilestone(prev: number, now: number): number {
 export type ToastTone = 'pip' | 'overcharge' | 'hazard' | 'phase' | 'info';
 
 /** The toast a room notice shows, or null for notices that are only heard (blasts, splits, heals). */
-export function toastFor(f: FeedItem): { text: string; tone: ToastTone } | null {
+export function toastFor(f: FeedItem, bossName?: string): { text: string; tone: ToastTone } | null {
   switch (f.t) {
     case 'pickup':
       return f.kind === 'pip' ? { text: '+1 HEALTH', tone: 'pip' } : { text: 'OVERCHARGE', tone: 'overcharge' };
     case 'hazard':
       return { text: f.kind === 'lava' ? 'LAVA!' : 'SPIKES!', tone: 'hazard' };
     case 'phase':
-      return { text: `WARDEN · PHASE ${f.value ?? 2}`, tone: 'phase' };
+      return { text: `${bossLabel(bossName)} · PHASE ${f.value ?? 2}`, tone: 'phase' };
     default:
       return null;
   }

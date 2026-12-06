@@ -145,6 +145,7 @@ export const TRIGGERS: Record<Trigger, TriggerPart> = {
   onDamaged: { trigger: 'onDamaged', meaning: 'When the player takes damage.', freq: 0.1, per: 'second' },
   onDash: { trigger: 'onDash', meaning: 'When the player dashes.', freq: 0.3, per: 'second' },
   onJump: { trigger: 'onJump', meaning: 'When the player jumps.', freq: 0.4, per: 'second' },
+  onDoubleJump: { trigger: 'onDoubleJump', meaning: 'When the player jumps again in mid-air.', freq: 0.15, per: 'second' },
   onLand: { trigger: 'onLand', meaning: 'When the player lands.', freq: 0.4, per: 'second' },
   onSlide: { trigger: 'onSlide', meaning: 'When the player starts a slide.', freq: 0.2, per: 'second' },
   whileMoving: { trigger: 'whileMoving', meaning: 'Only while the player is moving.', freq: 1.5, per: 'second' },

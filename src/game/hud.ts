@@ -21,7 +21,7 @@
 // Every write happens only when the shown value changes (rounded to what can be seen).
 
 import { desperationPulse } from './render/flightfx';
-import { BUDGET_OPEN_S, FEED_LIFE_S, KillFeed, calloutAction, calloutPriority, feedText, pickExamples, type BudgetPanel, type ShownCallout, type CrossShape, type FeedTone, type ScreenPoint, type ToastTone } from './hudmodel';
+import { BUDGET_OPEN_S, CALLOUT_HOLD_S, FEED_LIFE_S, KillFeed, calloutAction, calloutPriority, feedText, pickExamples, type BudgetPanel, type ShownCallout, type CrossShape, type FeedTone, type ScreenPoint, type ToastTone } from './hudmodel';
 
 export interface Hud {
   /** Opens the text box with `label` and resolves with what was typed, trimmed ('' for an empty Enter; null when cancelled with Escape). */
@@ -123,10 +123,12 @@ export interface ArenaHud {
   killMark(head?: boolean): void;
   /** A big callout above the crosshair (multi-kills, combo milestones); `tier` 1–3 sets its heat; 'head' is the headshot look. */
   callout(text: string, tier: number | 'head'): void;
+  /** True while a boss banner (defeated, phase, intro) holds the centre: hints and lesser notices wait. */
+  centreBusy(): boolean;
   /** A hit came from `angle` (radians, 0 ahead, π/2 right; hudmodel.hurtAngle). */
   hurt(angle: number): void;
   /** Arrows for the first `n` of `points` (off-screen ones only); screen size in px. */
-  arrows(points: readonly ScreenPoint[], n: number, w: number, h: number): void;
+  arrows(points: readonly ScreenPoint[], n: number, w: number, h: number, boss?: boolean): void;
   /** The room's modifiers across the middle for a few seconds (nothing for none). */
   modifiers(items: readonly { label: string; blurb: string }[]): void;
   /** Clears the feed, toasts, arrows and wedges (a new room, switching modes). */
@@ -157,6 +159,11 @@ const MODIFIER_S = 3.2;
 
 /** The spread ring dims this long after the last shot. */
 const RING_IDLE_S = 0.8;
+/** A boss phase toast and the BOSS DEFEATED banner hold the centre this long (centreBusy). */
+const PHASE_HOLD_S = 1.6;
+const DEFEATED_HOLD_S = 3;
+/** Callouts at or above this priority are boss banners (hudmodel.calloutPriority). */
+const BANNER_PRIO = 20;
 
 function div(parent: HTMLElement, cls: string): HTMLDivElement {
   const el = document.createElement('div');
@@ -248,6 +255,8 @@ export function createHud(root: HTMLElement): GameHud {
   // Seconds since the magazine last went down: the spread ring fades while the gun is not firing.
   let sinceShot = 99;
   let lastAmmo = -1;
+  // Until when a boss banner holds the centre (hudClock seconds).
+  let busyUntil = -1;
   const wedgeRing = div(root, 'hud-wedges');
   const wedges = Array.from({ length: WEDGES }, () => div(wedgeRing, 'hud-wedge'));
   let nextWedge = 0;
@@ -663,7 +672,11 @@ export function createHud(root: HTMLElement): GameHud {
       ], { duration: 1300, easing: 'ease-out' });
       calloutAnim.onfinish = () => { calloutEl.hidden = true; };
     },
+    centreBusy() {
+      return hudClock < busyUntil || (calloutShown !== null && calloutShown.prio >= BANNER_PRIO && hudClock - calloutShown.at < CALLOUT_HOLD_S);
+    },
     toast(t, tone) {
+      if (tone === 'phase') busyUntil = Math.max(busyUntil, hudClock + PHASE_HOLD_S);
       const el = div(toasts, `hud-toast ${tone}`);
       el.textContent = t;
       while (toasts.childElementCount > 4) toasts.firstElementChild!.remove();
@@ -681,7 +694,9 @@ export function createHud(root: HTMLElement): GameHud {
       w.style.transform = `rotate(${angle.toFixed(3)}rad)`;
       w.animate([{ opacity: 1 }, { opacity: 1, offset: 0.3 }, { opacity: 0 }], { duration: 900, easing: 'ease-in' });
     },
-    arrows(points, n, w, h) {
+    arrows(points, n, w, h, boss = false) {
+      // The first arrow is the boss's when there is one: bigger and brighter (index.html .hud-arrow.boss).
+      arrowEls[0]!.classList.toggle('boss', boss);
       for (let i = 0; i < ARROWS; i++) {
         const el = arrowEls[i]!;
         const s = arrowShown[i]!;
@@ -733,6 +748,7 @@ export function createHud(root: HTMLElement): GameHud {
       calloutShown = { text: 'BOSS DEFEATED', base: 'BOSS DEFEATED', count: 1, prio: calloutPriority('BOSS DEFEATED', 3), at: hudClock + 1.7 };
       calloutAnim?.cancel();
       calloutEl.hidden = true;
+      busyUntil = Math.max(busyUntil, hudClock + DEFEATED_HOLD_S);
       defeatedName.textContent = bossName.textContent ?? '';
       defeated.hidden = false;
       defeatedAnim?.cancel();
