@@ -88,7 +88,7 @@ describe('mix: loudness by category (momentary LUFS, approximate)', () => {
     console.info('[audio] LUFS', Object.fromEntries(Object.entries(L).map(([k, v]) => [k, Number(v.toFixed(1))])));
     expect(L.heavy).toBeGreaterThan(-26); expect(L.heavy).toBeLessThan(-14);
     expect(L.pistol).toBeGreaterThan(-30); expect(L.pistol).toBeLessThan(-18);
-    expect(L.heavy - L.pistol).toBeGreaterThan(2.5);
+    expect(L.heavy - L.pistol).toBeGreaterThan(2);
     expect(L.explosion).toBeGreaterThan(L.hit + 3);
     expect(L.crit).toBeGreaterThan(L.hit + 1.5);
     expect(L.kill).toBeGreaterThan(L.hit);
@@ -103,6 +103,7 @@ describe('mix: loudness by category (momentary LUFS, approximate)', () => {
     const bed = (mode: 'calm' | 'combat', k: number) => {
       const c = new Conductor();
       c.request({ mode, act: 0, intensity: k, phase: 1 });
+      for (let i = 0; i < 16 * 12; i++) c.next(); // intensity moves 0.1 a bar: let it arrive
       const notes = scheduleMusic(c, 6);
       const r = renderMix(notes.map((n) => ({ sound: n.sound, at: n.at })), { sr: 16000, seconds: 6 });
       return momentaryLufs(r.out[0], 16000);
@@ -111,7 +112,8 @@ describe('mix: loudness by category (momentary LUFS, approximate)', () => {
     const ambS = ambienceLayers(ambienceSpec('mint'), 3);
     const amb = momentaryLufs(renderMix([{ sound: { cat: 'ambience', priority: 0, layers: ambS }, at: 0 }], { sr: 16000, seconds: 3 }).out[0], 16000);
     console.info(`[audio] music calm ${calm.toFixed(1)}, fight ${fight.toFixed(1)}, ambience ${amb.toFixed(1)} LUFS`);
-    expect(fight).toBeGreaterThan(-32); expect(fight).toBeLessThan(-20);
+    // A bed well under the weapons (restraint: the pistol is around -26 LUFS).
+    expect(fight).toBeGreaterThan(-46); expect(fight).toBeLessThan(-32);
     expect(calm).toBeLessThan(fight);
     expect(amb).toBeLessThan(calm);
     expect(amb).toBeGreaterThan(-48);
@@ -119,7 +121,7 @@ describe('mix: loudness by category (momentary LUFS, approximate)', () => {
 });
 
 describe('mix: ducking', () => {
-  it('music drops at least 6 dB under sustained fire and comes back within a second after it stops', () => {
+  it('music dips gently (3-5 dB, no pumping) under sustained fire and comes back within a second after it stops', () => {
     const sr = 16000;
     const c = new Conductor();
     c.request({ mode: 'combat', act: 0, intensity: 0.7, phase: 1 });
@@ -140,7 +142,8 @@ describe('mix: ducking', () => {
     const under = rmsDb(dry.buses.music[0], 2.2 * sr, 3.9 * sr) - rmsDb(wet.buses.music[0], 2.2 * sr, 3.9 * sr);
     const after = rmsDb(dry.buses.music[0], 5 * sr, 6 * sr) - rmsDb(wet.buses.music[0], 5 * sr, 6 * sr);
     console.info(`[audio] music ducked ${under.toFixed(1)} dB under fire, ${after.toFixed(2)} dB a second after`);
-    expect(under).toBeGreaterThanOrEqual(6);
+    expect(under).toBeGreaterThanOrEqual(2.5);
+    expect(under).toBeLessThanOrEqual(5);
     expect(Math.abs(after)).toBeLessThan(0.5);
   });
 
@@ -254,14 +257,15 @@ describe('shapes', () => {
     expect(a.pitch === b.pitch && a.color === b.color).toBe(false);
     const fx = gunVoice({ ...gun(), rules: [{ trigger: 'onHit', effect: { kind: 'burn', power: 1, radius: 2, durationS: 2, count: 1 }, everyS: 0 }] });
     expect(fx.elements).toContain('fire');
-    expect(fireSound(fx, half).layers.length).toBeGreaterThan(fireSound(gunVoice(gun()), half).layers.length);
+    // The element tints the shot inside the same layer budget.
+    expect(fireSound(fx, half).layers).not.toEqual(fireSound(gunVoice(gun()), half).layers);
   });
 
   it('the reload is in parts timed to its length; a charge release grows with the charge', () => {
     const short = reloadSound(0.6, PISTOL), long = reloadSound(2, PISTOL);
     const last = (s: Sound) => Math.max(...s.layers.map((l) => l.at));
     expect(last(long)).toBeGreaterThan(last(short) * 2.5);
-    expect(short.layers.length).toBeGreaterThanOrEqual(6);
+    expect(short.layers.length).toBeGreaterThanOrEqual(4);
     const charge = gunVoice(gun({ emitter: { kind: 'charge', chargeS: 1.5 } }));
     expect(lufs(fireSound(charge, half, 1))).toBeGreaterThan(lufs(fireSound(charge, half, 0)));
   });
@@ -302,10 +306,10 @@ describe('music', () => {
   });
 
   it('stems come in with intensity; the boss has every stem; calm has no drums; silence is silent', () => {
-    expect(stemLevels('combat', 0.1)).toMatchObject({ bass: 0, drums: 0, lead: 0 });
-    expect(stemLevels('combat', 0.45).drums).toBeGreaterThan(0);
-    expect(stemLevels('combat', 0.45).lead).toBe(0);
-    expect(stemLevels('combat', 0.9).lead).toBeGreaterThan(0);
+    expect(stemLevels('combat', 0.1)).toMatchObject({ drums: 0, lead: 0 });
+    expect(stemLevels('combat', 0.75).drums).toBeGreaterThan(0);
+    expect(stemLevels('combat', 0.75).lead).toBe(0);
+    expect(stemLevels('combat', 0.95).lead).toBeGreaterThan(0);
     expect(Object.values(stemLevels('boss', 0.5)).every((v) => v > 0)).toBe(true);
     expect(stemLevels('calm', 1).drums).toBe(0);
     expect(Object.values(stemLevels('silent', 1)).every((v) => v === 0)).toBe(true);

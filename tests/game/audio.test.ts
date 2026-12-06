@@ -116,7 +116,7 @@ describe('event sounds', () => {
       expect(s.cat).toBe('kill');
     }
     expect(longest(killSound('chaser', half))).toBeGreaterThan(longest(hit));
-    expect(longest(killSound('boss', half))).toBeGreaterThan(1.5);
+    expect(longest(killSound('boss', half))).toBeGreaterThan(1);
     expect(killSound('boss', half).priority).toBe(3);
   });
 
@@ -153,11 +153,11 @@ describe('event sounds', () => {
     expect(uiSound('buildNote', half, 0).layers[0]!.f0).not.toBe(uiSound('buildNote', half, 1).layers[0]!.f0);
   });
 
-  it('heartbeat only at two pips or fewer, faster at one', () => {
+  it('heartbeat only at the last pip, and slow', () => {
     expect(heartbeatPeriod(5)).toBe(0);
     expect(heartbeatPeriod(3)).toBe(0);
-    expect(heartbeatPeriod(2)).toBeGreaterThan(heartbeatPeriod(1));
-    expect(heartbeatPeriod(1)).toBeGreaterThan(0);
+    expect(heartbeatPeriod(2)).toBe(0);
+    expect(heartbeatPeriod(1)).toBeGreaterThan(0.8);
     expect(heartbeatPeriod(0)).toBe(0);
   });
 });
@@ -203,7 +203,9 @@ describe('VoiceLimiter', () => {
   });
 
   it('keeps the last quarter for important sounds and always lets priority 3 through', () => {
-    const lim = new VoiceLimiter(8, { fire: 100, hit: 100, kill: 100, effect: 100, enemy: 100, player: 100, step: 100, ui: 100, music: 100, ambience: 100 });
+    const free = { perS: Infinity, burst: Infinity };
+    const lim = new VoiceLimiter(8, { fire: 100, hit: 100, kill: 100, effect: 100, enemy: 100, player: 100, step: 100, ui: 100, music: 100, ambience: 100 },
+      { fire: free, hit: free, kill: free, effect: free, enemy: free, player: free, step: free, ui: free, music: free, ambience: free });
     const low: Sound = { cat: 'effect', priority: 1, layers: [{ src: 'osc', wave: 'sine', f0: 100, f1: 100, at: 0, dur: 1, vol: 0.1 }, { src: 'osc', wave: 'sine', f0: 100, f1: 100, at: 0, dur: 1, vol: 0.1 }] };
     expect(lim.admit(low, 0, 'a')).toBe(true);
     expect(lim.admit(low, 0, 'b')).toBe(true);
@@ -257,15 +259,16 @@ describe('music', () => {
     expect(stepSeconds(120)).toBeCloseTo(0.125, 9);
   });
 
-  it('is deterministic; calm has no drums; a full fight has kick, snare and hats', () => {
+  it('is deterministic; calm has no drums; a full fight has kick, snare and hats, and the lead (no arp)', () => {
     const bar = (k: number, from = 0) => Array.from({ length: 16 }, (_, i) => musicStep(from + i, k)).flat();
     expect(bar(0.7, 32)).toEqual(bar(0.7, 32));
     const calm = bar(0.12);
     expect(calm.some((n) => n.voice === 'kick' || n.voice === 'snare' || n.voice === 'hat')).toBe(false);
     expect(calm.some((n) => n.voice === 'bass')).toBe(true);
-    const hot = bar(0.9);
-    for (const v of ['kick', 'snare', 'hat', 'bass', 'arp'] as const) expect(hot.some((n) => n.voice === v)).toBe(true);
-    expect(hot.length).toBeGreaterThan(calm.length * 3);
+    const hot = bar(0.95);
+    for (const v of ['kick', 'snare', 'hat', 'bass', 'lead'] as const) expect(hot.some((n) => n.voice === v)).toBe(true);
+    expect(hot.some((n) => n.voice === 'arp')).toBe(false);
+    expect(hot.length).toBeGreaterThan(calm.length * 2);
     for (const n of [...hot, ...calm]) {
       expect(n.vel).toBeGreaterThan(0);
       expect(n.vel).toBeLessThanOrEqual(1);

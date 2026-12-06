@@ -43,17 +43,18 @@ export interface BusSpec {
 }
 
 /**
- * Levels set so 64 loud voices together reach the limiter only lightly: weapons and
- * impacts lead, enemies sit just under, UI is present but small, music and ambience bed.
+ * Levels set so a full storm reaches the limiter only lightly: weapons and impacts
+ * lead, enemies sit just under, UI is present but small, music well under the
+ * weapons (at least 6 dB) and ambience under that. Reverb sends are low: dry and close.
  */
 export const BUS_SPECS: Record<Bus, BusSpec> = {
-  weapons: { trimDb: 16, gainDb: 6, hpHz: 30, bell: [350, -2, 1], airDb: 1.5, comp: { threshold: -12, knee: 6, ratio: 2.5, attack: 0.002, release: 0.12 }, reverb: 0.22, ducked: false, world: true },
-  impacts: { trimDb: 14, gainDb: 4, hpHz: 35, bell: [2500, 1.5, 1.2], airDb: 1, comp: { threshold: -18, knee: 6, ratio: 4, attack: 0.003, release: 0.15 }, reverb: 0.3, ducked: false, world: true },
-  enemies: { trimDb: 16, gainDb: 5, hpHz: 40, bell: [800, 1, 1], airDb: 0, comp: { threshold: -20, knee: 8, ratio: 3, attack: 0.005, release: 0.2 }, reverb: 0.35, ducked: false, world: true },
-  player: { trimDb: 14, gainDb: 3, hpHz: 30, bell: [200, 1, 1], airDb: 0, comp: { threshold: -18, knee: 8, ratio: 3, attack: 0.004, release: 0.15 }, reverb: 0.12, ducked: false, world: false },
-  ui: { trimDb: 22, gainDb: 2, hpHz: 120, bell: [3000, 1, 1], airDb: 0, comp: { threshold: -20, knee: 6, ratio: 3, attack: 0.002, release: 0.1 }, reverb: 0.05, ducked: false, world: false },
-  ambience: { trimDb: 10, gainDb: -7, hpHz: 25, bell: [500, -2, 0.8], airDb: -2, comp: { threshold: -24, knee: 10, ratio: 2, attack: 0.05, release: 0.4 }, reverb: 0.25, ducked: true, world: true },
-  music: { trimDb: 8, gainDb: 2, hpHz: 30, bell: [300, -1.5, 0.8], airDb: 0, comp: { threshold: -20, knee: 10, ratio: 2.5, attack: 0.01, release: 0.25 }, reverb: 0.15, ducked: true, world: true },
+  weapons: { trimDb: 16, gainDb: 6, hpHz: 30, bell: [350, -2, 1], airDb: 1.5, comp: { threshold: -12, knee: 6, ratio: 2.5, attack: 0.002, release: 0.12 }, reverb: 0.12, ducked: false, world: true },
+  impacts: { trimDb: 14, gainDb: 4, hpHz: 35, bell: [2500, 1.5, 1.2], airDb: 1, comp: { threshold: -18, knee: 6, ratio: 4, attack: 0.003, release: 0.15 }, reverb: 0.15, ducked: false, world: true },
+  enemies: { trimDb: 16, gainDb: 5, hpHz: 40, bell: [800, 1, 1], airDb: 0, comp: { threshold: -20, knee: 8, ratio: 3, attack: 0.005, release: 0.2 }, reverb: 0.18, ducked: false, world: true },
+  player: { trimDb: 14, gainDb: 3, hpHz: 30, bell: [200, 1, 1], airDb: 0, comp: { threshold: -18, knee: 8, ratio: 3, attack: 0.004, release: 0.15 }, reverb: 0.06, ducked: false, world: false },
+  ui: { trimDb: 22, gainDb: 2, hpHz: 120, bell: [3000, 1, 1], airDb: 0, comp: { threshold: -20, knee: 6, ratio: 3, attack: 0.002, release: 0.1 }, reverb: 0, ducked: false, world: false },
+  ambience: { trimDb: 10, gainDb: -15, hpHz: 25, bell: [500, -2, 0.8], airDb: -2, comp: { threshold: -24, knee: 10, ratio: 2, attack: 0.05, release: 0.4 }, reverb: 0.15, ducked: true, world: true },
+  music: { trimDb: 8, gainDb: 4, hpHz: 30, bell: [300, -1.5, 0.8], airDb: 0, comp: { threshold: -20, knee: 10, ratio: 2.5, attack: 0.01, release: 0.25 }, reverb: 0.1, ducked: true, world: true },
 };
 
 /** Each sound category's bus. */
@@ -80,13 +81,13 @@ export const MASTER = {
   ceiling: 10 ** (-1 / 20),
   /** Low-health filter: open, and fully closed at one pip, Hz. */
   lowHealthOpenHz: 20000,
-  lowHealthClosedHz: 900,
+  lowHealthClosedHz: 2400,
 };
 
-/** The low-health filter cutoff at `pips` (≥ 3 open, 2 half closed, 1 closed). */
+/** The low-health filter cutoff at `pips` (≥ 3 open, 2 a gentle dip in the air, 1 dulled but never muffled). */
 export function lowHealthCutoff(pips: number, fighting: boolean): number {
   if (!fighting || pips >= 3 || pips <= 0) return MASTER.lowHealthOpenHz;
-  return pips === 2 ? 3200 : MASTER.lowHealthClosedHz;
+  return pips === 2 ? 8000 : MASTER.lowHealthClosedHz;
 }
 
 // ------------------------------------------------------------------ ducking
@@ -102,7 +103,7 @@ export class Ducker {
   private releaseFrom = 0;
   private releaseAt = -1;
 
-  constructor(readonly attackS = 0.01, readonly releaseS = 0.45) {}
+  constructor(readonly attackS = 0.01, readonly releaseS = 0.6) {}
 
   /** Duck by `depthDb` (positive dB) for at least `holdS` seconds from `now`. */
   trigger(depthDb: number, holdS: number, now: number): void {
@@ -123,13 +124,13 @@ export class Ducker {
   }
 }
 
-/** How deep each trigger ducks music and ambience, dB, and how long it holds. */
+/** How deep each trigger ducks music and ambience, dB, and how long it holds: gentle (≤ 5 dB), so nothing pumps. */
 export const DUCK = {
-  /** A gunshot: deeper for heavy guns. */
-  fire: (weight01: number) => ({ depthDb: 7 + 4 * Math.max(0, Math.min(1, weight01)), holdS: 0.14 }),
-  explosion: { depthDb: 10, holdS: 0.35 },
-  bossRoar: { depthDb: 9, holdS: 0.8 },
-  hurt: { depthDb: 6, holdS: 0.25 },
+  /** A gunshot: a little deeper for heavy guns. */
+  fire: (weight01: number) => ({ depthDb: 3 + 1.5 * Math.max(0, Math.min(1, weight01)), holdS: 0.18 }),
+  explosion: { depthDb: 5, holdS: 0.35 },
+  bossRoar: { depthDb: 5, holdS: 0.8 },
+  hurt: { depthDb: 3, holdS: 0.25 },
 };
 
 // ------------------------------------------------------------------ space
@@ -204,7 +205,7 @@ export function segmentBlocked(a: Vec3, b: Vec3, boxes: readonly Box[], skin = 0
 // ------------------------------------------------------------------ settings
 
 export interface AudioSettings { master: number; music: number; sfx: number; muted: boolean }
-export const DEFAULT_SETTINGS: AudioSettings = { master: 0.8, music: 0.7, sfx: 0.9, muted: false };
+export const DEFAULT_SETTINGS: AudioSettings = { master: 0.8, music: 0.45, sfx: 0.9, muted: false };
 export const SETTINGS_KEY = 'typeanygun.audio';
 /** The old mute-only key (sounds.ts MUTE_KEY), still read so a saved mute survives. */
 const OLD_MUTE_KEY = 'typeanygun.muted';

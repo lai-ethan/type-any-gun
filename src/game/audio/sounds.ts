@@ -171,7 +171,7 @@ export function gunVoice(r: Recipe): GunVoice {
     weight,
     fast,
     pitch: (1.25 - 0.55 * weight) * (1 + 0.25 * fast) * (0.93 + 0.14 * unit(seed, 1)),
-    len: (0.7 + 0.8 * weight) * (1 - 0.45 * fast),
+    len: (0.6 + 0.6 * weight) * (1 - 0.5 * fast),
     vol: (0.3 + 0.35 * weight) * (1 - 0.4 * fast),
     thump: weight > 0.5 || sound === 'boom' || (sound === 'thump' && weight > 0.3),
     pellets: e.kind === 'spread' ? e.count : 1,
@@ -188,80 +188,94 @@ export function gunVoice(r: Recipe): GunVoice {
 /** Random pitch for one shot: ±4%. */
 const jitter = (rand: Rand) => 0.96 + rand() * 0.08;
 
+/** Layers a shot may use: fast guns 3, slow heavy guns the full 6, everything else 4 (spread 5 for its smear). */
+export function shotBudget(v: Pick<GunVoice, 'fast' | 'weight' | 'kind'>): number {
+  if (v.fast >= 0.4) return 3;
+  if (v.weight > 0.55 && v.fast < 0.3) return 6;
+  return v.kind === 'spread' ? 5 : 4;
+}
+
 /**
- * One shot: transient, body, tail, mechanism, sub and element tints. `charge01`
- * (charge guns) makes the release bigger; `n` counts shots (fast guns drop a shell
- * casing only every few shots).
+ * Per-shot gain by fire rate: a gun firing r shots a second plays each shot at
+ * about sqrt(3 / r), so a second of a 15-shot/s gun is barely louder than a second
+ * of a 3-shot/s one (and not fatiguing). 1 at 3 shots/s and slower.
+ */
+export function rateGain(fast: number): number {
+  const rate = 1 + 15 * clamp01(fast);
+  return clamp(Math.sqrt(3 / rate), 0.42, 1);
+}
+
+/**
+ * One shot. Built in order of importance (transient, body, tail, then sub, family
+ * shape, the rest of the body, element tint, mechanism) and cut to the gun's
+ * budget (shotBudget): a fast gun is a clean 2-3 layer snap, only a slow heavy gun
+ * gets the full voice. `charge01` (charge guns) makes the release bigger; `n`
+ * counts shots (fast guns drop a shell casing only every few shots).
  */
 export function fireSound(v: GunVoice, rand: Rand, charge01 = 0, n = 0): Sound {
   const c = clamp01(charge01);
   const p = v.pitch * jitter(rand) * (1 - 0.15 * c);
   const L = v.len * (1 + 0.6 * c);
-  const V = clamp01(v.vol * (1 + 0.5 * c));
+  const V = clamp01(v.vol * rateGain(v.fast) * (1 + 0.5 * c));
   const bright = 0.75 + 0.5 * v.color;
-  const layers: Layer[] = [];
   // Transient: a bright noise snap (shorter and harder on fast guns and bursts).
   const snap = v.kind === 'burst' ? 0.7 : 1;
-  layers.push(noise('highpass', 4200 * p * bright, 2500 * p, (0.018 + 0.012 * v.weight) * snap, V * 0.7, 0, 1, 0.0008));
+  const transient = noise('highpass', 4200 * p * bright, 2500 * p, (0.016 + 0.01 * v.weight) * snap, V * 0.7, 0, 1, 0.0008);
   if (v.kind === 'beam') {
     // The beam's loop carries it; each pulse is only a soft tick.
-    layers.push(osc('square', 1600 * p, 1200 * p, 0.02, V * 0.12));
-    return { cat: 'fire', priority: 1, layers };
+    return { cat: 'fire', priority: 1, layers: [transient, osc('square', 1600 * p, 1200 * p, 0.02, V * 0.12)] };
   }
-  // Body: the gun's character.
+  // Body: the gun's character (the first layer is its core; the rest are colour).
+  const body: Layer[] = [];
   switch (v.sound) {
     case 'pew':
-      layers.push(osc(v.color > 0.5 ? 'square' : 'sawtooth', 1250 * p, 240 * p, 0.09 * L, V * 0.3));
-      layers.push(osc('triangle', 2500 * p, 480 * p, 0.06 * L, V * 0.16, 0, 0.001, { detune: 9 }));
+      body.push(osc(v.color > 0.5 ? 'square' : 'sawtooth', 1250 * p, 240 * p, 0.08 * L, V * 0.3));
+      body.push(osc('triangle', 2500 * p, 480 * p, 0.05 * L, V * 0.16, 0, 0.001, { detune: 9 }));
       break;
     case 'zap':
-      layers.push(osc('sawtooth', 2000 * p, 150 * p, 0.11 * L, V * 0.26));
-      layers.push(osc('square', 1000 * p, 90 * p, 0.08 * L, V * 0.14, 0, 0.002, { fm: { ratio: 3.01, index: 0.6 } }));
-      layers.push(noise('bandpass', 3300 * p, 1500 * p, 0.05 * L, V * 0.3, 0, 3));
+      body.push(osc('sawtooth', 2000 * p, 150 * p, 0.1 * L, V * 0.26));
+      body.push(noise('bandpass', 3300 * p, 1500 * p, 0.05 * L, V * 0.3, 0, 3));
       break;
     case 'thump':
-      layers.push(osc('sine', 190 * p, 48 * p, 0.16 * L, V * 0.85));
-      layers.push(osc('square', 420 * p, 110 * p, 0.05 * L, V * 0.16));
-      layers.push(noise('lowpass', 1800 * p * bright, 300, 0.07 * L, V * 0.4, 0, 0.5));
+      body.push(osc('sine', 190 * p, 48 * p, 0.14 * L, V * 0.85));
+      body.push(noise('lowpass', 1800 * p * bright, 300, 0.06 * L, V * 0.4, 0, 0.5));
       break;
     case 'boom':
-      layers.push(osc('sine', 110 * p, 32 * p, 0.35 * L, V * 0.9));
-      layers.push(noise('lowpass', 2200 * p * bright, 120, 0.3 * L, V * 0.8));
+      body.push(osc('sine', 110 * p, 32 * p, 0.3 * L, V * 0.9));
+      body.push(noise('lowpass', 2200 * p * bright, 120, 0.25 * L, V * 0.8));
       break;
     case 'whir':
-      layers.push(osc('triangle', 320 * p, 950 * p, 0.1 * L, V * 0.32));
-      layers.push(osc('sawtooth', 334 * p, 990 * p, 0.1 * L, V * 0.1, 0, 0.003, { detune: -12 }));
+      body.push(osc('triangle', 320 * p, 950 * p, 0.09 * L, V * 0.32));
+      body.push(osc('sawtooth', 334 * p, 990 * p, 0.09 * L, V * 0.1, 0, 0.003, { detune: -12 }));
       break;
     case 'chime':
-      layers.push(osc('sine', 1046 * p, 1046 * p, 0.3 * L, V * 0.3, 0, 0.002));
-      layers.push(ping(1568 * p, 0.22 * L, V * 0.18, 0, 2.0, 0.3));
-      layers.push(osc('triangle', 2093 * p, 2093 * p, 0.12 * L, V * 0.1, 0, 0.002));
+      body.push(osc('sine', 1046 * p, 1046 * p, 0.22 * L, V * 0.3, 0, 0.002));
+      body.push(ping(1568 * p, 0.16 * L, V * 0.18, 0, 2.0, 0.3));
       break;
   }
-  // Tail: filtered noise that rings off, longer and darker for heavy guns.
-  const tailDur = (0.05 + 0.18 * v.weight) * L * (v.kind === 'burst' ? 0.7 : 1);
-  layers.push(noise('lowpass', (3200 - 2200 * v.weight) * p * bright, 200, tailDur, V * (0.25 + 0.3 * v.weight)));
-  // Family shapes.
+  // Tail: filtered noise that rings off, a little longer and darker for heavy guns.
+  const tailDur = (0.04 + 0.12 * v.weight) * L * (v.kind === 'burst' ? 0.7 : 1);
+  const tail = noise('lowpass', (3200 - 2200 * v.weight) * p * bright, 200, tailDur, V * (0.25 + 0.3 * v.weight));
+  const extra: Layer[] = [];
+  if (v.thump) extra.push(osc('sine', 95 * p, 34, 0.12 + 0.14 * v.weight + 0.2 * c, V * (0.6 + 0.3 * v.weight)));
+  if (c > 0.05) {
+    // The charge resolving: a falling whoosh of stored energy.
+    extra.push(osc('sawtooth', 1800 * p, 120 * p, 0.2 * c + 0.05, V * 0.25 * c));
+  }
   if (v.kind === 'spread') {
     // Pellets leaving a few hundred microseconds apart: a thick smeared blast, and a chesty low body.
-    const k = Math.min(3, Math.max(1, Math.floor(v.pellets / 3)));
-    for (let i = 0; i < k; i++) layers.push(noise('bandpass', (1800 + 500 * i) * p, 700 * p, 0.07 * L, V * Math.min(0.45, 0.12 + v.pellets * 0.03), 0.0015 * i + 0.0005, 0.8, 0.001));
-    layers.push(osc('sine', 150 * p, 55, 0.12 * L, V * 0.5));
+    const k = Math.min(2, Math.max(1, Math.floor(v.pellets / 4)));
+    for (let i = 0; i < k; i++) extra.push(noise('bandpass', (1800 + 500 * i) * p, 700 * p, 0.06 * L, V * Math.min(0.45, 0.12 + v.pellets * 0.03), 0.0015 * i + 0.0005, 0.8, 0.001));
+    extra.push(osc('sine', 150 * p, 55, 0.1 * L, V * 0.5));
   }
-  if (v.kind === 'burst') layers.push(osc('square', 2400 * p, 1700 * p, 0.012, V * 0.12, 0.004, 0.001));
-  if (v.kind === 'thrown') {
-    layers.push(noise('bandpass', 600, 1800, 0.12, V * 0.25, 0, 2, 0.02)); // the toss whoosh
-    layers.push(ping(2900 * p, 0.06, V * 0.1, 0.01, 1.73, 0.5)); // a pin or clip ringing off
-  }
-  if (v.thump) layers.push(osc('sine', 95 * p, 34, 0.14 + 0.18 * v.weight + 0.2 * c, V * (0.6 + 0.3 * v.weight)));
-  if (c > 0.05) {
-    // The charge resolving: a falling whoosh of stored energy, and a settled note under the whine's peak.
-    layers.push(osc('sawtooth', 1800 * p, 120 * p, 0.25 * c + 0.05, V * 0.25 * c));
-    layers.push(osc('triangle', 1100 * p, 1100 * p * 0.98, 0.18 + 0.2 * c, V * 0.12 * c, 0.01, 0.002));
-  }
-  layers.push(...mechLayers(v, p, V, n));
-  for (const el of v.elements) layers.push(...elementLayers(el, p, V, rand));
-  return { cat: 'fire', priority: v.weight > 0.5 || c > 0.5 ? 2 : 1, layers };
+  if (v.kind === 'thrown') extra.push(noise('bandpass', 600, 1800, 0.12, V * 0.25, 0, 2, 0.02)); // the toss whoosh
+  // An element tint outranks the body's colour layer: a fire gun should sound like fire even when lean.
+  if (v.elements[0]) extra.push(...elementLayers(v.elements[0], p, V, rand).slice(0, 1));
+  extra.push(...body.slice(1));
+  extra.push(...mechLayers(v, p, V, n));
+  const layers = [transient, body[0]!, tail, ...extra].slice(0, shotBudget(v));
+  // Priority 2: the player's own gun is never thinned; it takes the oldest quiet voices (steps, bounces, far enemy fire) instead.
+  return { cat: 'fire', priority: 2, layers };
 }
 
 /** The mechanism: bolt clack, servo whirr, pump ka-chunk, or a shell casing landing a moment later. */
@@ -284,7 +298,7 @@ function mechLayers(v: GunVoice, p: number, V: number, n: number): Layer[] {
       const every = v.fast > 0.5 ? 4 : v.fast > 0.25 ? 2 : 1;
       if (n % every !== 0) return [];
       const f = 4200 + 1400 * v.color;
-      return [ping(f, 0.05, V * 0.06, 0.32, 2.76, 0.6), ping(f * 1.06, 0.04, V * 0.04, 0.41, 2.76, 0.6)];
+      return [ping(f, 0.04, V * 0.05, 0.24, 2.76, 0.6)];
     }
     default:
       return [];
@@ -364,10 +378,7 @@ export function reloadSound(seconds: number, v?: Pick<GunVoice, 'weight' | 'mech
   const w = v?.weight ?? 0.4;
   const p = clamp(v?.pitch ?? 1, 0.6, 1.5);
   const energy = v?.mech === 'servo';
-  const clack = (at: number, f: number, vol: number): Layer[] => [
-    noise('bandpass', f * p, f * 0.8 * p, 0.03, vol, at, 4, 0.0008),
-    osc('square', f * 0.5 * p, f * 0.3 * p, 0.02, vol * 0.25, at, 0.001),
-  ];
+  const clack = (at: number, f: number, vol: number): Layer[] => [noise('bandpass', f * p, f * 0.8 * p, 0.03, vol, at, 4, 0.0008)];
   const layers: Layer[] = [
     ...clack(0.02, 2800, 0.12), // release
     noise('bandpass', 1200 * p, 700 * p, 0.12 + 0.06 * w, 0.08, 0.08, 2, 0.02), // the mag sliding out
@@ -416,7 +427,7 @@ export function critSound(damage: number, rand: Rand): Sound {
     cat: 'hit', priority: 2, layers: [
       osc('square', k.f * 1.3 * p, k.f * 1.2 * p, k.dur, k.vol * 0.6, 0, 0.001),
       ping(3520 * p, 0.09, 0.14, 0, 1.5, 0.35),
-      osc('sine', 5274 * p, 5200 * p, 0.14, 0.08, 0.01, 0.001),
+      osc('sine', 5274 * p, 5200 * p, 0.12, 0.08, 0.01, 0.001),
       noise('bandpass', 7000, 6000, 0.04, 0.2, 0, 6, 0.001),
       ...(k.body > 0 ? [osc('sine', 200 * p, 90, 0.08, 0.2 * k.body)] : []),
     ],
@@ -434,16 +445,14 @@ export function bossHitSound(damage: number, rand: Rand): Sound {
   ] };
 }
 
-/** A headshot kill: a high ding with a glassy crack over a sub drop (plays on top of the kill sound). */
+/** A headshot kill: a short high ding with a glassy crack (plays on top of the kill sound). */
 export function headshotSound(rand: Rand): Sound {
   const p = 1 + (rand() - 0.5) * 0.03;
   return {
     cat: 'kill', priority: 3, layers: [
-      osc('sine', hz(96) * p, hz(96) * p, 0.35, 0.12, 0, 0.001),
-      osc('triangle', hz(103) * p, hz(103) * p, 0.25, 0.06, 0.03, 0.001),
-      osc('square', 1760 * p, 880 * p, 0.08, 0.08, 0, 0.001),
-      osc('sine', 95, 38, 0.25, 0.4),
-      noise('highpass', 4000, 9000, 0.2, 0.15, 0, 1, 0.001),
+      osc('sine', hz(96) * p, hz(96) * p, 0.18, 0.11, 0, 0.001),
+      osc('square', 1760 * p, 880 * p, 0.06, 0.07, 0, 0.001),
+      noise('highpass', 4000, 9000, 0.08, 0.1, 0, 1, 0.001),
     ],
   };
 }
@@ -468,43 +477,38 @@ export const VARIANT_BASE: Record<VariantName, BaseEnemyName> = {
 };
 const baseOf = (k: EnemyKindName): BaseEnemyName | 'dummy' => (k in VARIANT_BASE ? VARIANT_BASE[k as VariantName] : k as BaseEnemyName | 'dummy');
 
-/** Kill confirm (the same for every kill, so it reads at once) plus a death layer per kind. */
+/** Kill confirm (the same for every kill, so it reads at once) plus one short death layer per kind. */
 export function killSound(real: EnemyKindName, rand: Rand): Sound {
   const kind = baseOf(real);
   const p = 0.95 + rand() * 0.1;
   const confirm: Layer[] = [
-    osc('square', 1318, 1318, 0.05, 0.12, 0, 0.001),
-    osc('square', 1975, 1975, 0.09, 0.11, 0.045, 0.001),
-    osc('sine', 3950, 3950, 0.08, 0.05, 0.045, 0.001),
-    // The crunch: a mid noise bite and a falling buzz under the confirm.
-    noise('bandpass', 1100 * p, 320, 0.12, 0.32, 0, 1.6, 0.002),
-    osc('square', 190 * p, 60, 0.09, 0.12, 0, 0.002),
+    osc('square', 1318, 1318, 0.045, 0.12, 0, 0.001),
+    osc('square', 1975, 1975, 0.08, 0.11, 0.04, 0.001),
+    // The crunch: a mid noise bite under the confirm.
+    noise('bandpass', 1100 * p, 320, 0.1, 0.3, 0, 1.6, 0.002),
   ];
   let death: Layer[];
   switch (kind) {
     case 'chaser':
-      // Servo dying: a falling growl and a clatter of parts.
-      death = [osc('sawtooth', 320 * p, 55, 0.2, 0.14), noise('lowpass', 1600, 120, 0.2, 0.3), noise('bandpass', 2500, 1800, 0.02, 0.12, 0.12, 5, 0.001)];
+      death = [osc('sawtooth', 320 * p, 55, 0.18, 0.12)]; // a servo dying
       break;
     case 'shooter':
-      death = [osc('triangle', 1400 * p, 180, 0.2, 0.18), noise('highpass', 2500, 1200, 0.06, 0.2), ping(2100 * p, 0.12, 0.05, 0.05, 2.76, 0.8)];
+      death = [osc('triangle', 1400 * p, 180, 0.16, 0.15)];
       break;
     case 'shield':
-      death = [osc('sine', 523 * p, 510 * p, 0.35, 0.12), ping(1247 * p, 0.3, 0.08, 0, 2.31, 1.0), noise('bandpass', 1800, 600, 0.25, 0.3, 0, 2)];
+      death = [ping(1247 * p, 0.24, 0.08, 0, 2.31, 1.0)];
       break;
     case 'swarm':
       return { cat: 'kill', priority: 1, layers: [
-        osc('square', 1900 * p, 700, 0.04, 0.1, 0, 0.001), noise('highpass', 3000, 3000, 0.03, 0.12), noise('bandpass', 1400 * p, 500, 0.06, 0.18, 0, 2, 0.002),
+        osc('square', 1900 * p, 700, 0.04, 0.1, 0, 0.001), noise('bandpass', 1400 * p, 500, 0.06, 0.18, 0, 2, 0.002),
       ] };
     case 'boss':
       return {
         cat: 'kill', priority: 3, layers: [
           ...confirm,
-          osc('sawtooth', 160, 30, 1.8, 0.35, 0, 0.01),
-          osc('sine', 60, 22, 1.6, 0.6),
-          noise('lowpass', 2500, 40, 2.2, 0.6),
-          noise('highpass', 5000, 2000, 0.08, 0.3),
-          ping(220, 1.4, 0.12, 0.1, 2.76, 2),
+          osc('sawtooth', 160, 30, 1.2, 0.3, 0, 0.01),
+          osc('sine', 60, 22, 1.1, 0.5),
+          noise('lowpass', 2500, 40, 1.4, 0.5),
         ],
       };
     default:
@@ -526,8 +530,9 @@ export function bounceSound(n: number, rand: Rand): Sound {
 
 /** A homing shot's whirr loop: frequency, loudness and wobble for `count` live homing shots. */
 export function homingWhirr(count: number): { f: number; vol: number; lfoHz: number } {
+  // One voice for every homing shot in the air, barely growing past two: a hint, not a swarm.
   const c = clamp(Number.isFinite(count) ? count : 0, 0, 12);
-  return { f: 520 + 25 * c, vol: c <= 0 ? 0 : 0.012 + 0.004 * Math.min(6, c), lfoHz: 7 + c };
+  return { f: 520 + 25 * Math.min(2, c), vol: c <= 0 ? 0 : 0.008 + 0.002 * Math.min(2, c), lfoHz: 7 + Math.min(2, c) };
 }
 
 export function effectSound(kind: EffectKind | 'bounce', radius: number, rand: Rand): Sound | null {
@@ -539,14 +544,13 @@ export function effectSound(kind: EffectKind | 'bounce', radius: number, rand: R
     case 'explode': case 'corpseExplode': {
       priority = 2;
       L.push(noise('highpass', 3500, 1500, 0.03, 0.5, 0, 1, 0.0008)); // crack
-      L.push(osc('sine', 70 * p, 24, 0.55 + 0.35 * r, 0.75, 0, 0.002)); // sub-bass
-      L.push(osc('triangle', 150 * p, 45, 0.25, 0.3));
-      L.push(noise('lowpass', 2400, 60, 0.6 + 0.5 * r, 0.65)); // body
-      L.push(noise('lowpass', 220, 40, 1.1 + 0.6 * r, 0.35, 0.05, 0.5, 0.08)); // low rumble rolling off
-      // Debris: small bits landing over the next half second, quieter as they go.
-      const bits = 4 + Math.round(3 * r);
+      L.push(osc('sine', 70 * p, 24, 0.45 + 0.25 * r, 0.75, 0, 0.002)); // sub-bass
+      L.push(noise('lowpass', 2400, 60, 0.45 + 0.3 * r, 0.65)); // body
+      L.push(noise('lowpass', 220, 40, 0.7 + 0.4 * r, 0.3, 0.05, 0.5, 0.08)); // low rumble rolling off
+      // Debris: a few bits landing over the next half second, quieter as they go.
+      const bits = 2 + Math.round(r);
       for (let i = 0; i < bits; i++) {
-        const at = 0.1 + 0.6 * (i / bits) + 0.05 * rand();
+        const at = 0.1 + 0.4 * (i / bits) + 0.05 * rand();
         L.push(noise('bandpass', 1200 + rand() * 3000, 900, 0.015, 0.12 * (1 - i / (bits + 1)), at, 5, 0.001));
       }
       break;
@@ -742,7 +746,7 @@ function variantSound(kind: EnemyKindName, cue: EnemyCue, p: number, rand: Rand)
       if (cue === 'spawn') return s([osc('sine', 2637 * p, 2637 * p, 0.12, 0.06, 0, 0.002), osc('sine', 3951 * p, 3951 * p, 0.1, 0.04, 0.09, 0.002)]);
       if (cue === 'windup') return s([
         osc('sine', 300 * p, 2400 * p, 1.45, 0.08, 0, 0.9),
-        ...[0, 0.5, 0.9, 1.15, 1.3, 1.4].map((t) => osc('square', 1760, 1760, 0.025, 0.06, t, 0.001)),
+        ...[0.5, 0.95, 1.2, 1.38].map((t) => osc('square', 1760, 1760, 0.025, 0.06, t, 0.001)),
       ], 2);
       if (cue === 'fire') return s([
         noise('highpass', 6000, 2500, 0.05, 0.6, 0, 1, 0.001), osc('square', 3200 * p, 180, 0.12, 0.25, 0, 0.001),
@@ -786,10 +790,9 @@ export function roomSound(cue: RoomCue, rand: Rand): Sound {
       ] };
     case 'barrelBlast':
       return { cat: 'effect', priority: 3, layers: [
-        noise('highpass', 4000, 1500, 0.04, 0.6, 0, 1, 0.001), osc('sine', 60 * p, 22, 1.0, 0.85), osc('square', 120 * p, 40, 0.3, 0.2),
-        noise('lowpass', 2600, 50, 1.2, 0.75), noise('bandpass', 900, 300, 0.4, 0.3, 0.05, 2), // a metal clang in the roar
-        ping(520 * p, 0.5, 0.08, 0.02, 2.76, 1.2),
-        ...[0.2, 0.35, 0.5, 0.7].map((t, i) => noise('bandpass', 1500 + rand() * 2500, 900, 0.015, 0.1 - 0.02 * i, t, 5, 0.001)),
+        noise('highpass', 4000, 1500, 0.04, 0.6, 0, 1, 0.001), osc('sine', 60 * p, 22, 0.8, 0.85),
+        noise('lowpass', 2600, 50, 0.9, 0.75), ping(520 * p, 0.4, 0.08, 0.02, 2.76, 1.2), // a metal clang in the roar
+        ...[0.2, 0.45].map((t, i) => noise('bandpass', 1500 + rand() * 2500, 900, 0.015, 0.1 - 0.03 * i, t, 5, 0.001)),
       ] };
     case 'split':
       return { cat: 'effect', priority: 2, layers: [
@@ -802,7 +805,7 @@ export function roomSound(cue: RoomCue, rand: Rand): Sound {
     case 'lavaBubble':
       // A thick bubble: a low sine blooping up, a wet pop at its top.
       return { cat: 'ambience', priority: 0, layers: [
-        osc('sine', 90 * p, 210 * p, 0.09, 0.2, 0, 0.01), noise('bandpass', 700 * p, 400, 0.03, 0.12, 0.07, 3, 0.002),
+        osc('sine', 90 * p, 210 * p, 0.08, 0.07, 0, 0.01), noise('bandpass', 700 * p, 400, 0.03, 0.04, 0.06, 3, 0.002),
       ] };
     case 'spikes':
       return { cat: 'player', priority: 3, layers: [osc('square', 1200 * p, 900 * p, 0.06, 0.15, 0, 0.001), noise('bandpass', 3000, 2000, 0.1, 0.3, 0, 4), osc('triangle', 2400 * p, 2300 * p, 0.2, 0.05)] };
@@ -833,12 +836,10 @@ export function bossPhaseSound(phase: number): Sound {
   const k = clamp(Math.floor(Number.isFinite(phase) ? phase : 2) - 2, 0, 3);
   const root = 33 + 3 * k;
   return { cat: 'enemy', priority: 3, layers: [
-    osc('sawtooth', hz(root + 12), hz(root + 12), 1.2, 0.2, 0, 0.02, { hold: 0.3, detune: 8 }),
-    osc('sawtooth', hz(root + 13), hz(root + 13), 1.2, 0.14, 0, 0.02, { hold: 0.3, detune: -8 }),
-    osc('sine', hz(root), hz(root) * 0.75, 1.6, 0.5, 0, 0.01),
-    noise('lowpass', 1200, 100, 1.5, 0.35, 0, 1, 0.3),
-    noise('highpass', 5000, 2000, 0.1, 0.3, 0, 1, 0.001),
-    ...(k >= 1 ? [ping(hz(root + 36), 0.8, 0.06, 0.05, 2.76, 1.5)] : []),
+    osc('sawtooth', hz(root + 12), hz(root + 12), 0.8, 0.16, 0, 0.02, { hold: 0.2, detune: 8 }),
+    osc('sawtooth', hz(root + 13), hz(root + 13), 0.8, 0.1, 0, 0.02, { hold: 0.2, detune: -8 }),
+    osc('sine', hz(root), hz(root) * 0.75, 0.85, 0.4, 0, 0.01),
+    ...(k >= 1 ? [ping(hz(root + 36), 0.5, 0.05, 0.05, 2.76, 1.5)] : []),
   ] };
 }
 
@@ -848,24 +849,22 @@ export function multiKillRoot(n: number): number {
 }
 
 /**
- * Multi-kill sting (DOUBLE, TRIPLE, … RAMPAGE): a rising arpeggio of min(n, 6) notes on
- * multiKillRoot(n), so each kill in a chain lands higher; from QUAD a shimmer and a sub
- * hit join it, and RAMPAGE holds an octave on top.
+ * Multi-kill sting (TRIPLE and up; the engine plays it only on real milestones): a quick
+ * rising arpeggio of up to four notes on multiKillRoot(n), so a bigger chain lands
+ * higher; from five a soft sub joins it. Short: under 0.45 s.
  */
 export function multiKillSound(n: number): Sound {
   const k = Math.max(2, Math.floor(n));
   const root = multiKillRoot(k);
-  const steps = [0, 4, 7, 12, 16, 19];
-  const notes = Math.min(6, k);
+  const steps = [0, 4, 7, 12];
+  const notes = Math.min(4, k);
   const layers: Layer[] = [];
   for (let i = 0; i < notes; i++) {
     const m = root + steps[i]!;
     const last = i === notes - 1;
-    layers.push(osc('square', hz(m), hz(m), last ? 0.2 : 0.07, 0.065, i * 0.055));
-    if (last) layers.push(osc('triangle', hz(m + 12), hz(m + 12), 0.24, 0.035, i * 0.055));
+    layers.push(osc('square', hz(m), hz(m), last ? 0.16 : 0.06, 0.055, i * 0.045));
   }
-  if (k >= 4) layers.push(noise('highpass', 4000, 9000, 0.3, 0.06, 0, 1, 0.05), osc('sine', 110, 45, 0.25, 0.3));
-  if (k >= 6) layers.push(osc('sawtooth', hz(root + 24), hz(root + 24), 0.35, 0.03, notes * 0.055, 0.02));
+  if (k >= 5) layers.push(osc('sine', 110, 45, 0.2, 0.22));
   return { cat: 'ui', priority: 3, layers };
 }
 
@@ -873,9 +872,8 @@ export function multiKillSound(n: number): Sound {
 export function comboBreakSound(chain: number): Sound {
   const k = clamp01(chain / 20);
   return { cat: 'ui', priority: 2, layers: [
-    osc('sawtooth', hz(64), hz(52), 0.35, 0.05 + 0.05 * k, 0, 0.01),
-    osc('square', hz(59), hz(47), 0.3, 0.03 + 0.03 * k, 0.06, 0.01),
-    noise('lowpass', 1200, 150, 0.25, 0.06 + 0.04 * k),
+    osc('sawtooth', hz(64), hz(52), 0.25, 0.04 + 0.04 * k, 0, 0.01),
+    noise('lowpass', 1200, 150, 0.2, 0.05 + 0.03 * k),
   ] };
 }
 
@@ -928,9 +926,8 @@ export function comboSound(n: number): Sound {
   const step = Math.min(6, Math.floor(n / 5));
   const root = 72 + step * 2;
   return { cat: 'ui', priority: 3, layers: [
-    osc('square', hz(root), hz(root), 0.07, 0.06), osc('square', hz(root + 4), hz(root + 4), 0.07, 0.06, 0.06),
-    osc('square', hz(root + 7), hz(root + 7), 0.07, 0.06, 0.12), osc('square', hz(root + 12), hz(root + 12), 0.22, 0.07, 0.18),
-    ...(step >= 2 ? [osc('triangle', hz(root + 19), hz(root + 19), 0.22, 0.04, 0.18)] : []),
+    osc('square', hz(root), hz(root), 0.06, 0.05), osc('square', hz(root + 7), hz(root + 7), 0.06, 0.05, 0.05),
+    osc('square', hz(root + 12), hz(root + 12), 0.18, 0.06, 0.1),
   ] };
 }
 
@@ -948,7 +945,7 @@ export function pickupSound(kind: string, rand: Rand): Sound {
   switch (kind) {
     case 'pip': case 'heart': case 'health':
       // Warm rising major arpeggio and a soft bell on top.
-      return ui([t(72, 0, 0.12, 0.08), t(76, 0.06, 0.12, 0.08), t(79, 0.12, 0.12, 0.08), t(84, 0.18, 0.3, 0.09), ping(hz(96) * p, 0.4, 0.04, 0.18, 2, 0.15)], 3);
+      return ui([t(72, 0, 0.1, 0.08), t(76, 0.05, 0.1, 0.08), t(84, 0.1, 0.22, 0.09), ping(hz(96) * p, 0.25, 0.04, 0.1, 2, 0.15)], 3);
     case 'shield': case 'armor':
       return ui([osc('sine', 330, 990, 0.25, 0.1, 0, 0.02, { fm: { ratio: 1.5, index: 0.3 } }), osc('square', 220, 440, 0.12, 0.04, 0, 0.005), noise('highpass', 5000, 9000, 0.3, 0.05, 0.05, 1, 0.05)]);
     case 'speed':
@@ -1003,7 +1000,7 @@ export function surfaceOf(theme: string): Surface {
 export function stepSound(surface: Surface, speed01: number, rand: Rand): Sound {
   const a = clamp01(speed01);
   const p = 0.92 + rand() * 0.16;
-  const v = 0.06 + 0.06 * a;
+  const v = 0.03 + 0.03 * a; // quiet: the player's own feet, never a rhythm track
   let layers: Layer[];
   switch (surface) {
     case 'sand':
@@ -1062,7 +1059,7 @@ export function playerSound(cue: PlayerCue, amount: number, rand: Rand): Sound {
       ] };
     case 'hurt':
       return { cat: 'player', priority: 3, layers: [
-        osc('sawtooth', 170, 55, 0.3, 0.3), osc('square', 95, 60, 0.25, 0.12), noise('lowpass', 2000, 200, 0.2, 0.35),
+        osc('sawtooth', 170, 55, 0.26, 0.3), osc('square', 95, 60, 0.22, 0.12), noise('lowpass', 2000, 200, 0.2, 0.35),
         noise('bandpass', 900, 500, 0.08, 0.15, 0, 2, 0.001),
       ] };
     case 'heal':
@@ -1074,17 +1071,16 @@ export function playerSound(cue: PlayerCue, amount: number, rand: Rand): Sound {
         osc('sine', 600, 150, 0.2, 0.15, 0, 0.004),
       ] };
     case 'heartbeat':
-      return { cat: 'player', priority: 2, layers: [osc('sine', 62, 45, 0.12, 0.45 * (0.5 + 0.5 * a)), osc('sine', 58, 42, 0.12, 0.32 * (0.5 + 0.5 * a), 0.16)] };
+      return { cat: 'player', priority: 2, layers: [osc('sine', 62, 45, 0.1, 0.22 * (0.6 + 0.4 * a)), osc('sine', 58, 42, 0.1, 0.14 * (0.6 + 0.4 * a), 0.15)] };
     case 'empty':
       // Dry fire: a hollow trigger click and nothing behind it.
       return { cat: 'player', priority: 1, layers: [osc('square', 320, 250, 0.025, 0.08, 0, 0.001), noise('bandpass', 3000, 3000, 0.015, 0.1, 0, 4, 0.001)] };
   }
 }
 
-/** Seconds between heartbeats at this many pips, or 0 for none (only at 2 pips or fewer). */
+/** Seconds between heartbeats at this many pips, or 0 for none: only at the last pip, slow and soft. */
 export function heartbeatPeriod(pips: number): number {
-  if (pips <= 0 || pips > 2) return 0;
-  return pips === 1 ? 0.6 : 0.95;
+  return pips === 1 ? 0.9 : 0;
 }
 
 // ------------------------------------------------------------------ UI and run
@@ -1105,14 +1101,12 @@ export function uiSound(cue: UiCue, rand: Rand, n = 0): Sound {
       return gunBuiltSound(0.5);
     case 'clear':
       return { cat: 'ui', priority: 3, layers: [
-        tone(72, 0, 0.1, 0.08), tone(76, 0.09, 0.1, 0.08), tone(79, 0.18, 0.1, 0.08), tone(84, 0.27, 0.45, 0.09),
-        tone(88, 0.27, 0.45, 0.04, 'triangle'), noise('highpass', 6000, 9000, 0.4, 0.05, 0.27, 1, 0.05),
-        osc('sawtooth', hz(60), hz(60), 0.9, 0.04, 0.27, 0.05, { detune: 9 }),
+        tone(72, 0, 0.08, 0.07), tone(79, 0.07, 0.08, 0.07), tone(84, 0.14, 0.4, 0.08), tone(88, 0.14, 0.36, 0.035, 'triangle'),
       ] };
     case 'death':
       return { cat: 'ui', priority: 3, layers: [
-        tone(64, 0, 0.22, 0.08, 'sawtooth'), tone(60, 0.2, 0.22, 0.08, 'sawtooth'), tone(57, 0.4, 0.22, 0.08, 'sawtooth'),
-        tone(52, 0.6, 0.9, 0.09, 'sawtooth'), osc('sine', 80, 30, 1.2, 0.4, 0.6), noise('lowpass', 800, 60, 1.2, 0.2, 0.6),
+        tone(64, 0, 0.18, 0.07, 'sawtooth'), tone(60, 0.17, 0.18, 0.07, 'sawtooth'), tone(57, 0.34, 0.18, 0.07, 'sawtooth'),
+        tone(52, 0.51, 0.6, 0.08, 'sawtooth'), osc('sine', 80, 30, 0.6, 0.3, 0.51),
       ] };
     case 'type':
       return typeKeySound('a', rand);
@@ -1124,15 +1118,15 @@ export function uiSound(cue: UiCue, rand: Rand, n = 0): Sound {
       return { cat: 'ui', priority: 2, layers: [tone(57, 0, 0.08, 0.06), tone(69, 0.07, 0.12, 0.07), osc('sine', 120, 45, 0.18, 0.25)] };
     case 'levelUp':
       return { cat: 'ui', priority: 3, layers: [
-        tone(67, 0, 0.08, 0.06), tone(71, 0.07, 0.08, 0.06), tone(74, 0.14, 0.08, 0.06), tone(79, 0.21, 0.35, 0.07),
-        tone(83, 0.21, 0.35, 0.04, 'triangle'), ping(hz(91), 0.5, 0.04, 0.21, 2, 0.2), osc('sine', 100, 45, 0.2, 0.2, 0.21),
+        tone(67, 0, 0.07, 0.06), tone(71, 0.06, 0.07, 0.06), tone(74, 0.12, 0.07, 0.06), tone(79, 0.18, 0.3, 0.07),
+        ping(hz(91), 0.35, 0.035, 0.18, 2, 0.2),
       ] };
     case 'perkPick':
       return { cat: 'ui', priority: 3, layers: [tone(76, 0, 0.05, 0.06), tone(83, 0.05, 0.18, 0.07, 'triangle'), noise('bandpass', 4000, 6000, 0.12, 0.04, 0.04, 2, 0.01)] };
     case 'click':
       return { cat: 'ui', priority: 2, layers: [osc('square', 1400, 1100, 0.02, 0.05, 0, 0.001), noise('bandpass', 3500, 3000, 0.012, 0.05, 0, 3, 0.001)] };
     case 'hover':
-      return { cat: 'ui', priority: 0, layers: [osc('sine', 2200 + 100 * rand(), 2300, 0.025, 0.025, 0, 0.002)] };
+      return { cat: 'ui', priority: 0, layers: [osc('sine', 2200 + 100 * rand(), 2300, 0.015, 0.015, 0, 0.002)] };
     case 'back':
       return { cat: 'ui', priority: 2, layers: [osc('square', 1100, 700, 0.04, 0.05, 0, 0.001)] };
     case 'bossIntro':
@@ -1143,40 +1137,38 @@ export function uiSound(cue: UiCue, rand: Rand, n = 0): Sound {
 /** A key typed on the gun prompt: each key its own pitch; space a lower thock; backspace a reversed flick; enter a heavier clunk. */
 export function typeKeySound(key: string, rand: Rand): Sound {
   const h = hashString(key);
-  if (key === ' ') return { cat: 'ui', priority: 0, layers: [osc('square', 900, 700, 0.02, 0.035, 0, 0.001), noise('lowpass', 2000, 800, 0.025, 0.06, 0, 1, 0.001)] };
-  if (key === 'Backspace') return { cat: 'ui', priority: 0, layers: [osc('square', 1300, 1900, 0.018, 0.03, 0, 0.001), noise('highpass', 3500, 3500, 0.01, 0.04, 0, 1, 0.001)] };
-  if (key === 'Enter') return { cat: 'ui', priority: 1, layers: [osc('square', 700, 500, 0.03, 0.05, 0, 0.001), noise('bandpass', 1500, 900, 0.04, 0.09, 0, 2, 0.001), osc('sine', 160, 80, 0.05, 0.08)] };
+  if (key === ' ') return { cat: 'ui', priority: 0, layers: [osc('square', 900, 700, 0.018, 0.025, 0, 0.001), noise('lowpass', 2000, 800, 0.02, 0.04, 0, 1, 0.001)] };
+  if (key === 'Backspace') return { cat: 'ui', priority: 0, layers: [osc('square', 1300, 1900, 0.015, 0.022, 0, 0.001), noise('highpass', 3500, 3500, 0.008, 0.028, 0, 1, 0.001)] };
+  if (key === 'Enter') return { cat: 'ui', priority: 1, layers: [osc('square', 700, 500, 0.025, 0.04, 0, 0.001), noise('bandpass', 1500, 900, 0.035, 0.06, 0, 2, 0.001)] };
   const f = 1700 + (h % 9) * 70 + rand() * 60;
-  return { cat: 'ui', priority: 0, layers: [osc('square', f, f * 0.83, 0.015, 0.035, 0, 0.001), noise('bandpass', 4000 + ((h >>> 5) % 2000), 4000, 0.01, 0.045, 0, 2, 0.001)] };
+  // Soft and short: a tick, not a typewriter.
+  return { cat: 'ui', priority: 0, layers: [osc('square', f, f * 0.83, 0.012, 0.022, 0, 0.001), noise('bandpass', 4000 + ((h >>> 5) % 2000), 4000, 0.008, 0.028, 0, 2, 0.001)] };
 }
 
 /**
- * The gun is built: a fanfare that grows with the gun's power (0..1): more notes,
- * a fuller chord, a sub hit and a shimmer for a strong gun.
+ * The gun is built: a brief fanfare (under 0.6 s) that grows with the gun's power
+ * (0..1): more notes, a fuller chord, a sub hit and a shimmer for a strong gun.
  */
 export function gunBuiltSound(power01: number): Sound {
   const k = clamp01(Number.isFinite(power01) ? power01 : 0.5);
   const tone = (m: number, at: number, dur: number, vol: number, wave: Wave = 'square', extra?: Extra) => osc(wave, hz(m), hz(m), dur, vol, at, 0.004, extra);
-  const notes = [69, 76, 81, 84, 88].slice(0, 3 + Math.round(2 * k));
-  const layers: Layer[] = notes.map((m, i) => tone(m, i * 0.06, i === notes.length - 1 ? 0.3 + 0.2 * k : 0.08, 0.07));
-  const end = (notes.length - 1) * 0.06;
-  layers.push(tone(notes[notes.length - 1]! + 7, end, 0.3 + 0.2 * k, 0.035, 'triangle'));
-  layers.push(osc('sine', 110, 40, 0.2 + 0.2 * k, 0.2 + 0.2 * k, end, 0.003));
-  if (k > 0.4) layers.push(tone(57, end, 0.5 + 0.3 * k, 0.05 * k, 'sawtooth', { detune: 10 }), tone(64, end, 0.5 + 0.3 * k, 0.04 * k, 'sawtooth', { detune: -10 }));
-  if (k > 0.7) layers.push(noise('highpass', 5000, 10000, 0.5, 0.06, end, 1, 0.05), noise('highpass', 3000, 1500, 0.03, 0.2, end, 1, 0.001));
+  const notes = [69, 76, 81, 88].slice(0, 3 + Math.round(k));
+  const layers: Layer[] = notes.map((m, i) => tone(m, i * 0.05, i === notes.length - 1 ? 0.22 + 0.1 * k : 0.07, 0.06));
+  const end = (notes.length - 1) * 0.05;
+  layers.push(tone(notes[notes.length - 1]! + 7, end, 0.22 + 0.1 * k, 0.03, 'triangle'));
+  layers.push(osc('sine', 110, 40, 0.15 + 0.1 * k, 0.15 + 0.15 * k, end, 0.003));
+  if (k > 0.4) layers.push(tone(57, end, 0.26 + 0.06 * k, 0.04 * k, 'sawtooth', { detune: 10 }));
   return { cat: 'ui', priority: 3, layers };
 }
 
 /** The boss arrives: a held low cluster swelling under a metallic shriek, then a hit. */
 export function bossIntroSound(): Sound {
   return { cat: 'enemy', priority: 3, layers: [
-    osc('sawtooth', hz(33), hz(33), 1.8, 0.18, 0, 0.6, { hold: 0.6, detune: 6 }),
-    osc('sawtooth', hz(34), hz(34), 1.8, 0.14, 0, 0.6, { hold: 0.6, detune: -6 }),
-    osc('sine', hz(21), hz(21), 2.0, 0.45, 0, 0.5, { hold: 0.7 }),
-    ping(hz(81), 1.2, 0.05, 0.2, 1.73, 2.5),
-    noise('bandpass', 400, 3000, 1.2, 0.08, 0, 2, 0.9),
-    noise('highpass', 3000, 1200, 0.05, 0.35, 1.2, 1, 0.001),
-    osc('sine', 90, 28, 0.6, 0.6, 1.2, 0.002),
+    osc('sawtooth', hz(33), hz(33), 1.2, 0.15, 0, 0.4, { hold: 0.4, detune: 6 }),
+    osc('sawtooth', hz(34), hz(34), 1.2, 0.11, 0, 0.4, { hold: 0.4, detune: -6 }),
+    osc('sine', hz(21), hz(21), 1.3, 0.35, 0, 0.35, { hold: 0.45 }),
+    ping(hz(81), 0.8, 0.04, 0.15, 1.73, 2.5),
+    osc('sine', 90, 28, 0.5, 0.5, 0.9, 0.002),
   ] };
 }
 
@@ -1217,9 +1209,21 @@ export function nodeCost(s: Sound, spatial = false): number {
 }
 
 /** Most layers alive at once across every sound, and per category. */
-export const MAX_VOICES = 64;
+export const MAX_VOICES = 20;
+/** Layers kept above MAX_VOICES for priority-3 sounds only: nothing ever passes MAX_VOICES + VITAL_RESERVE (24). */
+export const VITAL_RESERVE = 4;
 export const CATEGORY_VOICES: Record<Category, number> = {
-  fire: 16, hit: 10, kill: 12, effect: 14, enemy: 12, player: 10, step: 3, ui: 12, music: 24, ambience: 6,
+  fire: 10, hit: 6, kill: 7, effect: 8, enemy: 6, player: 6, step: 2, ui: 8, music: 20, ambience: 3,
+};
+/**
+ * How many sounds of a category may start per second (sustained rate, and a short burst
+ * allowance): the density ceiling. A storm of 60 enemies is a few clear sounds a second,
+ * not a wall. Priority-3 sounds (hurt, kill confirms on the boss, fanfares) are exempt.
+ */
+export const CATEGORY_RATE: Record<Category, { perS: number; burst: number }> = {
+  fire: { perS: 20, burst: 3 }, hit: { perS: 8, burst: 3 }, kill: { perS: 4, burst: 2 }, effect: { perS: 4, burst: 2 },
+  enemy: { perS: 3, burst: 2 }, player: { perS: 5, burst: 2 }, step: { perS: 4, burst: 1 }, ui: { perS: 8, burst: 3 },
+  music: { perS: Infinity, burst: Infinity }, ambience: { perS: 0.4, burst: 1 },
 };
 /** Shortest gap between two sounds of one category key, seconds. */
 export const MIN_GAP_S: Record<Category, number> = {
@@ -1235,8 +1239,8 @@ interface Live { id: number; t: number; n: number; cat: Category; priority: numb
  * 60 enemies firing) never piles up voices: a minimum gap per key, at most
  * PER_KEY_MAX of one key, a per-category layer budget and a global one. When the
  * global budget is full, a sound of priority 2 or more steals the oldest voices of
- * lower priority (the engine fades them out); priority-3 sounds skip the gaps and
- * may use a reserve of 16 voices above the budget. Times are the caller's clock.
+ * lower priority (the engine fades them out); priority-3 sounds skip the gaps and rates and
+ * may use VITAL_RESERVE layers above the budget. Times are the caller's clock.
  */
 export class VoiceLimiter {
   private readonly lives: Live[] = [];
@@ -1250,7 +1254,13 @@ export class VoiceLimiter {
   /** Counters for the debug panel. */
   readonly stats = { admitted: 0, dropped: 0, stolen: 0 };
 
-  constructor(private readonly max = MAX_VOICES, private readonly perCat: Record<Category, number> = CATEGORY_VOICES) {}
+  private readonly tokens = new Map<Category, { n: number; t: number }>();
+
+  constructor(
+    private readonly max = MAX_VOICES,
+    private readonly perCat: Record<Category, number> = CATEGORY_VOICES,
+    private readonly rate: Record<Category, { perS: number; burst: number }> = CATEGORY_RATE,
+  ) {}
 
   /** Layers still sounding at `now`. */
   active(now: number): number {
@@ -1274,6 +1284,7 @@ export class VoiceLimiter {
       const gap = MIN_GAP_S[s.cat];
       const prev = this.last.get(key);
       if (prev !== undefined && now - prev < gap) return this.drop();
+      if (!this.hasToken(s.cat, now)) return this.drop();
       // Category full: the oldest voices of this same key (a fast gun's own ringing
       // tails) give way to the new one; anything else in the category stays.
       const over = (this.liveBy.get(s.cat) ?? 0) + n - this.perCat[s.cat];
@@ -1281,9 +1292,10 @@ export class VoiceLimiter {
       // The last quarter of the budget is kept for priority 2 and up.
       const limit = s.priority >= 2 ? this.max : Math.floor(this.max * 0.75);
       if (this.live + n > limit && (s.priority < 2 || !this.stealFor(this.live + n - limit, s.priority))) return this.drop();
-    } else if (this.live + n > this.max + 16 && !this.stealFor(this.live + n - this.max - 16, s.priority)) {
+    } else if (this.live + n > this.max + VITAL_RESERVE && !this.stealFor(this.live + n - this.max - VITAL_RESERVE, s.priority)) {
       return this.drop();
     }
+    if (!vital) this.spendToken(s.cat);
     // Too many of the same key alive: the oldest of them gives way.
     let oldest: Live | null = null;
     let same = 0;
@@ -1299,6 +1311,22 @@ export class VoiceLimiter {
     this.lastId = id;
     this.stats.admitted++;
     return true;
+  }
+
+  /** The category's rate bucket refilled to `now`: true if a sound may start. */
+  private hasToken(cat: Category, now: number): boolean {
+    const r = this.rate[cat];
+    if (!Number.isFinite(r.perS)) return true;
+    const b = this.tokens.get(cat) ?? { n: r.burst, t: now };
+    b.n = Math.min(r.burst, b.n + Math.max(0, now - b.t) * r.perS);
+    b.t = now;
+    this.tokens.set(cat, b);
+    return b.n >= 1;
+  }
+
+  private spendToken(cat: Category): void {
+    const b = this.tokens.get(cat);
+    if (b) b.n -= 1;
   }
 
   private drop(): false {

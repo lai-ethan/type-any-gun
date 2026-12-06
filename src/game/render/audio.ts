@@ -53,13 +53,22 @@ const LOOKAHEAD_S = 0.2;
 const BEAM_HOLD_S = 0.15;
 /** Metres a boss walks between stomps. */
 const STOMP_M = 2.4;
-const BUILD_NOTE_S = 0.09;
+/** The build jingle: a note this often, and at most this many (then quiet until the gun is ready). */
+const BUILD_NOTE_S = 0.16;
+const BUILD_NOTES = 6;
 /** Eye height for the listener, metres. */
 const EAR_Y = 1.6;
 /** HRTF panners alive at once (each costs real CPU); the rest use a stereo panner. */
 const MAX_HRTF = 6;
-/** Enemy servo loops: the nearest few enemies hum. */
-const SERVO_SLOTS = 3;
+/** Enemy servo loops: only the nearest enemy hums, very quietly, and only when close. */
+const SERVO_SLOTS = 1;
+const SERVO_GAIN = 0.35;
+const SERVO_RANGE_M = 10;
+/** Alert barks: at most one every this many seconds across all enemies. */
+const ALERT_GAP_S = 1.5;
+/** Multi-kill chains worth a sting, and combo milestones (every COMBO_EVERY kills). */
+const MULTI_KILL_STINGS = new Set([3, 5, 8, 12]);
+const COMBO_EVERY = 10;
 /** A sticky shot this far from the end of its life beeps (its fuse is about to run out). */
 const MINE_BEEP_S = 0.45;
 /** Blasts at least this wide are barrels (BARREL_BLAST 4.5); smaller ones are bomber shells. */
@@ -117,7 +126,9 @@ export class Audio {
   private readonly storage: Pick<Storage, 'getItem' | 'setItem'> | null;
   private readonly duck = new Ducker();
   private readonly repeats = new Map<string, number>();
-  private readonly counters = { started: 0, nodes: 0, musicNotes: 0, resumes: 0 };
+  private readonly counters = { started: 0, nodes: 0, musicNotes: 0, resumes: 0, alerts: 0 };
+  private readonly byCat: Record<string, number> = {};
+  private lastAlertT = -Infinity;
 
   // Gun.
   private voiceRecipe: Recipe | null = null;
@@ -218,8 +229,9 @@ export class Audio {
     if (this.live()) this.play(typeKeySound(key, rand), { key: 'type' });
   }
 
-  /** A one-off UI sound. */
+  /** A one-off UI sound. Hover is silent on purpose (menus stay quiet until you commit). */
   ui(cue: UiCue): void {
+    if (cue === 'hover') return;
     if (this.live()) this.play(uiSound(cue, rand), { key: `ui:${cue}` });
   }
 
@@ -309,7 +321,11 @@ export class Audio {
           const s = enemySound(k, 'spawn', rand);
           if (s) this.play(s, { key: `spawn:${k}`, pos: e.pos });
           const bark = enemySound(k, 'alert', rand);
-          if (bark && k !== 'swarm' && k !== 'splitling') this.play(bark, { key: `alert:${k}`, pos: e.pos, at: t + 0.35 });
+          if (bark && k !== 'swarm' && k !== 'splitling' && t - this.lastAlertT >= ALERT_GAP_S) {
+            this.lastAlertT = t;
+            this.counters.alerts++;
+            this.play(bark, { key: 'alert', pos: e.pos, at: t + 0.35 });
+          }
           break;
         }
         case 'enemyWindup': {
@@ -336,7 +352,7 @@ export class Audio {
           }
           break;
       }
-      this.applyDuck(0.008);
+      this.applyDuck(0.03);
     } catch {
       // A failed sound is not worth a broken frame.
     }
@@ -360,20 +376,20 @@ export class Audio {
         case 'pickup': this.pickup(f.kind ?? 'pip', f.pos); break;
         default: break; // phase: the bossPhase event plays it
       }
-      this.applyDuck(0.008);
+      this.applyDuck(0.03);
     } catch {
       // ignore
     }
   }
 
-  /** The kill chain reached `n` (5, 10, …). */
+  /** The kill chain reached `n`: a short sting only on real milestones (every COMBO_EVERY kills). */
   comboMilestone(n: number): void {
-    if (this.live()) this.play(comboSound(n), { key: 'combo' });
+    if (this.live() && n >= COMBO_EVERY && n % COMBO_EVERY === 0) this.play(comboSound(n), { key: 'combo' });
   }
 
-  /** A chain of `n` kills close together (DOUBLE … RAMPAGE): a sting that climbs with n. */
+  /** A chain of `n` kills close together: a short sting only at 3, 5, 8 and 12 (not every kill). */
   multiKill(n: number): void {
-    if (this.live() && n >= 2) this.play(multiKillSound(n), { key: 'multi', vary: false });
+    if (this.live() && MULTI_KILL_STINGS.has(Math.floor(n))) this.play(multiKillSound(n), { key: 'multi', vary: false });
   }
 
   /** The kill chain ran out after `chain` kills. */
@@ -479,6 +495,8 @@ export class Audio {
       nodes: this.counters.nodes,
       musicNotes: this.counters.musicNotes,
       resumes: this.counters.resumes,
+      alerts: this.counters.alerts,
+      byCat: { ...this.byCat },
       limiter: { ...this.limiter.stats },
       music: { ...this.conductor.cur, bars: this.conductor.bars, bpm: Math.round(this.conductor.bpm()) },
       duckDb: Number(this.duck.gainDbAt(now).toFixed(1)),
@@ -660,7 +678,7 @@ export class Audio {
       this.phase = now;
       if (now === 'cleared') {
         this.stingAtBeat(uiSound('clear', rand), 'clear');
-        this.conductor.rest(1); // a bar of nothing, then the calm
+        this.conductor.rest(2); // two bars of nothing, then a quiet pad
       } else if (now === 'dead') {
         this.play(uiSound('death', rand), { key: 'death' });
       } else if (now === 'fighting' && (prev === 'building' || prev === 'cleared' || prev === 'typing')) {
@@ -670,7 +688,7 @@ export class Audio {
       }
       if (now === 'building') { this.buildT = 0; this.buildN = 0; }
     }
-    if (now === 'building') {
+    if (now === 'building' && this.buildN < BUILD_NOTES) {
       this.buildT -= dt;
       if (this.buildT <= 0) {
         this.buildT += BUILD_NOTE_S;
@@ -937,7 +955,7 @@ export class Audio {
       slot.lfo.frequency.setTargetAtTime(id.lfoHz, t, 0.1);
       slot.lfoGain.gain.setTargetAtTime(id.f * id.lfoDepth, t, 0.1);
       slot.filter.frequency.setTargetAtTime(Math.min(id.filterHz, sp.lpHz), t, 0.05);
-      slot.gain.gain.setTargetAtTime(id.vol * sp.gain, t, 0.08);
+      slot.gain.gain.setTargetAtTime(n.d <= SERVO_RANGE_M ? id.vol * SERVO_GAIN * sp.gain : 0, t, 0.15);
       slot.pan.pan.setTargetAtTime(sp.pan, t, 0.05);
     }
   }
@@ -1015,14 +1033,16 @@ export class Audio {
     const now = ctx.currentTime;
     const boss = this.bossSeen && f.sim.targets.some((x) => x.alive && x.kind === 'boss');
     let mode: MusicMode;
+    // Real quiet off the fight: a soft pad while typing, building, between rooms and paused.
     switch (f.phase) {
       case 'fighting': mode = boss ? 'boss' : 'combat'; break;
       case 'dead': mode = 'silent'; break;
+      case 'typing': case 'building': case 'cleared': case 'paused': mode = 'hush'; break;
       default: mode = 'calm';
     }
     this.killTimes = this.killTimes.filter((k) => now - k < 4);
     const combo = f.combo ?? this.killTimes.length * 2;
-    const intensity = mode === 'calm' ? 0.12 : fightIntensity({ room: f.room, enemies: f.enemies, combo, pips: f.sim.player.pips, boss });
+    const intensity = mode === 'calm' || mode === 'hush' ? 0.12 : fightIntensity({ room: f.room, enemies: f.enemies, combo, pips: f.sim.player.pips, boss });
     this.conductor.request({ mode, act: actOf(f.room), intensity, phase: this.bossPhase });
     if (this.nextStepT < now - 0.25) this.nextStepT = now + 0.05; // after a stall or a hidden tab
     let guard = 0;
@@ -1163,6 +1183,7 @@ export class Audio {
     }
     this.voices.set(id, { id, gain: vg, srcs, end, hrtf });
     this.counters.started++;
+    this.byCat[s.cat] = (this.byCat[s.cat] ?? 0) + 1;
     this.counters.nodes++;
   }
 

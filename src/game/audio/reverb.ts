@@ -37,10 +37,10 @@ export interface AcousticSpec {
 }
 
 export const ACOUSTICS: Record<Acoustic, AcousticSpec> = {
-  metal: { rt60: 0.75, predelayS: 0.005, early: 14, earlySpreadS: 0.03, brightHz: 9000, dampHz: 4500, modes: [[392, 9], [933, 11], [1761, 12]], modeMix: 0.35, sparse: 1, wet: 0.9 },
-  open: { rt60: 1.35, predelayS: 0.04, early: 5, earlySpreadS: 0.14, brightHz: 6000, dampHz: 1600, modes: [], modeMix: 0, sparse: 2, wet: 0.7 },
-  cavern: { rt60: 2.7, predelayS: 0.022, early: 9, earlySpreadS: 0.09, brightHz: 3500, dampHz: 700, modes: [[98, 3], [147, 3]], modeMix: 0.25, sparse: 1, wet: 1 },
-  range: { rt60: 0.9, predelayS: 0.018, early: 6, earlySpreadS: 0.06, brightHz: 7000, dampHz: 2500, modes: [], modeMix: 0, sparse: 1.4, wet: 0.6 },
+  metal: { rt60: 0.55, predelayS: 0.005, early: 14, earlySpreadS: 0.03, brightHz: 9000, dampHz: 4500, modes: [[392, 9], [933, 11], [1761, 12]], modeMix: 0.35, sparse: 1, wet: 0.7 },
+  open: { rt60: 0.95, predelayS: 0.04, early: 5, earlySpreadS: 0.14, brightHz: 6000, dampHz: 1600, modes: [], modeMix: 0, sparse: 2, wet: 0.55 },
+  cavern: { rt60: 1.35, predelayS: 0.022, early: 9, earlySpreadS: 0.09, brightHz: 3500, dampHz: 700, modes: [[98, 3], [147, 3]], modeMix: 0.25, sparse: 1, wet: 0.75 },
+  range: { rt60: 0.7, predelayS: 0.018, early: 6, earlySpreadS: 0.06, brightHz: 7000, dampHz: 2500, modes: [], modeMix: 0, sparse: 1.4, wet: 0.45 },
 };
 
 /** The acoustic of a room theme (render/theme.ts names). */

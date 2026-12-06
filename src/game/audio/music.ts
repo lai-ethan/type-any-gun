@@ -6,9 +6,11 @@
 // render/audio.ts schedules the notes with WebAudio a little ahead of the clock;
 // the Conductor below decides what plays and applies every change on a bar line.
 //
-// Stems by intensity (stemLevels): the pad is always there; bass from 0.15;
-// drums from 0.3 (hats, then kick, then snare as it rises); the lead from 0.6,
-// or always in the boss fight. Low health and a long combo push intensity up.
+// Restraint first: the music is a bed well under the weapons. Stems by intensity
+// (stemLevels): pad and bass by default; drums only from 0.7; the lead only from
+// 0.9 or in the boss fight; no running arpeggio. 'hush' (typing, building) is the
+// pad alone, quietly. Intensity moves at most 0.1 per bar line, so the music never
+// lurches with every kill. Low health and a long combo push intensity up.
 
 import { noise, osc, type Layer, type Sound } from './sounds';
 
@@ -93,19 +95,20 @@ function hash(n: number): number {
   return ((x ^ (x >>> 16)) >>> 0) / 4294967296;
 }
 
-export type MusicMode = 'calm' | 'combat' | 'boss' | 'silent';
+export type MusicMode = 'calm' | 'combat' | 'boss' | 'silent' | 'hush';
 
 /** How loud each stem is (0..1) in this mode at this intensity. */
 export function stemLevels(mode: MusicMode, intensity: number): Record<Stem, number> {
   const k = clamp01(intensity);
   if (mode === 'silent') return { pad: 0, bass: 0, drums: 0, lead: 0 };
-  if (mode === 'calm') return { pad: 1, bass: 0.6, drums: 0, lead: 0.5 };
-  if (mode === 'boss') return { pad: 0.8, bass: 1, drums: 1, lead: 1 };
+  if (mode === 'hush') return { pad: 0.4, bass: 0, drums: 0, lead: 0 };
+  if (mode === 'calm') return { pad: 0.6, bass: 0.35, drums: 0, lead: 0 };
+  if (mode === 'boss') return { pad: 0.7, bass: 0.9, drums: 0.7, lead: 0.5 };
   return {
-    pad: 0.75,
-    bass: k >= 0.15 ? 1 : 0,
-    drums: k >= 0.3 ? 0.7 + 0.3 * clamp01((k - 0.3) / 0.4) : 0,
-    lead: k >= 0.6 ? 0.6 + 0.4 * clamp01((k - 0.6) / 0.3) : 0,
+    pad: 0.8,
+    bass: 0.7,
+    drums: k >= 0.7 ? 0.5 + 0.3 * clamp01((k - 0.7) / 0.3) : 0,
+    lead: k >= 0.9 ? 0.5 : 0,
   };
 }
 
@@ -136,7 +139,7 @@ export function musicStep(step: number, intensity: number, pal: Palette = ACTS[0
   const m: MusicMode = mode ?? (k < 0.2 ? 'calm' : 'combat');
   const out: MusicNote[] = [];
   if (m === 'silent') return out;
-  const calm = m === 'calm';
+  const calm = m === 'calm' || m === 'hush';
   const boss = m === 'boss';
 
   // Pad: the chord held for the bar, voiced around middle C.
@@ -145,28 +148,18 @@ export function musicStep(step: number, intensity: number, pal: Palette = ACTS[0
     for (const t of [0, third, 7]) out.push({ voice: 'pad', midi: base + t, vel: calm ? 0.55 : 0.4, steps: 16 });
   }
 
-  // Bass: roots held when calm; driving eighths with an octave hop in a fight; pumping sixteenths for the boss.
+  // Bass: roots held when calm; quarter notes with an octave hop in a fight; eighths for the boss.
   if (calm) {
     if (s === 0) out.push({ voice: 'bass', midi: chord.root, vel: 0.5, steps: 14 });
   } else if (boss) {
-    const accent = s % 4 === 0;
-    if (s % 2 === 0 || k >= 0.85) out.push({ voice: 'bass', midi: chord.root + (s === 14 ? 12 : 0), vel: accent ? 0.85 : 0.5, steps: 1 });
-  } else if (s % 2 === 0) {
-    const up = s === 6 || s === 14;
-    out.push({ voice: 'bass', midi: chord.root + (up ? 12 : 0), vel: s % 4 === 0 ? 0.8 : 0.55, steps: 2 });
+    if (s % 2 === 0) out.push({ voice: 'bass', midi: chord.root + (s === 14 ? 12 : 0), vel: s % 4 === 0 ? 0.75 : 0.45, steps: 2 });
+  } else if (s % 4 === 0) {
+    out.push({ voice: 'bass', midi: chord.root + (s === 12 && hash(vb + pal.seed * 3) < 0.5 ? 12 : 0), vel: s === 0 ? 0.75 : 0.55, steps: 3 });
   }
 
-  // Arp (the lead stem at mid intensity): chord tones climbing; sparse when calm.
-  const arpEvery = calm ? 4 : k >= 0.6 ? 1 : 2;
-  if (!boss && s % arpEvery === 0) {
-    const i = Math.floor(s / arpEvery);
-    const pick = (i + Math.floor(hash(vb * 31 + i + pal.seed) * 2)) % tones.length;
-    const oct = hash(vb * 17 + s + pal.seed) < 0.2 ? 12 : 0;
-    out.push({ voice: 'arp', midi: fold(chord.root + 24 + tones[pick]! + oct), vel: calm ? 0.25 : 0.35 + 0.3 * k, steps: arpEvery });
-  }
-
-  // Lead melody: a motif per act (per boss phase), two bars repeating, the loop's last bar a fill.
-  if (boss || (!calm && k >= 0.6)) {
+  // Lead melody (no running arpeggio): a motif per act (per boss phase), two bars
+  // repeating, the loop's last bar a fill; only at the top of a fight and for the boss.
+  if (boss || (!calm && k >= 0.9)) {
     const motifBar = barInLoop === n - 1 ? 2 : barInLoop % 2;
     const r = RHYTHMS[Math.floor(hash(pal.seed * 7 + motifBar * 13 + phase * 101) * RHYTHMS.length)]!;
     const idx = r.indexOf(s);
@@ -180,20 +173,22 @@ export function musicStep(step: number, intensity: number, pal: Palette = ACTS[0
 
   // Drums.
   if (!calm) {
+    // Sparse: kick, a backbeat, an offbeat hat; nothing on every sixteenth.
     if (boss) {
-      if (s % 4 === 0) out.push({ voice: 'kick', midi: 0, vel: 0.95, steps: 1 });
-      if (s === 4 || s === 12 || (phase >= 2 && s === 15)) out.push({ voice: 'snare', midi: 0, vel: 0.75, steps: 1 });
-      out.push({ voice: 'hat', midi: 0, vel: s % 4 === 2 ? 0.6 : 0.3, steps: 1 });
-    } else {
-      if (k >= 0.3 && (s === 0 || s === 8 || (k >= 0.65 && (s === 4 || s === 12)) || (s === 10 && hash(vb + pal.seed) < 0.5))) {
-        out.push({ voice: 'kick', midi: 0, vel: 0.9, steps: 1 });
-      }
-      if (k >= 0.5 && (s === 4 || s === 12)) out.push({ voice: 'snare', midi: 0, vel: 0.7, steps: 1 });
-      if (k >= 0.25 && (s % 2 === 0 || k >= 0.75)) out.push({ voice: 'hat', midi: 0, vel: s % 4 === 2 ? 0.6 : 0.35, steps: 1 });
+      if (s % 4 === 0) out.push({ voice: 'kick', midi: 0, vel: 0.85, steps: 1 });
+      if (s === 4 || s === 12) out.push({ voice: 'snare', midi: 0, vel: 0.65, steps: 1 });
+      if (s % 4 === 2) out.push({ voice: 'hat', midi: 0, vel: 0.45, steps: 1 });
+    } else if (k >= 0.7) {
+      if (s === 0 || s === 8 || (s === 10 && hash(vb + pal.seed) < 0.5)) out.push({ voice: 'kick', midi: 0, vel: 0.8, steps: 1 });
+      if (k >= 0.8 && (s === 4 || s === 12)) out.push({ voice: 'snare', midi: 0, vel: 0.6, steps: 1 });
+      if (s % 4 === 2) out.push({ voice: 'hat', midi: 0, vel: 0.4, steps: 1 });
     }
   }
   return out;
 }
+
+/** Most the music's intensity moves on one bar line. */
+export const MAX_INTENSITY_STEP = 0.1;
 
 /** What the music should be doing. */
 export interface MusicTarget { mode: MusicMode; act: number; intensity: number; phase: number }
@@ -231,7 +226,7 @@ export class Conductor {
   /** Beats per minute now. */
   bpm(): number {
     const p = this.palette();
-    if (this.cur.mode === 'calm' || this.cur.mode === 'silent') return p.calmBpm;
+    if (this.cur.mode === 'calm' || this.cur.mode === 'silent' || this.cur.mode === 'hush') return p.calmBpm;
     if (this.cur.mode === 'boss') return p.bpm + 4 * (this.cur.phase - 1);
     return p.bpm + 8 * clamp01(this.cur.intensity);
   }
@@ -246,13 +241,16 @@ export class Conductor {
     const barLine = this.step % 16 === 0;
     if (barLine) {
       this.bars++;
+      // Intensity moves at most MAX_INTENSITY_STEP a bar: the music follows the fight slowly.
+      const d = this.want.intensity - this.cur.intensity;
+      const intensity = this.cur.intensity + Math.max(-MAX_INTENSITY_STEP, Math.min(MAX_INTENSITY_STEP, d));
       if (this.restBars > 0) {
         this.restBars--;
-        this.cur = { ...this.want, mode: 'silent' };
+        this.cur = { ...this.want, intensity, mode: 'silent' };
       } else {
         // A new mode or act starts the loop from its first bar.
         if (this.want.mode !== this.cur.mode || this.want.act !== this.cur.act) this.step = 0;
-        this.cur = { ...this.want };
+        this.cur = { ...this.want, intensity };
       }
     }
     const notes = musicStep(this.step, this.cur.intensity, this.palette(), this.cur.mode, this.cur.phase);
@@ -298,8 +296,7 @@ export function noteSound(n: MusicNote, stepS: number, pal: Palette, intensity: 
     }
     case 'lead': {
       const dur = Math.max(0.08, n.steps * stepS * 0.95);
-      L.push(osc(pal.lead, f, f, dur, 0.09 * v, 0, 0.01, { detune: 5, hold: dur * 0.4, lp: 2000 + 2500 * pal.bright }));
-      L.push(osc('triangle', f * 2, f * 2, dur * 0.8, 0.025 * v, 0, 0.01, { detune: -6 }));
+      L.push(osc(pal.lead, f, f, dur, 0.07 * v, 0, 0.012, { detune: 5, hold: dur * 0.4, lp: 1800 + 2000 * pal.bright }));
       break;
     }
     case 'kick':

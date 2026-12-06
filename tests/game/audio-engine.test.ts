@@ -6,6 +6,7 @@ import { Audio, type AudioFrame } from '../../src/game/render/audio';
 import { SETTINGS_KEY } from '../../src/game/audio/mix';
 import { Sim } from '../../src/sim/sim';
 import type { Target } from '../../src/sim/types';
+import { normalize, STARTER, type Recipe } from '../../src/recipe/schema';
 
 interface Auto { m: string; v: number; t: number }
 class FakeParam {
@@ -91,7 +92,8 @@ describe('audio engine on a fake AudioContext', () => {
     const d = a.debug() as { voices: number; started: number; duckDb: number };
     expect(d.started).toBeGreaterThanOrEqual(7);
     expect(d.voices).toBeGreaterThan(0);
-    expect(d.duckDb).toBeLessThan(-6);
+    expect(d.duckDb).toBeLessThan(-2);
+    expect(d.duckDb).toBeGreaterThanOrEqual(-5);
     // Two shots in a row were not given the same pitch.
     const shots = made.filter((n) => n.kind === 'osc' && (n.frequency as FakeParam).autos[0]);
     const f0s = new Set(shots.map((n) => Math.round((n.frequency as FakeParam).autos[0]!.v * 10)));
@@ -182,6 +184,54 @@ describe('audio engine on a fake AudioContext', () => {
     a.unlock();
     expect(ctx.state).toBe('running');
     expect((a.debug() as { resumes: number }).resumes).toBe(1);
+  });
+
+  it('restraint under a 60-enemy storm: sounds per second stay under each category ceiling; one alert per 1.5 s; ≤ 24 layers; one quiet servo', () => {
+    const a = new Audio({ storage: store() });
+    a.unlock();
+    const ctx = FakeCtx.last!;
+    const s = sim();
+    (s as unknown as { recipe: Recipe }).recipe = normalize({ ...STARTER, emitter: { ...STARTER.emitter, rate: 15 } });
+    const kinds: Target['kind'][] = ['chaser', 'shooter', 'shield', 'swarm'];
+    for (let i = 0; i < 60; i++) s.targets.push(enemy(100 + i, kinds[i % 4]!, [Math.cos(i) * (3 + (i % 12)), 0, Math.sin(i) * (3 + (i % 12))]));
+    const SECONDS = 10;
+    let peak = 0;
+    for (let f = 0; f < SECONDS * 60; f++) {
+      ctx.currentTime += 1 / 60;
+      a.frame(1 / 60, frame(s, { enemies: 60, speed: 6 }));
+      if (f % 4 === 0) { a.onEvent({ t: 'fire', kick: 0.3 }, s); a.onEvent({ t: 'hit', target: 100 + (f % 60), pos: [2, 1, -6], damage: 12, ...(f % 40 === 0 ? { crit: true as const } : {}) }, s); }
+      const id = 100 + (f % 60);
+      a.onEvent({ t: 'enemyFire', target: id, pos: s.targets[f % 60]!.pos, count: 1 }, s); // 60 enemies, each once a second
+      if (f % 12 === 0) a.onEvent({ t: 'enemySpawn', kind: kinds[f % 4]!, pos: [5, 0, -9], target: id } as never, s);
+      if (f % 15 === 0) a.onEvent({ t: 'enemyWindup', kind: 'chaser', target: id } as never, s);
+      if (f % 20 === 0) a.onEvent({ t: 'kill', target: id, pos: [1, 0, -7] }, s);
+      if (f % 6 === 0) a.onEvent({ t: 'bounce', pos: [0, 1, -3] }, s);
+      if (f % 60 === 0) a.onEvent({ t: 'effect', kind: 'explode', pos: [4, 0, -10], radius: 4 }, s);
+      if (f % 15 === 0) a.onMove([{ t: 'step', speed01: 1 }]);
+      if (f % 20 === 0) { a.multiKill(2 + (f / 20) % 6); a.comboMilestone((f / 20) % 30); }
+      peak = Math.max(peak, (a.debug() as { layers: number }).layers);
+    }
+    const d = a.debug() as { byCat: Record<string, number>; alerts: number; loops: { servos: number } };
+    const perS = Object.fromEntries(Object.entries(d.byCat).map(([k, v]) => [k, Number((v / SECONDS).toFixed(1))]));
+    console.info('[audio] storm sounds/s by category', perS, `alerts ${d.alerts}, peak layers ${peak}`);
+    const CEIL: Record<string, number> = { fire: 16, hit: 8.5, kill: 4.5, effect: 4.5, enemy: 3.5, player: 5, step: 4.5, ui: 2, ambience: 0.5 };
+    for (const [k, v] of Object.entries(perS)) expect(v, k).toBeLessThanOrEqual(CEIL[k] ?? 0);
+    expect(perS.fire).toBeGreaterThanOrEqual(14); // the gun itself is never thinned
+    expect(d.alerts).toBeLessThanOrEqual(Math.ceil(SECONDS / 1.5));
+    expect(peak).toBeLessThanOrEqual(24);
+    expect(d.loops.servos).toBeLessThanOrEqual(1);
+  });
+
+  it('typing is quiet: soft pad only, no drums or bass; hover makes no sound', () => {
+    const a = new Audio({ storage: store() });
+    a.unlock();
+    const ctx = FakeCtx.last!;
+    const s = sim();
+    for (let i = 0; i < 600; i++) { ctx.currentTime += 1 / 60; a.frame(1 / 60, frame(s, { phase: 'typing', enemies: 0 })); }
+    expect((a.debug() as { music: { mode: string } }).music.mode).toBe('hush');
+    const before = (a.debug() as { started: number }).started;
+    a.ui('hover');
+    expect((a.debug() as { started: number }).started).toBe(before);
   });
 
   it('pickups by any kind, once per pickup even when both the feed and the sim report it', () => {
