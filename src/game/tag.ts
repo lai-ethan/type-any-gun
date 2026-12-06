@@ -101,10 +101,12 @@ export interface Tag {
     /**
      * Pixel measurement (render/measure.ts): renders the current frame off screen and reads it back. With
      * `frames`, steps that many frames (debug.frames(1, dt) each) and measures every one: the peak effect and
-     * gun cover, and the longest run (ms) of effect cover over `cap` (default 0.15).
+     * gun cover, and the longest run (ms) of effect cover over `cap` (default 0.15). Costs nothing unless called.
      */
-    measure(opts?: { frames?: number; dt?: number; alpha?: number; width?: number; cap?: number }): {
+    measure(opts?: { frames?: number; dt?: number; alpha?: number; width?: number; cap?: number; snap?: boolean | 'view' }): {
       last: FrameMeasure; series: { fx: number; view: number }[]; peakFx: number; overFxMs: number; peakView: number;
+      /** With `snap`: a JPEG data URL of the frame with the most effect cover (or gun cover, 'view'). */
+      snap?: string;
     };
     /** Gives XP / a pilot level / a chip (to the save, written) and scrap / a perk (to the run in progress). */
     grant(g: Grant): void;

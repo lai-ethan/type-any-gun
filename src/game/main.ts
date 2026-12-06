@@ -1030,20 +1030,30 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
           enemies: view.measureTargets(), cssHeight: view.renderer.domElement.clientHeight || window.innerHeight,
         }, opts.alpha ?? 0.35, opts.width ?? 160);
         const n = Math.max(0, Math.floor(opts.frames ?? 0));
-        if (n === 0) return { last: one(), series: [], peakFx: 0, overFxMs: 0, peakView: 0 };
+        // snap: this frame as a JPEG (rendered to the canvas and read in the same task, so no preserved buffer is needed).
+        const snap = (): string | undefined => {
+          if (!opts.snap) return undefined;
+          view.renderer.render(view.scene, view.camera);
+          return view.renderer.domElement.toDataURL('image/jpeg', 0.85);
+        };
+        if (n === 0) return { last: one(), series: [], peakFx: 0, overFxMs: 0, peakView: 0, snap: snap() };
         const dt = opts.dt ?? DT;
         const series: { fx: number; view: number }[] = [];
         let run = 0, overFxMs = 0, peakFx = 0, peakView = 0;
         let last = one();
+        let snapAt: string | undefined, best = -1;
         for (let i = 0; i < n; i++) {
           frames(1, dt);
           last = one();
+          // The frame with the most effect cover (or the gun's, with snap 'view') is the one snapped.
+          const score = opts.snap === 'view' ? last.view : last.fx;
+          if (opts.snap && score > best) { best = score; snapAt = snap(); }
           series.push({ fx: +last.fx.toFixed(3), view: +last.view.toFixed(3) });
           peakFx = Math.max(peakFx, last.fx); peakView = Math.max(peakView, last.view);
           run = last.fx > (opts.cap ?? 0.15) ? run + dt * 1000 : 0;
           overFxMs = Math.max(overFxMs, run);
         }
-        return { last, series, peakFx, overFxMs, peakView };
+        return { last, series, peakFx, overFxMs, peakView, snap: snapAt };
       },
       grant(g) {
         if (g.xp !== undefined || g.level !== undefined || g.chip !== undefined) { save = grantSave(save, g); persist(); }
