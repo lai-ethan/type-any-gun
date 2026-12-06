@@ -7,6 +7,8 @@ import { lookup, type Entry, type Pos } from './knowledge';
 import { infer, type InferOptions, type Reading } from './infer';
 import type { BodyPart } from './ontology';
 
+/** Verbs that, followed by "me", only ask for the weapon. */
+const ASKING = new Set(['give', 'gimme', 'make', 'build', 'get', 'craft']);
 /** Words after which a noun is something the payload wears or carries, not a payload of its own. */
 const WEARING = new Set(['wearing', 'holding', 'carrying', 'riding', 'wielding']);
 
@@ -229,6 +231,8 @@ function scan(tokens: string[], out: Parsed, opts: InferOptions, butClause: bool
       if (w === 'and' || w === 'then') clauseStart = true;
       continue;
     }
+    // "give me …", "make me …": a request, not a gift.
+    if (ASKING.has(w) && (tokens[i + 1] === 'me' || tokens[i + 1] === 'us')) { i++; continue; }
     if (w === 'my' || w === 'our') { mine = true; np.mine = true; continue; }
     if ((w === 'made' || w === 'out' || w === 'built') && (tokens[i + 1] === 'of' || tokens[i + 1] === 'from')) {
       finish(); donorMode = true; np.donorMode = true; i++; continue;

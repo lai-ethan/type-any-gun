@@ -53,6 +53,13 @@ describe('parse', () => {
     }
   });
 
+  it('"give me …" only asks for it: nothing is summoned', () => {
+    const u = understand('give me a hose that sprays warm chicken soup everywhere');
+    expect(u.delivery).toBe('stream');
+    expect(u.payloads.map((p) => p.words.noun)).toEqual(['chicken soup']);
+    expect(understand('make me a poop launcher').delivery).toBe(understand('poop launcher').delivery);
+  });
+
   it('"X but Y": Y modifies X', () => {
     const u = understand('fart spray but it is on fire');
     expect(u.payloads[0]!.props.element).toBe('fire');
