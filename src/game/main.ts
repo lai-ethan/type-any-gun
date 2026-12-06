@@ -1010,6 +1010,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
       },
       headZones(on) { view.setHeadZones(on); },
       view(v) { debugView = v ? [v[0], v[1], v[2], v[3], v[4]] : null; },
+      glare() { const g = fx.glare; return { strong: g.last.strong, worst: g.last.worst, cuts: g.cuts }; },
       grant(g) {
         if (g.xp !== undefined || g.level !== undefined || g.chip !== undefined) { save = grantSave(save, g); persist(); }
         if (g.scrap !== undefined || g.perk !== undefined) run.debugGrant(g);

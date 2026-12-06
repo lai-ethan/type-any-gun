@@ -113,6 +113,7 @@ export class MatterFx {
     this.puddleMesh = new THREE.InstancedMesh(puddleGeometry(), new THREE.MeshLambertMaterial({
       transparent: true, opacity: 0.88, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
     }), PUDDLES);
+    this.puddleMesh.userData.noGlare = true; // a floor mark, not glare (glare.ts)
     this.cloudMesh = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshLambertMaterial({
       transparent: true, opacity: 0.42, depthWrite: false, flatShading: true,
     }), CLOUDS * PUFFS_PER_CLOUD);

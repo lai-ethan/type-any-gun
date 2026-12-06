@@ -327,6 +327,8 @@ export class Fx {
     for (let i = 0; i < DECALS; i++) { this.decals.setMatrixAt(i, this.zeroM); this.decalMat4.push(new THREE.Matrix4()); }
     this.decals.frustumCulled = false;
     this.decals.renderOrder = 1;
+    // A mark on a surface is not glare (glare.ts): measured as a sphere it would claim the whole screen and take the blast's cut.
+    this.decals.userData.noGlare = true;
     scene.add(this.decals);
 
     const hole = canvasTexture((c, s) => {
@@ -356,6 +358,7 @@ export class Fx {
     this.holes.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     for (let i = 0; i < HOLES; i++) { this.holes.setMatrixAt(i, this.zeroM); this.holeMat4.push(new THREE.Matrix4()); }
     this.holes.frustumCulled = false;
+    this.holes.userData.noGlare = true;
     this.holes.renderOrder = 1;
     scene.add(this.holes);
 

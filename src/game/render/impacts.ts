@@ -142,6 +142,7 @@ export class ImpactFx {
       for (let i = 0; i < DECALS_PER_KIND; i++) { mesh.setMatrixAt(i, this.zero); mats.push(new THREE.Matrix4()); }
       mesh.frustumCulled = false;
       mesh.renderOrder = 1;
+      mesh.userData.noGlare = true; // a surface mark, not glare (glare.ts)
       scene.add(mesh);
       this.decals.set(kind, { mesh, pool: new DecalPool(DECALS_PER_KIND), mats, shown: new Uint8Array(DECALS_PER_KIND) });
     }

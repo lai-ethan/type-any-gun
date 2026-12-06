@@ -134,6 +134,36 @@ describe('explosions and clouds never blind', () => {
     expect(worst).toBeLessThanOrEqual(GLARE.maxCover + 1e-6);
   });
 
+  it('a blast on the floor a few metres ahead stays under the cap: its scorch mark does not take the budget', async () => {
+    const { Fx } = await import('../../../src/game/render/fx');
+    const { scene, camera, muzzle } = stage();
+    // An arena: scorch marks and holes land on its floor (fx.impact), right under the eye.
+    scene.userData.arena = { bounds: { min: [-30, 0, -30], max: [30, 10, 30] }, solids: [] };
+    camera.rotation.x = -0.45; // looking down at it
+    scene.updateMatrixWorld(true);
+    const fx = new Fx(scene, camera);
+    fx.setGun({ ...LOOK, name: 'Rocket Launcher' }, emitter('single', 0.8, 1), muzzle, 45, { rules: [] });
+    const worst = run(fx, scene, camera, 90, (i) => {
+      if (i % 30 === 0) fx.onEvent({ t: 'effect', kind: 'explode', pos: [0, 0.05, -1.5 - (i / 30) * 1.5], radius: 4 });
+    });
+    expect(worst).toBeLessThanOrEqual(GLARE.maxCover + 1e-6);
+  });
+
+  it('surface marks (scorches, bullet holes, splats) are not glare: they never take the cut budget from a blast', async () => {
+    const { Fx } = await import('../../../src/game/render/fx');
+    const { scene, camera } = stage();
+    new Fx(scene, camera);
+    let marks = 0;
+    scene.traverse((o) => {
+      const m = (o as THREE.Mesh).material as THREE.Material | undefined;
+      if ((o as THREE.InstancedMesh).isInstancedMesh && m && !Array.isArray(m) && m.polygonOffset) {
+        marks++;
+        expect(o.userData.noGlare).toBe(true);
+      }
+    });
+    expect(marks).toBeGreaterThanOrEqual(3);
+  });
+
   it('a gas cloud the player stands in is a thin haze, never opaque', async () => {
     const { Fx } = await import('../../../src/game/render/fx');
     const { scene, camera, muzzle } = stage();
