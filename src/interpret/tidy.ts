@@ -10,6 +10,7 @@
 //   - a party gun is a light hitter ("confetti cannon"); mines thrown out fly out.
 import { LIMITS, normalize, type Recipe, type Rule } from '../recipe/schema';
 import { fx } from './lexicon';
+import { signatureIn } from './signatures';
 import type { MatchDetail } from './matcher';
 
 /**
@@ -60,6 +61,73 @@ async function nested<T>(f: () => Promise<T>): Promise<T> {
   try { return await f(); } finally { depth--; }
 }
 
+/**
+ * Coordinator ruling (round 4): a typed object brings its look plus at most ONE effect of its own, and only an
+ * intrinsic, obvious one: fire things burn, ice things freeze, sticky things glue, heavy things knock back, sharp
+ * things bleed, electric things shock, poison and goo things poison or leave goo, bombs explode. A signature
+ * (signatures.ts: a poop launcher, a landmine) is the one exception: its own effects are its nature.
+ */
+export const INTRINSIC_MAX = 1;
+/**
+ * The statuses the judge saw things bring unasked, and the words that make each one the thing's obvious nature
+ * (fire things burn, ice things freeze, sticky things glue, heavy things knock back ...). A thing keeps at most
+ * INTRINSIC_MAX of these; its other effects (a bomb's blast, a saw's bleed, a cluster's bomblets) are its nature.
+ */
+const HEAVY_RE = /\b(?:heavy|anvils?|bricks?|boulders?|rocks?|stones?|hammers?|dinosaurs?|dino|t ?rex|pianos?|fridges?|refrigerators?|cars?|trucks?|wrecking|bowling balls?|safes?|cannon ?balls?|meteors?|elephants?|sumo|whales?|sinks?|gorillas?|bulls?|rams?|hippos?|rhinos?|boots?|kicks?|fists?|punch\w*|shouts?|yell\w*|roar\w*|scream\w*|sound ?waves?|knock\w*|shove\w*|push\w*|blasts?|gusts?|wind|hair ?dryers?|fans?|leaf ?blowers?)\b/i;
+const STATUS: Readonly<Record<string, RegExp>> = {
+  push: HEAVY_RE,
+  knockDown: HEAVY_RE,
+  freeze: /\b(?:ice|icy|frost\w*|freez\w*|snow\w*|cold|fridges?|refrigerators?|frozen|glacier|yetis?|penguins?|polar|popsicles?|blizzard|winter|cryo\w*)\b/i,
+  glue: /\b(?:sticky|stick\w*|glue\w*|goo\w*|slim\w*|honey|gum|tar|syrup|webs?|spider\w*|poop|poo|dung|jam|sap|mucus|snot|boogers?|spit\w*)\b/i,
+  blind: /\b(?:blind\w*|flash\w*|disco|sun|camera|glitter|sand|pepper ?spray|strobe|light ?bulbs?|lasers? pointer)\b/i,
+  confetti: /\b(?:confetti|party|celebrat\w*|birthday|pi[nñ]atas?|unicorns?|streamers?|parade)\b/i,
+  critter: /\b(?:swarm\w*|bees|wasps|hornets|rats|mice|spiders|ants|critters?|chickens|frogs|bugs|insects|locusts|bats|snakes|piranhas)\b/i,
+  heal: /\b(?:heal\w*|medic\w*|bandages?|potions?|health\w*|first aid|herbs?|life|vitamins?|doctor|nurse)\b/i,
+  charm: /\b(?:love\w*|hearts?|charm\w*|cupid|flowers?|roses?|valentine|kiss\w*)\b/i,
+  mark: /\b(?:mark\w*|targets?|paint\w*|tag\w*|emails?|mail|letters?|spot\w*|dogs?|puppy|bites?)\b/i,
+  fear: /\b(?:scar\w*|fear\w*|ghosts?|skulls?|horror|yell\w*|scream\w*|roar\w*|shout\w*|howl\w*|dogs?|bark\w*|clowns?|spooky|haunted)\b/i,
+  stunDance: /\b(?:disco|danc\w*|music\w*|boogie|groov\w*|trombones?|guitars?|songs?|sing\w*|tunes?|stun\w*)\b/i,
+  reveal: /\b(?:reveal\w*|radar|sonar|x[- ]?ray|eyes?|eyeballs?|see\w*|scan\w*)\b/i,
+  launchEnemy: /\b(?:aliens?|ufos?|launch\w*|tornado\w*|geysers?|abduct\w*|yeet\w*)\b/i,
+  dropPickup: /\b(?:money|cash|dollars?|coins?|loot|pi[nñ]atas?|treasure|gold)\b/i,
+  burn: /\b(?:fire\w*|fiery|flam\w*|lava|burn\w*|hot|toasters?|dragons?|sun|torch\w*|candles?|magma|volcan\w*|chil(?:i|li)\w*|peppers?|embers?|blaz\w*|inferno|ovens?|matches|phoenix|hell\w*|molten|campfire|molotovs?|fireworks?|napalm|thermite|incendiar\w*|lasers?|saws?|chainsaws?|buzzsaws?|meteors?|rockets?)\b/i,
+  shock: /\b(?:electr\w*|shock\w*|zap\w*|lightning|thunder\w*|robots?|batter(?:y|ies)|tesla|sparks?|volt\w*|eels?|taser|plasma|storm\w*)\b/i,
+  summonPet: /\b(?:pets?|companions?|summon\w*|follow\w*|buddy|sidekicks?|tame\w*|fetch\w*|loyal)\b/i,
+  slowEnemies: /\b(?:spaghetti|noodles?|pasta|macaroni|tangl\w*|webs?|tar|mud|honey|syrup|slow\w*|quicksand|molasses|poop|stink\w*|glue)\b/i,
+};
+/** Words that ask for a status outright (kept past INTRINSIC_MAX): a shout scares and shoves. */
+const EXPLICIT: Readonly<Record<string, RegExp>> = {
+  fear: /\b(?:scar\w*|fear\w*|frighten\w*|terrif\w*|spook\w*|shout\w*|yell\w*|scream\w*|roar\w*|howl\w*)\b/i,
+  push: /\b(?:push\w*|knock\w*|shov\w*|blow\w* (?:away|back)|shout\w*|yell\w*|scream\w*|roar\w*|kick\w*|punch\w*)\b/i,
+  knockDown: /\b(?:knock\w*|kick\w*|trip\w*|topple\w*)\b/i,
+  freeze: /\b(?:freez\w*|frozen|ice|icy|frost\w*)\b/i,
+  blind: /\bblind\w*\b/i, heal: /\bheal\w*\b/i, charm: /\bcharm\w*\b/i, glue: /\b(?:glue\w*|stick\w*|sticky)\b/i,
+  stunDance: /\b(?:danc\w*|stun\w*)\b/i, slowEnemies: /\bslow\w*\b/i, mark: /\bmark\w*\b/i, confetti: /\bconfetti\b/i,
+};
+/** Flights a thing may bring only when the words ask for them, or when they are the thing's nature. */
+const ASKED_FLIGHT: Readonly<Record<string, RegExp>> = {
+  homing: /\b(?:hom\w*|stars?|seek\w*|track\w*|guid\w*|lock\w*|heat|chas\w*|follow\w*|smart|missiles?|rockets?|birds?|bees?|wasps?|hornets?|bats?|drones?|chickens?|cats?|dogs?|ghosts?|spirits?|souls?|eagles?|hawks?|owls?|pigeons?|crows?|fireflies|fairies|fairy|magic)\b/i,
+  bouncing: /\b(?:\w*saws?|bounc\w*|ricochet\w*|boing\w*|balls?|discs?|disks?|coins?|saws?|blades?|frisbees?|pinballs?|chakrams?|mirrors?|rubber balls?|tennis|basketballs?|super ?balls?|springs?|jelly|slime)\b/i,
+};
+
+/**
+ * Coordinator ruling (round 4): a typed object brings its look plus at most ONE unasked status, and only one
+ * that is obviously its nature (STATUS); no homing or bounce unless asked or obvious (ASKED_FLIGHT). A signature
+ * (signatures.ts: a poop launcher, a landmine) keeps its own.
+ */
+export function intrinsicOnly(r: Recipe, text: string): Recipe {
+  const ws = text.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter(Boolean);
+  if (signatureIn(ws) ?? signatureIn(ws.map((w) => w.replace(/s$/, '')))) return r;
+  const things = r.rules.filter((x) => x.of === 'thing');
+  const thingy = things.length > 0 || r.projectile.model !== undefined || (r.projectile.glyph ?? '') !== '';
+  if (!thingy) return r;
+  const statuses = [...new Set(things.map((x) => x.effect.kind).filter((k) => k in STATUS))];
+  const keep = new Set([...statuses.filter((k) => STATUS[k]!.test(text)).slice(0, INTRINSIC_MAX), ...statuses.filter((k) => EXPLICIT[k]?.test(text))]);
+  const rules = r.rules.filter((x) => x.of !== 'thing' || !(x.effect.kind in STATUS) || keep.has(x.effect.kind));
+  const flight = r.projectile.flight.filter((f) => !(f in ASKED_FLIGHT) || ASKED_FLIGHT[f]!.test(text));
+  return { ...r, rules, projectile: { ...r.projectile, flight: flight.length > 0 ? flight : ['straight'] } };
+}
+
 /** The thing's own effects, trimmed (see the header). Typed effects and the weapon's own are kept. */
 export function trimThingRules(rules: readonly Rule[], text = ''): Rule[] {
   const typed = rules.some((r) => r.of === undefined);
@@ -107,6 +175,9 @@ export async function tidyNew(text: string, d: MatchDetail, read: Read): Promise
     }
     r = { ...r, rules };
   }
+
+  // One intrinsic effect per typed object (the ruling above).
+  if (depth === 0) r = intrinsicOnly(r, t);
 
   // A drone on its own is a drone that fights for you ("shoots drones" stays a drone shot).
   if (DRONE_RE.test(t) && !r.rules.some((x) => x.effect.kind === 'summonDrone') && r.rules.length < LIMITS.maxRules) {

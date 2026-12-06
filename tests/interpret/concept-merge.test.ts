@@ -102,7 +102,8 @@ describe('precedence: explicit words beat inferred ones', () => {
     expect(r.emitter.kind).toBe(plain.recipe.emitter.kind);
     expect(r.emitter.count).toBe(plain.recipe.emitter.count);
     expect(r.look.name).toBe(plain.recipe.look.name);
-    expect(r.rules.length).toBeGreaterThan(plain.recipe.rules.length);
+    // Round-4 ruling: the payload brings its look and only obvious behaviour (cats chase: homing), no unasked status.
+    expect(r.projectile.flight).toContain('homing');
     expect(parseModel(r.projectile.model)?.alive).toBe(true);
   });
 
@@ -184,7 +185,8 @@ describe('edits go through the concept engine too', () => {
     const r = await matchRecipe("now it's a cat", { previous: pistol });
     expect(r.emitter.kind).toBe(pistol.emitter.kind);
     expect(parseModel(r.projectile.model)?.shape).toBe('creature');
-    expect(r.rules.length).toBeGreaterThan(0);
+    // Round-4 ruling: a cat brings its look and what it obviously does (it chases: homing), no unasked status.
+    expect(r.projectile.flight).toContain('homing');
     // The typed thing heads the name (A4).
     expect(r.look.name).toBe('Cat Pistol');
   });

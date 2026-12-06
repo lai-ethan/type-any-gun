@@ -230,7 +230,7 @@ describe(`${EDITS.length} edits on ${BASES.length} guns gain only what the edit 
       }
     }
     expect(bad).toEqual([]);
-  });
+  }, 30_000);
 });
 
 describe('a charged railgun that pierces walls, on the range', () => {

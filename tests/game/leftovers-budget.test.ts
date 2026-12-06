@@ -196,3 +196,52 @@ describe('panel honesty: one row per phrase, the real base, no phantom guesses',
     if (dog) expect(Number(dog.cost.replace(/[+−]/, ''))).toBeGreaterThan(10);
   });
 });
+
+describe('round-4 ruling C: a typed object brings its look and at most one obvious status', () => {
+  const kindsOf = async (t: string, prev?: string) => {
+    const p = prev ? (await interpret(prev, undefined, {})).recipe : undefined;
+    const r = (await interpret(t, p, {})).recipe;
+    return { r, kinds: r.rules.map((x) => x.effect.kind), flight: r.projectile.flight };
+  };
+  it.each([
+    ['toaster', ['push'], ['burn']],
+    ['rubber duck', ['push', 'blind'], []],
+    ['pizza', ['heal', 'glue'], []],
+    ['sock', ['push'], []],
+    ['slingshot', ['push'], []],
+    ['lava lamp', ['confetti', 'reveal'], []],
+  ] as const)('%s: none of %j', async (t, banned, kept) => {
+    const { kinds, flight } = await kindsOf(t);
+    for (const b of banned) expect(kinds).not.toContain(b);
+    for (const k of kept) expect(kinds).toContain(k);
+    if (t === 'rubber duck') { expect(flight).not.toContain('bouncing'); expect(flight).not.toContain('homing'); }
+  });
+  it('trombone: not stun dance and push together', async () => {
+    const { kinds } = await kindsOf('trombone');
+    expect(kinds.includes('stunDance') && kinds.includes('push')).toBe(false);
+  });
+  it('"make it a banana": no freeze, no push', async () => {
+    const { kinds } = await kindsOf('make it a banana', 'pistol');
+    expect(kinds).not.toContain('freeze');
+    expect(kinds).not.toContain('push');
+  });
+});
+
+describe('round-4 ruling D: "make it a X" replaces the thing', () => {
+  it('pistol → shark → sword: no shark left in name, rules or companion; "make it explode" keeps Sword', async () => {
+    let r = (await interpret('pistol', undefined, {})).recipe;
+    r = (await interpret('make it a shark', r, {})).recipe;
+    r = (await interpret('make it a sword', r, {})).recipe;
+    expect(r.look.name).not.toMatch(/Shark|Marking|Pistol/);
+    expect(r.rules.some((x) => x.effect.kind === 'mark' || x.effect.kind === 'summonPet')).toBe(false);
+    r = (await interpret('make it explode', r, {})).recipe;
+    expect(r.look.name).toMatch(/Sword/);
+  });
+  it('rubber duck → toaster: "Toaster", no "Rubber"', async () => {
+    let r = (await interpret('pistol', undefined, {})).recipe;
+    r = (await interpret('turn it into a rubber duck', r, {})).recipe;
+    r = (await interpret('make it a toaster', r, {})).recipe;
+    expect(r.look.name).not.toMatch(/Rubber|Duck/);
+    expect(r.look.name).toMatch(/Toaster/);
+  });
+});

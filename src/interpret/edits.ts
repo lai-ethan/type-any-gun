@@ -17,6 +17,7 @@ import { describe } from '../recipe/describe';
 import { encodeModel, parseModel } from '../recipe/model';
 import { LIMITS, normalize, type EffectKind, type Emitter, type Flight, type Recipe, type Rule } from '../recipe/schema';
 import { ARCHETYPES, fx } from './lexicon';
+import { intrinsicOnly } from './tidy';
 import { EFFECT_ADJ, FLIGHT_ADJ, KIND_NOUN, singular } from './name';
 import type { MatchDetail, MatchOptions } from './matcher';
 
@@ -390,7 +391,48 @@ function replaceWhatIsNamed(before: Recipe, edited: Recipe, fresh: MatchDetail, 
       look: { ...r.look, primary: f.look.primary, secondary: f.look.secondary, ...(f.look.trail ? { trail: f.look.trail } : {}), ...(f.look.impact ? { impact: f.look.impact } : {}) },
     });
   }
+  // "make it a X" replaces the thing fully (round-4 ruling D): the old thing's rules, companions, model and way of
+  // flying go; the new thing brings its look and only its one obvious status (tidy.ts intrinsicOnly).
+  if (replacesThing(before, fresh, text, stack)) {
+    const fi = intrinsicOnly(f, text);
+    const key = (x: Rule) => `${x.trigger}:${x.effect.kind}`;
+    const oldThing = new Set(before.rules.filter((x) => x.of === 'thing').map(key));
+    const newThing = new Set(fi.rules.filter((x) => x.of === 'thing').map(key));
+    const freshAll = new Set(f.rules.filter((x) => x.of === 'thing').map(key));
+    const wasThing = before.projectile.model !== undefined || (before.projectile.glyph ?? '') !== '';
+    // The old thing's statuses go (the matcher's lexicon does not tag them), and the new thing's only as intrinsicOnly allows.
+    const allowed = new Set(intrinsicOnly({ ...r, rules: r.rules.map((x) => ({ ...x, of: 'thing' as const })) }, text).rules.map(key));
+    const rules = r.rules.filter((x) => {
+      if (newThing.has(key(x))) return true;
+      if (oldThing.has(key(x)) || freshAll.has(key(x))) return false;
+      if (!THING_STATUS.has(x.effect.kind)) return true;
+      const old = before.rules.some((y) => key(y) === key(x));
+      return old ? !wasThing : allowed.has(key(x));
+    });
+    const thingFlights = new Set(['homing', 'bouncing', 'boomerang', 'orbiting']);
+    const flight = [...new Set([...r.projectile.flight.filter((x) => !thingFlights.has(x) || fi.projectile.flight.includes(x)
+      || (!wasThing && before.projectile.flight.includes(x))), ...fi.projectile.flight])].filter((x) => x !== 'straight');
+    r = normalize({
+      ...r, rules,
+      projectile: { ...r.projectile, flight: flight.length > 0 ? flight : ['straight'],
+        ...(freshThing ? { shape: f.projectile.shape, glyph: f.projectile.glyph, model: f.projectile.model } : { shape: 'sphere', glyph: '', model: undefined }) },
+    });
+  }
   return r;
+}
+
+/** Statuses a thing brings (the old thing's go with it when it is replaced). */
+const THING_STATUS: ReadonlySet<string> = new Set(['mark', 'fear', 'charm', 'blind', 'confetti', 'critter', 'stunDance', 'reveal', 'launchEnemy',
+  'push', 'knockDown', 'freeze', 'glue', 'heal', 'burn', 'shock', 'poison', 'leech', 'eat', 'slowEnemies', 'dropPickup',
+  'summonPet', 'summonDrone', 'summonTurret', 'summonOrbs', 'summonDecoy']);
+
+/** "make it a shark", "turn it into a sword", "now it's a banana": the typed thing (or weapon) replaces the gun's thing. */
+function replacesThing(before: Recipe, fresh: MatchDetail, text: string, stack = STACK_RE.test(text) && !/\b(?:make|turn|instead|now)\b/.test(text)): boolean {
+  const f = fresh.recipe;
+  const freshThing = f.projectile.model !== undefined || f.projectile.shape === 'glyph';
+  const wasThing = before.projectile.model !== undefined || (before.projectile.glyph ?? '') !== '' || before.rules.some((x) => x.of === 'thing');
+  // A made-up word ("make it blorpy") is a guess, not a thing named: it does not replace anything.
+  return IS_RE.test(text.trim()) && !stack && fresh.seeded === undefined && (freshThing || (fresh.archetypeFound && wasThing));
 }
 
 /** The name after an edit (see the header). */
@@ -405,7 +447,12 @@ function nameAfter(prev: Recipe, out: Recipe, d: MatchDetail, restText: string):
   } else if (thingNamed) {
     const thing = thingWords(restText.split(/,\s*/).find((c) => /\b(?:make|turn|into|shoots?|fires?|instead|now)\b/.test(c)) ?? restText);
     const agentWord = head.at(-1)!;
-    if (thing.length > 0) {
+    const prevThing = prev.projectile.model !== undefined || (prev.projectile.glyph ?? '') !== '';
+    const weapon = ARCHETYPES.some((a) => a.phrases.includes(agentWord.toLowerCase())) ? [agentWord] : [];
+    if (thing.length > 0 && prevThing && IS_RE.test(restText.trim())) {
+      // A thing replaced: the old thing leaves the name; the weapon noun stays only while it still fires that way.
+      newHead = out.emitter.kind !== prev.emitter.kind ? thing.map(cap) : [...thing.map(cap), ...weapon.map(cap)];
+    } else if (thing.length > 0) {
       newHead = AGENTS.has(agentWord.toLowerCase()) ? [...thing.map(cap), cap(agentWord)]
         : NOUN_PHRASES.has(head.join(' ').toLowerCase()) ? [...thing.map(cap), ...head.slice(-1)] : [...thing.map(cap), ...head];
     }
@@ -425,7 +472,10 @@ function nameAfter(prev: Recipe, out: Recipe, d: MatchDetail, restText: string):
   if (newHead.length === 0) newHead = ['Gun'];
   // A thing brings its own way of flying; its name says the thing, not the flight ("Bee Pistol", not "Homing Bee Pistol").
   const fresh = newMods(prev, out).filter((w) => !thingNamed || !Object.values(FLIGHT_ADJ).includes(w));
-  const kept = keptMods(mods, out).filter((w) => !COUNT_PREFIX.has(w.toLowerCase()) || out.emitter.count > 1);
+  // A replaced thing takes its own words with it ("Rubber Duck" → "Toaster", not "Rubber Toaster").
+  const replaced = thingNamed && (prev.projectile.model !== undefined || (prev.projectile.glyph ?? '') !== '') && IS_RE.test(restText.trim());
+  const adj = new Set([...Object.values(EFFECT_ADJ), ...Object.values(FLIGHT_ADJ)].map((w) => String(w).toLowerCase()));
+  const kept = keptMods(mods, out).filter((w) => !replaced || adj.has(w.toLowerCase())).filter((w) => !COUNT_PREFIX.has(w.toLowerCase()) || out.emitter.count > 1);
   const name = composeName([...fresh, ...kept], newHead);
   return name || prev.look.name;
 }

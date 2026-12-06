@@ -210,7 +210,8 @@ describe('review findings, each as its own prompt', () => {
   ])('%s has a behaviour of its own (%s)', async (text, flight) => {
     const r = await matchRecipe(text);
     expect(r.projectile.flight).toContain(flight);
-    expect(r.rules.length).toBeGreaterThan(0);
+    // Round-4 ruling: no unasked status; a cat's behaviour is its chase (rules only where the words or nature give one).
+    if (text !== 'a cat') expect(r.rules.length).toBeGreaterThan(0);
   });
 
   it('concept nouns: rainbow splits, the banana that yells scares, spaghetti slows', async () => {
