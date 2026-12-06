@@ -87,6 +87,29 @@ describe('orbiters and boomerangs', () => {
   });
 });
 
+describe('effect sentences in edits', () => {
+  it.each([
+    ['add a freezing slow effect to every hit', ['freeze', 'slowEnemies']],
+    ['make every hit freeze', ['freeze']],
+    ['add a burning effect to every shot', ['burn']],
+    ['add a poison effect to every hit', ['poison']],
+    ['add a shock effect on hit', ['shock']],
+    ['add a slowing effect', ['slowEnemies']],
+  ] as const)('"%s" on a pistol adds exactly its effects on hit, nothing guessed', async (t, want) => {
+    const p = await read('pistol');
+    const res = await interpret(t, p, {});
+    expect(res.recipe.rules.map((x) => `${x.trigger}:${x.effect.kind}`).sort()).toEqual(want.map((k) => `onHit:${k}`).sort());
+    expect((res.readback ?? []).some((s) => s.status === 'guess')).toBe(false);
+    expect(res.recipe.projectile.speed).toBe(p.projectile.speed);
+  });
+  it('"slow shots" is still about the shots', async () => {
+    const p = await read('pistol');
+    const r = await read('slow shots', p);
+    expect(r.projectile.speed).toBeLessThan(p.projectile.speed);
+    expect(kinds(r)).not.toContain('slowEnemies');
+  });
+});
+
 describe('ricochet and bounces', () => {
   it('the typed number is the number of bounces, and "twice" is not a split', async () => {
     expect((await read('bounces 3 times')).projectile.bounces).toBe(3);

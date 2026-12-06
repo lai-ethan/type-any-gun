@@ -21,7 +21,7 @@ import { SYNONYMS, buildIndex, correctTypo, guessFor, readWord, stems } from './
 import { CLASS_BOUNDS } from '../balance/classes';
 import { NAMER_WORDS, shortName, singular, type NameParts } from './name';
 import { applyStats, readStats, type StatChange } from './stats';
-import { mechanicsOf, meleeBody, onlyFiller as onlyMechanicFiller } from './mechanics';
+import { mechanicsOf, meleeBody, onlyFiller as onlyMechanicFiller, plainEffects } from './mechanics';
 
 export { LEXICON, NAMER_WORDS };
 
@@ -750,7 +750,9 @@ let editLayer: Promise<typeof import('./edits')> | undefined;
  * matchRecipe plus what was understood: whether a weapon noun was found and the word coverage. Never throws.
  * The concept engine (concepts/) reads what the words MEAN as well; explicit mechanic words still win (concept.ts).
  */
-export async function matchDetailed(text: string, opts: MatchOptions = {}): Promise<MatchDetail> {
+export async function matchDetailed(text0: string, opts: MatchOptions = {}): Promise<MatchDetail> {
+  // "add a freezing slow effect to every hit": the effect sentence's frame words made plain (mechanics.ts plainEffects).
+  const text = typeof text0 === 'string' ? plainEffects(text0) : text0;
   // Mechanic phrases (mechanics.ts) are read exactly: the rest of the text is read as usual, then they are set.
   const m = typeof text === 'string' ? mechanicsOf(text, isWeaponWord, opts.previous !== undefined || opts.plainEdit === true) : undefined;
   if (!m) { const d0 = await matchCore(text, opts); const mb = meleeBody(d0.recipe); return mb === d0.recipe ? d0 : { ...d0, recipe: mb }; }

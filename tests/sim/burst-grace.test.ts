@@ -62,4 +62,24 @@ describe('burst grace on incoming damage', () => {
     while (s.player.pips > 0 && t < 30) { s.step(IDLE); t += DT; }
     expect(t).toBeGreaterThanOrEqual(8);
   });
+
+  it('an elite room in Act I terms (an elite and four foes on the player) still loses at most 2 pips in any 4 s', () => {
+    const s = sim();
+    worldOf(s).tune.burstPips = 2;
+    worldOf(s).tune.burstWindowS = 4;
+    spawnEnemy(s, 'chaser', [0, 0, -1.2], 1, 'elite');
+    for (let i = 0; i < 2; i++) spawnEnemy(s, 'chaser', [Math.cos(i * 2) * 1.5, 0, Math.sin(i * 2) * 1.5], 1);
+    for (let i = 0; i < 2; i++) spawnEnemy(s, 'shooter', [Math.cos(i * 2 + 1) * 8, 0, Math.sin(i * 2 + 1) * 8], 1);
+    const lost: number[] = [];
+    let t = 0;
+    while (s.player.pips > 0 && t < 30) {
+      const before = s.player.pips;
+      s.step(IDLE);
+      t += DT;
+      for (let k = 0; k < before - s.player.pips; k++) lost.push(s.time);
+    }
+    expect(worstWindow(lost, 4)).toBeLessThanOrEqual(2);
+    // Five pips cannot go in under about 8 s however hard the room hits.
+    expect(t).toBeGreaterThanOrEqual(8);
+  });
 });

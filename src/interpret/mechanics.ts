@@ -124,12 +124,17 @@ function orbit(t: string, armed: boolean): { rest: string; apply: Apply } | unde
 
 // ── A thrown boomerang ───────────────────────────────────────────────────────
 const BOOMERANG = /\bboomerangs?\b/;
+/** A yo-yo is thrown and comes back the same way, on a short string. */
+const YOYO = /\byo-? ?yos?\b/;
 /** A boomerang is a single throw that flies out about 17 m in an arc and back (sim flight.ts): slower than a bullet so it reads. */
 export const BOOMERANG_SPEED = 22;
 export const BOOMERANG_LIFE_S = 1.6;
+/** A yo-yo's string is shorter: about 11 m out. */
+export const YOYO_LIFE_S = 1;
 
 function boomerang(t: string, orbits: boolean, armed: boolean): { rest: string; apply: Apply } | undefined {
-  if (orbits || !BOOMERANG.test(t) || armed) return undefined;
+  const yoyo = YOYO.test(t);
+  if (orbits || !(BOOMERANG.test(t) || yoyo) || armed) return undefined;
   return {
     rest: t,
     apply: (r) => {
@@ -138,8 +143,10 @@ function boomerang(t: string, orbits: boolean, armed: boolean): { rest: string; 
       return {
         ...r,
         emitter: { ...r.emitter, kind: 'single', count: 1, spreadDeg: 0, rate: Math.min(r.emitter.rate, 1.5), chargeS: 0 },
-        projectile: { ...p, speed: BOOMERANG_SPEED, lifeS: BOOMERANG_LIFE_S, gravity: 0, size: Math.max(p.size, 0.3), damage: Math.max(p.damage, 22),
-          thing: 'boomerang', model: undefined, shape: 'disc' },
+        projectile: yoyo
+          ? { ...p, speed: BOOMERANG_SPEED, lifeS: YOYO_LIFE_S, gravity: 0, size: Math.max(p.size, 0.25), damage: Math.max(p.damage, 18) }
+          : { ...p, speed: BOOMERANG_SPEED, lifeS: BOOMERANG_LIFE_S, gravity: 0, size: Math.max(p.size, 0.3), damage: Math.max(p.damage, 22),
+            thing: 'boomerang', model: undefined, shape: 'disc' },
         look: { ...r.look, hold: 'hands', name: r.look.name.replace(/\s*\bGun\b/, '').trim() || 'Boomerang' },
       };
     },
@@ -221,6 +228,21 @@ function spear(t: string, armed: boolean): { rest: string; apply: Apply } | unde
   };
 }
 
+// ── Pulled to me ─────────────────────────────────────────────────────────────
+const PULL_TO_ME = /\b(?:pull|pulls|pulling|yank|yanks|drag|drags|reel|reels|hook|hooks)(?: (?:in|back))? (?:enemies|them|targets|foes|it|things|the enemy)(?: (?:in|back))? (?:to|towards|toward|over to|at) (?:me|you|the player)\b/;
+
+/** "a grappling hook that pulls enemies to me": the enemy comes to the player; the player is not pulled anywhere. */
+function pullToMe(t: string): { rest: string; apply: Apply } | undefined {
+  if (!PULL_TO_ME.test(t)) return undefined;
+  return {
+    rest: t,
+    apply: (r, prev) => {
+      const out = dropNew(r, prev, (x) => x.effect.kind === 'grapple');
+      return out.rules.some((x) => x.effect.kind === 'pull') ? out : { ...out, rules: [...out.rules, fx('pull', 'onHit', { power: 0.6, radius: 4 })] };
+    },
+  };
+}
+
 /** What a melee weapon is held as, when its reading left it a pistol body. */
 function meleeBody(r: Recipe): Recipe {
   if (r.emitter.kind !== 'melee' || r.look.body !== 'pistol') return r;
@@ -252,10 +274,35 @@ export function mechanicsOf(text: string, weapon: (w: string) => boolean = () =>
   take(bayonet(rest));
   take(between(rest));
   take(bounces(rest));
+  take(pullToMe(rest));
   take(spear(rest, armedBy(/^(?:spears?|pikes?|lances?|tridents?|halberds?|naginata|polearm)$/)));
   if (steps.length === 0) return undefined;
   rest = rest.replace(/\s+/g, ' ').replace(/^\s*(?:that|which|and|with|to)\b/, ' ').replace(/\b(?:that|which|and|with|to|a|an|the)\s*$/, ' ').trim();
   return { rest, apply: (r, prev) => meleeBody(steps.reduce((acc, f) => f(acc, prev), r)) };
+}
+
+// ── Effect sentences ─────────────────────────────────────────────────────────
+// "add a freezing slow effect to every hit": "effect" is a frame word (not a thing to guess at), "to
+// every hit" is on hit, and "slow" said of an effect slows enemies (not the shots).
+const EFFECT_WORDS = /\b(?:freez\w*|frozen|ice|icy|chill\w*|burn\w*|fire|fiery|flam\w*|poison\w*|toxic|venom\w*|shock\w*|electr\w*|stun\w*|bleed\w*|explo\w*|lightning|knock\w*|push\w*|pull\w*|heal\w*|vampir\w*|acid\w*|slow\w*|blind\w*|confus\w*|charm\w*|weak\w*|mark\w*|curse\w*)\b/i;
+const EFFECT_FRAME = /\beffects?\b|\b(?:every|each|on|per) (?:hit|shot|bullet)s?\b/i;
+
+/** What "slow" says of the gun itself when it comes before one of these: slow shots, a slow fire rate, a slow gun. */
+const SLOW_THING = String.raw`(?:shots?|bullets?|projectiles?|rockets?|missiles?|grenades?|arrows?|bolts?|balls?|orbs?|lasers?|beams?|fire|firing|rate|reload\w*|moving|motion|speed|guns?|pistols?|rifles?|cannons?|launchers?|shooting|swings?|but)`;
+const EFFECT_NEAR_SLOW = new RegExp(String.raw`\b(?:freez\w*|frozen|ic[ey]|chill\w*|burn\w*|poison\w*|shock\w*|stun\w*|electr\w*|sticky|glue)\b(?: \w+)? slow\b|\bslow (?:and )?(?:freez\w*|ic[ey]|chill\w*|poison\w*|shock\w*|stun\w*)\b`, 'i');
+
+/** The effect sentence's frame words made plain for the reader (see above); other text is returned as is. */
+export function plainEffects(text: string): string {
+  const framed = EFFECT_FRAME.test(text) && EFFECT_WORDS.test(text);
+  if (!framed && !EFFECT_NEAR_SLOW.test(text)) return text;
+  let t = !framed ? text : text
+    .replace(/(?<!\barea (?:of )?)\b(?:(?:status|special|elemental) )?effects?\b/gi, ' ')
+    .replace(/\b(?:to|on|for|with) (?:every|each|all|all of (?:my|its|the)|my|its|the) (?:hits?|shots?|bullets?|rounds?|attacks?)\b/gi, ' on hit')
+    .replace(/\bmake (?:every|each) (?:hit|shot|bullet)\b/gi, 'make it')
+    .replace(/\b(?:every|each) (?:hit|shot|bullet)\b(?= +(?:freez|burn|poison|shock|stun|slow|bleed|explod|knock|push|pull|heal|blind|mark))/gi, ' ');
+  // "slow" said of an effect (not of the shots, the fire rate or the gun) slows enemies.
+  t = t.replace(new RegExp(String.raw`\bslow\b(?! +${SLOW_THING}\b)`, 'gi'), 'slowing');
+  return t.replace(/\s+/g, ' ').trim();
 }
 
 /** Words that only say "change it" or join words: an edit made of these and a cue changes only the mechanic. */
