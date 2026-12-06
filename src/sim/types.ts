@@ -59,6 +59,8 @@ export interface Shot {
   returning: boolean;
   /** Orbiting: angle around the player in the xz plane, radians (x = cos, z = sin). */
   orbitAngle: number;
+  /** Sticky: true once it has landed on a solid or the bounds; it then sits still until it goes off. */
+  stuck: boolean;
   // Effect state (Task 8, src/sim/effects.ts); set by Sim.spawnShot.
   /** Removed without onExpire (culled, or replaced by a split); the shot loop drops it. */
   dead: boolean;

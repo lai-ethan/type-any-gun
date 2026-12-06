@@ -3,7 +3,7 @@
 // Pure data code: no three.js, no DOM, no randomness, no clock.
 
 export type EmitterKind = 'single' | 'burst' | 'spread' | 'beam' | 'charge' | 'thrown';
-export type Flight = 'straight' | 'homing' | 'bouncing' | 'orbiting' | 'boomerang' | 'piercing';
+export type Flight = 'straight' | 'homing' | 'bouncing' | 'orbiting' | 'boomerang' | 'piercing' | 'sticky';
 export type Trigger = 'onFire' | 'onHit' | 'onBounce' | 'onKill' | 'onExpire' | 'onTimer' | 'whileHeld'
   | 'onReload' | 'onEmpty' | 'whenLowHealth' | 'whenAirborne' | 'onDamaged';
 export type EffectKind = 'spawn' | 'explode' | 'freeze' | 'burn' | 'shock' | 'pull' | 'push' | 'swap' | 'shrink'
@@ -57,7 +57,7 @@ const GLYPH_MAX = 2;
 
 // Runtime allow-lists, one entry per member of each union.
 export const EMITTER_KINDS: readonly EmitterKind[] = ['single', 'burst', 'spread', 'beam', 'charge', 'thrown'];
-export const FLIGHT_KINDS: readonly Flight[] = ['straight', 'homing', 'bouncing', 'orbiting', 'boomerang', 'piercing'];
+export const FLIGHT_KINDS: readonly Flight[] = ['straight', 'homing', 'bouncing', 'orbiting', 'boomerang', 'piercing', 'sticky'];
 export const TRIGGER_KINDS: readonly Trigger[] = ['onFire', 'onHit', 'onBounce', 'onKill', 'onExpire', 'onTimer', 'whileHeld',
   'onReload', 'onEmpty', 'whenLowHealth', 'whenAirborne', 'onDamaged'];
 export const EFFECT_KINDS: readonly EffectKind[] = ['spawn', 'explode', 'freeze', 'burn', 'shock', 'pull', 'push', 'swap',

@@ -44,7 +44,7 @@ const EFFECT_ADJ: Record<EffectKind, string> = {
   gravityFlip: 'Floating', confetti: 'Party',
 };
 const FLIGHT_ADJ: Record<Flight, string> = {
-  straight: 'Straight', homing: 'Homing', bouncing: 'Bouncing', orbiting: 'Orbiting', boomerang: 'Boomerang', piercing: 'Piercing',
+  straight: 'Straight', homing: 'Homing', bouncing: 'Bouncing', orbiting: 'Orbiting', boomerang: 'Boomerang', piercing: 'Piercing', sticky: 'Sticky',
 };
 /** "<Thing> <Agent>" for a gun that shoots a thing. */
 const AGENT: Record<string, string> = {

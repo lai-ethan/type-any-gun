@@ -88,4 +88,5 @@ export const FLIGHTS: Record<Flight, FlightPart> = {
   orbiting: { flight: 'orbiting', meaning: 'Circles around the player.', mult: 1.1 },
   boomerang: { flight: 'boomerang', meaning: 'Flies out and comes back to the player.', mult: 1.1 },
   piercing: { flight: 'piercing', meaning: 'Passes through enemies instead of stopping.', mult: 1.25 },
+  sticky: { flight: 'sticky', meaning: 'Sticks where it lands and waits; goes off when an enemy comes near.', mult: 1 },
 };

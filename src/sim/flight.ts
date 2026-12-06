@@ -10,6 +10,10 @@
 // the player (no turn limit) and ignores homing. Orbiting and boomerang shots
 // pass through targets with no cap (so piercing adds nothing to them). Bouncing
 // applies to walls and piercing to targets, so they combine with everything else.
+// Sticky shots (mines, sticky bombs) stop dead on the first solid they touch (after
+// any bounces they have left) and sit there, ignoring walls and gravity, until a
+// living target comes within MINE_TRIGGER_RADIUS or their life runs out; either way
+// they expire, so their onExpire rules go off.
 
 import type { Recipe } from '../recipe/schema';
 import { DT, EYE_HEIGHT, shotLife, type Sim } from './sim';
@@ -21,6 +25,7 @@ export const FLIGHT_BOUNCING = 2;
 export const FLIGHT_ORBITING = 4;
 export const FLIGHT_BOOMERANG = 8;
 export const FLIGHT_PIERCING = 16;
+export const FLIGHT_STICKY = 32;
 
 /** Homing looks for targets within this many metres of the shot. */
 export const HOMING_RANGE = 25;
@@ -38,6 +43,8 @@ export const ORBIT_RADIUS = 2.5;
 export const ORBIT_REHIT_S = 0.5;
 /** A returning boomerang is caught within this distance of the player's eye. */
 export const CATCH_RADIUS = 1;
+/** A stuck sticky shot goes off when a living target's surface comes within this many metres of its centre. */
+export const MINE_TRIGGER_RADIUS = 2;
 /** Pushes a bounced shot this far off the surface so the next sweep does not see it again. */
 const BOUNCE_NUDGE = 1e-6;
 const EPS = 1e-9;
@@ -52,6 +59,7 @@ export function flightFlags(r: Recipe): number {
     else if (k === 'orbiting') f |= FLIGHT_ORBITING;
     else if (k === 'boomerang') f |= FLIGHT_BOOMERANG;
     else if (k === 'piercing') f |= FLIGHT_PIERCING;
+    else if (k === 'sticky') f |= FLIGHT_STICKY;
   }
   return f;
 }
@@ -82,6 +90,7 @@ export function initFlight(sim: Sim, s: Shot, volleyIndex = 0, volleyCount = 1):
 export function stepFlight(sim: Sim, s: Shot, events: SimEvent[]): ShotFate {
   const f = s.flightFlags;
   if (f === 0) return 'keep';
+  if (s.stuck) return stepStuck(sim, s, events);
   if (f & FLIGHT_ORBITING) {
     steerOrbit(sim, s);
     return 'keep';
@@ -119,7 +128,19 @@ export function flightHitWall(sim: Sim, s: Shot, normal: Vec3, events: SimEvent[
       return 'keep';
     }
   }
-  sim.expireShot(s, events);
+  const v = s.vel;
+  const vn = v[0] * normal[0] + v[1] * normal[1] + v[2] * normal[2];
+  if (s.flightFlags & FLIGHT_STICKY) {
+    if (vn >= 0) return 'keep';
+    s.stuck = true;
+    v[0] = 0; v[1] = 0; v[2] = 0;
+    s.pos[0] += normal[0] * BOUNCE_NUDGE;
+    s.pos[1] += normal[1] * BOUNCE_NUDGE;
+    s.pos[2] += normal[2] * BOUNCE_NUDGE;
+    return 'keep';
+  }
+  // What the shot releases as it ends starts just off the wall and flies back out, not into it.
+  sim.expireShot(s, events, normal);
   return 'remove';
 }
 
@@ -149,9 +170,9 @@ export function flightHitTarget(sim: Sim, s: Shot, tg: Target, events: SimEvent[
   return 'remove';
 }
 
-/** Orbiting shots pass through solids and the bounds. */
+/** Orbiting shots and stuck sticky shots pass through solids and the bounds. */
 export function ignoresWalls(s: Shot): boolean {
-  return (s.flightFlags & FLIGHT_ORBITING) !== 0;
+  return (s.flightFlags & FLIGHT_ORBITING) !== 0 || s.stuck;
 }
 
 /**
@@ -166,6 +187,38 @@ export function canHitTarget(sim: Sim, s: Shot, tg: Target): boolean {
 }
 
 // ---------------------------------------------------------------- steering
+
+/**
+ * A stuck sticky shot holds still (undoing this step's gravity) and expires when a
+ * living target comes within MINE_TRIGGER_RADIUS of it (hostile shots: the player).
+ */
+function stepStuck(sim: Sim, s: Shot, events: SimEvent[]): ShotFate {
+  s.vel[0] = 0; s.vel[1] = 0; s.vel[2] = 0;
+  const p = s.pos;
+  if (s.hostile) {
+    const pp = sim.player.pos;
+    const dx = pp[0] - p[0];
+    const dy = pp[1] + EYE_HEIGHT / 2 - p[1];
+    const dz = pp[2] - p[2];
+    const r = MINE_TRIGGER_RADIUS + EYE_HEIGHT / 2;
+    if (dx * dx + dy * dy + dz * dz > r * r) return 'keep';
+  } else {
+    const targets = sim.targets;
+    let near = false;
+    for (let i = 0; i < targets.length && !near; i++) {
+      const tg = targets[i]!;
+      if (!tg.alive) continue;
+      const dx = tg.pos[0] - p[0];
+      const dy = tg.pos[1] - p[1];
+      const dz = tg.pos[2] - p[2];
+      const r = MINE_TRIGGER_RADIUS + tg.radius;
+      near = dx * dx + dy * dy + dz * dz <= r * r;
+    }
+    if (!near) return 'keep';
+  }
+  sim.expireShot(s, events);
+  return 'remove';
+}
 
 /** Sets the velocity that carries the shot to its next point on the orbit this step. */
 function steerOrbit(sim: Sim, s: Shot): void {

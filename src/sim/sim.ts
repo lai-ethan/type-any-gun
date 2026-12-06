@@ -46,6 +46,8 @@ export const THROWN_MIN_GRAVITY = 1;
 export const GRAVITY = 9.8;
 /** Upper limit on contacts resolved per shot per step (bouncing/piercing keep a shot alive after a contact). */
 const MAX_CONTACTS_PER_STEP = 4;
+/** Rules of a shot ending on a wall run this far off its surface, so released shots start clear of it. */
+const WALL_NUDGE = 1e-6;
 /** Slack for comparisons of accumulated times. */
 const EPS = 1e-9;
 
@@ -249,6 +251,7 @@ export class Sim {
       pierced: 0,
       returning: false,
       orbitAngle: 0,
+      stuck: false,
       dead: false,
       fx: null,
     };
@@ -734,10 +737,24 @@ export class Sim {
     this.normal[2] = this.scratchNormal[2];
   }
 
-  /** Emits `expire` at the shot and dispatches onExpire. Public for the flight module. */
-  expireShot(s: Shot, events: SimEvent[]): void {
+  /**
+   * Emits `expire` at the shot and dispatches onExpire. With `wall` (the normal of
+   * the solid the shot ended on, facing the shot) the rules run just off the
+   * surface, along the velocity reflected off it, so what the shot releases flies
+   * back out instead of into the wall. Public for the flight module.
+   */
+  expireShot(s: Shot, events: SimEvent[], wall?: Vec3): void {
     const pos: Vec3 = [s.pos[0], s.pos[1], s.pos[2]];
     events.push({ t: 'expire', pos });
-    this.trigger(s.recipe, 'onExpire', pos, s.vel, s.depth, events, undefined, s);
+    if (s.recipe.rules.length === 0) return;
+    const v = s.vel;
+    if (!wall) {
+      this.trigger(s.recipe, 'onExpire', pos, v, s.depth, events, undefined, s);
+      return;
+    }
+    const vn = v[0] * wall[0] + v[1] * wall[1] + v[2] * wall[2];
+    const k = vn < 0 ? 2 * vn : 0;
+    const at: Vec3 = [pos[0] + wall[0] * WALL_NUDGE, pos[1] + wall[1] * WALL_NUDGE, pos[2] + wall[2] * WALL_NUDGE];
+    this.trigger(s.recipe, 'onExpire', at, [v[0] - k * wall[0], v[1] - k * wall[1], v[2] - k * wall[2]], s.depth, events, undefined, s);
   }
 }

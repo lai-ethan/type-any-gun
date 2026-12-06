@@ -37,10 +37,13 @@ export interface KnobStats { damage: number; rate: number; size: number; speed: 
  * - `defaultName`: the name the matcher gives a fresh gun from the text; absent in an edit.
  * - `themed`: the text had nothing mechanical, so its look and its one rule are the
  *   matcher's fallback theme (see THEME_EFFECTS); tags replace them.
+ * - `kindWord`: a word in the text (a weapon noun or a part such as "bomb" or "beam")
+ *   set how the gun fires; the tags never change it.
  */
 export interface MatchDetail {
   recipe: Recipe; archetypeFound: boolean; coverage: number;
   colourWord?: boolean; archetypeStats?: KnobStats; nestingCue?: boolean; defaultName?: string; themed?: boolean;
+  kindWord?: boolean;
 }
 
 /** Words and phrases that say shots release other shots or things. */
@@ -220,6 +223,11 @@ function hasWeaponWord(toks: Tok[]): boolean {
   return toks.some((_, pos) => WEAPON_PHRASES.some((ph) => phraseAt(ph, toks, pos)));
 }
 
+/** True when the tokens hold a weapon noun (an ARCHETYPES phrase), not just "gun". */
+function hasArchetype(toks: Tok[]): boolean {
+  return toks.some((_, pos) => WEAPON_PHRASES.some((ph) => ph.archetype && phraseAt(ph, toks, pos)));
+}
+
 function isNumber(t: string): boolean {
   return /^\p{N}+(?:\.\p{N}+)?$/u.test(t) || t in NUMBER_WORDS;
 }
@@ -383,6 +391,7 @@ export async function matchDetailed(text: string, opts: MatchOptions = {}): Prom
       recipe: m.recipe, archetypeFound: m.archetypeFound,
       coverage: m.content === 0 ? 1 : m.understood / m.content,
       colourWord: m.colourWord, archetypeStats: m.archetypeStats, ...(m.themed ? { themed: true } : {}),
+      ...(m.kindWord ? { kindWord: true } : {}),
       nestingCue: hasNestingCue(t),
       // The name matchAt gave the fresh gun (after normalize): mergeTags replaces only this one.
       ...(opts.previous ? {} : { defaultName: m.recipe.look.name }),
@@ -438,7 +447,7 @@ interface ChildScale { size: number; damage: number }
 /** One level's reading. `content` and `understood` count words, children included. */
 interface Reading {
   recipe: Recipe; archetypeFound: boolean; content: number; understood: number;
-  colourWord: boolean; archetypeStats: KnobStats; themed: boolean;
+  colourWord: boolean; archetypeStats: KnobStats; themed: boolean; kindWord: boolean;
   /** The weapon noun's canonical words and entry, for a parent's name ("Shotgun of Shotguns"). */
   noun?: { words: string[]; entry: LexiconEntry };
 }
@@ -482,12 +491,24 @@ async function matchAt(text: string, depth: number, previous: Recipe | undefined
       if (isNumber(toks[j]!.t)) { count = parseNumber(toks[j]!.t); countAt = j; }
       j++;
     }
-    if (j < toks.length && SMALL_ADJ.has(toks[j]!.t)) j++;
+    const smaller = j < toks.length && SMALL_ADJ.has(toks[j]!.t);
+    if (smaller) j++;
     let k = j;
     while (k < toks.length && toks[k]!.t !== BREAK && !OBJECT_STOP.has(toks[k]!.t)) k++;
     const object = toks.slice(j, k);
     const isObject = object.length > 0 && !NOT_AN_OBJECT.has(object[0]!.t);
     if (first && isObject) shotObject = { toks: object, verb: toks[i]!.t };
+    // "shoots grenades" with no other weapon word is a grenade launcher, not a pistol whose
+    // bullets release grenades: the weapon noun stays in the text and sets the gun.
+    const isGun = first && isObject && !smaller && hasArchetype(object)
+      && !hasWeaponWord([...toks.slice(0, i), ...toks.slice(k)]);
+    if (isGun) {
+      if (count !== undefined && countAt >= 0) {
+        shotCount = count;
+        toks = [...toks.slice(0, countAt), ...toks.slice(countAt + 1)];
+      }
+      continue;
+    }
     if (isObject && (hasWeaponWord(object) || (!first && object.some((o) => glyphFor(o.t) !== undefined)))) {
       if (first) shotObject = undefined;
       // Past maxDepth the child is dropped, words and all.
@@ -590,7 +611,7 @@ async function matchAt(text: string, depth: number, previous: Recipe | undefined
   // A condition in a clause with nothing to apply it to moves to a neighbouring clause.
   const ruleBearing = (s: number): boolean =>
     segments[s]!.toks.some((t) => t.t.startsWith(SPAWN))
-    || hits.some((h) => h.seg === s && !h.negated && (h.entry.apply.addRules?.length
+    || hits.some((h) => h.seg === s && !h.negated && ((h.entry.apply.addRules?.length && !h.entry.keepTriggers)
       || (h.entry.apply.projectile?.damage ?? 0) > STARTER.projectile.damage || (h.entry.apply.emitter?.rate ?? 0) > STARTER.emitter.rate));
   segments.forEach((seg, s) => {
     if (!seg.trigger || ruleBearing(s)) return;
@@ -681,7 +702,7 @@ async function matchAt(text: string, depth: number, previous: Recipe | undefined
     Object.assign(lookPatch, a.look);
     for (const template of a.addRules ?? []) {
       const r: Rule = { ...template, effect: { ...template.effect } };
-      if (seg.trigger) { r.trigger = seg.trigger; r.everyS = seg.everyS ?? r.everyS; }
+      if (seg.trigger && !hit.entry.keepTriggers) { r.trigger = seg.trigger; r.everyS = seg.everyS ?? r.everyS; }
       r.effect.power = clamp01(r.effect.power * hit.intensity);
       if (hit.countAfter !== undefined) r.effect.count = hit.countAfter;
       // grow needs a shot that keeps flying; on any other trigger it becomes a big shot (see bigShot).
@@ -738,8 +759,8 @@ async function matchAt(text: string, depth: number, previous: Recipe | undefined
   if (glyphTok) { proj.shape = 'glyph'; proj.glyph = glyphFor(glyphTok.t)!; } else if (emoji) { proj.shape = 'glyph'; proj.glyph = emoji; } else if (themeTok) {
     proj.shape = 'glyph'; proj.glyph = THEME_GLYPHS[themeTok.tok.t]!;
   } else if (!previous && archetypeWords.size === 0 && !toks.some((t) => GUN_WORDS.some((w) => wordMatches(w, t.t, true)))) {
-    // No noun and no weapon word: the first word nothing understood becomes the glyph.
-    const first = content[0];
+    // No noun and no weapon word: the first word nothing understood (not a shoot verb) becomes the glyph.
+    const first = content.find((c) => !SHOOT_VERBS.has(c.tok.t));
     if (first) { proj.shape = 'glyph'; proj.glyph = (Array.from(first.tok.t)[0] ?? '').toUpperCase(); }
   }
 
@@ -789,6 +810,7 @@ async function matchAt(text: string, depth: number, previous: Recipe | undefined
   return {
     recipe: normalize(out), archetypeFound: archetype !== undefined, content: contentWords, understood,
     colourWord: lookPatch.primary !== undefined, archetypeStats, themed,
+    kindWord: archetype !== undefined || kindHit !== undefined,
     ...(archetype ? { noun: { words: canonicalNoun(archetype), entry: archetype.entry } }
       : gunWord ? { noun: { words: [singular(gunWord)], entry: GUN_NOUN } } : childNoun ? { noun: childNoun } : {}),
   };

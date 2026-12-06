@@ -82,13 +82,13 @@ const SHORT: Record<string, string> = {
   single: 'one shot at a time', burst: 'quick bursts', spread: 'fan of pellets', beam: 'steady stream',
   charge: 'charge up, one big shot', thrown: 'lobbed in an arc', none: 'no way of firing named',
   homing: 'seeks enemies', bouncing: 'bounces off walls', orbiting: 'circles the player', boomerang: 'flies out and back',
-  piercing: 'passes through enemies',
+  piercing: 'passes through enemies', sticky: 'lands, waits',
   onFire: 'each shot', onHit: 'shot hits an enemy', onBounce: 'shot bounces', onKill: 'shot kills an enemy',
-  onExpire: 'shot fades out', onTimer: 'every second or so', whileHeld: 'while fire is held', onReload: 'on reload',
+  onExpire: 'shot lands or ends', onTimer: 'every second or so', whileHeld: 'while fire is held', onReload: 'on reload',
   onEmpty: 'magazine runs empty', whenLowHealth: 'player low on health', whenAirborne: 'player in the air',
   onDamaged: 'player gets hurt',
   spawn: 'releases more shots', explode: 'explodes in an area', burn: 'sets on fire', shock: 'chains lightning', pull: 'pulls enemies in',
-  push: 'knocks enemies away', swap: 'player and target swap', shrink: 'shrinks the target', grow: 'shot grows',
+  push: 'knocks enemies away', swap: 'swaps places', shrink: 'shrinks the target', grow: 'shot grows',
   shield: 'shields the player', slowTime: 'slows all enemies', split: 'splits into pieces', teleport: 'teleports the player', zone: 'leaves a damaging area',
   charm: 'turns enemies to allies', damageBoost: 'more damage', rateBoost: 'fires faster', recoilJump: 'launches the player back',
   ricochet: 'redirects to an enemy', leech: 'steals health', mark: 'target takes more damage', gravityFlip: 'enemies float',
@@ -269,7 +269,10 @@ export function mergeTags(base: MatchDetail, tags: TagRead, previous?: Recipe): 
 
   if (!editing) {
     let untouched = base.archetypeStats ?? statsOf(normalize(STARTER));
-    if (!base.archetypeFound && base.coverage < READ_POORLY && tags.emitter !== 'none') untouched = applyArchetype(r, tags.emitter);
+    // A word that set how the gun fires ("bomb" throws) wins over the tags' emitter.
+    if (!base.archetypeFound && !base.kindWord && base.coverage < READ_POORLY && tags.emitter !== 'none') {
+      untouched = applyArchetype(r, tags.emitter);
+    }
     applyKnobs(r, tags, untouched);
 
     // Look first, so a smaller child copies it.

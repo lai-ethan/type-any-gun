@@ -140,4 +140,11 @@ group('describe', () => {
       expect(d).toMatch(/^Fires single shots; on hit, \S/);
     }
   });
+
+  it('an effect on both hit and expiry reads as one clause on any impact (a bomb)', () => {
+    const boom = (trigger: Rule['trigger']): Rule => ({ trigger, effect: { kind: 'explode', power: 0.6, radius: 4, durationS: 2, count: 1 }, everyS: 1 });
+    const bomb: Recipe = { ...withEmitter({ kind: 'thrown' }), rules: [boom('onHit'), boom('onExpire')] };
+    expect(describe(bomb)).toBe('Throws shots; on any impact, explodes.');
+    expect(describe({ ...bomb, rules: [boom('onExpire')] })).toBe('Throws shots; when it lands or fades, explodes.');
+  });
 });

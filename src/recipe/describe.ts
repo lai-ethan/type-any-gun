@@ -9,7 +9,7 @@ const ELLIPSIS = '…';
 /** onTimer is worded from the rule's everyS in ruleClause. */
 const WHEN: Record<Exclude<Trigger, 'onTimer'>, string> = {
   onFire: 'each shot', onHit: 'on hit', onBounce: 'on bounce', onKill: 'on kill',
-  onExpire: 'when a shot fades', whileHeld: 'while held', onReload: 'on reload',
+  onExpire: 'when it lands or fades', whileHeld: 'while held', onReload: 'on reload',
   onEmpty: 'when empty', whenLowHealth: 'at low health', whenAirborne: 'in the air', onDamaged: 'when you are hit',
 };
 
@@ -112,7 +112,15 @@ function prices(r: Recipe): string[] {
 export function describe(r: Recipe): string {
   const p = prices(r);
   const tail = p.length > 0 ? ` Price: ${p.join(', ')}.` : '';
-  const clauses = [...new Set(r.rules.map((rule) => ruleClause(rule, r)))];
+  // The same effect on hit and on expiry is one clause: it happens on whatever the shot touches.
+  const said = r.rules.map((rule) => ruleClause(rule, r));
+  const clauses = [...new Set(r.rules.flatMap((rule, i) => {
+    const what = doing(rule.effect, r);
+    const twin = (t: Trigger) => r.rules.some((x) => x.trigger === t && doing(x.effect, r) === what);
+    if (rule.trigger === 'onHit' && twin('onExpire')) return [`on any impact, ${what}`];
+    if (rule.trigger === 'onExpire' && twin('onHit')) return [];
+    return [said[i]!];
+  }))];
 
   let body = fireClause(r);
   let cut = false;
