@@ -574,6 +574,10 @@ function stunned(t: Target): boolean {
   return t.status.freeze! > 0 || t.status.float! > 0;
 }
 
+/** An enemy notices the player in sight within this range, or anywhere this close. */
+export const ALERT_RANGE_M = 30;
+export const ALERT_NEAR_M = 6;
+
 const move: NavMove = { dx: 0, dz: 0, tx: 0, tz: 0, th: 0, leap: false };
 
 /** Where an enemy's feet are: its centre less its hover height. */
@@ -715,6 +719,11 @@ function stepEnemy(sim: Sim, w: World, t: Target, edt: number, events: SimEvent[
   const uz = d > EPS ? pdz / d : 0;
   const speed = ENEMY_STATS[kind].speed * (ai.speedMul ?? 1) * w.mods.enemySpeed * statusSpeed(sim, t);
   const fireMul = ai.fireMul ?? 1;
+  // First notice of the player (in sight within ALERT_RANGE_M, or close): one 'alert' for audio and the renderer.
+  if (!ai.alerted && !charmed && (d < ALERT_NEAR_M || (d < ALERT_RANGE_M && canSee(sim, t)))) {
+    ai.alerted = true;
+    events.push({ t: 'alert', target: t.id, pos: [pos[0], pos[1], pos[2]] });
+  }
   const reach = minDist(t);
   if (!charmed && !scared) {
     antiCamp(sim, t, d, dt, events);

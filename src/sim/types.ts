@@ -68,6 +68,8 @@ export interface EnemyAI {
   leapTo?: Vec3;
   /** Seconds the player has stood above this enemy, close, out of its reach (anti-camp leap). */
   campS?: number;
+  /** Has noticed the player (the 'alert' event fired). */
+  alerted?: boolean;
   /** Seconds this enemy has been in contact with the player without a break (contact wind-up). */
   contactS: number;
   /**
@@ -193,7 +195,8 @@ export interface FireInput { held: boolean; pressed: boolean; reload: boolean; a
 
 export type SimEvent =
   | { t: 'fire'; kick: number } | { t: 'spawn'; shot: number } | { t: 'hit'; target: number; pos: Vec3; damage: number; color?: string; crit?: true }
-  | { t: 'kill'; target: number; pos: Vec3; crit?: true } | { t: 'bounce'; pos: Vec3 } | { t: 'expire'; pos: Vec3 }
+  | { t: 'kill'; target: number; pos: Vec3; crit?: true } | { t: 'bounce'; pos: Vec3; /** The shot's bounce count so far (1 on its first). */ n?: number }
+  | { t: 'alert'; target: number; pos: Vec3 } | { t: 'expire'; pos: Vec3 }
   | { t: 'effect'; kind: EffectKind; pos: Vec3; radius: number } | { t: 'reload'; s: number } | { t: 'empty' }
   | { t: 'playerHurt'; pips: number; absorbed?: true } | { t: 'playerMove'; pos: Vec3; vel: Vec3 } | { t: 'cull'; count: number }
   // hit.color (Task 16): the hitting shot's recipe look.primary (a plain hex string); absent for

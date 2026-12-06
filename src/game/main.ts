@@ -518,7 +518,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     fx.update(dt);
     fx.syncZones(active().sim.zones, dt * fx.timeScale);
     const sim = active().sim;
-    audio.frame(dt, { sim, phase: phase(), room: mode === 'run' ? run.state.room : 0, enemies: mode === 'run' ? run.enemiesLeft() : 0, charge01: chargeFraction(), speed: motionOf(me).hSpeed });
+    audio.frame(dt, { sim, phase: phase(), room: mode === 'run' ? run.state.room : 0, enemies: mode === 'run' ? run.enemiesLeft() : 0, charge01: chargeFraction(), speed: motionOf(me).hSpeed, combo: mode === 'run' ? run.state.combo : 0 });
   }
 
   const eye: Vec3 = [0, 0, 0];
@@ -585,7 +585,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   window.addEventListener('pointerdown', () => audio.unlock(), { capture: true });
   window.addEventListener('keydown', (e) => {
     audio.unlock();
-    if (hud.asking && !e.repeat && (e.key.length === 1 || e.key === 'Backspace')) audio.typeTick();
+    if (hud.asking && !e.repeat && (e.key.length === 1 || e.key === 'Backspace')) audio.typeTick(e.key);
   }, { capture: true });
   // The text box stops its own key events, so typing ` or Enter there never reaches these.
   window.addEventListener('keydown', (e) => {

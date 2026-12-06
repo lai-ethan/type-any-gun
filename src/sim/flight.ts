@@ -153,7 +153,7 @@ export function flightHitWall(sim: Sim, s: Shot, normal: Vec3, events: SimEvent[
       s.pos[0] += normal[0] * BOUNCE_NUDGE;
       s.pos[1] += normal[1] * BOUNCE_NUDGE;
       s.pos[2] += normal[2] * BOUNCE_NUDGE;
-      events.push({ t: 'bounce', pos });
+      events.push({ t: 'bounce', pos, n: s.bounces });
       sim.trigger(s.recipe, 'onBounce', pos, v, s.depth, events, undefined, s);
       return 'keep';
     }
