@@ -64,7 +64,7 @@ export const CRITTER_SPEED = 8;
 export const CRITTER_BITE: readonly [number, number] = [6, 16];
 export const CRITTER_BITE_S = 0.5;
 /** eat: pips healed per damage at power 1 (a share of the damage dealt). */
-export const EAT_DAMAGE_PER_PIP = 160;
+export const EAT_DAMAGE_PER_PIP = 80;
 export const SLAM_STUN_S = 0.4;
 export const SHARD_LIFE_S = 0.35;
 export const SHARDS: readonly [number, number] = [2, 8];

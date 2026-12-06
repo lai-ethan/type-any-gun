@@ -241,7 +241,7 @@ describe('eat, slam, lunge', () => {
     const r = recipe([{ kind: 'eat', power: 1 }]);
     const s = sim(r);
     s.player.pips = 2;
-    fire(s, r, { damage: 200 });
+    fire(s, r, { damage: 100 });
     expect(s.player.pips).toBe(3);
   });
   it('slam pushes and stuns everything in its ring', () => {

@@ -255,6 +255,16 @@ export async function mergeConcept(text: string, opts: MatchOptions, plain: Matc
     // The concept's name when it names the same weapon ("Poop Launcher"); otherwise the matcher's ("Bee Shotgun").
     const conceptName = headIsWeapon && nameWith(u).toLowerCase().includes(head);
     let recipe = overlay(base.recipe, u, headIsWeapon);
+    // A launcher or a sprayer of the concept's payload throws it as the payload flies (a lobbed poop, a
+    // short puff of fart), unless the text set how it flies: fields still at the weapon word's defaults.
+    if (headIsWeapon && owned.main) {
+      const def = (await match(head, { ...opts, guess: false })).recipe.projectile;
+      const cp = toRecipe(u).projectile;
+      const bp = base.recipe.projectile;
+      const proj = { ...recipe.projectile };
+      for (const f of ['speed', 'gravity', 'lifeS'] as const) if (bp[f] === def[f]) proj[f] = cp[f];
+      recipe = normalize({ ...recipe, projectile: proj });
+    }
     // A fresh gun keeps the name the whole text gave it ("Poop Launcher", not "Launcher").
     if (!previous) recipe = normalize({ ...recipe, look: { ...recipe.look, name: renamed ? base.recipe.look.name : conceptName ? nameWith(u) : plain.recipe.look.name } });
     recipe.description = describe(recipe);
