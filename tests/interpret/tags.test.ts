@@ -82,7 +82,8 @@ describe('TAG_SCHEMA', () => {
 
   it('enums cover the parts lists', () => {
     expect(s.properties!.emitter!.enum).toEqual([...EMITTER_KINDS, 'none']);
-    expect(s.properties!.flights!.items!.enum).toEqual(FLIGHT_KINDS.filter((f) => f !== 'straight'));
+    // airdrop is for strikes the matcher builds, not a flight the model picks.
+    expect(s.properties!.flights!.items!.enum).toEqual(FLIGHT_KINDS.filter((f) => f !== 'straight' && f !== 'airdrop'));
     expect(Object.keys(s.properties!.rules!.items!.properties!)).toEqual(['when', 'do']);
     expect(s.properties!.rules!.items!.properties!.when!.enum).toEqual([...TRIGGER_KINDS]);
     expect(s.properties!.rules!.items!.properties!.do!.enum).toEqual([...EFFECT_KINDS]);

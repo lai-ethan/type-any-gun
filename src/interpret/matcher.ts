@@ -14,7 +14,8 @@ import {
 } from '../recipe/schema';
 import { BEAM_LIFE_S } from '../sim/sim';
 import {
-  ARCHETYPES, GLYPHS, GUN_WORDS, LEXICON, ORBIT, THEME_EFFECTS, THEME_GLYPHS, THEME_LOOKS, fx, type LexiconEntry,
+  AIRSTRIKE, AIRSTRIKE_SHELLS, ARCHETYPES, DESPERATE, GLYPHS, GUN_WORDS, LEXICON, ORBIT, THEME_EFFECTS, THEME_GLYPHS, THEME_LOOKS, fx,
+  type LexiconEntry,
 } from './lexicon';
 import { NAMER_WORDS, shortName, singular, type NameParts } from './name';
 
@@ -72,6 +73,24 @@ const SINGLE_MAX_SPREAD_DEG = 8;
 const SATELLITE_LIFE_S = 3;
 /** Size of the shot a "the last bullet is huge" rule fires, when the word gives none. */
 const BIG_SHOT_SIZE = 0.45;
+/** An airstrike's falling shot: at least this size, speed and life, with this blast. */
+const STRIKE_MIN_SIZE = 0.3;
+const STRIKE_MIN_SPEED = 30;
+const STRIKE_MIN_LIFE_S = 3;
+const STRIKE_BLAST = { power: 0.5, radius: 3 } as const;
+/** Desperation a "the lower my health" phrase gives (see Emitter.desperation). */
+const DESPERATION = 0.6;
+/**
+ * "Faster the lower my health", "hits harder as I get hurt", "last stand": the gun
+ * scales with missing health (Emitter.desperation). Read on the whole text before
+ * clauses and conditions, and its words removed, so "faster" here is not shot speed.
+ */
+const DESPERATION_RE = new RegExp(String.raw`\b(?:(?:shoots|shoot|fires|fire|hits|hit|gets|get|deals|does|grows|becomes|is)\s+)?`
+  + String.raw`(?:(?:faster|harder|stronger|quicker|deadlier|more\s+damage|more\s+powerful)\s+(?:and\s+(?:faster|harder|stronger|quicker|deadlier)\s+)?)?`
+  + String.raw`(?:the\s+(?:lower|less|weaker)\s+(?:my|your|the\s+players?|our)?\s*(?:health|hp|life)(?:\s+(?:is|gets|goes))?`
+  + String.raw`|the\s+closer\s+(?:i\s+am\s+|you\s+are\s+)?to\s+death|the\s+more\s+(?:hurt|damaged|wounded)\s+(?:i|you)\s+(?:am|are|get)`
+  + String.raw`|the\s+more\s+damage\s+(?:i|you)\s+(?:take|have\s+taken)|as\s+(?:i|you)\s+(?:get|am|are)\s+(?:hurt|damaged|weaker|wounded)`
+  + String.raw`|with\s+missing\s+health|missing\s+health|desperat\w*|last\s+stand)\b`);
 /** Clause punctuation becomes this token. */
 const BREAK = '|';
 /** Prefix of the token that stands in for a spawn clause. */
@@ -159,7 +178,7 @@ export const CONDITIONS: readonly Condition[] = [
   { trigger: 'onDamaged', example: 'pushes enemies away when I get hit',
     re: /\b(?:(?:when|whenever|if|after|as)\s+(?:i\s+(?:get|gets|am|am\s+being)|im(?:\s+being)?)\s+(?:hit|shot|damaged|attacked|struck)|(?:when|whenever|if)\s+i\s+take\s+(?:damage|a\s+hit)|(?:when|whenever|if)\s+(?:something|someone|an\s+enemy|enemies|they)\s+(?:hits|hurts|attacks|shoots|damages)\s+me|taking\s+damage|when\s+damaged)\b/ },
   { trigger: 'onExpire', example: 'a grenade that explodes when it lands',
-    re: /\b(?:(?:when|whenever|once|after|if)\s+(?:it|they|the\s+\w+|a\s+\w+|bullets?|shots?)\s+(?:lands?(?!\s+on\b)|stops?|fades?|expires?|dies|disappears?|vanish\w*|runs\s+out|ends?|hits\s+the\s+ground|hits\s+a\s+wall|misses|pops?|bursts?|breaks?)|on\s+(?:landing|expire|expiry)|at\s+the\s+end|after\s+(?:a\s+)?(?:while|delay|moment))\b/ },
+    re: /\b(?:(?:when|whenever|once|after|if)\s+(?:it|they|the\s+\w+|a\s+\w+|bullets?|shots?)\s+(?:lands?(?!\s+on\b)|stops?|fades?|expires?|dies|disappears?|vanish\w*|runs\s+out|ends?|hits?\s+(?:the\s+)?(?:ground|floor)|hits?\s+(?:a\s+|the\s+)?(?:wall|walls|surface|surfaces)|misses|pops?|bursts?|breaks?)|on\s+(?:landing|expire|expiry)|at\s+the\s+end|after\s+(?:a\s+)?(?:while|delay|moment))\b/ },
   { trigger: 'onHit', example: 'a pistol, on hit it pulls enemies in',
     re: /\b(?:on\s+(?:hit|impact|contact|touch)|upon\s+(?:hit|impact)|(?:when|whenever|if|once)\s+(?:it|they|the\s+\w+|a\s+\w+|bullets?|shots?)\s+(?:hits?|connects?|touch\w*|strikes?|lands\s+on)|(?:when|whenever|if|once|every\s+time|each\s+time)\s+(?:i|you)\s+hit\s+(?:someone|something|anyone|anything|an?\s+\w+|enem\w+|them|it))\b/ },
   { trigger: 'onFire', example: 'launches me back every shot',
@@ -291,7 +310,7 @@ type ProjectileNum = NumKey<Projectile>;
 
 const EMITTER_LIMITS: Record<EmitterNum, readonly [number, number]> = {
   rate: LIMITS.rate, count: LIMITS.count, spreadDeg: LIMITS.spreadDeg, magazine: LIMITS.magazine, reloadS: LIMITS.reloadS,
-  chargeS: LIMITS.chargeS, kick: LIMITS.kick, selfDamage: LIMITS.selfDamage,
+  chargeS: [0, LIMITS.chargeS[1]], kick: LIMITS.kick, selfDamage: LIMITS.selfDamage,
 };
 const PROJECTILE_LIMITS: Record<ProjectileNum, readonly [number, number]> = {
   speed: LIMITS.speed, size: LIMITS.size, gravity: LIMITS.gravity, lifeS: LIMITS.lifeS, damage: LIMITS.damage,
@@ -326,9 +345,14 @@ interface Segment { toks: Tok[]; trigger?: Trigger; everyS?: number; used: boole
 
 const clamp01 = (x: number): number => Math.min(1, Math.max(0, x));
 
-function lookBack(toks: Tok[], pos: number, limit: number): string[] {
+/**
+ * Up to `limit` words before `pos`, fillers skipped. With `used`, stops at a word another
+ * phrase already took ("no reload smg": "no" belongs to "no reload", not to "smg").
+ */
+function lookBack(toks: Tok[], pos: number, limit: number, used?: boolean[]): string[] {
   const out: string[] = [];
   for (let k = pos - 1; k >= 0 && out.length < limit; k--) {
+    if (used?.[k]) break;
     if (!FILLERS.has(toks[k]!.t)) out.push(toks[k]!.t);
   }
   return out;
@@ -458,6 +482,18 @@ interface Reading {
  */
 const GROWS: ReadonlySet<Trigger> = new Set<Trigger>(['onFire', 'onBounce']);
 
+/**
+ * True when `r` already fires like weapon noun `entry` (an edit naming the gun it is changes
+ * nothing about how it fires): same kind, same shots at once, same body, and a fire rate
+ * within 3× of the noun's (calibration may have moved it).
+ */
+function isWeapon(r: Recipe, entry: LexiconEntry): boolean {
+  const a = entry.apply;
+  const rate = a.emitter?.rate ?? STARTER.emitter.rate;
+  return r.emitter.kind === (a.emitter?.kind ?? STARTER.emitter.kind) && r.emitter.count === (a.emitter?.count ?? STARTER.emitter.count)
+    && r.look.body === (a.look?.body ?? r.look.body) && r.emitter.rate <= rate * 3 && r.emitter.rate >= rate / 3;
+}
+
 const knobStats = (r: Recipe): KnobStats => ({
   damage: r.projectile.damage, rate: r.emitter.rate, size: r.projectile.size, speed: r.projectile.speed,
 });
@@ -521,6 +557,22 @@ async function matchAt(text: string, depth: number, previous: Recipe | undefined
     }
   }
 
+  // Desperation: "faster the lower my health". Its words are understood and removed.
+  let desperation = 0;
+  /** The first desperation phrase, for the name. */
+  let desperate: Hit | undefined;
+  for (let n = 0; n < 3; n++) {
+    const joined = toks.map((t) => t.t).join(' ');
+    const m = DESPERATION_RE.exec(joined);
+    if (!m) break;
+    const start = joined.slice(0, m.index).split(' ').length - 1;
+    const len = m[0].trim().split(' ').length;
+    desperate ??= { entry: DESPERATE, archetype: false, seg: -1, at: toks[start]!.i, len, negated: false, intensity: 1,
+      typed: toks.slice(start, start + len).map((t) => t.t) };
+    toks = [...toks.slice(0, start), ...toks.slice(start + len)];
+    desperation = DESPERATION;
+  }
+
   // Clauses.
   const segments: Segment[] = [];
   let current: Tok[] = [];
@@ -568,7 +620,7 @@ async function matchAt(text: string, depth: number, previous: Recipe | undefined
           seg.used[pos + k] = true;
           if (ph.archetype) archetypeWords.add(seg.toks[pos + k]!.i);
         }
-        const back = lookBack(seg.toks, pos, 2);
+        const back = lookBack(seg.toks, pos, 2, seg.used);
         const hit: Hit = {
           entry: ph.entry, archetype: ph.archetype, seg: s, at: seg.toks[pos]!.i, len: ph.words.length,
           typed: seg.toks.slice(pos, pos + ph.words.length).map((t) => t.t),
@@ -622,15 +674,27 @@ async function matchAt(text: string, depth: number, previous: Recipe | undefined
     seg.trigger = undefined;
   });
 
-  // Base gun: the first weapon noun on STARTER, or in an edit, on the previous gun when it changes the kind.
+  // Base gun: the first weapon noun on STARTER, or in an edit, on the previous gun unless it already is that weapon.
+  // A new weapon noun in an edit replaces how the gun fires and its shot's numbers (a shotgun made a minigun
+  // fires one bullet at a time, not eight); the gun keeps its rules, flights and look.
   const live = hits.filter((h) => !h.negated);
   const archetype = live.find((h) => h.archetype);
-  const kindHit = archetype ? undefined : live.find((h) => h.entry.apply.emitter?.kind !== undefined);
+  const kinded = (h: Hit): boolean => !h.archetype && h.entry.apply.emitter?.kind !== undefined;
+  // How the gun fires: a firing mode ("charged", "burst fire") always; otherwise, with no weapon noun, what
+  // the gun shoots ("a sword that shoots beams") before any other word.
+  const inObject = (h: Hit): boolean => shotObject?.toks.some((t) => t.i === h.at) ?? false;
+  const kindHit = live.find((h) => kinded(h) && h.entry.mode)
+    ?? (archetype ? undefined : live.find((h) => kinded(h) && inObject(h)) ?? live.find(kinded));
   let base: Recipe = previous ? normalize(previous) : normalize(STARTER);
-  if (archetype && (!previous || archetype.entry.apply.emitter?.kind !== previous.emitter.kind)) {
+  if (archetype && (!previous || !isWeapon(previous, archetype.entry))) {
     const a = archetype.entry.apply;
     const flight = previous && a.projectile?.flight ? [...new Set([...base.projectile.flight, ...a.projectile.flight])] : a.projectile?.flight;
-    base = applyEdit(base, { ...a, projectile: { ...a.projectile, flight } });
+    const fresh = previous ? { ...STARTER.emitter, ...a.emitter } : a.emitter;
+    const shot = previous ? {
+      size: STARTER.projectile.size, damage: STARTER.projectile.damage, speed: STARTER.projectile.speed,
+      lifeS: STARTER.projectile.lifeS, gravity: STARTER.projectile.gravity, ...a.projectile, flight,
+    } : { ...a.projectile, flight };
+    base = applyEdit(base, { ...a, emitter: fresh, projectile: shot });
   }
   const archetypeStats = knobStats(base);
 
@@ -663,6 +727,8 @@ async function matchAt(text: string, depth: number, previous: Recipe | undefined
   };
   /** Orbit rules: each shot releases a satellite whose child is filled in below. */
   const satellites: Rule[] = [];
+  /** Airstrike rules: where each shot hits or lands, strikes fall; their child is filled in below. */
+  const strikes: Rule[] = [];
 
   for (const hit of hits) {
     if (hit.archetype) continue;
@@ -681,8 +747,15 @@ async function matchAt(text: string, depth: number, previous: Recipe | undefined
       const k = key as EmitterNum;
       const v = value as number;
       if (k === 'rate' && seg.trigger && isIncrease(v, STARTER.emitter.rate)) { boost('rateBoost', seg, 0.5 * hit.intensity); continue; }
+      // "double shotgun": twice the pellets, not still eight.
+      if (k === 'count' && hit.entry.multiply && emitter.count > 1) {
+        emitter.count = Math.min(LIMITS.count[1], emitter.count * v);
+        continue;
+      }
       emitter[k] = mergeStat(emitter[k], v, STARTER.emitter[k], EMITTER_LIMITS[k], k === 'count', hit.intensity);
     }
+    // "full auto sniper": automatic whatever the noun (a condition makes it a boost instead, above).
+    if (hit.entry.atLeast?.rate !== undefined && !seg.trigger) emitter.rate = Math.max(emitter.rate, hit.entry.atLeast.rate);
     for (const [key, value] of Object.entries(a.projectile ?? {}) as [keyof Projectile, Projectile[keyof Projectile]][]) {
       if (key === 'flight') { for (const f of value as Flight[]) flights.add(f); continue; }
       if (key === 'shape') { proj.shape = value as Projectile['shape']; continue; }
@@ -711,11 +784,17 @@ async function matchAt(text: string, depth: number, previous: Recipe | undefined
         continue;
       }
       if (hit.entry === ORBIT && r.effect.kind === 'spawn') satellites.push(r);
+      if (hit.entry === AIRSTRIKE && r.effect.kind === 'spawn') strikes.push(r);
       rules.push(r);
     }
   }
   if (shotCount !== undefined) emitter.count = shotCount;
+  if (desperation > 0) emitter.desperation = Math.max(emitter.desperation ?? 0, desperation);
   if (rules.some((r) => r.trigger === 'onBounce')) flights.add('bouncing');
+  // A beam lives a split second, so it cannot fly out and back: a boomerang laser throws its shots instead.
+  if (emitter.kind === 'beam' && flights.has('boomerang')) emitter.kind = 'single';
+  // A lobbed shot that speeds up would overshoot every arc: it is propelled, flying straight.
+  if (flights.has('accelerating') && emitter.kind === 'thrown') { emitter.kind = 'single'; proj.gravity = 0; }
   if (flights.size > 1) flights.delete('straight');
   proj.flight = flights.size > 0 ? [...flights] : ['straight'];
   // Reach: a beam always reaches BEAM_REACH_M; one shot at a time never goes in a wide cone. In an
@@ -736,10 +815,12 @@ async function matchAt(text: string, depth: number, previous: Recipe | undefined
   const kept = base.rules.filter((_, i) => !removeRuleIndexes.has(i));
   const seen = new Set(kept.map((r) => `${r.trigger}/${r.effect.kind}`));
   const addRules: Rule[] = [];
+  // Satellites and strikes are spawns of their own: a clone rule on the same trigger does not swallow them.
+  const keyOf = (r: Rule): string => `${r.trigger}/${r.effect.kind}${strikes.includes(r) ? '/strike' : satellites.includes(r) ? '/orbit' : ''}`;
   for (const r of rules) {
-    const key = `${r.trigger}/${r.effect.kind}`;
+    const key = keyOf(r);
     if (seen.has(key)) {
-      const same = addRules.find((x) => `${x.trigger}/${x.effect.kind}` === key);
+      const same = addRules.find((x) => keyOf(x) === key);
       if (same) same.effect.power = Math.max(same.effect.power, r.effect.power);
       continue;
     }
@@ -775,6 +856,17 @@ async function matchAt(text: string, depth: number, previous: Recipe | undefined
   for (const r of satellites) {
     r.effect.child = own({ size: proj.size * CHILD_SCALE, damage: proj.damage * CHILD_SCALE, lifeS: SATELLITE_LIFE_S, flight: ['orbiting'] });
   }
+  if (strikes.length > 0) {
+    // One strike: the gun's own shot, bigger and falling from the sky, going off where it lands.
+    const strike = normalize({
+      ...own({
+        size: Math.max(proj.size, STRIKE_MIN_SIZE), speed: Math.max(proj.speed, STRIKE_MIN_SPEED),
+        lifeS: Math.max(proj.lifeS, STRIKE_MIN_LIFE_S), gravity: 0, flight: ['airdrop'],
+      }),
+      rules: [fx('explode', 'onHit', STRIKE_BLAST), fx('explode', 'onExpire', STRIKE_BLAST)],
+    });
+    for (const r of strikes) { r.effect.child = strike; r.effect.count = Math.max(r.effect.count, AIRSTRIKE_SHELLS); }
+  }
 
   const edit: RecipeEdit = { emitter, projectile: proj, addRules, removeRuleIndexes: [...removeRuleIndexes], look };
   let out = applyEdit(base, edit);
@@ -804,7 +896,8 @@ async function matchAt(text: string, depth: number, previous: Recipe | undefined
   // Name: a fresh gun gets a short name from what was read; an edit keeps its own.
   const gunWord = raw.find((t) => GUN_WORDS.some((w) => wordMatches(w, t, true)));
   if (!previous) {
-    const name = shortName(nameParts(raw, archetype, childNoun, shotObject, live, emitter.kind, themed)) || emojiName(text);
+    const named = desperate ? [...live, desperate].sort((a, b) => a.at - b.at) : live;
+    const name = shortName(nameParts(raw, archetype, childNoun, shotObject, named, emitter.kind, themed)) || emojiName(text);
     if (name) out = applyEdit(out, { look: { name } });
   }
   return {

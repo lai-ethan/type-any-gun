@@ -62,7 +62,8 @@ function ruleBudget(coverage: number): number {
 const CHILD_SCALE = 0.5;
 const CHILD_SHOTS = 3;
 
-export const TAG_FLIGHTS: readonly Flight[] = FLIGHT_KINDS.filter((f) => f !== 'straight');
+/** Every flight but straight and airdrop (airdrop is for strikes the matcher builds; a model asking for it would mean the gun's own shots fall 12 m ahead). */
+export const TAG_FLIGHTS: readonly Flight[] = FLIGHT_KINDS.filter((f) => f !== 'straight' && f !== 'airdrop');
 export const TAG_EMITTERS: readonly TagRead['emitter'][] = [...EMITTER_KINDS, 'none'];
 export const TAG_CHILDREN: readonly TagRead['child'][] = ['none', 'smaller', ...EFFECT_KINDS];
 
@@ -82,15 +83,15 @@ const SHORT: Record<string, string> = {
   single: 'one shot at a time', burst: 'quick bursts', spread: 'fan of pellets', beam: 'steady stream',
   charge: 'charge up, one big shot', thrown: 'lobbed in an arc', none: 'no way of firing named',
   homing: 'seeks enemies', bouncing: 'bounces off walls', orbiting: 'circles the player', boomerang: 'flies out and back',
-  piercing: 'passes through enemies', sticky: 'lands, waits',
-  onFire: 'each shot', onHit: 'shot hits an enemy', onBounce: 'shot bounces', onKill: 'shot kills an enemy',
-  onExpire: 'shot lands or ends', onTimer: 'every second or so', whileHeld: 'while fire is held', onReload: 'on reload',
-  onEmpty: 'magazine runs empty', whenLowHealth: 'player low on health', whenAirborne: 'player in the air',
-  onDamaged: 'player gets hurt',
+  piercing: 'passes through enemies', sticky: 'lands, waits', phasing: 'through walls', accelerating: 'speeds up',
+  onFire: 'each shot', onHit: 'shot hits an enemy', onBounce: 'shot bounces', onKill: 'shot kills',
+  onExpire: 'shot lands or ends', onTimer: 'every second', whileHeld: 'while fire is held', onReload: 'on reload',
+  onEmpty: 'magazine runs empty', whenLowHealth: 'low health', whenAirborne: 'player airborne',
+  onDamaged: 'player hurt',
   spawn: 'releases more shots', explode: 'explodes in an area', burn: 'sets on fire', shock: 'chains lightning', pull: 'pulls enemies in',
   push: 'knocks enemies away', swap: 'swaps places', shrink: 'shrinks the target', grow: 'shot grows',
   shield: 'shields the player', slowTime: 'slows all enemies', split: 'splits into pieces', teleport: 'teleports the player', zone: 'leaves a damaging area',
-  charm: 'turns enemies to allies', damageBoost: 'more damage', rateBoost: 'fires faster', recoilJump: 'launches the player back',
+  charm: 'turns enemies to allies', damageBoost: 'more damage', rateBoost: 'fires faster', recoilJump: 'knocks player back',
   ricochet: 'redirects to an enemy', leech: 'steals health', mark: 'target takes more damage', gravityFlip: 'enemies float',
   confetti: 'harmless confetti',
 };

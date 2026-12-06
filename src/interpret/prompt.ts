@@ -12,7 +12,7 @@ const glossed = (values: readonly string[]): string => values.map((v) => `${v}=$
 
 function systemPrompt(): string {
   return [
-    'Read a player\'s gun description and answer with tags. For anything odd pick the nearest meaning; '
+    'Read a player\'s gun description and answer with tags. Pick the nearest meaning; '
       + 'leave lists empty when nothing fits. Never add homing unless the text says shots seek, follow or chase.',
     'Use the fewest rules that capture the idea (0 to 2). child is none unless the shots release other shots or things.',
     `emitter: ${glossed(TAG_EMITTERS)}`,

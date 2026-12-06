@@ -150,7 +150,10 @@ describe('matchRecipe: common prompts', () => {
     const fastSniper = await matchRecipe('fast sniper');
     expect(fastSniper.projectile.speed).toBeGreaterThanOrEqual(sniper.projectile.speed);
     expect((await matchRecipe('triple shotgun')).emitter.count).toBeGreaterThanOrEqual(sniper.emitter.count);
-    expect((await matchRecipe('triple shotgun')).emitter.count).toBe((await matchRecipe('shotgun')).emitter.count);
+    // A count word on a gun that already fires several at once multiplies it (capped at LIMITS.count).
+    expect((await matchRecipe('triple shotgun')).emitter.count).toBe(Math.min(LIMITS.count[1], 3 * (await matchRecipe('shotgun')).emitter.count));
+    expect((await matchRecipe('double shotgun')).emitter.count).toBe(2 * (await matchRecipe('shotgun')).emitter.count);
+    expect((await matchRecipe('double pistol')).emitter.count).toBe(2);
   });
 
   it('overpowered wishes get maximum damage and a charge emitter', async () => {
@@ -489,7 +492,7 @@ describe('LEXICON', () => {
       for (const f of entry.apply.projectile?.flight ?? []) flights.add(f);
       if (entry.apply.emitter?.kind) emitters.add(entry.apply.emitter.kind);
     }
-    const examples = [...CONDITIONS.map((c) => c.example), 'a shotgun that fires smaller shotguns', 'bullets that orbit me'];
+    const examples = [...CONDITIONS.map((c) => c.example), 'a shotgun that fires smaller shotguns', 'bullets that orbit me', 'a rifle that calls down an airstrike'];
     for (const text of examples) {
       for (const r of allRecipes(await matchRecipe(text))) {
         for (const rule of r.rules) { effects.add(rule.effect.kind); triggers.add(rule.trigger); }
