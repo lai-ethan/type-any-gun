@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   ARENA_BOUNDS, BOSS_ROOM, LAYOUTS, MIN_SPAWN_DIST, MODIFIERS, MODIFIER_INFO, RANGE_LAYOUT, SPAWN_CLEARANCE, STEP_H,
-  eliteChance, isBossRoom, layoutFor, layoutIndex, modifiersFor, pickSpawn, roomLabel, spawnCalls, unitsPerSpawn, wavesFor, type WaveEntry,
+  eliteChance, freeSpot, isBossRoom, layoutFor, layoutIndex, modifiersFor, pickSpawn, roomLabel, spawnCalls, unitsPerSpawn, wavesFor, type WaveEntry,
 } from '../../src/game/rooms';
 import { PLAYER } from '../../src/game/player';
 import { BARREL_RADIUS, ENEMY_KINDS, SWARM_GROUP } from '../../src/sim/enemies';
@@ -306,5 +306,17 @@ describe('modifiers and elites', () => {
     expect(eliteChance(7)).toBeGreaterThan(eliteChance(3));
     expect(eliteChance(5, ['elites'])).toBeGreaterThan(eliteChance(5));
     expect(eliteChance(100, ['elites'])).toBeLessThanOrEqual(0.6);
+  });
+});
+
+describe('freeSpot', () => {
+  it('moves a point inside a pillar to its side, and leaves an open point alone', () => {
+    const pillar = { min: [-1, 0, -1], max: [1, 0, 1] } as AABB;
+    pillar.max[1] = 5;
+    const [x, z] = freeSpot([pillar], 0, 0, 0, 0.4);
+    expect(Math.max(Math.abs(x), Math.abs(z))).toBeGreaterThanOrEqual(1.4 - 1e-9);
+    expect(freeSpot([pillar], 5, 0, 5, 0.4)).toEqual([5, 5]);
+    // Standing on top of it (feet at its top) is free.
+    expect(freeSpot([pillar], 0, 5, 0, 0.4)).toEqual([0, 0]);
   });
 });

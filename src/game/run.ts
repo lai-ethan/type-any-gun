@@ -27,7 +27,7 @@
 
 import { interpret as interpretText, type InterpretDeps, type InterpretResult } from '../interpret/index';
 import { STARTER, normalize, type Recipe } from '../recipe/schema';
-import { deathsPending, endFight, kindOf, pendingUnits, queueSpawn, setupRoom, type SpawnKind } from '../sim/enemies';
+import { deathsPending, endFight, kindOf, LAST_STAND_S, pendingUnits, queueSpawn, setupRoom, type SpawnKind } from '../sim/enemies';
 import { buffsOf, perksOf, power } from '../sim/buffs';
 import { clearCompanions } from '../sim/companions';
 import type { Sim } from '../sim/sim';
@@ -520,6 +520,13 @@ export class Run {
 
   /** Events of one sim step: kills are counted, scored and paid; a hurt breaks the combo; the player's last pip ends the run. */
   onSimEvents(events: SimEvent[]): void {
+    this.onSimEventsInner(events);
+    // A fallen boss's adds die after it: their kills are counted, never re-entered mid-loop.
+    const fell = this.bossFalling;
+    if (fell) { this.bossFalling = null; if (fell.length > 0) this.onSimEventsInner(fell); }
+  }
+
+  private onSimEventsInner(events: SimEvent[]): void {
     if (this.state.phase === 'dead' || this.state.phase === 'won') return;
     const fighting = this.state.phase === 'fighting';
     for (const e of events) {
@@ -535,7 +542,16 @@ export class Run {
         }
         this.progress = setPips(this.progress, e.pips);
         // A spare life (a perk's revive) brings the player back in the same step: not a death.
-        if (e.pips <= 0 && !events.some((x) => x.t === 'revive')) { this.die(); return; }
+        if (e.pips <= 0 && !events.some((x) => x.t === 'revive')) {
+          // The boss fell earlier in this step: the room is already won (bossFell), so the hit is forgiven.
+          if (this.bossFalling || (this.setup?.boss && !this.sim.targets.some((t) => t.alive && t.kind === 'boss') && worldOf(this.sim).mods.harmless)) {
+            this.sim.player.pips = 1;
+            this.progress = setPips(this.progress, 1);
+            continue;
+          }
+          this.die();
+          return;
+        }
       } else if (e.t === 'playerHurt' && e.absorbed) {
         this.hooks.fire('shieldBreak', this.sim, events);
       } else if (e.t === 'revive' || e.t === 'pickup') {
@@ -603,6 +619,7 @@ export class Run {
     this.tally(t?.rank ? { t: 'kill', kind, rank: t.rank, crit } : { t: 'kill', kind, crit });
     if (t && t.kind === 'boss') {
       this.tally({ t: 'bossKill', act: this.progress.act, emitter: this.sim.recipe.emitter.kind, clean: this.sim.player.pips >= this.pipsAtFight, pips: this.sim.player.pips });
+      this.bossFell();
     }
     const events: SimEvent[] = [];
     this.hooks.fire('kill', this.sim, events, t?.pos);
@@ -632,6 +649,7 @@ export class Run {
     if (this.sim.player.pips !== this.progress.health.pips) this.progress = setPips(this.progress, this.sim.player.pips);
     // A bounty pays its own points (the feed item's value); other pickups PICKUP_POINTS.
     for (const f of w.feed) if (f.t === 'pickup') st.score += f.kind === 'bounty' ? f.value ?? 0 : PICKUP_POINTS;
+    this.lastStand();
     st.comboS = st.combo > 0 ? Math.max(0, COMBO_WINDOW_S - (this.sim.time - this.lastKillAt)) : 0;
     if (st.comboS <= 0 && st.combo > 0) this.breakCombo();
     let boss: RunState['boss'] = null;
@@ -1073,6 +1091,8 @@ export class Run {
 
   /** The room's elite mutators by name ("Splitting charger"), for the HUD; empty when none. */
   mutators(): string[] {
+    // Only the Elite room being fought has them: never a stale list on the next node (a boss, a fight).
+    if (this.setup?.node !== 'elite' || this.state.kind !== 'elite') return [];
     return (this.setup?.plan.rows ?? []).filter((r) => r.affix).map((r) => `${AFFIXES[r.affix!].name} ${r.rank === 'miniboss' ? 'mini-boss' : r.kind}`);
   }
 
@@ -1182,6 +1202,47 @@ export class Run {
       this.showHud();
     }
   }
+
+  /**
+   * The boss is down: the room is won. Nothing more arrives, its adds fall with it, and
+   * nothing in the room (lava, shells, blasts, contact) can hurt the player any more, so
+   * a boss kill always leads to its draft or the Victory screen, never to a death.
+   */
+  private bossFell(): void {
+    this.queued = [];
+    this.nextWave = this.waves.length;
+    const w = worldOf(this.sim);
+    w.spawns.length = 0;
+    w.mods.harmless = true;
+    this.sim.orbs.length = 0;
+    const ev: SimEvent[] = [];
+    this.sim.killEnemies(ev);
+    this.bossFalling = ev;
+  }
+  /** Kill events of the boss's adds, handled after the boss's own kill (no reentry). */
+  private bossFalling: SimEvent[] | null = null;
+
+  /**
+   * A room held by shields alone (nothing left to arrive) for LAST_STAND_S without a kill:
+   * they drop their guard and charge, so a lone shield elite never stalls a room.
+   */
+  private lastStand(): void {
+    const t = this.sim.time;
+    const shieldsOnly = this.queued.length === 0 && this.nextWave >= this.waves.length && pendingUnits(this.sim) === 0 && (() => {
+      let n = 0;
+      for (const e of this.sim.targets) {
+        if (!e.alive || e.kind === 'dummy') continue;
+        if (e.kind !== 'shield') return false;
+        n++;
+      }
+      return n > 0;
+    })();
+    if (!shieldsOnly) { this.shieldSince = -1; return; }
+    if (this.shieldSince < 0) this.shieldSince = t;
+    if (t - Math.max(this.shieldSince, this.lastKillAt) < LAST_STAND_S) return;
+    for (const e of this.sim.targets) if (e.alive && e.kind === 'shield' && e.ai) e.ai.enraged = true;
+  }
+  private shieldSince = -1;
 
   private die(): void {
     this.pending = null;

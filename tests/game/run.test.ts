@@ -11,10 +11,11 @@ import {
 import { MIN_SPAWN_DIST, LAYOUTS, layoutNamed, type Layout } from '../../src/game/rooms';
 import { EARLY_GAP_S, SPAWN_TELL_S } from '../../src/game/run';
 import { ACT_SPECS, LIVE_CAP, MAX_ROOM_UNITS, STEPS_PER_ACT, bossFor, roomSetup } from '../../src/game/progress/index';
-import { BOUNTY_SCORE, kindOf, spawnEnemy } from '../../src/sim/enemies';
+import { BOUNTY_SCORE, LAST_STAND_S, kindOf, shieldBlocks, spawnEnemy } from '../../src/sim/enemies';
 import { buff, buffsOf, perksOf } from '../../src/sim/buffs';
 import { companionsOf, summon } from '../../src/sim/companions';
 import { worldOf } from '../../src/sim/world';
+import { dealDamage } from '../../src/sim/effect-handlers';
 import { calibrate } from '../../src/balance/range';
 import { interpret } from '../../src/interpret/index';
 import { STARTER, normalize } from '../../src/recipe/schema';
@@ -740,5 +741,71 @@ describe('gunDescription (the HUD corner)', () => {
     expect(gunDescription(r, false)).toBe('boomer — Fires a heavy slug that explodes on hit');
     expect(gunDescription(r, true)).toBe('Building… (boomer)');
     expect(oneLine('x'.repeat(200)).length).toBe(DESCRIPTION_MAX);
+  });
+});
+
+describe('Run: a boss kill always wins the room', () => {
+  it("act III's boss falls with adds alive and the player on 1 pip in lava: Victory, never a death", async () => {
+    const r = rig();
+    const { run } = r;
+    await run.start(SEED, 1000);
+    await run.answer('a pistol');
+    run.debugJump(3, 'boss');
+    for (let i = 0; i < ARRIVE + 5; i++) tick(run);
+    expect(run.state.phase).toBe('fighting');
+    const sim = run.sim;
+    // Adds round the player, the player at 1 pip standing in the moat's lava.
+    for (let k = 0; k < 4; k++) spawnEnemy(sim, 'chaser', [-4 + k * 2, 0, -7], 3);
+    const lava = worldOf(sim).hazards.find((h) => h.kind === 'lava')!;
+    sim.player.pos = [(lava.min[0] + lava.max[0]) / 2, 0, (lava.min[1] + lava.max[1]) / 2];
+    sim.player.pips = 1;
+    run.onSimEvents([]);
+    const boss = sim.targets.find((t) => t.alive && t.kind === 'boss')!;
+    expect(boss).toBeTruthy();
+    // The boss dies through the sim's damage path (a kill event); the adds are still alive.
+    const ev: SimEvent[] = [];
+    boss.hp = 1;
+    dealDamage(sim, boss, 1e6, ev, true);
+    expect(ev.some((e) => e.t === 'kill' && e.target === boss.id)).toBe(true);
+    run.onSimEvents(ev);
+    for (let i = 0; i < 600 && run.state.phase === 'fighting'; i++) { sim.player.pos = [(lava.min[0] + lava.max[0]) / 2, 0, (lava.min[1] + lava.max[1]) / 2]; tick(run); }
+    expect(run.state.phase).toBe('won');
+  });
+});
+
+describe('Run: a lone shield never stalls a room', () => {
+  it(`after ${25} s as the last enemy without a kill, shields drop their guard and come faster`, async () => {
+    const r = rig();
+    await reach(r, 1);
+    const { run } = r;
+    const sim = run.sim;
+    // Let every wave arrive (killing as they come), then leave one shield elite standing.
+    let id = -1;
+    for (let i = 0; i < 60 * 120 && run.state.phase === 'fighting'; i++) {
+      run.sim.player.invulnS = 1e9;
+      const living = run.sim.targets.filter((t) => t.alive && t.kind !== 'dummy').length;
+      if (run.enemiesLeft() === living && living > 0) {
+        id = spawnEnemy(run.sim, 'shield', [20, 0, -20], 1, 'elite');
+        const ev: SimEvent[] = [];
+        for (const t of run.sim.targets) if (t.alive && t.id !== id && t.kind !== 'dummy') dealDamage(run.sim, t, 1e6, ev, true);
+        run.onSimEvents(ev);
+        break;
+      }
+      tick(run);
+    }
+    expect(id).toBeGreaterThanOrEqual(0);
+    const shield = run.sim.targets.find((t) => t.id === id)!;
+    for (let i = 0; i < (LAST_STAND_S - 2) / DT; i++) { run.sim.player.invulnS = 1e9; tick(run); }
+    expect(shield.alive).toBe(true);
+    expect(shield.ai!.enraged ?? false).toBe(false);
+    for (let i = 0; i < 3 / DT; i++) { run.sim.player.invulnS = 1e9; tick(run); }
+    expect(shield.ai!.enraged).toBe(true);
+  });
+
+  it('shieldBlocks is off for an enraged shield', () => {
+    const t = { kind: 'shield', facing: [0, 0, 1], ai: { enraged: true } } as unknown as Target;
+    expect(shieldBlocks(t, [0, 0, -10])).toBe(false);
+    t.ai!.enraged = false;
+    expect(shieldBlocks(t, [0, 0, -10])).toBe(true);
   });
 });

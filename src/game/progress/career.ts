@@ -109,7 +109,8 @@ export function applyRun(save: SaveData, run: RunSummary, gun: FinishedGun, xpMu
   const before = profileOf(save);
   const stats = addRun(save.stats, run);
   const done = new Set(save.achievements);
-  const challenges = newlyCompleted(run, stats, done);
+  // A run the debug hooks played (killAll and friends) completes no challenge.
+  const challenges = run.debug ? [] : newlyCompleted(run, stats, done);
   const challengeXp = challenges.reduce((s, c) => s + c.xp, 0);
   const xp = runXp({
     nodesByAct: run.nodesByAct, elites: run.elites, bosses: run.bossesKilled, objectives: run.objectivesWon,

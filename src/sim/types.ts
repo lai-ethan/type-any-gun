@@ -55,6 +55,8 @@ export type EnemyRank = 'elite' | 'miniboss';
 export interface EnemyAI {
   /** Room the enemy was spawned for (hp scaling; the boss passes it to its swarm). */
   room: number;
+  /** Last stand (the run sets it when a lone shield has held a room too long): no guard, and it charges (LAST_STAND_SPEED). */
+  enraged?: boolean;
   /** Seconds until the next shot (shooter) or radial burst (boss). */
   fireS: number;
   /** Boss: seconds until it next spawns swarm. */

@@ -145,3 +145,13 @@ describe('challenges', () => {
     expect(CHALLENGE_BY_ID.get('kills-1000')!.progress!({ ...life, kills: 612 })).toEqual({ now: 612, goal: 1000 });
   });
 });
+
+describe('debug-played runs', () => {
+  it('complete no challenge (debug killAll must not award Untouchable and friends)', () => {
+    const run = { ...emptySummary(1), won: true, kills: 500 } as ReturnType<typeof emptySummary>;
+    const plain = applyRun(freshSave(), run, { name: 'g', description: 'd' }, 1);
+    const dbg = applyRun(freshSave(), { ...run, debug: true }, { name: 'g', description: 'd' }, 1);
+    expect(plain.challenges.length).toBeGreaterThan(0);
+    expect(dbg.challenges).toEqual([]);
+  });
+});

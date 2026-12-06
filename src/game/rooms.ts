@@ -323,8 +323,8 @@ export const BOSS_ARENAS: readonly Layout[] = [
   }),
 
   layout('lamplighter-bastion', [
-    // The courtyard wall (2.5 m) with a gate in the middle of each side.
-    ...spin4([box(-16, -16.8, -3, -16, 2.5), box(3, -16.8, 16, -16, 2.5)]),
+    // The courtyard parapet (1.1 m: shot over, vaulted) with a gate in the middle of each side.
+    ...spin4([box(-16, -16.8, -3, -16, 1.1), box(3, -16.8, 16, -16, 1.1)]),
     // Corner towers (2.8 m) with stairs up the outside.
     ...sym4([block(23, 23, 5, 5, 4 * STEP_H), ...stairs(16.6, 23, 1, 0, 3, 2.4, 1.4)]),
     // Brazier pedestals in the courtyard's four quadrants (low: hopped over, shot over).
@@ -395,6 +395,28 @@ export function layoutIndex(seed: number, room: number): number {
 
 export function layoutFor(seed: number, room: number): Layout {
   return LAYOUTS[layoutIndex(seed, room)]!;
+}
+
+/**
+ * The nearest point to (x, z) where a body of radius `r` with feet at `y` stands clear of
+ * every solid (searched in rings 0.25 m apart), inside the arena. debug.teleport uses it so
+ * a teleport never lands inside a pillar.
+ */
+export function freeSpot(solids: readonly AABB[], x: number, y: number, z: number, r = 0.5): [number, number] {
+  const lim = ARENA_BOUNDS.max[0] - r - 0.05;
+  const clamp = (v: number) => Math.max(-lim, Math.min(lim, v));
+  const free = (px: number, pz: number) => !solids.some((b) => b.max[1] > y + 0.05 && b.min[1] < y + 1.8
+    && px > b.min[0] - r && px < b.max[0] + r && pz > b.min[2] - r && pz < b.max[2] + r);
+  if (free(clamp(x), clamp(z))) return [clamp(x), clamp(z)];
+  for (let d = 0.25; d < 30; d += 0.25) {
+    const n = Math.max(8, Math.ceil(d * 8));
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2;
+      const px = clamp(x + Math.cos(a) * d), pz = clamp(z + Math.sin(a) * d);
+      if (free(px, pz)) return [px, pz];
+    }
+  }
+  return [clamp(x), clamp(z)];
 }
 
 /** Room 8, then every fourth room of overtime (12, 16, …). */

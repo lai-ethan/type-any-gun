@@ -9,6 +9,8 @@ import type { NodeType } from './runmap';
 
 export interface RunSummary {
   seed: number;
+  /** debug hooks (killAll, die, jumps, grants) shaped this run: it earns no challenges. */
+  debug?: boolean;
   tier: number;
   /** The daily's date (YYYY-MM-DD) for a daily run, else null. */
   daily: string | null;

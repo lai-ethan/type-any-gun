@@ -730,7 +730,7 @@ function stepEnemy(sim: Sim, w: World, t: Target, edt: number, events: SimEvent[
   const d = Math.hypot(pdx, pdz);
   const ux = d > EPS ? pdx / d : 0;
   const uz = d > EPS ? pdz / d : 0;
-  const speed = ENEMY_STATS[kind].speed * (ai.speedMul ?? 1) * w.mods.enemySpeed * statusSpeed(sim, t);
+  const speed = ENEMY_STATS[kind].speed * (ai.speedMul ?? 1) * (ai.enraged ? LAST_STAND_SPEED : 1) * w.mods.enemySpeed * statusSpeed(sim, t);
   const fireMul = ai.fireMul ?? 1;
   // First notice of the player (in sight within ALERT_RANGE_M, or close): one 'alert' for audio and the renderer.
   if (!ai.alerted && !charmed && (d < ALERT_NEAR_M || (d < ALERT_RANGE_M && canSee(sim, t)))) {
@@ -1181,8 +1181,13 @@ export function sweepPlayerShot(sim: Sim, s: Shot, maxT: number): number {
 // ---------------------------------------------------------------- shield enemy
 
 /** True if a shot moving along `vel` arrives within 60° of the shield enemy's facing. */
+/** A last-stand enemy (EnemyAI.enraged) moves this much faster. */
+export const LAST_STAND_SPEED = 1.7;
+/** Seconds a room may be held by shields alone (no kill, nothing left to arrive) before they make their last stand. */
+export const LAST_STAND_S = 25;
+
 export function shieldBlocks(tg: Target, vel: Vec3): boolean {
-  if (tg.kind !== 'shield') return false;
+  if (tg.kind !== 'shield' || tg.ai?.enraged) return false;
   const l = Math.hypot(vel[0], vel[1], vel[2]);
   if (l < EPS) return false;
   const f = tg.facing;

@@ -38,7 +38,7 @@ import {
 import { Input, PITCH_LIMIT } from './input';
 import { NEUTRAL_BODY, PLAYER, motionOf, refillDash, resetMotion, setBody, stepPlayer, syncToSim, type BodyMods, type MoveInput } from './player';
 import { Range } from './range';
-import { ARENA_BOUNDS, BOSS_ROOM, LAYOUTS, MODIFIERS, MODIFIER_INFO, RANGE_LAYOUT, WALL_HEIGHT, type Layout, type RoomModifier } from './rooms';
+import { ARENA_BOUNDS, BOSS_ROOM, LAYOUTS, MODIFIERS, MODIFIER_INFO, RANGE_LAYOUT, WALL_HEIGHT, freeSpot, type Layout, type RoomModifier } from './rooms';
 import {
   ARENA_TUNE, bossFor, completeTutorial, legalLoadout, loadSave, memoryStore, profileOf, setPinned, toggleChip, writeSave, applyRun,
   type KeyValueStore, type LockerEntry, type SaveData, type TutorialContext, type TutorialEvent,
@@ -205,9 +205,11 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
         finishRun();
       },
       // A win gets its card too (the gun, the prompts, the score, and its Save button), like a death.
-      onWon: () => { try { deathCard = cardElement(run.state, false); } catch { deathCard = null; } finishRun(); },
+      onWon: () => { hud.cancelAsk(); heldAsk = null; try { deathCard = cardElement(run.state, false); } catch { deathCard = null; } finishRun(); },
     },
   });
+  /** A debug hook shaped the run in progress (killAll, die, room/node/boss jumps): it earns no challenges. */
+  let debugUsed = false;
   /** The card of the run that just ended, until a new run starts. */
   let deathCard: HTMLElement | null = null;
   let shownCurse = '';
@@ -219,8 +221,9 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   /** The run ended (death or win): the career takes it, the save is written, the sequence shows. */
   function finishRun(): void {
     const r = run.state.recipe;
-    const report = applyRun(save, run.summary, { name: r.look.name, description: r.description }, run.mods.xpMul);
+    const report = applyRun(save, debugUsed ? { ...run.summary, debug: true } : run.summary, { name: r.look.name, description: r.description }, run.mods.xpMul);
     save = { ...report.save, loadout: legalLoadout(report.save) };
+    debugUsed = false;
     persist();
     endView = runEndView(report, run.summary);
     shownScreen = '';
@@ -306,6 +309,11 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     });
     hud.cancelAsk();
     if (mode === 'range') return said(range.type(text));
+    // A won run goes to Victory first: text typed before its screen is up (a change box left open as the boss fell) starts nothing.
+    if (run.state.phase === 'won' && screens.shown !== 'end') {
+      heldAsk = null;
+      return Promise.resolve({ recipe: run.state.recipe, via: 'matcher', ms: 0, coverage: 1, modelMs: null, unreadWords: [], readNotes: [] });
+    }
     if (dead() || atHangar || run.state.phase === 'won') {
       restart();
       hud.cancelAsk();
@@ -950,6 +958,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
         return debugSpawn(active().sim, kind, x, z, room, rank);
       },
       killAll() {
+        debugUsed = true;
         const cur = active();
         cur.update();
         const events: SimEvent[] = [];
@@ -958,6 +967,8 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
       },
       run: () => ({ ...run.state, prompts: [...run.state.prompts] }),
       teleport(x, y, z) {
+        // Never inside a solid: the nearest free spot (a pillar's side, not its middle).
+        [x, z] = freeSpot(active().layout.solids, x, y, z, PLAYER.radius);
         me.pos = [x, y, z];
         me.vel = [0, 0, 0];
         me.airborne = y > 0;
@@ -965,6 +976,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
         syncToSim(me, active().sim.player);
       },
       room(n, opts = {}) {
+        debugUsed = true;
         if (mode !== 'run') toggleRange();
         const l = opts.layout;
         const layout = l === undefined ? undefined : typeof l === 'number' ? LAYOUTS[((l % LAYOUTS.length) + LAYOUTS.length) % LAYOUTS.length] : LAYOUTS.find((x) => x.name === l);
@@ -979,6 +991,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
         bannerRoom = -1;
       },
       die() {
+        debugUsed = true;
         if (mode !== 'run') toggleRange();
         if (dead()) return;
         const events: SimEvent[] = [];
@@ -993,6 +1006,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
         shownScreen = '';
       },
       node(type, step = 2, objective) {
+        debugUsed = true;
         if (mode !== 'run') toggleRange();
         if (atHangar) startRun(false);
         hud.cancelAsk();
@@ -1001,6 +1015,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
         shownScreen = '';
       },
       boss(act) {
+        debugUsed = true;
         if (mode !== 'run') toggleRange();
         if (atHangar) startRun(false);
         hud.cancelAsk();
