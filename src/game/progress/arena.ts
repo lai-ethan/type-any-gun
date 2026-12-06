@@ -30,19 +30,19 @@ const m = (id: ArenaModifier, label: string, blurb: string, minAct: ActNumber, w
   ({ id, label, blurb, minAct, weight, leans });
 
 export const ARENA_MODIFIERS: Readonly<Record<ArenaModifier, ArenaModifierSpec>> = {
-  darkness: m('darkness', 'BLACKOUT', 'The lights are down', 1, 8, 'harder'),
-  double: m('double', 'DOUBLE TROUBLE', 'Twice the enemies', 2, 6, 'harder'),
-  explosive: m('explosive', 'VOLATILE', 'Enemies burst when they die', 1, 8, 'mixed'),
+  darkness: m('darkness', 'BLACKOUT', 'Lights out', 1, 8, 'harder'),
+  double: m('double', 'DOUBLE TROUBLE', '2× enemies', 2, 6, 'harder'),
+  explosive: m('explosive', 'VOLATILE', 'Enemies explode on death', 1, 8, 'mixed'),
   swift: m('swift', 'OVERCLOCKED', 'Enemies move faster', 1, 8, 'harder'),
   elites: m('elites', 'ELITE SQUAD', 'More elites', 2, 6, 'harder'),
-  barrels: m('barrels', 'POWDER KEG', 'Extra explosive barrels on the floor', 1, 9, 'mixed'),
-  overcharged: m('overcharged', 'OVERCHARGED', 'Every ledge stocked; enemies drop twice the pickups', 1, 8, 'easier'),
-  salvage: m('salvage', 'SALVAGE RUSH', 'Double scrap in this room', 1, 8, 'easier'),
-  plated: m('plated', 'PLATED', 'Enemies have 30% more hp', 1, 7, 'harder'),
-  swarm: m('swarm', 'SWARM SURGE', 'An extra swarm pack with every wave', 1, 7, 'harder'),
-  spring: m('spring', 'MENDING SPRING', 'Stand in the spring to heal 1 health every few seconds', 1, 7, 'easier'),
-  lavaTide: m('lavaTide', 'LAVA TIDE', 'Lava creeps in from the walls', 2, 6, 'harder'),
-  warded: m('warded', 'WARDED', 'Every enemy arrives with a one-hit ward', 2, 6, 'harder'),
+  barrels: m('barrels', 'POWDER KEG', 'Explosive barrels', 1, 9, 'mixed'),
+  overcharged: m('overcharged', 'OVERCHARGED', '2× pickups', 1, 8, 'easier'),
+  salvage: m('salvage', 'SALVAGE RUSH', '2× scrap', 1, 8, 'easier'),
+  plated: m('plated', 'PLATED', 'Enemies +30% health', 1, 7, 'harder'),
+  swarm: m('swarm', 'SWARM SURGE', '+1 swarm each wave', 1, 7, 'harder'),
+  spring: m('spring', 'MENDING SPRING', 'Stand in the spring to heal', 1, 7, 'easier'),
+  lavaTide: m('lavaTide', 'LAVA TIDE', 'Lava rises', 2, 6, 'harder'),
+  warded: m('warded', 'WARDED', 'Enemies block 1 hit', 2, 6, 'harder'),
 };
 export const ARENA_MODIFIER_IDS = Object.keys(ARENA_MODIFIERS) as ArenaModifier[];
 

@@ -4,7 +4,7 @@ import {
   type CardBox, type Measure,
 } from '../../src/game/card';
 import type { RunState } from '../../src/game/run';
-import { describe } from '../../src/recipe/describe';
+import { statLine } from '../../src/recipe/statline';
 import { STARTER, normalize } from '../../src/recipe/schema';
 
 function state(over: Partial<RunState> = {}): RunState {
@@ -21,13 +21,13 @@ group('cardLines', () => {
     const i = lines.indexOf('“shotgun that fires smaller shotguns”');
     expect(i).toBeGreaterThan(0);
     expect(lines.slice(i, i + 3)).toEqual(['“shotgun that fires smaller shotguns”', '+ it also bounces', '+ bigger bullets']);
-    expect(lines).toContain(describe(s.recipe));
-    const stats = lines.find((l) => l.includes('Act II · step 3'));
+    expect(lines).toContain(statLine(s.recipe, 110));
+    const stats = lines.find((l) => l.includes('ACT II · ROOM 3'));
     expect(stats).toBeDefined();
-    expect(stats).toContain('42 kills');
+    expect(stats).toContain('42 KILLS');
     expect(stats).toContain('3:07');
     // Fight time only: the wall-clock start of the run plays no part.
-    expect(cardLines(state({ startedAt: 0, fightS: 59.9 })).find((l) => l.includes('Act II'))).toContain('0:59');
+    expect(cardLines(state({ startedAt: 0, fightS: 59.9 })).find((l) => l.includes('ACT II'))).toContain('0:59');
   });
 
   it('cuts long prompt lists to the first and the last four, with a "+N more" line', () => {
@@ -50,27 +50,27 @@ group('cardLines', () => {
   });
 
   it('says where the run ended (the boss, a victory), 1 kill in the singular, and a run with no prompt yet', () => {
-    expect(cardLines(state({ act: 1, step: 5, kind: 'boss', kills: 1 })).find((l) => l.includes('Act I '))).toMatch(/Act I · boss.*1 kill\b/);
-    expect(cardLines(state({ phase: 'won', act: 3, step: 5 })).some((l) => l.startsWith('Victory'))).toBe(true);
+    expect(cardLines(state({ act: 1, step: 5, kind: 'boss', kills: 1 })).find((l) => l.includes('ACT I '))).toMatch(/ACT I · BOSS.*1 KILL\b/);
+    expect(cardLines(state({ phase: 'won', act: 3, step: 5 })).some((l) => l.startsWith('VICTORY'))).toBe(true);
     const lines = cardLines(state({ prompts: [], act: 1, step: 0, kills: 0 }));
     expect(lines[0]).toBe('Shotgun of Shotguns');
-    expect(lines.find((l) => l.includes('Act I · step 1'))).toContain('0 kills');
+    expect(lines.find((l) => l.includes('ACT I · ROOM 1'))).toContain('0 KILLS');
   });
 
   it('shows the score and the best combo under the stats', () => {
     const lines = cardLines(state({ score: 123456, bestCombo: 9 }));
-    const i = lines.findIndex((l) => l.includes('Act II · step 3'));
-    expect(lines[i + 1]).toBe('Score 123,456 · best combo ×9');
+    const i = lines.findIndex((l) => l.includes('ACT II · ROOM 3'));
+    expect(lines[i + 1]).toBe('SCORE 123,456 · COMBO ×9');
     // No chain yet: only the score.
-    expect(cardLines(state({ score: 900, bestCombo: 1 }))).toContain('Score 900');
+    expect(cardLines(state({ score: 900, bestCombo: 1 }))).toContain('SCORE 900');
     expect(formatScore(0)).toBe('0');
     expect(formatScore(1000)).toBe('1,000');
     expect(formatScore(-5)).toBe('0');
-    expect(scoreLine(42, 0)).toBe('Score 42');
+    expect(scoreLine(42, 0)).toBe('SCORE 42');
     const boxes = layoutCard(cardParts(state({ score: 9_999_999, bestCombo: 21 })), mono);
     const score = boxes.find((b) => b.role === 'score')!;
     const stats = boxes.find((b) => b.role === 'stats')!;
-    expect(score.text).toBe('Score 9,999,999 · best combo ×21');
+    expect(score.text).toBe('SCORE 9,999,999 · COMBO ×21');
     expect(score.top).toBeGreaterThanOrEqual(stats.top + stats.lineH);
     checkLayout(boxes);
   });
@@ -147,8 +147,8 @@ group('the card shows the gun, not just its name (round-3)', () => {
   it('gunFacts gives damage, fire rate, magazine and reload', async () => {
     const { gunFacts } = await import('../../src/game/card');
     const f = gunFacts(STARTER);
-    expect(f[0]).toMatch(/damage/);
-    expect(f[1]).toMatch(/shots\/s/);
-    expect(f.join(' ')).toMatch(/mag .* reload/);
+    expect(f[0]).toMatch(/DAMAGE/);
+    expect(f[1]).toMatch(/SHOTS\/S/);
+    expect(f.join(' ')).toMatch(/AMMO .* RELOAD/);
   });
 });

@@ -44,7 +44,7 @@ describe('the panel is true: numbers from the equipped gun before and after', ()
     expect(d1).toBeGreaterThan(d0 * 1.5);
     const line = hud.budget!.diff.find((d) => d.label === 'damage')!;
     expect(Number(line.to)).toBeCloseTo(d1, -0.5);
-    expect(hud.budget!.trade).toMatch(/to pay for/);
+    expect(hud.budget!.trade).toMatch(/DAMAGE .* → .* FOR |→ .* FOR DAMAGE/);
     // "triple the damage" past the rate floor: the panel says capped and prices it at nothing.
     await r.type('triple the damage');
     const said = hud.budget!.sentence.find((s) => s.text === 'triple the damage')!;
@@ -110,7 +110,7 @@ describe('every costly word keeps its own row across edits', () => {
     const after = rowWords(hud);
     expect(after).not.toContain('Bottomless Shotgun (base)');
     expect(after).toEqual(expect.arrayContaining(['shotgun (base)', 'huge', 'infinite ammo']));
-    expect(hud.budget!.trade).toMatch(/already at (its limit|their limits) — drop 'infinite ammo' to free \d+/);
+    expect(hud.budget!.trade).toMatch(/MAXED · DROP 'INFINITE AMMO' FOR MORE/);
   }, 60_000);
 
   it('composeBudget hands the edit\'s base slice back to the earlier rows', () => {

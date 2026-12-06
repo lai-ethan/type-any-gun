@@ -21,8 +21,9 @@
 // Every write happens only when the shown value changes (rounded to what can be seen).
 
 import { desperationPulse } from './render/flightfx';
+import { changeRows } from './gundiff';
 import {
-  BUDGET_OPEN_S, BannerQueue, CALLOUT_HOLD_S, FEED_LIFE_S, KillFeed, calloutAction, calloutPriority, feedText, hudLayout, pickExamples, roomModsLine, boxHelp, extrasShown, plainWords, powerSum, roomLine, POWER_TITLE, POWER_WHY, TRADE_WHY,
+  BUDGET_OPEN_S, BannerQueue, CALLOUT_HOLD_S, FEED_LIFE_S, KillFeed, calloutAction, calloutPriority, feedText, hudLayout, pickExamples, roomModsLine, boxHelp, extrasShown, plainWords, powerSum, roomLine, POWER_TITLE,
   type BudgetPanel, type ShownCallout, type CrossShape, type FeedTone, type ScreenPoint, type ToastTone,
 } from './hudmodel';
 
@@ -208,7 +209,7 @@ export function budgetNodes(p: BudgetPanel, maxRows = 6): HTMLElement[] {
     return e;
   };
   const head = el('div', 'hud-budget-head');
-  head.append(el('span', 'hud-budget-title', POWER_TITLE), el('span', 'hud-budget-sum', powerSum(p.spent, p.total, p.tuning)));
+  head.append(el('span', 'hud-budget-title', POWER_TITLE), el('span', 'hud-budget-sum', powerSum(p.room)));
   const bar = el('div', 'hud-budget-bar');
   for (const sg of p.segments) {
     const seg = el('div', `hud-seg k-${sg.kind}${sg.refund ? ' refund' : ''}`);
@@ -223,8 +224,6 @@ export function budgetNodes(p: BudgetPanel, maxRows = 6): HTMLElement[] {
     const sp = el('span', `rb rb-${part.status}${part.quiet ? ' rb-quiet' : ''}`, part.text);
     if (part.became) sp.title = part.became;
     said.appendChild(sp);
-    // What the words cost, right after them.
-    if (part.cost) said.appendChild(el('span', 'rb-cost', part.cost));
   }
   const list = el('div', 'hud-budget-items');
   for (const it of p.items.slice(0, maxRows)) {
@@ -235,20 +234,20 @@ export function budgetNodes(p: BudgetPanel, maxRows = 6): HTMLElement[] {
     const fill = el('i', '');
     fill.style.width = `${Math.round(it.share * 100)}%`;
     share.appendChild(fill);
-    row.append(el('span', 'w', it.words), share, el('span', 'c', it.cost));
+    row.append(el('span', 'w', it.words), share, el('span', 'c', ''));
     list.appendChild(row);
   }
   if (p.items.length > maxRows) list.appendChild(el('div', 'hud-budget-row more', `+${p.items.length - maxRows} more`));
-  // What the numbers mean, in one line (shown with the open panel).
-  const parts: HTMLElement[] = [head, el('div', 'hud-budget-why', POWER_WHY), said];
-  if (p.unknown.length > 0) parts.push(el('div', 'hud-budget-unknown', `not understood: ${p.unknown.join(', ')}`));
+  const parts: HTMLElement[] = [head, said];
+  if (p.unknown.length > 0) parts.push(el('div', 'hud-budget-unknown', `NOT BUILT · ${p.unknown.join(', ')}`));
   parts.push(list);
   if (p.diff.length > 0) {
     const diff = el('div', 'hud-budget-diff');
-    for (const d of p.diff.slice(0, 6)) diff.appendChild(el('span', `d ${d.better ? 'good' : 'bad'}`, `${d.label} ${d.from}→${d.to} ${d.arrow}`));
+    // What the change did, in stats, biggest first (gundiff.changeRows).
+    for (const d of changeRows(p.diff)) diff.appendChild(el('span', `d ${d.better ? 'good' : 'bad'}`, d.text));
     parts.push(diff);
   }
-  if (p.trade) parts.push(el('div', 'hud-budget-trade', p.trade), el('div', 'hud-budget-why', TRADE_WHY));
+  if (p.trade) parts.push(el('div', 'hud-budget-trade', p.trade));
   return parts;
 }
 
@@ -412,7 +411,7 @@ export function createHud(root: HTMLElement): GameHud {
   ammoMag.className = 'hud-ammo-mag';
   const ammoLabel = document.createElement('span');
   ammoLabel.className = 'hud-label';
-  ammoLabel.textContent = 'AMMO · R RELOADS';
+  ammoLabel.textContent = 'AMMO · R';
   ammoBox.append(ammoLabel, ammoNow, ammoMag);
   const reloadBar = div(ammoBox, 'hud-reload');
   const reloadFill = div(reloadBar, 'hud-reload-fill');
@@ -439,7 +438,7 @@ export function createHud(root: HTMLElement): GameHud {
   label.appendChild(input);
   box.appendChild(label);
   const hint = div(box, 'hud-box-hint');
-  hint.textContent = 'Enter to build · Esc to cancel';
+  hint.textContent = 'ENTER BUILDS · ESC CANCELS';
   // Three examples under the box (a gun, or a change after a fight: hudmodel.boxHelp); clicking one fills the box.
   const chips = div(box, 'hud-chips');
   chips.hidden = true;
@@ -866,7 +865,7 @@ export function createHud(root: HTMLElement): GameHud {
     setGunNote(s) {
       text(gunNoteEl, s);
       gunNoteEl.hidden = s === '';
-      const same = s.startsWith('no change');
+      const same = /^no change/i.test(s);
       gunNoteEl.classList.toggle('same', same);
       if (same) gunNoteEl.animate([{ opacity: 0, transform: 'translateX(-6px)' }, { opacity: 1, transform: 'none' }], { duration: 220 });
     },

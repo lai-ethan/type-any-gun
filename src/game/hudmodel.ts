@@ -10,8 +10,9 @@
 import type { SpawnKind } from '../sim/enemies';
 import type { EnemyRank, Vec3 } from '../sim/types';
 import type { FeedItem } from '../sim/world';
-import { CHARGE_AUTO_S, type Recipe } from '../recipe/schema';
-import { statDiff, tradeLine, type Budget, type BudgetItem, type BudgetKind } from '../balance/ledger';
+import { CHARGE_AUTO_S, normalize, type Recipe } from '../recipe/schema';
+import { statDiff, type Budget, type BudgetItem, type BudgetKind } from '../balance/ledger';
+import { lostFlights, payLine, roomLeft, type RoomLeft } from './gundiff';
 import type { ReadSpan, ReadStatus } from '../interpret/readback';
 
 // ---------------------------------------------------------------- kill feed
@@ -291,8 +292,8 @@ export type ModelState = { kind: 'loading'; f: number } | { kind: 'ready' } | { 
  */
 export function modelStatusLine(m: ModelState, gunIn: boolean): string {
   if (gunIn) return '';
-  if (m.kind === 'loading') return `model: loading ${Math.round(m.f * 100)}%`;
-  return m.kind === 'ready' ? 'model ready' : 'matcher only';
+  if (m.kind === 'loading') return `MODEL ${Math.round(m.f * 100)}%`;
+  return m.kind === 'ready' ? 'MODEL READY' : 'MODEL OFF';
 }
 
 /** Names the buff row uses where the sim's differs ("infiniteAmmo" → "infinite ammo"). */
@@ -359,12 +360,15 @@ export function gunNote(prevIn: unknown, nextIn: unknown, edited: boolean, reaso
   if (!nextIn || typeof nextIn !== 'object') return '';
   const next = nextIn as NoteRecipe;
   const prev = prevIn && typeof prevIn === 'object' ? prevIn as NoteRecipe : null;
-  if (edited && typeof reason === 'string' && reason.trim() !== '') return /^no change/i.test(reason) ? reason : `no change: ${reason}`;
+  if (edited && typeof reason === 'string' && reason.trim() !== '') {
+    const why = reason.replace(/^no change:?\s*/i, '').trim();
+    return why ? `NO CHANGE · ${why.toUpperCase()}` : 'NO CHANGE';
+  }
   const said = next.noChange === true || next.changed === false || (typeof next.noChange === 'string' && next.noChange !== '');
-  if (edited && (said || (prev && sameGun(prev, next)))) return 'no change';
+  if (edited && (said || (prev && sameGun(prev, next)))) return 'NO CHANGE';
   if (next.emitter?.kind === 'charge') {
     const s = (next.emitter as { chargeS?: unknown }).chargeS;
-    return typeof s === 'number' && s > CHARGE_AUTO_S + 1e-6 ? 'hold to charge · release to fire' : 'hold to charge';
+    return typeof s === 'number' && s > CHARGE_AUTO_S + 1e-6 ? 'HOLD TO CHARGE · RELEASE' : 'HOLD TO CHARGE';
   }
   return '';
 }
@@ -390,8 +394,10 @@ export interface BudgetPanel {
   unknown: string[];
   /** Before → after (edits only), from the guns as equipped: damage, rate, mag, reload, charge, effect power. */
   diff: { label: string; from: string; to: string; arrow: '▲' | '▼'; better: boolean }[];
-  /** "damage 18 → 12 to pay for it", or what a word at its limit could be traded for (empty when nothing). */
+  /** "DAMAGE 18 → 12 FOR HOMING", or a stat at its limit and the word that holds it (empty when nothing). */
   trade: string;
+  /** How much more the words can take before they weaken the gun (gundiff.roomLeft), never a number. */
+  room: RoomLeft;
 }
 
 const signed = (n: number): string => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '0');
@@ -434,7 +440,7 @@ export function budgetPanel(result: { readback?: readonly ReadSpan[]; budget?: B
   const items = b.items.filter((it) => it.cost !== 0 || it.base);
   const pos = items.reduce((a, it) => a + Math.abs(it.cost), 0) || 1;
   const segments = items.map((it) => ({ kind: it.base ? 'damage' as BudgetKind : it.kind, w: Math.abs(it.cost) / pos, words: it.words, refund: it.cost < 0 }));
-  const statLines = before && after ? statDiff(before, after) : [];
+  const statLines = before && after ? [...statDiff(before, after), ...lostFlights(normalize(before), normalize(after)).map((d) => ({ ...d, dir: 'down' as const }))] : [];
   // A stat span says what the gun as equipped got, not what the words asked.
   const truth = (s: ReadSpan): string => {
     if (!before || !after || (s.status !== 'applied' && s.status !== 'guess')) return s.became;
@@ -487,7 +493,8 @@ export function budgetPanel(result: { readback?: readonly ReadSpan[]; budget?: B
     sentence,
     unknown: spans.filter((s) => s.status === 'unknown' && !quietSaid(s.became)).map((s) => s.text),
     diff,
-    trade: [limitTrade(spans, items), before && after ? tradeLine(statLines) : ''].filter((x) => x !== '').join(' · '),
+    trade: [limitTrade(spans, items), before && after ? payLine(statLines) : ''].filter((x) => x !== '').join(' · '),
+    room: roomLeft(items),
   };
 }
 
@@ -505,11 +512,11 @@ export function limitTrade(spans: readonly ReadSpan[], items: readonly BudgetIte
     const stem = key === 'mag' ? /\b(?:mag|magazine|ammo)/ : key ? new RegExp(`\\b${key}`) : null;
     const by = items.filter((it) => !it.base && it.cost > 0 && it.words !== s.text && stem !== null && (stem.test(it.became) || stem.test(it.words)))
       .sort((x, y) => y.cost - x.cost)[0];
-    const k = by ? `drop '${by.words}' to free ${by.cost}` : 'nothing to trade for more';
+    const k = by ? `DROP '${by.words.toUpperCase()}' FOR MORE` : 'NO MORE ROOM';
     const g = groups.find((x) => x.k === k);
     if (g) { if (!g.heads.includes(head)) g.heads.push(head); } else groups.push({ k, heads: [head] });
   }
-  return groups.slice(0, 2).map((g) => `${g.heads.join(' and ')} already at ${g.heads.length > 1 ? 'their limits' : 'its limit'} — ${g.k}`).join(' · ');
+  return groups.slice(0, 2).map((g) => `${g.heads.join(' + ').toUpperCase()} MAXED · ${g.k}`).join(' · ');
 }
 
 /** Seconds the panel stays open after a build or an edit, before it folds to its one-line bar. */
@@ -573,11 +580,11 @@ export const CHANGE_EXAMPLES: readonly string[] = [
 /** What the text box says under its line, by what it asks: a new gun, or a change to the one in hand. */
 export interface BoxHelp { hint: string; examples: readonly string[] | null; kind: 'gun' | 'change' | 'other' }
 export function boxHelp(label: string): BoxHelp {
-  if (/^describe your gun/i.test(label)) return { kind: 'gun', hint: 'Any gun, in your own words · Enter to build it', examples: PROMPT_EXAMPLES };
+  if (/^type any gun/i.test(label)) return { kind: 'gun', hint: 'ENTER BUILDS IT', examples: PROMPT_EXAMPLES };
   if (/change/i.test(label)) {
-    return { kind: 'change', hint: 'Free after every fight: one change to your gun · Enter to build · Enter on an empty box keeps it', examples: CHANGE_EXAMPLES };
+    return { kind: 'change', hint: 'ENTER BUILDS · EMPTY KEEPS GUN', examples: CHANGE_EXAMPLES };
   }
-  return { kind: 'other', hint: 'Enter to build · Esc to cancel', examples: null };
+  return { kind: 'other', hint: 'ENTER BUILDS · ESC CANCELS', examples: null };
 }
 
 /**
@@ -608,11 +615,10 @@ export function extrasShown(firstRun: boolean): Extras {
 export const CONTROLS_CARD_S = 14;
 
 /** The budget panel's own words: its title, its sum, and the one line that says why an edit took power from somewhere. */
-export const POWER_TITLE = 'GUN POWER';
-export const POWER_WHY = 'Every gun gets the same power. Strong words cost more of it.';
-export const TRADE_WHY = 'A change has to fit the same power, so something else got weaker to pay for it.';
-export function powerSum(spent: number, total: number, tuning: number): string {
-  return `${spent} of ${total} used${tuning > 0 ? ` · +${tuning} bonus from changes` : ''}`;
+export const POWER_TITLE = 'ROOM LEFT';
+/** The panel's room word: "LOTS", "SOME", "LOW" (no budget numbers on screen). */
+export function powerSum(room: RoomLeft): string {
+  return room;
 }
 
 // ---------------------------------------------------------------- callouts and the spread ring (round-3 feel)

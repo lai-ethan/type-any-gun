@@ -22,7 +22,8 @@ describe('budget panel', () => {
     const p = budgetPanel(e, 'make it explode on impact', armed, arm(e.recipe))!;
     expect(p.diff.length).toBeGreaterThan(0);
     expect(p.diff.every((d) => d.arrow === '▲' || d.arrow === '▼')).toBe(true);
-    expect(p.trade).toMatch(/to pay for/);
+    expect(p.trade).toMatch(/ → .* FOR /);
+    expect(p.trade).not.toMatch(/\bfree \d|\+\d+ bonus/);
   });
 
   it('lists words nothing read as not understood', () => {

@@ -126,7 +126,7 @@ describe('screen models', () => {
     const sum = { ...emptySummary(1, 0, null, [], 0), kills: 30, score: 4000, actReached: 2 as const, stepReached: 1 };
     const report = applyRun(SAVE, sum, { name: 'a pistol', description: 'x' }, 1);
     const v = runEndView(report, sum);
-    expect(v.title).toBe('Run over');
+    expect(v.title).toBe('Game over');
     expect(v.depth).toBe('Act II · room 2');
     expect(v.xp.total).toBeGreaterThan(0);
     expect(v.level.after).toBeGreaterThanOrEqual(v.level.before);

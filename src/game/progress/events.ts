@@ -42,45 +42,45 @@ export interface GameEvent {
   options: readonly EventOption[];
 }
 
-const LEAVE: EventOption = { label: 'Walk away', cost: {}, gain: {} };
+const LEAVE: EventOption = { label: 'Leave', cost: {}, gain: {} };
 
 export const EVENTS: readonly GameEvent[] = [
-  { id: 'medic', title: 'The Back-Room Medic', text: 'A medic with steady hands and no questions. Her prices are in blood.',
-    options: [{ label: 'Give 1 health for a rare-or-better perk', cost: { pips: 1 }, gain: { draft: 'rare' } }, LEAVE] },
-  { id: 'dice', title: 'Loaded Dice', text: 'Two scavengers roll bones on an upturned crate. "Half your scrap. Even odds."',
-    options: [{ label: 'Bet half your scrap (even odds to double it)', cost: {}, gain: { gamble: { share: 0.5, chance: 0.5 } } }, LEAVE] },
-  { id: 'crate', title: 'The Humming Crate', text: 'A sealed crate, warm to the touch. Whatever is inside wants out.',
-    options: [{ label: 'Pry it open: 60 scrap, but Dull Rounds for 3 rooms', cost: { curse: { id: 'dull', rooms: 3 } }, gain: { scrap: 60 } }, LEAVE] },
-  { id: 'field-kit', title: 'Field Kit', text: 'A dented locker of field dressings, chained shut. The chain takes scrap.',
-    options: [{ label: 'Pay 35 scrap: heal 2 health', cost: { scrap: 35 }, gain: { heal: 2 } }, LEAVE] },
-  { id: 'rig', title: 'Overclock Rig', text: 'A harness that hums against your ribs. It makes you sturdier and your hands shakier.',
-    options: [{ label: '+1 max health, but Jitters for 3 rooms', cost: { curse: { id: 'jitters', rooms: 3 } }, gain: { maxPip: 1 } }, LEAVE] },
-  { id: 'broker', title: 'The Word Broker', text: '"Words are cheap," says the broker. "Mine are not."',
+  { id: 'medic', title: 'The Back-Room Medic', text: 'Pays in health',
+    options: [{ label: '−1 health · rare+ perk', cost: { pips: 1 }, gain: { draft: 'rare' } }, LEAVE] },
+  { id: 'dice', title: 'Loaded Dice', text: 'Half your scrap, even odds',
+    options: [{ label: 'Bet half your scrap · 50% to double', cost: {}, gain: { gamble: { share: 0.5, chance: 0.5 } } }, LEAVE] },
+  { id: 'crate', title: 'The Humming Crate', text: 'Something inside wants out',
+    options: [{ label: '+60 scrap · Dull Rounds 3 rooms', cost: { curse: { id: 'dull', rooms: 3 } }, gain: { scrap: 60 } }, LEAVE] },
+  { id: 'field-kit', title: 'Field Kit', text: 'Bandages, for scrap',
+    options: [{ label: '−35 scrap · +2 health', cost: { scrap: 35 }, gain: { heal: 2 } }, LEAVE] },
+  { id: 'rig', title: 'Overclock Rig', text: 'Sturdier body, shakier hands',
+    options: [{ label: '+1 max health · Jitters 3 rooms', cost: { curse: { id: 'jitters', rooms: 3 } }, gain: { maxPip: 1 } }, LEAVE] },
+  { id: 'broker', title: 'The Word Broker', text: 'Sells gun changes',
     options: [
-      { label: 'Give 1 health for an extra gun change', cost: { pips: 1 }, gain: { changeTokens: 1 } },
-      { label: 'Pay 50 scrap for an extra gun change', cost: { scrap: 50 }, gain: { changeTokens: 1 } },
+      { label: '−1 health · +1 change', cost: { pips: 1 }, gain: { changeTokens: 1 } },
+      { label: '−50 scrap · +1 change', cost: { scrap: 50 }, gain: { changeTokens: 1 } },
       LEAVE,
     ] },
-  { id: 'armory', title: 'Abandoned Armory', text: 'Racks of strange parts behind a door marked with a red sigil. Taking them will be noticed.',
+  { id: 'armory', title: 'Abandoned Armory', text: 'Taking anything will be noticed',
     options: [
-      { label: 'Take an epic+ perk, but Marked for 3 rooms', cost: { curse: { id: 'marked', rooms: 3 } }, gain: { draft: 'epic' } },
-      { label: 'Strip the racks: 20 scrap', cost: {}, gain: { scrap: 20 } },
+      { label: 'Epic+ perk · Marked 3 rooms', cost: { curse: { id: 'marked', rooms: 3 } }, gain: { draft: 'epic' } },
+      { label: '+20 scrap', cost: {}, gain: { scrap: 20 } },
       LEAVE,
     ] },
-  { id: 'pact', title: 'The Black Pact', text: 'A contract written in a hand you almost recognise. The terms are steep.',
-    options: [{ label: 'A legendary perk, for 1 health and Debt Collector for 4 rooms', cost: { pips: 1, curse: { id: 'debt', rooms: 4 } }, gain: { draft: 'legendary' } }, LEAVE] },
-  { id: 'tinkerer', title: 'Wandering Tinkerer', text: 'A tinkerer offers to tune your luck, or just to pay you for spare parts.',
+  { id: 'pact', title: 'The Black Pact', text: 'Steep terms',
+    options: [{ label: 'Legendary perk · −1 health · Debt Collector 4 rooms', cost: { pips: 1, curse: { id: 'debt', rooms: 4 } }, gain: { draft: 'legendary' } }, LEAVE] },
+  { id: 'tinkerer', title: 'Wandering Tinkerer', text: 'Luck or parts',
     options: [
-      { label: 'Two free draft rerolls', cost: {}, gain: { rerolls: 2 } },
-      { label: 'Sell spare parts: 25 scrap', cost: {}, gain: { scrap: 25 } },
+      { label: '+2 rerolls', cost: {}, gain: { rerolls: 2 } },
+      { label: '+25 scrap', cost: {}, gain: { scrap: 25 } },
       LEAVE,
     ] },
-  { id: 'shrine', title: 'Quiet Shrine', text: 'Warm light and the hush of old machines. Something stirs as you kneel.',
-    options: [{ label: 'Mend to full, but Restless for 2 rooms', cost: { curse: { id: 'restless', rooms: 2 } }, gain: { healFull: true } }, LEAVE] },
-  { id: 'scales', title: 'The Iron Scales', text: 'A scale that weighs what you carry against what you could become.',
+  { id: 'shrine', title: 'Quiet Shrine', text: 'Something stirs',
+    options: [{ label: 'Full health · Restless 2 rooms', cost: { curse: { id: 'restless', rooms: 2 } }, gain: { healFull: true } }, LEAVE] },
+  { id: 'scales', title: 'The Iron Scales', text: 'Weighs what you carry',
     options: [
-      { label: 'Trade 40 scrap for a rare+ perk', cost: { scrap: 40 }, gain: { draft: 'rare' } },
-      { label: 'A perk for Lead Boots for 3 rooms', cost: { curse: { id: 'leaden', rooms: 3 } }, gain: { draft: 'common' } },
+      { label: '−40 scrap · rare+ perk', cost: { scrap: 40 }, gain: { draft: 'rare' } },
+      { label: 'Perk · Lead Boots 3 rooms', cost: { curse: { id: 'leaden', rooms: 3 } }, gain: { draft: 'common' } },
       LEAVE,
     ] },
 ];
@@ -98,8 +98,8 @@ export const eventScrap = (n: number, act: ActNumber): number => Math.round(n * 
 
 /** Why option `o` cannot be taken now, or null. A pip cost may never take the last pip. */
 export function optionBlocked(o: EventOption, act: ActNumber, held: { pips: number; scrap: number }): string | null {
-  if (o.cost.pips && held.pips <= o.cost.pips) return 'Not enough health';
-  if (o.cost.scrap && held.scrap < eventScrap(o.cost.scrap, act)) return 'Not enough scrap';
+  if (o.cost.pips && held.pips <= o.cost.pips) return 'Need health';
+  if (o.cost.scrap && held.scrap < eventScrap(o.cost.scrap, act)) return 'Need scrap';
   if (o.gain.gamble && held.scrap < 2) return 'Nothing to bet';
   return null;
 }

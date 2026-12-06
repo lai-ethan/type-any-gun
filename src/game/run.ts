@@ -27,6 +27,7 @@
 
 import { interpret as interpretText, type InterpretDeps, type InterpretResult } from '../interpret/index';
 import { LIMITS, STARTER, normalize, type EffectKind, type Recipe } from '../recipe/schema';
+import { statLine } from '../recipe/statline';
 import { deathsPending, endFight, kindOf, LAST_STAND_S, pendingUnits, queueSpawn, setupRoom, type SpawnKind } from '../sim/enemies';
 import { buffsOf, perksOf, power } from '../sim/buffs';
 import { clearCompanions } from '../sim/companions';
@@ -218,13 +219,13 @@ export interface RunDeps {
 /** How a run starts: the career's loadout (RunStart without the seed) and the slots it uses. */
 export type RunOptions = Omit<RunStart, 'seed'> & { chipSlotsUsed?: number };
 
-export const FIRST_GUN_LABEL = 'Describe your gun';
+export const FIRST_GUN_LABEL = 'TYPE ANY GUN';
 const ROMAN = ['', 'I', 'II', 'III'] as const;
 export const actName = (act: number) => `Act ${ROMAN[act] ?? act}`;
-/** "Act II · step 3" (steps counted from 1; the boss is "boss"). */
-export const depthLabel = (act: number, step: number) => (step >= STEPS_PER_ACT ? `${actName(act)} · boss` : `${actName(act)} · step ${step + 1}`);
-export const clearedLabel = (left = 1) => (left > 1 ? `Room cleared — type a change (${left} left, blank to keep)` : 'Room cleared — type one change');
-export const deathNotice = (act: number, step: number) => `You died in ${depthLabel(act, step)} · press Enter to type a new gun`;
+/** "Act II · room 3" (rooms counted from 1; the boss is "boss"). */
+export const depthLabel = (act: number, step: number) => (step >= STEPS_PER_ACT ? `${actName(act)} · boss` : `${actName(act)} · room ${step + 1}`);
+export const clearedLabel = (left = 1) => (left > 1 ? `CHANGE YOUR GUN · ${left} LEFT` : 'CHANGE YOUR GUN');
+export const deathNotice = (act: number, step: number) => `DEAD · ${depthLabel(act, step).toUpperCase()} · ENTER`;
 
 /** The corner lines: the original prompt in quotes, then each change; prompts still building end in an ellipsis. */
 export function promptLines(prompts: readonly string[], pending: readonly string[]): string[] {
@@ -265,11 +266,9 @@ export function oneLine(text: string, max = DESCRIPTION_MAX): string {
   return first.length <= max ? first : `${first.slice(0, max - 1).trimEnd()}…`;
 }
 
-/** The description line under the prompts: the gun's name and one short line. */
+/** The line under the prompts: the gun's name and its stat line ("Bee Gun · SPREAD ×6 · HOMING · POISON"). */
 export function gunDescription(r: Recipe, building: boolean): string {
-  const line = oneLine(r.description);
-  const d = line ? `${r.look.name} — ${line}` : r.look.name;
-  return building ? `Building… (${r.look.name})` : d;
+  return building ? `BUILDING ${r.look.name.toUpperCase()}…` : `${r.look.name} · ${statLine(r)}`;
 }
 
 /** The tags of a typed gun the synergy perks read (progress/mods.ts GunTags). */
@@ -1492,9 +1491,9 @@ export class Run {
   private banner(): string | null {
     const { phase, act, step } = this.state;
     if (phase === 'dead') return deathNotice(act, step);
-    if (phase === 'won') return 'Victory';
+    if (phase === 'won') return 'VICTORY';
     // The room-cleared prompt stays out of the way: the text box asks, the banner is one short line.
-    if (phase === 'cleared' || (phase === 'building' && this.buildingFrom === 'cleared')) return 'Room cleared';
+    if (phase === 'cleared' || (phase === 'building' && this.buildingFrom === 'cleared')) return 'ROOM CLEAR';
     return null;
   }
 

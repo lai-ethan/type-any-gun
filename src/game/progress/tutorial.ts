@@ -30,14 +30,14 @@ export interface TutorialSpec {
 
 /** The order is the lesson plan. */
 export const TUTORIAL: readonly TutorialSpec[] = [
-  { step: 'move', text: 'WASD to move, mouse to aim, Space to jump', context: 'intro', doneOn: 'moved' },
-  { step: 'typeGun', text: 'Describe any gun in your own words, then press Enter', context: 'typingGun', doneOn: 'gunBuilt' },
-  { step: 'clear', text: 'Kill every enemy to clear the room', context: 'fighting', doneOn: 'roomCleared' },
-  { step: 'change', text: 'Type one change to your gun, or press Enter to keep it', context: 'typingChange', doneOn: 'changeTyped' },
-  { step: 'perk', text: 'Pick one perk: a bonus for the rest of this run', context: 'draft', doneOn: 'perkTaken' },
-  { step: 'map', text: 'Pick your next room: the glowing ones are open', context: 'map', doneOn: 'nodeChosen' },
-  { step: 'workshop', text: 'Spend scrap here on health, perks or a gun change', context: 'workshop', doneOn: 'workshopUsed', optional: true },
-  { step: 'hangar', text: 'Chips are bonuses for every run; strong ones take 2+ slots', context: 'hangar', doneOn: 'chipEquipped', optional: true },
+  { step: 'move', text: 'WASD MOVE · MOUSE AIM · SPACE JUMP', context: 'intro', doneOn: 'moved' },
+  { step: 'typeGun', text: 'TYPE ANY GUN · ENTER', context: 'typingGun', doneOn: 'gunBuilt' },
+  { step: 'clear', text: 'CLEAR THE ROOM', context: 'fighting', doneOn: 'roomCleared' },
+  { step: 'change', text: 'TYPE A CHANGE · EMPTY KEEPS GUN', context: 'typingChange', doneOn: 'changeTyped' },
+  { step: 'perk', text: 'PICK A PERK · LASTS THIS RUN', context: 'draft', doneOn: 'perkTaken' },
+  { step: 'map', text: 'PICK A GLOWING ROOM', context: 'map', doneOn: 'nodeChosen' },
+  { step: 'workshop', text: 'SPEND SCRAP', context: 'workshop', doneOn: 'workshopUsed', optional: true },
+  { step: 'hangar', text: 'EQUIP A CHIP', context: 'hangar', doneOn: 'chipEquipped', optional: true },
 ];
 
 /** The prompt to show now, or null. */

@@ -386,7 +386,7 @@ export async function readBack(text: string, previous: Recipe | undefined, full:
     }
     if (changed && STRUCTURE.has(words)) {
       // A joining word ("whose", "if", "then") shapes how the others are read: it is not an idea of its own.
-      out.push({ text: typed, start: s.start, end: s.end, status: 'merged', became: 'joins the words around it' });
+      out.push({ text: typed, start: s.start, end: s.end, status: 'merged', became: 'joins words' });
       continue;
     }
     if (changed) {
@@ -428,7 +428,7 @@ export async function readBack(text: string, previous: Recipe | undefined, full:
     const knows = ws.every((w) => known(w));
     if (note && !note.guess) out.push({ text: typed, start: s.start, end: s.end, status: 'merged', became: `read as ${note.to}` });
     else if (knows) out.push({ text: typed, start: s.start, end: s.end, status: 'merged', became: 'already said by the words around it' });
-    else out.push({ text: typed, start: s.start, end: s.end, status: 'unknown', became: `not built: ${words} (not understood; it changed nothing and costs nothing)` });
+    else out.push({ text: typed, start: s.start, end: s.end, status: 'unknown', became: `not built: ${words}` });
   }
   // No weapon noun: the thing the gun is or shoots ("a toaster", "a pet dog") is the base gun, not an extra.
   if (!base && !previous) {
@@ -469,7 +469,7 @@ export async function readBack(text: string, previous: Recipe | undefined, full:
   }
   // "pulls then flings": "then" orders the effects; the rules run in the order typed.
   if (full.recipe.rules.length >= 2) {
-    for (const row of out) if (row.status === 'filler' && /^(?:and\s+)?then$/i.test(row.text.trim())) { row.status = 'merged'; row.became = 'orders them: each hit does these in the order typed'; }
+    for (const row of out) if (row.status === 'filler' && /^(?:and\s+)?then$/i.test(row.text.trim())) { row.status = 'merged'; row.became = 'orders them'; }
   }
   return { readback: out, budget };
 }

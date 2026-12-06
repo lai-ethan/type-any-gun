@@ -209,7 +209,7 @@ export class Screens {
     b.style.setProperty('--rarity', c.color);
     b.appendChild(el('span', 'scr-key', key));
     b.appendChild(el('div', 'scr-card-rarity', c.rarity.toUpperCase()));
-    if (c.defining) b.title = 'Changes how the run plays';
+    if (c.defining) b.title = 'Run-changing';
     b.appendChild(el('div', 'scr-card-name', c.name));
     b.appendChild(el('div', 'scr-card-blurb', c.blurb));
     const meta = perkCardMeta(c);
@@ -235,7 +235,7 @@ export class Screens {
     const box = el('div', 'scr-tip scr-first');
     box.appendChild(el('span', '', hint.text));
     if (hint.dismiss) {
-      const x = el('button', 'scr-tip-x', 'Got it');
+      const x = el('button', 'scr-tip-x', 'OK');
       x.type = 'button';
       x.addEventListener('click', (e) => { e.stopPropagation(); box.remove(); hint.dismiss!(); });
       box.appendChild(x);
@@ -251,9 +251,9 @@ export class Screens {
     const p = el('span', 'scr-pips');
     for (let i = 0; i < maxPips; i++) p.appendChild(el('i', i < pips ? 'on' : ''));
     health.appendChild(p);
-    health.title = `${pips} of ${maxPips} health`;
+    health.title = `${pips}/${maxPips} health`;
     const sc = el('span', 'scr-scrap', `${scrap} scrap`);
-    sc.title = 'Scrap is money: earn it in fights, spend it in the Workshop';
+    sc.title = 'Spend at the Workshop';
     row.append(health, sc);
     if (extra) row.appendChild(el('span', 'scr-extra', extra));
     panel.appendChild(row);
@@ -354,8 +354,8 @@ export class Screens {
     panel.appendChild(legend);
     // Enter takes the only way on (the boss, or a single open room).
     const only = bossGo ?? (picks.length === 1 ? picks[0]! : null);
-    const keys = bossGo ? 'The boss is next · Enter or 1 to fight it' : picks.length > 1 ? `Glowing rooms can be picked now · press 1–${picks.length} or click one` : 'Press 1 or click the glowing room';
-    this.footer(panel, keys, null, only ? { label: bossGo ? 'Fight the boss' : 'Go', f: only } : null);
+    const keys = bossGo ? '' : picks.length > 1 ? `1–${picks.length} · pick a glowing room` : '1 · pick the glowing room';
+    this.footer(panel, keys, null, only ? { label: bossGo ? 'Fight boss' : 'Go', f: only } : null);
   }
 
   /** An event (eventview.ts EventView): its scene, the run's health and scrap, one button per option (number keys; the last, Esc, walks away). */
@@ -373,7 +373,7 @@ export class Screens {
       if (last) this.keys.Escape = () => { this.sound.back(); choose(i); };
     });
     panel.appendChild(row);
-    this.footer(panel, `Press 1–${v.options.length} or click · Esc walks away`, null, null);
+    this.footer(panel, `1–${v.options.length} · Esc leaves`, null, null);
   }
 
   /**
@@ -386,21 +386,21 @@ export class Screens {
     this.hintBox(panel, hint);
     if (building || readback) {
       const rb = el('div', 'scr-readback');
-      rb.appendChild(el('div', 'scr-box-title', building ? 'Your gun change is building…' : 'Your gun, as the game read it'));
+      rb.appendChild(el('div', 'scr-box-title', building ? 'BUILDING…' : 'YOUR GUN'));
       if (readback && !building) {
         const body = el('div', 'hud-budget open');
         body.append(...budgetNodes(readback, 4));
         rb.appendChild(body);
-      } else rb.appendChild(el('div', 'scr-hint', 'Pick a perk meanwhile: what the game read shows here once it is built.'));
+      }
       panel.appendChild(rb);
     }
     const row = el('div', 'scr-cards scr-cards-3');
     v.cards.forEach((c, i) => row.appendChild(this.card(c, `${i + 1}`, () => { this.sound.perk(); h.pick(c.id); })));
     panel.appendChild(row);
     const more = el('div', 'scr-row');
-    more.appendChild(this.button(v.rerolls > 0 ? `Show 3 new cards (${v.rerolls} left)` : 'No new cards left', h.reroll, { key: 'r', disabled: v.rerolls > 0 ? null : 'None left this run' }));
+    more.appendChild(this.button(v.rerolls > 0 ? `Reroll (${v.rerolls})` : 'No rerolls', h.reroll, { key: 'r', disabled: v.rerolls > 0 ? null : 'None left' }));
     panel.appendChild(more);
-    this.footer(panel, `Press 1–${v.cards.length} or click a card`, { label: `Skip: take ${v.skipScrap} scrap`, f: h.skip }, null);
+    this.footer(panel, `1–${v.cards.length} · pick`, { label: `Skip · +${v.skipScrap} scrap`, f: h.skip }, null);
   }
 
   workshop(v: WorkshopView, h: { buy(i: ShopItem): void; leave(): void }, hint: ScreenHint | null): void {
@@ -410,7 +410,7 @@ export class Screens {
     this.stats(panel, v.pips, v.maxPips, v.scrap);
     const shelf = el('div', v.items.filter((it) => it.card).length === 3 ? 'scr-cards scr-cards-3' : 'scr-cards');
     let n = 0;
-    for (const it of v.items) if (it.card) shelf.appendChild(this.card(it.card, `${++n}`, () => h.buy(it), `Perk · ${it.price} scrap`, it.why));
+    for (const it of v.items) if (it.card) shelf.appendChild(this.card(it.card, `${++n}`, () => h.buy(it), `${it.price} scrap`, it.why));
     panel.appendChild(shelf);
     const svc = el('div', 'scr-svcs');
     for (const it of v.items) {
@@ -420,30 +420,30 @@ export class Screens {
       svc.appendChild(b);
     }
     panel.appendChild(svc);
-    this.footer(panel, `Press 1–${n} or click to buy`, null, { label: 'Done: back to the map', f: h.leave });
+    this.footer(panel, `1–${n} · buy`, null, { label: 'Leave', f: h.leave });
     this.keys.Escape = this.keys.Enter!;
   }
 
   rest(v: RestView, h: { heal(): void; fortify(): void }, hint: ScreenHint | null = null): void {
     const panel = this.open_('rest');
-    this.head(panel, 'Rest', 'A quiet room, no fight. Take one of the two.', v.where);
+    this.head(panel, 'Rest', 'No fight', v.where);
     this.hintBox(panel, hint);
     this.stats(panel, v.pips, v.maxPips, v.scrap);
     const row = el('div', 'scr-row big');
-    const heal = this.button(`Heal · +${v.heal} health`, h.heal, { key: '1', disabled: v.healWhy, cls: v.primary === 'heal' ? 'go' : '' });
+    const heal = this.button(`+${v.heal} health`, h.heal, { key: '1', disabled: v.healWhy, cls: v.primary === 'heal' ? 'go' : '' });
     if (v.healWhy) heal.appendChild(el('span', 'scr-why', ` (${v.healWhy.toLowerCase()})`));
     row.appendChild(heal);
     row.appendChild(this.button('+1 max health', h.fortify, { key: '2', cls: v.primary === 'fortify' ? 'go' : '' }));
     panel.appendChild(row);
     this.keys.Enter = v.primary === 'heal' ? this.keys['1']! : this.keys['2']!;
-    this.footer(panel, `Press 1 or 2 · Enter takes the highlighted one`, null, null);
+    this.footer(panel, '1 or 2', null, null);
   }
 
   /** The cache: the crate opens, its scrap counts up, then the perk inside shows (screenmodel.cacheReveal); the button goes on to the pick. */
   cache(v: { scrap: number; perk: string | null; where?: string }, h: { leave(): void }, hint: ScreenHint | null = null): void {
     const r = cacheReveal(v);
     const panel = this.open_('cache');
-    this.head(panel, 'Cache', 'A locked crate, no guards.', v.where);
+    this.head(panel, 'Cache', 'No fight', v.where);
     this.hintBox(panel, hint);
     const box = el('div', 'scr-loot');
     const crate = el('div', 'scr-loot-crate', '▣');
@@ -457,7 +457,7 @@ export class Screens {
     const note = el('div', 'scr-hint', r.note);
     note.style.opacity = '0';
     panel.appendChild(note);
-    this.footer(panel, 'Enter to go on', null, { label: r.button, f: h.leave });
+    this.footer(panel, '', null, { label: r.button, f: h.leave });
     this.keys['1'] = this.keys.Enter!;
     // The reveal: the crate pops open, the scrap counts up, the perk lands.
     crate.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.25) rotate(-6deg)', offset: 0.5 }, { transform: 'scale(1)' }], { duration: 380, easing: 'ease-out' });
@@ -491,7 +491,7 @@ export class Screens {
     const keys = el('div', 'scr-howto-keys');
     for (const [k, what] of CONTROLS) keys.append(el('span', 'k', k), el('span', '', what));
     box.appendChild(keys);
-    if (resetTips) box.appendChild(this.button('Show the first-time notes again', resetTips, { cls: 'small' }));
+    if (resetTips) box.appendChild(this.button('Show tips again', resetTips, { cls: 'small' }));
     panel.appendChild(box);
   }
 
@@ -507,11 +507,11 @@ export class Screens {
     const panel = this.open_('pause', d.howTo === true);
     this.head(panel, 'Paused', undefined, `${d.depth} · ${d.scrap} scrap`);
     if (d.objective) panel.appendChild(el('div', 'scr-sub', d.objective));
-    const perks = el('div', 'scr-perks', d.perks ? `Perks (bonuses for this run): ${d.perks}` : 'No perks yet: you pick one after each fight');
+    const perks = el('div', 'scr-perks', d.perks ? `Perks: ${d.perks}` : 'No perks yet');
     panel.appendChild(perks);
     if (d.prompts.length) {
       const list = el('div', 'scr-prompts');
-      list.appendChild(el('div', 'scr-stat-k', 'Your gun, as typed'));
+      list.appendChild(el('div', 'scr-stat-k', 'Gun'));
       d.prompts.forEach((p, i) => list.appendChild(el('div', '', i === 0 ? `“${p}”` : `+ ${p}`)));
       panel.appendChild(list);
     }
@@ -530,14 +530,14 @@ export class Screens {
     }
     panel.appendChild(vol);
     const more = el('div', 'scr-row');
-    if (h.howTo) more.appendChild(this.button(d.howTo ? 'Hide how to play' : 'How to play', h.howTo, { key: 'h' }));
-    if (h.restart) more.appendChild(this.button('Restart run', h.restart, { key: 'n' }));
+    if (h.howTo) more.appendChild(this.button(d.howTo ? 'Hide help' : 'Help', h.howTo, { key: 'h' }));
+    if (h.restart) more.appendChild(this.button('Restart', h.restart, { key: 'n' }));
     more.appendChild(this.button(d.volume.muted ? 'Unmute' : 'Mute', h.mute, { key: 'm' }));
-    more.appendChild(this.button('Practice range', h.range, { key: '`', quiet: true }));
-    more.appendChild(this.button('Quit run', h.abandon, { key: 'q', back: true }));
+    more.appendChild(this.button('Range', h.range, { key: '`', quiet: true }));
+    more.appendChild(this.button('Quit', h.abandon, { key: 'q', back: true }));
     panel.appendChild(more);
     const row = el('div', 'scr-row scr-actions');
-    row.appendChild(el('div', 'scr-keys', 'Click the arena or press Enter to play'));
+    row.appendChild(el('div', 'scr-keys', ''));
     row.appendChild(this.button('Resume', h.resume, { key: 'Enter', quiet: true, cls: 'go' }));
     panel.appendChild(row);
   }
@@ -546,13 +546,13 @@ export class Screens {
 
   runEnd(v: RunEndView, card: HTMLElement | null, h: { again(): void; hangar(): void }): void {
     const panel = this.open_(v.title === 'Victory' ? 'victory' : 'runend', true);
-    this.head(panel, v.title, `${v.depth} · ${v.score} points · ${v.kills} kills`);
+    this.head(panel, v.title, `${v.depth} · ${v.score} pts · ${v.kills} kills`);
     if (card) { const c = el('div', 'scr-cardimg'); c.appendChild(card); panel.appendChild(c); }
     const cols = el('div', 'scr-cols');
     if (v.record) panel.appendChild(el('div', 'scr-record', v.record));
     const xp = el('div', 'scr-box');
     xp.appendChild(el('div', 'scr-box-title', `+${v.xp.total + v.xp.challengeXp} XP`));
-    xp.appendChild(el('div', 'scr-hint', 'XP raises your level; levels unlock chips (bonuses for every run) and more.'));
+    xp.appendChild(el('div', 'scr-hint', 'Levels unlock chips'));
     const bar = el('div', 'scr-level');
     const label = el('div', 'scr-level-label', `Level ${v.level.after}`);
     bar.appendChild(label);
@@ -616,8 +616,8 @@ export class Screens {
     cols.appendChild(xp);
     const news = el('div', 'scr-box');
     const items: string[] = [];
-    for (const u of v.levelUps) items.push(`LEVEL ${u.level}${u.unlocks.length ? ` — ${u.unlocks.join(', ')}` : ''}`);
-    for (const c of v.challenges) items.push(`Achievement: ${c.name} (+${c.xp} XP${c.reward ? `, ${c.reward}` : ''})`);
+    for (const u of v.levelUps) items.push(`LEVEL ${u.level}${u.unlocks.length ? ` · ${u.unlocks.join(', ')}` : ''}`);
+    for (const c of v.challenges) items.push(`${c.name} · +${c.xp} XP${c.reward ? ` · ${c.reward}` : ''}`);
     if (v.newTier) items.push(v.newTier);
     if (v.dailyRank) items.push(v.dailyRank);
     if (items.length) {
@@ -626,7 +626,7 @@ export class Screens {
       cols.appendChild(news);
     }
     panel.appendChild(cols);
-    this.footer(panel, 'Enter starts a new run · Esc goes to the hangar', { label: 'Hangar', f: h.hangar }, { label: 'New run', f: h.again });
+    this.footer(panel, '', { label: 'Hangar', f: h.hangar }, { label: 'New run', f: h.again });
     this.keys.h = this.keys.Escape!;
     if (v.levelUps.length && v.reveal.length === 0) this.sound.levelUp();
   }
@@ -639,26 +639,26 @@ export class Screens {
     const top = el('div', 'scr-hangar-top');
     top.appendChild(el('div', 'scr-title', 'TYPE ANY GUN'));
     const lv = el('div', 'scr-level');
-    lv.appendChild(el('div', 'scr-level-label', `Level ${v.level}${v.nextUnlock ? ` · next unlock at ${v.nextUnlock}` : ''}`));
+    lv.appendChild(el('div', 'scr-level-label', `Level ${v.level}${v.nextUnlock ? ` · next ${v.nextUnlock}` : ''}`));
     const track = el('div', 'scr-bar');
     const fill = el('div', 'scr-bar-fill');
     fill.style.width = `${v.need > 0 ? Math.round((100 * v.into) / v.need) : 100}%`;
     track.appendChild(fill);
     lv.appendChild(track);
-    lv.appendChild(el('div', 'scr-hint', v.need > 0 ? `${v.into} / ${v.need} XP · every run earns XP` : 'Max level'));
+    lv.appendChild(el('div', 'scr-hint', v.need > 0 ? `${v.into} / ${v.need} XP` : 'Max level'));
     top.appendChild(lv);
     const go = el('div', 'scr-go');
-    go.appendChild(this.button('Start run', h.start, { key: 'Enter', cls: 'go' }));
+    go.appendChild(this.button('Start', h.start, { key: 'Enter', cls: 'go' }));
     top.appendChild(go);
     panel.appendChild(top);
 
     const tabs = el('div', 'scr-tabs');
     const tabList: [HangarTab, string, boolean][] = [
-      ['loadout', 'Loadout', true], ['locker', 'Gun locker', v.features.locker], ['challenges', 'Achievements', v.features.challenges],
+      ['loadout', 'Loadout', true], ['locker', 'Locker', v.features.locker], ['challenges', 'Achievements', v.features.challenges],
       ['stats', 'Stats', true], ['daily', 'Daily', v.features.daily],
     ];
     tabList.forEach(([t, label, ok], i) => {
-      const why = ok ? null : lockReason(t, v.level) ?? 'Unlocks at a higher level';
+      const why = ok ? null : lockReason(t, v.level) ?? 'Locked';
       const b = this.button(label + (x.newBadges[t] ? ' •' : ''), () => h.tab(t), { key: `F${i + 1}`, cls: `tab${x.tab === t ? ' on' : ''}`, disabled: why });
       if (why) b.appendChild(el('span', 'scr-tab-lock', '🔒'));
       tabs.appendChild(b);
@@ -681,25 +681,25 @@ export class Screens {
       body.appendChild(g);
     } else if (x.tab === 'daily' && x.daily) {
       body.appendChild(el('div', 'scr-box-title', `Daily ${x.daily.date} · ${x.daily.twist}`));
-      body.appendChild(el('div', 'scr-sub', `${x.daily.blurb}. Tier 0, the same seed for everyone today.`));
+      body.appendChild(el('div', 'scr-sub', `${x.daily.blurb} · same seed for all`));
       const list = el('div', 'scr-board');
       const rb = x.daily.ranked;
       if (rb) {
         // The ranked board: today's runs with their times, then the bests to chase.
-        if (!rb.today.length) list.appendChild(el('div', 'scr-hint', 'No runs today yet.'));
+        if (!rb.today.length) list.appendChild(el('div', 'scr-hint', 'No runs yet'));
         for (const e of rb.today) list.appendChild(el('div', 'scr-line', `${e.rank}. ${e.score} · Act ${ROMAN_ACT[e.act] ?? e.act} · ${e.time} · ${e.gun}`));
         const meta: string[] = [];
         if (rb.target) meta.push(`Beat ${rb.target.label.toLowerCase()}: ${rb.target.score}`);
-        if (rb.personalBest) meta.push(`Personal best ${rb.personalBest.score} (${rb.personalBest.date})`);
+        if (rb.personalBest) meta.push(`Best ${rb.personalBest.score} (${rb.personalBest.date})`);
         if (rb.yesterdayBest) meta.push(`Yesterday ${rb.yesterdayBest.score}`);
-        meta.push(`${rb.daysPlayed} day${rb.daysPlayed === 1 ? '' : 's'} played`);
+        meta.push(`${rb.daysPlayed} day${rb.daysPlayed === 1 ? '' : 's'}`);
         list.appendChild(el('div', 'scr-hint', meta.join(' · ')));
       } else {
-        if (!x.daily.board.length) list.appendChild(el('div', 'scr-hint', 'No runs today yet.'));
+        if (!x.daily.board.length) list.appendChild(el('div', 'scr-hint', 'No runs yet'));
         x.daily.board.forEach((e, i) => list.appendChild(el('div', 'scr-line', `${i + 1}. ${e.score} · ${e.depth} · ${e.gun}`)));
       }
       body.appendChild(list);
-      body.appendChild(this.button('Play the daily', h.daily, { key: 'd' }));
+      body.appendChild(this.button('Play daily', h.daily, { key: 'd' }));
     }
     panel.appendChild(body);
     if (x.error) panel.insertBefore(el('div', 'scr-error', x.error), tabs);
@@ -713,31 +713,29 @@ export class Screens {
    */
   private hero(h: HangarHandlers): void {
     const panel = this.open_('hero');
-    panel.appendChild(el('div', 'scr-hero-kicker', 'A first-person shooter'));
     panel.appendChild(el('div', 'scr-title scr-hero-title', 'Type Any Gun'));
-    panel.appendChild(el('div', 'scr-hero-line', 'Type any gun you can imagine and press Enter: the game builds it and you fight with it. After each fight you type one change to it.'));
+    panel.appendChild(el('div', 'scr-hero-line', 'Type any gun · fight with it · change it after each fight'));
     const eg = el('div', 'scr-hero-eg');
     for (const t of ['“a shotgun that fires bees”', '“bouncy freezing minigun”', '“sniper that swaps places with what it hits”']) eg.appendChild(el('span', '', t));
     panel.appendChild(eg);
     const row = el('div', 'scr-row big scr-hero-go');
-    row.appendChild(this.button('Start: type your gun', h.start, { key: 'Enter', cls: 'go' }));
+    row.appendChild(this.button('Start', h.start, { key: 'Enter', cls: 'go' }));
     panel.appendChild(row);
-    panel.appendChild(el('div', 'scr-hint scr-hero-keys', 'Press Enter, type a gun, press Enter again. The controls show in your first fight.'));
   }
 
   private loadoutTab(body: HTMLElement, v: HangarView, x: HangarExtras, h: HangarHandlers): void {
-    body.appendChild(el('div', 'scr-hint', 'Chips are bonuses you bring into every run. Each takes slots (▮); click to equip. Levels unlock more.'));
+    body.appendChild(el('div', 'scr-hint', 'Chips · bonuses for every run · click to equip'));
     const meter = el('div', 'scr-slots');
     meter.appendChild(el('span', '', 'Chips '));
     for (let i = 0; i < Math.max(v.slots, v.used); i++) meter.appendChild(el('i', `${i < v.used ? 'on' : ''}${i >= v.slots ? ' over' : ''}`));
-    meter.appendChild(el('span', '', ` ${v.used} / ${v.slots} slots`));
+    meter.appendChild(el('span', '', ` ${v.used}/${v.slots}`));
     if (v.overclock.available) meter.appendChild(this.button(v.overclock.on ? 'Overclock ON' : 'Overclock', h.overclock, { key: 'o', cls: 'small' }));
     body.appendChild(meter);
     const grid = el('div', 'scr-chips');
     for (const c of v.chips) {
       const b = el('button', `scr-chip${c.equipped ? ' on' : ''}${c.lockedUntil !== null ? ' locked' : ''}`);
       b.type = 'button';
-      b.append(el('div', 'scr-chip-name', c.name), el('div', 'scr-chip-cost', '▮'.repeat(c.cost)), el('div', 'scr-chip-blurb', c.lockedUntil === null ? c.blurb : c.lockedUntil === 0 ? 'An achievement reward' : `Unlocks at level ${c.lockedUntil}`));
+      b.append(el('div', 'scr-chip-name', c.name), el('div', 'scr-chip-cost', '▮'.repeat(c.cost)), el('div', 'scr-chip-blurb', c.lockedUntil === null ? c.blurb : c.lockedUntil === 0 ? 'Achievement reward' : `Level ${c.lockedUntil}`));
       if (c.lockedUntil !== null) b.disabled = true;
       b.addEventListener('click', (e) => { e.stopPropagation(); if (c.equipped) this.sound.back(); else this.sound.click(); h.chip(c.id); });
       grid.appendChild(b);
@@ -746,7 +744,6 @@ export class Screens {
     const cols = el('div', 'scr-cols');
     const bonus = el('div', 'scr-box');
     bonus.appendChild(el('div', 'scr-box-title', 'Start bonus'));
-    bonus.appendChild(el('div', 'scr-hint', 'A head start for the next run.'));
     for (const b of v.bonuses) {
       const btn = this.button(b.name, () => h.bonus(b.id), { cls: `opt${b.on ? ' on' : ''}` });
       btn.title = b.blurb;
@@ -754,10 +751,10 @@ export class Screens {
     }
     const tiers = el('div', 'scr-box');
     tiers.appendChild(el('div', 'scr-box-title', 'Difficulty'));
-    tiers.appendChild(el('div', 'scr-hint', 'Win a run to unlock the next one; harder pays more XP.'));
+    tiers.appendChild(el('div', 'scr-hint', 'Win to unlock the next'));
     for (const t of v.tiers) {
       const d = tierDetails(t.level);
-      const btn = this.button(`${t.level} · ${t.name}`, () => h.tier(t.level), { cls: `opt${t.on ? ' on' : ''}`, disabled: t.locked ? d.unlock || 'Win the tier below first' : null });
+      const btn = this.button(`${t.level} · ${t.name}`, () => h.tier(t.level), { cls: `opt${t.on ? ' on' : ''}`, disabled: t.locked ? d.unlock || 'Win the tier below' : null });
       btn.appendChild(el('span', 'scr-tier-pay', t.locked ? d.unlock : d.payLine));
       btn.title = [d.twist, ...d.keeps].join('\n');
       tiers.appendChild(btn);
@@ -778,7 +775,7 @@ export class Screens {
   }
 
   private lockerTab(body: HTMLElement, locker: readonly LockerEntry[], h: HangarHandlers): void {
-    if (!locker.length) { body.appendChild(el('div', 'scr-hint', 'Guns you finish a run with are kept here.')); return; }
+    if (!locker.length) { body.appendChild(el('div', 'scr-hint', 'Empty · finish a run to keep its gun')); return; }
     const list = el('div', 'scr-locker');
     for (const e of locker) {
       const row = el('div', `scr-locker-row${e.pinned ? ' pinned' : ''}`);
@@ -796,7 +793,7 @@ export class Screens {
     for (const c of cs) {
       const row = el('div', `scr-challenge${c.done ? ' done' : ''}`);
       row.append(el('div', 'name', `${c.done ? '✓ ' : ''}${c.name}`), el('div', 'desc', c.desc),
-        el('div', 'meta', [`${c.xp} XP`, c.reward ? `unlocks ${c.reward}` : '', c.progress ?? ''].filter(Boolean).join(' · ')));
+        el('div', 'meta', [`${c.xp} XP`, c.reward ?? '', c.progress ?? ''].filter(Boolean).join(' · ')));
       list.appendChild(row);
     }
     body.appendChild(list);

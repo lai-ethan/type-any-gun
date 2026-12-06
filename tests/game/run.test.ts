@@ -110,8 +110,8 @@ describe('Run: one room and the screens after it', () => {
     const { run, hud } = r;
     await run.start(SEED, 1000);
     expect(run.state).toMatchObject({ phase: 'typing', room: 1, act: 1, step: 0, kind: 'fight', prompts: [], kills: 0, seed: SEED, startedAt: 1000 });
-    expect(r.asks).toEqual(['Describe your gun']);
-    expect(run.prompt()).toBe('Describe your gun');
+    expect(r.asks).toEqual(['TYPE ANY GUN']);
+    expect(run.prompt()).toBe('TYPE ANY GUN');
     expect(hud.room).toBe('ACT I · 1/5 · 0 scrap');
     expect(run.layout).toBe(nodeLayout(run));
     expect(run.sim.player.pos).toEqual(run.layout.playerStart);
@@ -137,7 +137,7 @@ describe('Run: one room and the screens after it', () => {
     expect(run.progress.scrap).toBeGreaterThan(0);
     expect(hud.enemies).toBe(0);
     // The banner is one short line; the question is in the text box.
-    expect(hud.banner).toBe('Room cleared');
+    expect(hud.banner).toBe('ROOM CLEAR');
     expect(r.asks.at(-1)).toBe(clearedLabel(run.state.changesLeft));
     expect(run.prompt()).toBe(clearedLabel(run.state.changesLeft));
     // The progression has already moved on to the draft: it shows while the change builds.
@@ -192,7 +192,7 @@ describe('Run: one room and the screens after it', () => {
     await r.run.answer('  ');
     expect(r.run.state.phase).toBe('typing');
     expect(r.interp.calls).toHaveLength(0);
-    expect(r.asks).toEqual(['Describe your gun', 'Describe your gun']);
+    expect(r.asks).toEqual(['TYPE ANY GUN', 'TYPE ANY GUN']);
   });
 
   it('a start bonus opens its draft before the first room; the gun is asked for after it', async () => {
@@ -206,7 +206,7 @@ describe('Run: one room and the screens after it', () => {
     toNextRoom(r.run);
     expect(r.run.state.phase).toBe('typing');
     expect(r.run.state.room).toBe(1);
-    expect(r.asks.at(-1)).toBe('Describe your gun');
+    expect(r.asks.at(-1)).toBe('TYPE ANY GUN');
   });
 });
 
@@ -219,7 +219,7 @@ describe('Run: prompts and building', () => {
     clearRoom(r.run);
     const p = r.run.answer('bouncy');
     expect(r.hud.lines).toEqual(['“a pistol”', '+ bouncy…']);
-    expect(r.hud.description).toMatch(/^Building…/);
+    expect(r.hud.description).toMatch(/^BUILDING /);
     await p;
     expect(r.run.state.prompts).toEqual(['a pistol', 'bouncy']);
     expect(r.hud.lines).toEqual(['“a pistol” +1 change']);
@@ -482,7 +482,7 @@ describe('Run: pips and death', () => {
     r.run.onSimEvents(ev);
     expect(r.run.state.phase).toBe('dead');
     expect(r.run.progress.phase).toBe('dead');
-    expect(r.hud.banner).toBe('You died in Act I · step 2 · press Enter to type a new gun');
+    expect(r.hud.banner).toBe('DEAD · ACT I · ROOM 2 · ENTER');
     expect(r.run.prompt()).toBeNull();
     const before = enemies(r.run.sim).length + worldOf(r.run.sim).spawns.length;
     for (let i = 0; i < 60 * 12; i++) tick(r.run);
@@ -535,7 +535,7 @@ describe('Run: pips and death', () => {
     expect(r.run.progress.perks).toEqual({});
     expect(enemies(r.run.sim)).toHaveLength(0);
     expect(r.hud).toMatchObject({ room: 'ACT I · 1/5 · 0 scrap', banner: null, lines: [], enemies: null });
-    expect(r.asks.at(-1)).toBe('Describe your gun');
+    expect(r.asks.at(-1)).toBe('TYPE ANY GUN');
     await r.run.answer('again');
     expect(r.interp.calls.at(-1)).toEqual({ text: 'again', previous: undefined });
   });
@@ -565,16 +565,16 @@ describe('Run: while the range has the HUD (inactive)', () => {
     const fail: Interpreter = async () => { throw new Error('no gun'); };
     const r = rig({ interpret: fail });
     await r.run.start(SEED, 0);
-    expect(r.asks).toEqual(['Describe your gun']);
+    expect(r.asks).toEqual(['TYPE ANY GUN']);
     const p = r.run.answer('a pistol');
     r.run.setActive(false);
     Object.assign(r.hud, RANGE_HUD);
     await expect(p).rejects.toThrow(/no gun/);
     expect(r.run.state.phase).toBe('typing');
-    expect(r.asks).toEqual(['Describe your gun']);
+    expect(r.asks).toEqual(['TYPE ANY GUN']);
     expect(r.hud).toMatchObject(RANGE_HUD);
     r.run.setActive(true);
-    expect(r.asks).toEqual(['Describe your gun', 'Describe your gun']);
+    expect(r.asks).toEqual(['TYPE ANY GUN', 'TYPE ANY GUN']);
     expect(r.hud).toMatchObject({ room: 'ACT I · 1/5 · 0 scrap', lines: [], banner: null, enemies: null });
   });
 
@@ -586,7 +586,7 @@ describe('Run: while the range has the HUD (inactive)', () => {
     Object.assign(r.hud, RANGE_HUD);
     r.run.setActive(true);
     expect(r.asks.at(-1)).toBe(clearedLabel(r.run.state.changesLeft));
-    expect(r.hud.banner).toBe('Room cleared');
+    expect(r.hud.banner).toBe('ROOM CLEAR');
   });
 });
 
@@ -737,12 +737,15 @@ describe('Run: score and scrap from kills', () => {
 });
 
 describe('gunDescription (the HUD corner)', () => {
-  it('is the name and one short line, never a paragraph', async () => {
+  it('is the name and a terse stat line, never a sentence', async () => {
     const { oneLine, DESCRIPTION_MAX } = await import('../../src/game/run');
     const r = { ...normalize(STARTER), description: 'Fires a heavy slug that explodes on hit. Bounces twice off walls; very slow reload.' };
     r.look = { ...r.look, name: 'boomer' };
-    expect(gunDescription(r, false)).toBe('boomer — Fires a heavy slug that explodes on hit');
-    expect(gunDescription(r, true)).toBe('Building… (boomer)');
+    r.rules = [{ trigger: 'onHit', effect: { ...r.rules[0]?.effect, kind: 'explode', count: 1, power: 1, radius: 2, durationS: 0 } as never, everyS: 0 }];
+    r.emitter = { ...r.emitter, reloadS: 3 };
+    expect(gunDescription(r, false)).toBe('boomer · SINGLE · EXPLODE · RELOAD 3S');
+    expect(gunDescription(r, false)).not.toMatch(/[.;]/);
+    expect(gunDescription(r, true)).toBe('BUILDING BOOMER…');
     expect(oneLine('x'.repeat(200)).length).toBe(DESCRIPTION_MAX);
   });
 });

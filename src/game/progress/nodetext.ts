@@ -26,16 +26,16 @@ function clearPay(type: 'fight' | 'elite' | 'challenge', act: ActNumber, scrapMu
 export function nodeRisk(node: Pick<MapNode, 'type' | 'objective'>, act: ActNumber, mods: Mods = NEUTRAL): string {
   const t: NodeType = node.type;
   switch (t) {
-    case 'fight': return `Fight: a room of enemies · a perk + ~${clearPay('fight', act, mods.scrapMul)} scrap`;
-    case 'elite': return `Elite: a harder fight with a mini-boss · a rare-or-better perk + ~${clearPay('elite', act, mods.scrapMul)} scrap`;
+    case 'fight': return `Fight: perk + ~${clearPay('fight', act, mods.scrapMul)} scrap`;
+    case 'elite': return `Elite: mini-boss · rare+ perk + ~${clearPay('elite', act, mods.scrapMul)} scrap`;
     case 'challenge': {
       const o = node.objective ? OBJECTIVES[node.objective] : null;
-      const what = o ? o.brief(o.goal(act)) : 'an objective';
-      return `Challenge: ${what} · +${objectiveScrap(act, mods.scrapMul)} scrap if done`;
+      const what = o ? o.brief(o.goal(act)) : 'goal';
+      return `Challenge: ${what} · +${objectiveScrap(act, mods.scrapMul)} scrap if won`;
     }
     case 'cache': return `Cache: no fight · ${round(30 * income(act) * mods.scrapMul)}–${round(45 * income(act) * mods.scrapMul)} scrap, maybe a perk`;
-    case 'workshop': return 'Workshop: no fight · a shop: spend scrap on health, perks or an extra gun change';
+    case 'workshop': return 'Workshop: no fight · spend scrap';
     case 'rest': return `Rest: no fight · heal ${Math.round(mods.restHeal)} health or +1 max health`;
-    case 'event': return 'Event: no fight · a stranger’s offer: trade health, scrap or a curse for a prize';
+    case 'event': return 'Event: no fight · trade health, scrap or a curse';
   }
 }

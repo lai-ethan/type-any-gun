@@ -127,7 +127,7 @@ export function readIntent(text0: string, known: (w: string) => boolean = () => 
 
   // Aim: a sniper while aiming is a scope; anything else while aiming applies all the time.
   t = t.replace(AIM_SNIPER_RE, (m) => {
-    notes.push({ words: wordsOf(m), note: 'read as a scope: aiming (right mouse) zooms in and steadies the gun', kind: 'read' });
+    notes.push({ words: wordsOf(m), note: 'read as a scope', kind: 'read' });
     return ' with a scope ';
   });
   // Anything else while aiming switches on only while the sights are up (the whileAiming trigger).
@@ -135,21 +135,21 @@ export function readIntent(text0: string, known: (w: string) => boolean = () => 
 
   // Idioms.
   t = t.replace(HAMMER_RE, (m) => {
-    notes.push({ words: wordsOf(m), note: 'read as rapid fire (fanning the hammer)', kind: 'read' });
+    notes.push({ words: wordsOf(m), note: 'read as rapid fire', kind: 'read' });
     return ' rapid fire ';
   });
   t = t.replace(HOLES_RE, (m) => {
-    notes.push({ words: wordsOf(m), note: 'read as piercing shots (they punch holes through)', kind: 'read' });
+    notes.push({ words: wordsOf(m), note: 'read as piercing', kind: 'read' });
     return ' piercing ';
   });
   t = t.replace(LOYAL_RE, (_m, lead: string, adj: string) => {
-    notes.push({ words: [adj], note: `flavour only: "${adj}" (it is the shot, not a pet)`, kind: 'flavour' });
+    notes.push({ words: [adj], note: `flavour only: "${adj}"`, kind: 'flavour' });
     return lead;
   });
 
   // Plain rewrites: a lever-action is a bolt-action frame; "full of nails" is what it fires; "six barrel" is six barrels.
   t = t.replace(/\blever[\s-]*action\b/g, (m) => {
-    notes.push({ words: wordsOf(m), note: 'read as a lever-action rifle (a bolt-action frame)', kind: 'read' });
+    notes.push({ words: wordsOf(m), note: 'read as a bolt-action rifle', kind: 'read' });
     return ' bolt action ';
   });
   t = t.replace(/\b(?:full\s+of|filled\s+with|loaded\s+with|stuffed\s+with)\b/g, (m) => {
@@ -159,20 +159,20 @@ export function readIntent(text0: string, known: (w: string) => boolean = () => 
   // "six barrel pistol" is a pistol with six barrels (the barrels are the gun's, not a wooden barrel it shoots).
   t = t.replace(/\b(\d|two|three|four|five|six|seven|eight)[\s-]+barrel(?:s|ed|led)?\s+([a-z]+)\b/gi, (_m, n: string, what: string) => ` ${what} with ${n} barrels `);
   t = t.replace(/\bswiss[\s-]+army\b/g, (m) => {
-    notes.push({ words: wordsOf(m), note: 'flavour only: "swiss army" (there is no multi-tool gun; it is a plain gun)', kind: 'flavour' });
+    notes.push({ words: wordsOf(m), note: 'flavour only: "swiss army"', kind: 'flavour' });
     return ' ';
   });
 
   // "an owl on my shoulder": a companion that rides with you (a pet), not a shot.
   t = t.replace(SHOULDER_RE, (m, a: string, who: string) => {
-    notes.push({ words: wordsOf(m).filter((w) => w !== who && !['a', 'an', 'the', 'my', 'on'].includes(w)), note: `read as a pet ${who} at your side (it rides on your shoulder)`, kind: 'read' });
+    notes.push({ words: wordsOf(m).filter((w) => w !== who && !['a', 'an', 'the', 'my', 'on'].includes(w)), note: `read as a pet ${who}`, kind: 'read' });
     return ` ${a ?? ''}pet ${who} `;
   });
 
   // Drawbacks with no mechanic.
   t = t.replace(JAM_RE, (m) => {
     if (m.trim() === '') return m;
-    notes.push({ words: wordsOf(m).filter((w) => !['and', 'but', 'it', 'that', 'if', 'when', 'i', 'you'].includes(w)), note: `not built: "${m.trim()}" (there is no jamming or heat mechanic)`, kind: 'notBuilt' });
+    notes.push({ words: wordsOf(m).filter((w) => !['and', 'but', 'it', 'that', 'if', 'when', 'i', 'you'].includes(w)), note: `not built: "${m.trim()}"`, kind: 'notBuilt' });
     return ' ';
   });
 
@@ -181,14 +181,14 @@ export function readIntent(text0: string, known: (w: string) => boolean = () => 
     if (KEEP_LIKENESS.test(like)) return m;
     const plain = similePlain(verb, m);
     const likeWords = wordsOf(m).slice(/^(sound|roar|scream)/.test(verb) && !plain ? 0 : 1).filter((w) => !['a', 'an', 'the', 'some', 'like', 'as', 'just', 'hard', 'fast', 'much'].includes(w));
-    notes.push({ words: likeWords, note: `flavour only: "like a ${like}" says how it ${verb.replace(/s$/, '')}s${plain ? ` (read as ${plain})` : ''}`, kind: 'flavour' });
+    notes.push({ words: likeWords, note: `flavour only: "like a ${like}"${plain ? ` · read as ${plain}` : ''}`, kind: 'flavour' });
     // A sound ("sounds like a duck", "roars like a lion") is only a sound: nothing of it is left to read.
     return plain ? ` ${plain} ` : /^(sound|roar|scream)/.test(verb) ? ' ' : ` ${verb} `;
   });
 
   // "a gun that whispers": a quiet gun.
   t = t.replace(WHISPER_RE, (m) => {
-    notes.push({ words: wordsOf(m).filter((w) => !['that', 'which', 'it'].includes(w)), note: 'read as silenced (it whispers)', kind: 'read' });
+    notes.push({ words: wordsOf(m).filter((w) => !['that', 'which', 'it'].includes(w)), note: 'read as silenced', kind: 'read' });
     return ' silent ';
   });
 
@@ -196,7 +196,7 @@ export function readIntent(text0: string, known: (w: string) => boolean = () => 
   for (const m of t.matchAll(BARRELS_RE)) {
     const n = NUMBER_WORD[m[1]!.toLowerCase()] ?? Number(m[1]);
     const more = /more|extra|additional|another/i.test(m[0]);
-    notes.push({ words: wordsOf(m[0]), note: `${more ? `adds ${n}` : `${n} in all`}, one shot from each barrel`, kind: "read" });
+    notes.push({ words: wordsOf(m[0]), note: `${more ? `+${n}` : n} barrels`, kind: "read" });
   }
 
   // Sounds.
@@ -205,7 +205,7 @@ export function readIntent(text0: string, known: (w: string) => boolean = () => 
     if (PLAYS_ALONE.test(m.trim())) return m;
     const sound = ws.find((w) => new RegExp(`^${SOUND_VERB}$`).test(w)) ?? ws[0]!;
     const song = ws.filter((w) => w !== sound && !['that', 'which', 'who', 'and', 'it', 'also', 'a', 'an', 'the', 'some', 'when', 'while', 'as', 'whenever', 'i'].includes(w));
-    notes.push({ words: [sound, ...song], note: `flavour only: it ${sound}${song.length ? ` ${song.join(' ')}` : ''} (a sound, no mechanic, free)`, kind: 'flavour' });
+    notes.push({ words: [sound, ...song], note: `flavour only: ${sound}${song.length ? ` ${song.join(' ')}` : ''}`, kind: 'flavour' });
     return ' ';
   });
 

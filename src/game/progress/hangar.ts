@@ -41,7 +41,7 @@ export function lockReason(tab: HangarTabId, level?: number): string | null {
   const at = featureLevel(f);
   if (at === null) return null;
   if (level !== undefined && level >= at) return null;
-  return `Reach level ${at} to open the ${featureLabel(f)}`;
+  return `${featureLabel(f)} · level ${at}`;
 }
 
 export interface TierDetails {
@@ -76,8 +76,8 @@ export function tierDetails(tier: number): TierDetails {
     keeps: TIERS.slice(1, t.level).map((x) => `${x.name}: ${x.twist}`),
     xpMul,
     scoreMul,
-    payLine: t.level === 0 ? 'Base XP and score' : `${pct(xpMul)} XP · ${pct(scoreMul)} score`,
-    unlock: below ? `Win a run on ${below.name} (tier ${below.level})` : '',
+    payLine: t.level === 0 ? 'Base XP' : `${pct(xpMul)} XP · ${pct(scoreMul)} score`,
+    unlock: below ? `Win on ${below.name}` : '',
   };
 }
 

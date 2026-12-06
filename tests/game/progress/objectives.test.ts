@@ -21,7 +21,7 @@ describe('objectives', () => {
     let s = startObjective('survive', 1);
     s = stepAll(s, [...tick(1, 39), { t: 'hurt' }]);
     expect(s.status).toBe('active');
-    expect(objectiveLine(s)).toBe('Survive: 1 s');
+    expect(objectiveLine(s)).toBe('SURVIVE 1s');
     s = stepObjective(s, { t: 'time', dt: 1 });
     expect(s.status).toBe('won');
     expect(endsRoomOnWin(s)).toBe(true);
@@ -75,13 +75,13 @@ describe('objectives', () => {
   });
 
   it('the HUD line says the result', () => {
-    expect(objectiveLine(stepObjective(startObjective('noHit', 1), { t: 'hurt' }))).toBe('Untouched: failed');
-    expect(objectiveLine(stepAll(startObjective('combo', 1), [{ t: 'combo', n: 99 }]))).toBe('Chain: complete');
+    expect(objectiveLine(stepObjective(startObjective('noHit', 1), { t: 'hurt' }))).toBe('UNTOUCHED FAILED');
+    expect(objectiveLine(stepAll(startObjective('combo', 1), [{ t: 'combo', n: 99 }]))).toBe('CHAIN DONE');
   });
 
   it('the win line names the reward when it is known', () => {
     const won = stepAll(startObjective('combo', 1), [{ t: 'combo', n: 99 }]);
-    expect(objectiveLine(won, 24)).toBe('Chain: complete · +24 scrap');
-    expect(objectiveLine(stepObjective(startObjective('noHit', 1), { t: 'hurt' }), 24)).toBe('Untouched: failed');
+    expect(objectiveLine(won, 24)).toBe('CHAIN DONE · +24 SCRAP');
+    expect(objectiveLine(stepObjective(startObjective('noHit', 1), { t: 'hurt' }), 24)).toBe('UNTOUCHED FAILED');
   });
 });

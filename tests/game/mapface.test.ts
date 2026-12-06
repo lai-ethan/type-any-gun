@@ -25,11 +25,11 @@ describe('map card face', () => {
     }
   });
   it('reads its numbers from the risk line: scrap, the perk and the waves', () => {
-    const f = nodeFace('elite', 2, 'Elite: a harder fight with a mini-boss · a rare-or-better perk + ~22 scrap', 3);
+    const f = nodeFace('elite', 2, 'Elite: mini-boss · rare+ perk + ~22 scrap', 3);
     expect(f.lines).toEqual(['3 waves', 'rare perk', '~22 scrap']);
     expect(f.risk).toBe('high');
-    expect(nodeFace('fight', 2, 'Fight: a room of enemies · a perk + ~14 scrap', 2).lines).toEqual(['2 waves', 'a perk', '~14 scrap']);
-    expect(nodeFace('challenge', 2, 'Challenge: Do not get hit · +9 scrap if done', 1).lines).toEqual(['1 wave', '+9 if won']);
+    expect(nodeFace('fight', 2, 'Fight: perk + ~14 scrap', 2).lines).toEqual(['2 waves', 'perk', '~14 scrap']);
+    expect(nodeFace('challenge', 2, 'Challenge: No damage taken · +9 scrap if won', 1).lines).toEqual(['1 wave', '+9 if won']);
     expect(nodeFace('cache', 2, 'Cache: no fight · 30–45 scrap, maybe a perk', null).lines).toEqual(['30–45 scrap', 'maybe perk']);
     expect(nodeFace('rest', 2, 'Rest: no fight · heal 2 health or +1 max health', null).lines[0]).toBe('+2 health');
   });
@@ -69,12 +69,12 @@ describe('cache reveal', () => {
   it('names the perk inside by rarity and says what comes next', () => {
     const r = cacheReveal({ scrap: 37.4, perk: 'rare' });
     expect(r.scrap).toBe(37);
-    expect(r.perk?.label).toBe('A RARE+ PERK');
+    expect(r.perk?.label).toBe('RARE+ PERK');
     expect(r.button).toMatch(/perk/i);
-    expect(r.note).toMatch(/three/);
+    expect(r.note).toMatch(/1 of 3/);
     const none = cacheReveal({ scrap: 30, perk: null });
     expect(none.perk).toBeNull();
-    expect(none.button).toBe('Back to the map');
+    expect(none.button).toBe('Map');
   });
   it('counts the scrap up from 0 to all of it, never past it', () => {
     expect(countUp(40, 0)).toBe(0);

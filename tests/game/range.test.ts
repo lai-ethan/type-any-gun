@@ -113,7 +113,7 @@ describe('Range', () => {
     const { r, hud, interp } = range();
     const p = r.type('heavy');
     expect(hud.lines).toEqual(['“heavy”…']);
-    expect(hud.description).toMatch(/^Building…/);
+    expect(hud.description).toMatch(/^BUILDING /);
     await p;
     expect(hud.lines).toEqual(['“heavy”']);
     const n = interp.calls.length;

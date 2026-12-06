@@ -49,7 +49,7 @@ import { showEvent } from './eventscreen';
 import { eventView } from './eventview';
 import { rangeToggleAllowed } from './rangekey';
 import {
-  CONTROLS, cacheView, challengesView, dailyView, draftView, firstRun, hangarView, hintSeen, hintsReset, mapView, perksLine, restView, runEndView, screenHint,
+  FIGHT_CONTROLS, cacheView, challengesView, dailyView, draftView, firstRun, hangarView, hintSeen, hintsReset, mapView, perksLine, restView, runEndView, screenHint,
   statsLines, tutorialLine, whereLine, workshopView, type HintKey, type RunEndView,
 } from './screenmodel';
 import { debugSpawn, grantSave, overrideInput, resetSaveData, type DebugInput, type Mode } from './tag';
@@ -121,8 +121,8 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   const screens = new Screens(root, {
     click: () => audio.ui('click'), back: () => audio.ui('back'), perk: () => audio.perkPick(), levelUp: () => audio.levelUp(),
   });
-  if (loaded.status === 'corrupt') screens.toast('Your save was damaged; a backup was kept and progress starts fresh');
-  else if (loaded.status === 'newer') screens.toast('Progress from a newer version: read-only this session');
+  if (loaded.status === 'corrupt') screens.toast('SAVE DAMAGED · BACKUP KEPT · NEW SAVE');
+  else if (loaded.status === 'newer') screens.toast('NEWER SAVE · READ ONLY');
   /** Between runs (the hangar is up). */
   let atHangar = true;
   let hangarTab: HangarTab = 'loadout';
@@ -350,7 +350,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   }
 
   function rangeLabel(): string {
-    return range.prompts.length === 0 && !range.building ? FIRST_GUN_LABEL : 'Change your gun (start with "new " for a fresh one)';
+    return range.prompts.length === 0 && !range.building ? FIRST_GUN_LABEL : 'CHANGE YOUR GUN · "NEW …" STARTS OVER';
   }
 
   function restart(): void {
@@ -534,7 +534,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
 
   function pauseNotice(): string | null {
     if (!paused() || hud.asking || dead()) return null;
-    if (mode === 'range') return 'Paused · click to play · Enter to type a gun · ` or F1: back to the run';
+    if (mode === 'range') return 'PAUSED · ENTER TYPE GUN · ` BACK TO RUN';
     return null; // the run's pause panel (screens.pause) says it
   }
 
@@ -608,7 +608,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
         const items: BannerItem[] = st.modifiers.map((k) => MODIFIER_INFO[k]);
         if (st.kind === 'boss') { const b = bossFor(st.act); items.unshift({ label: b.name.toUpperCase(), blurb: b.title, boss: true }); }
         // The room's elite mutators ("Splitting charger") join the arena's modifiers.
-        for (const m of run.mutators()) items.push({ label: m.toUpperCase(), blurb: 'Elite mutator' });
+        for (const m of run.mutators()) items.push({ label: m.toUpperCase(), blurb: 'ELITE' });
         hud.arena.modifiers(items);
         if (items.length > 0) audio.banner();
       }
@@ -705,7 +705,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
         }, {
           howTo: () => { pauseHowTo = !pauseHowTo; shownScreen = ''; },
           restart: () => { pauseHowTo = false; startRun(false); },
-          resetTips: () => { save = { ...save, tutorial: hintsReset(save.tutorial) }; persist(); screens.toast('The first-time notes will show again', 3); },
+          resetTips: () => { save = { ...save, tutorial: hintsReset(save.tutorial) }; persist(); screens.toast('TIPS RESET', 3); },
           resume: () => { pauseHowTo = false; screens.hide(); shownScreen = 'resumed'; const label = heldAsk === null ? run.prompt() : null; if (label) void openBox(label); else lock(); },
           abandon: () => { pauseHowTo = false; toHangar(); },
           volume: (ch, v) => audio.setVolume(ch, v),
@@ -780,7 +780,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
       controlsS += dt;
       if (controlsS >= CONTROLS_CARD_S) { save = { ...save, tutorial: [...save.tutorial, 'hint:controls'] }; persist(); controlsS = 0; }
     }
-    hud.setControls(controls ? CONTROLS : null);
+    hud.setControls(controls ? FIGHT_CONTROLS : null);
     if (st.prompts.length >= 1) learn('gunBuilt');
     if (run.summary.nodesByAct.some((n) => n > 0)) learn('roomCleared');
     let ctx: TutorialContext = 'other';

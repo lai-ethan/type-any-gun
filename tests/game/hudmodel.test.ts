@@ -144,11 +144,11 @@ describe('combo and toasts', () => {
 
 describe('model status and buff timers', () => {
   it('the model line shows loading only until the first gun is in, then nothing; never stuck', () => {
-    expect(modelStatusLine({ kind: 'loading', f: 0.42 }, false)).toBe('model: loading 42%');
+    expect(modelStatusLine({ kind: 'loading', f: 0.42 }, false)).toBe('MODEL 42%');
     expect(modelStatusLine({ kind: 'loading', f: 0.42 }, true)).toBe('');
-    expect(modelStatusLine({ kind: 'ready' }, false)).toBe('model ready');
+    expect(modelStatusLine({ kind: 'ready' }, false)).toBe('MODEL READY');
     expect(modelStatusLine({ kind: 'ready' }, true)).toBe('');
-    expect(modelStatusLine({ kind: 'failed' }, false)).toBe('matcher only');
+    expect(modelStatusLine({ kind: 'failed' }, false)).toBe('MODEL OFF');
     expect(modelStatusLine({ kind: 'failed' }, true)).toBe('');
   });
 

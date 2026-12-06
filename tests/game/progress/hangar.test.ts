@@ -12,8 +12,8 @@ describe('lockReason', () => {
   it('names the level and the feature for each gated tab', () => {
     expect(featureLevel('locker')).toBe(2);
     expect(featureLevel('daily')).toBe(5);
-    expect(lockReason('locker', 1)).toBe('Reach level 2 to open the Gun locker');
-    expect(lockReason('daily', 4)).toBe('Reach level 5 to open the Daily run');
+    expect(lockReason('locker', 1)).toBe('Gun locker · level 2');
+    expect(lockReason('daily', 4)).toBe('Daily run · level 5');
     expect(lockReason('daily')).toMatch(/level 5/);
   });
   it('is null for open tabs and for tabs that are never gated', () => {
@@ -28,7 +28,7 @@ describe('lockReason', () => {
 describe('tierDetails', () => {
   it('tier 0 is the base game', () => {
     const d = tierDetails(0);
-    expect(d).toMatchObject({ level: 0, name: 'Standard', keeps: [], xpMul: 1, scoreMul: 1, payLine: 'Base XP and score', unlock: '' });
+    expect(d).toMatchObject({ level: 0, name: 'Standard', keeps: [], xpMul: 1, scoreMul: 1, payLine: 'Base XP', unlock: '' });
   });
   it('each tier keeps the twists below it, pays more, and says how it unlocks', () => {
     const all = allTierDetails();
@@ -40,7 +40,7 @@ describe('tierDetails', () => {
       expect(d.xpMul).toBeGreaterThan(all[i - 1]!.xpMul);
       expect(d.scoreMul).toBeGreaterThan(all[i - 1]!.scoreMul);
       expect(d.payLine).toMatch(/^\+\d+% XP · \+\d+% score$/);
-      expect(d.unlock).toBe(`Win a run on ${TIERS[i - 1]!.name} (tier ${i - 1})`);
+      expect(d.unlock).toBe(`Win on ${TIERS[i - 1]!.name}`);
     }
     expect(tierDetails(3).keeps[0]).toBe(`${TIERS[1]!.name}: ${TIERS[1]!.twist}`);
     expect(tierDetails(99).level).toBe(MAX_TIER);

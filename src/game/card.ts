@@ -7,7 +7,7 @@
 // colours; cardElement wraps that canvas with the restart hint and a button
 // that saves it as a PNG on this machine (no network).
 
-import { describe } from '../recipe/describe';
+import { statLine } from '../recipe/statline';
 import type { Recipe } from '../recipe/schema';
 import { KEEP_LAST_PROMPTS, clipPrompts, depthLabel, promptLines, type RunState } from './run';
 
@@ -16,7 +16,7 @@ export const CARD_H = 675;
 /** Prompt lists longer than this + 1 show the first, a "+N more" line and the last CARD_MAX_PROMPTS − 1. */
 export const CARD_MAX_PROMPTS = KEEP_LAST_PROMPTS + 1;
 export const CARD_FOOTER = 'Type Any Gun';
-export const RESTART_HINT = 'Enter — type a new gun';
+export const RESTART_HINT = 'ENTER · NEW GUN';
 
 /** m:ss of `ms` milliseconds (minutes are not wrapped into hours), never negative. */
 export function formatTime(ms: number): string {
@@ -36,18 +36,18 @@ export function formatScore(n: number): string {
 
 /** The score line: "Score 12,345 · best combo ×7" (the combo part only once a kill chained). */
 export function scoreLine(score: number, bestCombo: number): string {
-  return bestCombo >= 2 ? `Score ${formatScore(score)} · best combo ×${bestCombo}` : `Score ${formatScore(score)}`;
+  return bestCombo >= 2 ? `SCORE ${formatScore(score)} · COMBO ×${bestCombo}` : `SCORE ${formatScore(score)}`;
 }
 
 /** The card's text, by part. The time is fight time (sim seconds in rooms), not wall-clock. */
 export function cardParts(s: RunState): CardParts {
   const prompts = clipPrompts(promptLines(s.prompts, []), CARD_MAX_PROMPTS - 1);
-  const room = s.phase === 'won' ? 'Victory' : depthLabel(s.act ?? 1, s.step ?? 0);
-  const kills = `${s.kills} ${s.kills === 1 ? 'kill' : 'kills'}`;
+  const room = s.phase === 'won' ? 'VICTORY' : depthLabel(s.act ?? 1, s.step ?? 0).toUpperCase();
+  const kills = `${s.kills} ${s.kills === 1 ? 'KILL' : 'KILLS'}`;
   return {
     name: s.recipe.look.name,
     prompts,
-    description: describe(s.recipe),
+    description: statLine(s.recipe, 110),
     stats: `${room} · ${kills} · ${formatTime(s.fightS * 1000)}`,
     score: scoreLine(s.score ?? 0, s.bestCombo ?? 0),
     footer: CARD_FOOTER,
@@ -59,12 +59,12 @@ export function gunFacts(r: Recipe): string[] {
   const e = r.emitter;
   const n = (x: number) => (x >= 10 ? x.toFixed(0) : x.toFixed(1).replace(/\.0$/, ''));
   const shots = e.count > 1 ? ` × ${e.count}` : '';
-  const out = [`${n(r.projectile.damage)} damage${shots}`];
-  out.push(e.kind === 'beam' || e.kind === 'stream' ? `${e.kind}` : `${n(e.rate)} shots/s`);
-  if (e.kind === 'charge' && e.chargeS > 0) out.push(`${n(e.chargeS)} s charge`);
-  if (e.kind !== 'melee') out.push(`${e.magazine}-round mag · ${n(e.reloadS)} s reload`);
+  const out = [`DAMAGE ${n(r.projectile.damage)}${shots}`];
+  out.push(e.kind === 'beam' || e.kind === 'stream' ? e.kind.toUpperCase() : `${n(e.rate)} SHOTS/S`);
+  if (e.kind === 'charge' && e.chargeS > 0) out.push(`CHARGE ${n(e.chargeS)}S`);
+  if (e.kind !== 'melee') out.push(`AMMO ${e.magazine} · RELOAD ${n(e.reloadS)}S`);
   const does = [...new Set([...r.projectile.flight.filter((f) => f !== 'straight'), ...r.rules.map((x) => x.effect.kind)])].slice(0, 3);
-  if (does.length > 0) out.push(does.join(' · '));
+  if (does.length > 0) out.push(does.map((d) => d.replace(/([a-z])([A-Z])/g, '$1 $2').toUpperCase()).join(' · '));
   return out;
 }
 
@@ -341,7 +341,7 @@ export function cardElement(s: RunState, withHint = true): HTMLElement {
   hint.textContent = withHint ? RESTART_HINT : '';
   const save = document.createElement('button');
   save.type = 'button';
-  save.textContent = 'Save card';
+  save.textContent = 'SAVE CARD';
   save.addEventListener('click', (e) => {
     e.stopPropagation();
     canvas.toBlob((blob) => {

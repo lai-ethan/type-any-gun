@@ -64,34 +64,34 @@ export const OBJECTIVES: Readonly<Record<ObjectiveKind, ObjectiveSpec>> = {
     notes: 'Waves repeat (composeRoom with the same plan, re-rolled each loop) until the timer ends; then every enemy left dies with no score.',
   },
   noHit: {
-    kind: 'noHit', name: 'Untouched', brief: () => 'Clear the room without losing any health',
+    kind: 'noHit', name: 'Untouched', brief: () => 'No damage taken',
     goal: () => 1, endsRoom: false, spawnMode: 'normal',
     notes: 'A shield absorb is not a hit. Fails on the first pip lost; the room continues as a normal fight.',
   },
   carrier: {
-    kind: 'carrier', name: 'Intercept', brief: (g) => `Kill the carrier before it escapes (${g} s)`,
+    kind: 'carrier', name: 'Intercept', brief: (g) => `Kill the carrier in ${g} s`,
     // 25 s in act 1: long enough to find it, short enough to force a chase.
     goal: (act) => 30 - 2.5 * act, endsRoom: true, spawnMode: 'carrier',
     notes: 'One carrier (a hasted elite shooter body, no weapon, marked with a beacon) spawns far from the player and runs between '
       + 'spawn points; it escapes when the timer runs out (send carrierEscaped). Killing it wins and ends the room.',
   },
   holdPad: {
-    kind: 'holdPad', name: 'Uplink', brief: (g) => `Stand on the pad for ${g} s`,
+    kind: 'holdPad', name: 'Uplink', brief: (g) => `Hold the pad ${g} s`,
     goal: (act) => 15 + 5 * act, endsRoom: true, spawnMode: 'endless',
     notes: 'A 3 m pad in the open. Progress fills while on it and drains at half speed off it. Enemies favour the pad.',
   },
   headhunter: {
-    kind: 'headhunter', name: 'Headhunter', brief: (g) => `Get ${g} weak-point kills`,
+    kind: 'headhunter', name: 'Headhunter', brief: (g) => `${g} weak-point kills`,
     goal: (act) => 6 + 3 * act, endsRoom: false, spawnMode: 'normal',
     notes: 'Counts kill events with crit set. Fails if the room clears first.',
   },
   combo: {
-    kind: 'combo', name: 'Chain', brief: (g) => `Reach a ${g} kill combo`,
+    kind: 'combo', name: 'Chain', brief: (g) => `${g}-kill combo`,
     goal: (act) => 10 + 5 * act, endsRoom: false, spawnMode: 'normal',
     notes: 'Send the combo after every kill. Fails if the room clears first. Rooms with this objective get +1 swarm group if it fits the caps.',
   },
   speedrun: {
-    kind: 'speedrun', name: 'Blitz', brief: (g) => `Clear the room within ${g} s`,
+    kind: 'speedrun', name: 'Blitz', brief: (g) => `Clear in ${g} s`,
     goal: (act) => 45 + 10 * act, endsRoom: false, spawnMode: 'normal',
     notes: 'The room clock (run.ts fightClock, which jumps when waves come early) is the timer.',
   },
@@ -156,17 +156,17 @@ export function stepAll(s: ObjectiveState, events: readonly ObjectiveEvent[]): O
 /** The HUD line: what to do and how far along (or the result; a win names its `reward` in scrap when given). */
 export function objectiveLine(s: ObjectiveState, reward?: number | null): string {
   const spec = OBJECTIVES[s.kind];
-  if (s.status === 'won') return `${spec.name}: complete${typeof reward === 'number' && reward > 0 ? ` · +${reward} scrap` : ''}`;
-  if (s.status === 'failed') return `${spec.name}: failed`;
+  if (s.status === 'won') return `${spec.name.toUpperCase()} DONE${typeof reward === 'number' && reward > 0 ? ` · +${reward} SCRAP` : ''}`;
+  if (s.status === 'failed') return `${spec.name.toUpperCase()} FAILED`;
   const left = Math.max(0, Math.ceil(s.goal - s.progress));
   switch (s.kind) {
-    case 'survive': return `Survive: ${left} s`;
+    case 'survive': return `SURVIVE ${left}s`;
     case 'noHit': return 'Untouched: do not get hit';
-    case 'carrier': return `Intercept the carrier: ${left} s`;
-    case 'holdPad': return `Uplink: ${Math.floor((100 * s.progress) / s.goal)}%${s.onPad ? '' : ' (get on the pad)'}`;
-    case 'headhunter': return `Weak-point kills: ${s.progress}/${s.goal}`;
-    case 'combo': return `Best combo: ${s.progress}/${s.goal}`;
-    case 'speedrun': return `Blitz: ${left} s`;
+    case 'carrier': return `KILL THE CARRIER ${left}s`;
+    case 'holdPad': return `HOLD THE PAD ${Math.floor((100 * s.progress) / s.goal)}%${s.onPad ? '' : ' · GET ON IT'}`;
+    case 'headhunter': return `WEAK-POINT KILLS ${s.progress}/${s.goal}`;
+    case 'combo': return `COMBO ${s.progress}/${s.goal}`;
+    case 'speedrun': return `CLEAR IN ${left}s`;
   }
 }
 

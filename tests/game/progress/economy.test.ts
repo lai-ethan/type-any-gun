@@ -59,8 +59,8 @@ describe('workshop', () => {
     expect(w.shelf.length).toBe(3);
     expect(new Set(w.shelf).size).toBe(3);
     expect(cannotBuy(w, { t: 'heal' }, 0, 3, 5)).toBe('not enough scrap');
-    expect(cannotBuy(w, { t: 'heal' }, 999, 5, 5)).toBe('already at full health');
-    expect(cannotBuy({ ...w, healsLeft: 0 }, { t: 'heal' }, 999, 3, 5)).toMatch(/no more/);
+    expect(cannotBuy(w, { t: 'heal' }, 999, 5, 5)).toBe('full health');
+    expect(cannotBuy({ ...w, healsLeft: 0 }, { t: 'heal' }, 999, 3, 5)).toBe('sold out');
     expect(cannotBuy(w, { t: 'perk', id: 'nope', rarity: 'common' }, 999, 3, 5)).toBe('not on the shelf');
     expect(cannotBuy(w, { t: 'heal' }, 999, 3, 5)).toBeNull();
     expect(priceOf({ ...w, rerolls: 2 }, { t: 'reroll' })).toBeGreaterThan(priceOf(w, { t: 'reroll' }));
