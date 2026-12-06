@@ -88,6 +88,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   const shots = new ShotLayer(view.scene);
   const gun = new GunView(view.camera);
   const fx = new Fx(view.scene, view.camera);
+  fx.onBossDown = () => hud.bossDefeated();
   // The gun's companions (sim/companions.ts): drones, pets, turrets, orbs, decoys.
   const companions = new CompanionLayer(view.scene);
   const audio = new GunAudio();

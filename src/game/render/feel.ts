@@ -197,6 +197,18 @@ export function hitStopScale(left: number): number {
   return left > 0 ? HIT_STOP_SCALE : 1;
 }
 
+/** A boss's death: the effects slow to BOSS_SLOW_SCALE and ease back to full speed over BOSS_SLOW_S (presentation only; the sim is never slowed). */
+export const BOSS_SLOW_S = 1.4;
+export const BOSS_SLOW_SCALE = 0.22;
+/** Render time scale `left` seconds before a boss's slow-motion beat ends (0 = normal speed). */
+export function bossSlowScale(left: number): number {
+  if (left <= 0) return 1;
+  const k = Math.min(1, left / BOSS_SLOW_S);
+  // Held slow for the first half, then eased back.
+  const e = k > 0.5 ? 1 : (k / 0.5) * (k / 0.5) * (3 - 2 * (k / 0.5));
+  return 1 + (BOSS_SLOW_SCALE - 1) * e;
+}
+
 /** Kills closer together than this chain into a multi-kill. */
 export const MULTI_KILL_S = 0.75;
 const MULTI_NAMES = ['', '', 'DOUBLE KILL', 'TRIPLE KILL', 'QUAD KILL', 'MEGA KILL'];

@@ -31,7 +31,7 @@ import type { EffectKind, Emitter, Look, Recipe } from '../../recipe/schema';
 import type { AABB, SimEvent, Vec3, Zone } from '../../sim/types';
 import { MAX_ZONES } from '../../sim/effect-handlers';
 import {
-  blastBudget, blastDrawScale, BLAST_FLASH_S, canMergeNumber, puffCrowdFade, PUFF_PEAK, decayTrauma, fireTrauma, HIT_STOP_S, hitStopScale, NUMBER_LIFE_S, numberOpacity, puffNearFade, zoneOpacity,
+  blastBudget, blastDrawScale, BLAST_FLASH_S, canMergeNumber, puffCrowdFade, PUFF_PEAK, decayTrauma, fireTrauma, HIT_STOP_S, hitStopScale, bossSlowScale, BOSS_SLOW_S, NUMBER_LIFE_S, numberOpacity, puffNearFade, zoneOpacity,
 } from './feel';
 import { sharedFx, updateSharedFx, type Particles, type SharedFx } from './particles';
 import { colorOf } from './scene';
@@ -203,6 +203,11 @@ export class Fx {
 
   private trauma = 0;
   private stopLeft = 0;
+  /** The boss's id, from its own events (bossPhase, bossTell, bossSummon, bossAttack), and its slow-motion beat. */
+  private bossId = -1;
+  private bossSlowLeft = 0;
+  /** Called once when the boss dies (main shows the BOSS DEFEATED banner). */
+  onBossDown: (() => void) | null = null;
   /** Camera punch on a kill (rad of pitch), easing back. */
   private punch = 0;
 
@@ -466,9 +471,24 @@ export class Fx {
     this.muzzleFx.setGun(muzzle, gunFamily(look, emitter, recipe), colorOf(look.secondary), emitter.kick, emitter.count, emitter.rate);
   }
 
+  /**
+   * The boss is down: a slow-motion beat (bossSlowScale), a loot burst of gold and the
+   * look's colours thrown up and raining down round the body, a tall ring, and the banner
+   * (onBossDown). Presentation only.
+   */
+  bossDown(pos: Vec3): void {
+    this.bossSlowLeft = BOSS_SLOW_S;
+    this.trauma = Math.min(1, this.trauma + 0.45);
+    this.burst(pos, this.c2.set('#ffd23f'), 48, 4, 10, 1.4, 0.12, 9, false);
+    this.burst(pos, this.c2.set('#fff4c0'), 24, 2, 7, 1.2, 0.1, 7, false);
+    this.burst(pos, colorOf(this.look?.secondary ?? '#ff8a3a'), 30, 3, 9, 1.3, 0.11, 9, false);
+    this.ring(pos, 5, 0.6, '#ffd23f', false, 0.2);
+    this.onBossDown?.();
+  }
+
   /** Render time scale: below 1 during a kill's hit-stop (effects, robots and the gun play slowed). The sim is never slowed. */
   get timeScale(): number {
-    return hitStopScale(this.stopLeft);
+    return Math.min(hitStopScale(this.stopLeft), bossSlowScale(this.bossSlowLeft));
   }
 
   /** Live particle count (sparks + smoke), for checks. */
@@ -499,7 +519,11 @@ export class Fx {
         this.damageNumber(e.target, e.pos, e.damage, e.crit === true);
         break;
       }
+      case 'bossPhase': case 'bossTell': case 'bossSummon': case 'bossAttack':
+        this.bossId = e.target;
+        break;
       case 'kill':
+        if (e.target === this.bossId) { this.bossId = -1; this.bossDown(e.pos); }
         this.stopLeft = HIT_STOP_S;
         this.trauma = Math.min(1, this.trauma + 0.3);
         this.punch = Math.min(0.03, this.punch + 0.018);
@@ -548,6 +572,7 @@ export class Fx {
     if (!(realDt > 0)) realDt = 0;
     const dt = realDt * this.timeScale;
     this.stopLeft = Math.max(0, this.stopLeft - realDt);
+    this.bossSlowLeft = Math.max(0, this.bossSlowLeft - realDt);
     this.camera.getWorldPosition(this.shared.chunks.eye);
     updateSharedFx(this.shared, dt);
     this.impacts.update(dt);

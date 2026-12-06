@@ -10,7 +10,8 @@
     .hud { position: fixed; inset: 0; pointer-events: none; color: #f2f2f2;
       font: 15px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace; text-shadow: 0 1px 2px #000; }
     /* Top left: room, enemies, wave, model. */
-    .hud-tl { position: absolute; top: 12px; left: 16px; display: flex; flex-direction: column; gap: 2px; }
+    .hud-tl { position: absolute; top: 10px; left: 12px; display: flex; flex-direction: column; gap: 2px; max-width: calc(100vw - 120px);
+      padding: 5px 10px 6px; border-radius: 6px; background: linear-gradient(90deg, rgba(8, 10, 18, 0.42), rgba(8, 10, 18, 0.16)); }
     .hud-room { font-weight: 800; font-size: 20px; letter-spacing: 0.12em; }
     .hud-enemies { font-weight: bold; color: #ffd36a; }
     .hud-wave { font-size: 12px; opacity: 0.8; letter-spacing: 0.08em; }
@@ -28,6 +29,16 @@
     .hud-boss-pips { display: flex; justify-content: center; gap: 6px; margin-top: 5px; }
     .hud-boss-pip { width: 22px; height: 6px; background: rgba(255, 255, 255, 0.18); transform: skewX(-20deg); }
     .hud-boss-pip.on { background: #ff4a7a; box-shadow: 0 0 6px #ff4a7a; }
+    .hud-defeated { position: absolute; left: 50%; top: 34%; transform: translate(-50%, -50%); text-align: center; white-space: nowrap; }
+    .hud-defeated-title { font-weight: 900; font-size: clamp(26px, 6vw, 64px); letter-spacing: 0.14em; color: #ffd23f;
+      text-shadow: 0 2px 0 #7a4a00, 0 0 18px rgba(255, 180, 40, 0.55), 0 2px 6px #000; }
+    .hud-defeated-name { margin-top: 4px; font-size: clamp(12px, 1.8vw, 18px); letter-spacing: 0.4em; color: #ffe9a8; opacity: 0.85; }
+    /* Narrower than the top-left block and the bar side by side: the bar drops below the block (never over it). */
+    @media (max-width: 1320px) {
+      .hud-boss { top: 104px; width: min(560px, 84vw); }
+      .hud-boss-on .hud-banner { top: 170px; }
+    }
+    @media (max-width: 1320px) and (max-height: 640px) { .hud-boss { top: 96px; } .hud-boss-name { font-size: 12px; } .hud-boss-bar { height: 10px; } }
     /* Top right: score, combo, kill feed. */
     .hud-tr { position: absolute; top: 12px; right: 16px; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
     .hud-score { font-size: 28px; font-weight: 800; letter-spacing: 0.04em; transform-origin: right; }

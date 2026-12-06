@@ -131,6 +131,8 @@ export interface ArenaHud {
 
 export interface GameHud extends Hud {
   readonly arena: ArenaHud;
+  /** The boss died: a big BOSS DEFEATED banner that punches in and fades (Fx.onBossDown; presentation only). */
+  bossDefeated(): void;
 }
 
 const MAX_PIPS = 5;
@@ -150,6 +152,13 @@ function text(el: HTMLElement, s: string): void {
   if (el.textContent !== s) el.textContent = s;
 }
 
+/** The top-left line in a boss fight: its phase and what is left of it (not the adds still to come). */
+export function bossStateLine(phase: number, hp01: number): string {
+  const p = Math.max(1, Math.min(3, Math.round(phase) || 1));
+  const hp = Math.max(0, Math.min(100, Math.ceil(hp01 * 100)));
+  return hp <= 0 ? 'BOSS DOWN' : `BOSS · PHASE ${p}/3 · ${hp}%`;
+}
+
 export function createHud(root: HTMLElement): GameHud {
   root.classList.add('hud');
   const vignette = div(root, 'hud-vignette');
@@ -158,6 +167,7 @@ export function createHud(root: HTMLElement): GameHud {
   const topLeft = div(root, 'hud-tl');
   const room = div(topLeft, 'hud-room');
   const enemies = div(topLeft, 'hud-enemies');
+  let enemiesText = '';
   const wave = div(topLeft, 'hud-wave');
   const model = div(topLeft, 'hud-model');
   const buffs = div(topLeft, 'hud-buffs');
@@ -168,6 +178,11 @@ export function createHud(root: HTMLElement): GameHud {
   banner.hidden = true;
   const boss = div(root, 'hud-boss');
   boss.hidden = true;
+  const defeated = div(root, 'hud-defeated');
+  defeated.hidden = true;
+  div(defeated, 'hud-defeated-title').textContent = 'BOSS DEFEATED';
+  const defeatedName = div(defeated, 'hud-defeated-name');
+  let defeatedAnim: Animation | null = null;
   const bossName = div(boss, 'hud-boss-name');
   bossName.textContent = 'WARDEN';
   const bossBar = div(boss, 'hud-boss-bar');
@@ -353,11 +368,17 @@ export function createHud(root: HTMLElement): GameHud {
         if (wv !== shown.wave) { shown.wave = wv; wave.textContent = wv; }
       }
       const showBoss = f.run && f.boss;
-      if (showBoss !== shown.boss) { shown.boss = showBoss; boss.hidden = !showBoss; shown.bossPhase = -1; }
+      if (showBoss !== shown.boss) {
+        shown.boss = showBoss; boss.hidden = !showBoss; shown.bossPhase = -1;
+        root.classList.toggle('hud-boss-on', showBoss);
+        if (!showBoss) text(enemies, enemiesText);
+      }
       if (showBoss) {
         const nm = f.bossName.replace(/^The /, '').toUpperCase();
         if (bossName.textContent !== nm) bossName.textContent = nm;
         const hp = Math.round(f.bossHp01 * 400) / 400;
+        // In a boss fight the counter would count adds still to come: the boss's own state instead.
+        if (hp !== shown.bossHp || f.bossPhase !== shown.bossPhase) text(enemies, bossStateLine(f.bossPhase, f.bossHp01));
         if (hp !== shown.bossHp) { shown.bossHp = hp; bossFill.style.transform = `scaleX(${hp})`; }
         if (f.bossPhase !== shown.bossPhase) {
           shown.bossPhase = f.bossPhase;
@@ -563,6 +584,18 @@ export function createHud(root: HTMLElement): GameHud {
   };
 
   const hud: GameHud = {
+    bossDefeated() {
+      defeatedName.textContent = bossName.textContent ?? '';
+      defeated.hidden = false;
+      defeatedAnim?.cancel();
+      defeatedAnim = defeated.animate([
+        { transform: 'translate(-50%, -50%) scale(1.6)', opacity: 0 },
+        { transform: 'translate(-50%, -50%) scale(1)', opacity: 1, offset: 0.08 },
+        { transform: 'translate(-50%, -50%) scale(1.03)', opacity: 1, offset: 0.8 },
+        { transform: 'translate(-50%, -50%) scale(1.08)', opacity: 0 },
+      ], { duration: 3000, easing: 'ease-out' });
+      defeatedAnim.onfinish = () => { defeated.hidden = true; };
+    },
     arena,
     get asking() { return resolveAsk !== null; },
     askForGun(t) {
@@ -584,7 +617,10 @@ export function createHud(root: HTMLElement): GameHud {
     },
     setPips: pips,
     setRoom(t) { text(room, t); },
-    setEnemies(n) { text(enemies, n === null ? '' : `${n} ${n === 1 ? 'ENEMY' : 'ENEMIES'} LEFT`); },
+    setEnemies(n) {
+      enemiesText = n === null ? '' : `${n} ${n === 1 ? 'ENEMY' : 'ENEMIES'} LEFT`;
+      if (!shown.boss) text(enemies, enemiesText);
+    },
     setBanner(t) {
       bannerText = t;
       syncBanner();
