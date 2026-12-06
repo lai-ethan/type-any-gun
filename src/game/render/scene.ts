@@ -638,6 +638,7 @@ export class GameScene {
         this.lamps[0]!.distance = 14;
       }
     }
+    this.camera.getWorldPosition(this.marks.eye);
     this.marks.sync(world, dt);
     const lavaChanged = this.hazards.sync(world, dt);
     // Impacts and puddles skip the lava pools (impactpool.overLava); robots wade into them.

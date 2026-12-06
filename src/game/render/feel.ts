@@ -86,6 +86,28 @@ export function puffNearFade(gap: number): number {
   return PUFF_INSIDE + (1 - PUFF_INSIDE) * u * u * (3 - 2 * u);
 }
 
+/** After this long (s) a fireball puff on the line of sight starts to thin, so the target shows through. */
+export const PUFF_CENTRE_HOLD_S = 0.08;
+/** Puffs within this angle (rad) of the view axis thin the most; the fade eases out to twice it. */
+export const PUFF_CENTRE_RAD = 0.22;
+/** Strength of a puff dead on the crosshair once it has thinned. */
+export const PUFF_CENTRE_MIN = 0.08;
+
+/**
+ * Brightness factor for an additive explosion puff `ageS` old whose centre is `off` rad
+ * from the view axis: the flash reads at full strength, then a fireball over the crosshair
+ * thins (down to PUFF_CENTRE_MIN over 0.1 s) so a blast at a boss does not hide the boss.
+ */
+export function puffCentreFade(off: number, ageS: number): number {
+  if (ageS <= PUFF_CENTRE_HOLD_S || off >= PUFF_CENTRE_RAD * 2) return 1;
+  const t = Math.min(1, (ageS - PUFF_CENTRE_HOLD_S) / 0.1);
+  const near = off <= PUFF_CENTRE_RAD ? 1 : 1 - (off - PUFF_CENTRE_RAD) / PUFF_CENTRE_RAD;
+  return 1 - (1 - PUFF_CENTRE_MIN) * t * near;
+}
+
+/** Explosion smoke billowing over the crosshair is drawn this much smaller (its spread is unchanged). */
+export const SMOKE_CENTRE_SCALE = 0.6;
+
 /** A puff's peak brightness (additive; above ~1 two overlapping puffs already clip to a flat white). */
 export const PUFF_PEAK = 0.8;
 /** Live puffs up to this many draw at full brightness; past it every puff dims so the stack stays readable. */

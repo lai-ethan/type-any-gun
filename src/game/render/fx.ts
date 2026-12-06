@@ -31,7 +31,7 @@ import type { EffectKind, Emitter, Look, Recipe } from '../../recipe/schema';
 import type { AABB, SimEvent, Vec3, Zone } from '../../sim/types';
 import { MAX_ZONES } from '../../sim/effect-handlers';
 import {
-  blastBudget, blastDrawScale, BLAST_FLASH_S, canMergeNumber, puffCrowdFade, PUFF_PEAK, decayTrauma, fireTrauma, HIT_STOP_S, hitStopScale, bossSlowScale, BOSS_SLOW_S, NUMBER_LIFE_S, numberOpacity, puffNearFade, zoneOpacity,
+  blastBudget, blastDrawScale, puffCentreFade, PUFF_CENTRE_RAD, SMOKE_CENTRE_SCALE, BLAST_FLASH_S, canMergeNumber, puffCrowdFade, PUFF_PEAK, decayTrauma, fireTrauma, HIT_STOP_S, hitStopScale, bossSlowScale, BOSS_SLOW_S, NUMBER_LIFE_S, numberOpacity, puffNearFade, zoneOpacity,
 } from './feel';
 import { sharedFx, updateSharedFx, type Particles, type SharedFx } from './particles';
 import { colorOf } from './scene';
@@ -42,7 +42,7 @@ import { overLava } from './impactpool';
 import { MuzzleFx } from './muzzlefx';
 import { GlareGuard, markEffects } from './glare';
 import { matterFx, type MatterFx } from './matterfx';
-import type { ModelMatter } from './shotmodels';
+import { findShotModel, type ModelMatter } from './shotmodels';
 
 const RINGS = 24;
 const NUMBERS = 24;
@@ -240,6 +240,7 @@ export class Fx {
   private readonly zeroM = new THREE.Matrix4().makeScale(0, 0, 0);
   private readonly up = new THREE.Vector3(0, 0, 1);
   private readonly eyeP = new THREE.Vector3();
+  private readonly eyeF = new THREE.Vector3();
 
   constructor(private readonly scene: THREE.Scene, private readonly camera: THREE.Camera) {
     this.shared = sharedFx(scene);
@@ -479,7 +480,9 @@ export class Fx {
 
   /** The gun now in hand: colours for sparks, its kick, and the muzzle to flash at. */
   setGun(look: Look, emitter: Emitter, muzzle: THREE.Object3D, shotSpeed = 60, recipe?: Pick<Recipe, 'rules'> & Partial<Pick<Recipe, 'projectile'>>): void {
-    this.payloadMatter = recipe?.projectile ? recipeModel({ projectile: recipe.projectile, look })?.matter ?? null : null;
+    // The matter of what is shown flying (the typed thing first: a nuke is metal, whatever its goo descriptor), for puddles and clouds.
+    const thing = recipe?.projectile?.thing ? findShotModel(recipe.projectile.thing) : undefined;
+    this.payloadMatter = recipe?.projectile ? (thing ?? recipeModel({ projectile: recipe.projectile, look }))?.matter ?? null : null;
     this.look = look;
     this.emitter = emitter;
     this.shotSpeed = shotSpeed;
@@ -854,11 +857,14 @@ export class Fx {
     // Shockwave: a ground-level ring and a quick dome.
     this.ring(pos, R * 1.15, 0.45, '#ffd890', false, 0.35);
     this.ring([pos[0], Math.max(0.05, pos[1] - R * 0.4), pos[2]], R * 1.6, 0.6, '#ff8a3a', false, 0);
-    // Smoke: dark billows that rise and spread after the fire.
+    // Smoke: dark billows that rise and spread after the fire (smaller when the blast is on the crosshair).
     this.c2.setRGB(0.16, 0.15, 0.15);
+    this.camera.getWorldDirection(this.eyeF);
+    const onAxis = this.v.set(pos[0] - this.w.x, pos[1] - this.w.y, pos[2] - this.w.z).normalize().dot(this.eyeF) > Math.cos(PUFF_CENTRE_RAD * 2);
+    const smokeS = onAxis ? SMOKE_CENTRE_SCALE : 1;
     for (let i = 0; i < Math.round(Math.min(18, 6 + Math.round(R * 3)) * budget); i++) {
       this.smoke.spawn(pos[0] + rand(-R, R) * 0.4, pos[1] + rand(-0.2, 0.6) * R, pos[2] + rand(-R, R) * 0.4,
-        rand(-1, 1) * R * 0.6, rand(0.5, 2) * R * 0.5, rand(-1, 1) * R * 0.6, this.c2, rand(1.2, 2.2), R * rand(0.5, 0.8), -0.4, 1.2, 2.4);
+        rand(-1, 1) * R * 0.6, rand(0.5, 2) * R * 0.5, rand(-1, 1) * R * 0.6, this.c2, rand(1.2, 2.2), R * rand(0.5, 0.8) * smokeS, -0.4, 1.2, 2.4);
     }
     // Embers and sparks.
     for (let i = 0; i < Math.min(80, 20 + Math.round(R * 14)); i++) {
@@ -914,6 +920,7 @@ export class Fx {
   private updatePuffs(dt: number): void {
     if (this.livePuffs === 0) return;
     this.camera.getWorldPosition(this.eyeP);
+    this.camera.getWorldDirection(this.eyeF);
     const crowd = puffCrowdFade(this.livePuffs);
     let live = 0;
     for (let i = 0; i < PUFFS; i++) {
@@ -943,7 +950,10 @@ export class Fx {
       this.puffs.setMatrixAt(i, this.m);
       // White-yellow → orange → deep red → black (additive: black is gone).
       // Dimmed when the eye is in or right against it, so a close blast does not white out the screen.
-      const fade = (1 - u) * (1 - u) * puffNearFade(this.v.distanceTo(this.eyeP) - s) * crowd;
+      const d = this.v.distanceTo(this.eyeP);
+      // Thinned over the crosshair after the flash (feel.puffCentreFade), so the target stays visible.
+      const off = Math.acos(Math.max(-1, Math.min(1, ((this.v.x - this.eyeP.x) * this.eyeF.x + (this.v.y - this.eyeP.y) * this.eyeF.y + (this.v.z - this.eyeP.z) * this.eyeF.z) / Math.max(1e-6, d))));
+      const fade = (1 - u) * (1 - u) * puffNearFade(d - s) * puffCentreFade(off, u * max) * crowd;
       const g = Math.max(0, 1 - u * 1.6) * 0.9 + 0.1 * this.puffHue[i]!;
       const b = Math.max(0, 1 - u * 4) * 0.8;
       this.puffs.setColorAt(i, this.c.setRGB(fade * PUFF_PEAK * 1.2, fade * PUFF_PEAK * g, fade * PUFF_PEAK * b));

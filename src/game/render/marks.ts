@@ -136,6 +136,9 @@ export class MarksLayer {
     pad: null, padRadius: 3, on: false, progress01: 0, carrier: null,
   };
 
+  /** The eye (set by the scene each frame), for rings turned to face it. */
+  readonly eye = new THREE.Vector3();
+
   sync(world: World | null, dt: number): void {
     this.time += dt;
 
@@ -182,9 +185,15 @@ export class MarksLayer {
           }
           break;
         }
-        case 'lunge':
-          this.ring(t.pos[0], 0.05, t.pos[2], Math.max(0.6, t.radius || 1), col, 0.9 * pulse);
+        case 'lunge': {
+          // A chaser's lunge or a shooter's wind-up: the floor ring, and a ring at the body's own height closing
+          // in on it as the moment nears (a hovering shooter's floor ring alone sits far below what the player watches).
+          const rad = Math.max(0.6, t.radius || 1);
+          this.ring(t.pos[0], 0.05, t.pos[2], rad, col, 0.9 * pulse);
+          const k = 1 + Math.min(1, t.leftS / 0.45) * 1.4;
+          this.ring(t.pos[0], Math.max(0.3, t.pos[1]) + rad * 0.5, t.pos[2], rad * k, 0xffffff, 0.7, true);
           break;
+        }
         case 'boss': {
           // A boss winding up: a floor ring flaring and a second ring closing in on it as the attack nears.
           const rad = Math.max(1, t.radius);
@@ -318,11 +327,13 @@ export class MarksLayer {
   private li = 0;
   private di = 0;
 
-  private ring(x: number, y: number, z: number, rad: number, col: number, op: number): void {
+  private ring(x: number, y: number, z: number, rad: number, col: number, op: number, face = false): void {
     if (this.ri >= RINGS) return;
     const g = this.rings[this.ri++]!;
     g.m.visible = true;
     g.m.position.set(x, y, z);
+    // Flat on the floor, or (face) turned to the eye so it reads round in the air.
+    if (face) { g.m.lookAt(this.eye); g.m.rotateX(Math.PI / 2); } else g.m.rotation.set(0, 0, 0);
     g.m.scale.set(rad, 1, rad);
     g.mat.color.setHex(col);
     g.mat.opacity = op;

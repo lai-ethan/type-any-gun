@@ -1551,6 +1551,13 @@ export class RobotLayer {
       if (r.bossPhase === 3 && r.boss && r.boss.look !== 'lamplighter') body.emissive.setRGB(0.12 + 0.08 * Math.sin(this.time * 8), 0.02, 0.01);
       else body.emissive.copy(r.baseBody).multiplyScalar(0.38 * r.far);
     }
+    // Staggered (sim: Target.staggerS, after a solid hit): the body flickers hot and flinches while it lasts.
+    const stag = tg.staggerS ?? 0;
+    if (stag > 0 && r.flash <= 0) {
+      const on = Math.sin(this.time * 48 + r.phase) > 0 ? 1 : 0.35;
+      body.emissive.lerp(TINT.white, Math.min(1, stag * 4) * 0.45 * on);
+      P.rotation.x -= Math.min(0.18, stag * 0.9);
+    }
     // Materialising: the body glows the beam's colour and cools as it lands.
     if (spawnGlow > 0) body.emissive.lerp(this.c.setHex(BEAM_MAT_COLOR), spawnGlow * 0.9);
     if ((st.charm ?? 0) > 0) r.eye.color.copy(TINT.charmed);
