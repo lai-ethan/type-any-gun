@@ -840,7 +840,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
       damage: sim.damageBoostS > 0 ? 1 : 0,
     }, auraFeet, dead() ? null : gun.muzzle);
     speedLines.update(dt, dead() ? 0 : camFeel.lines, mo.hSpeed, Math.tan((view.camera.fov * Math.PI) / 360), view.camera.aspect);
-    view.setDarkness(mode === 'run' && run.state.modifiers.includes('darkness'));
+    view.setDarkness(mode === 'run' && run.dark());
     updateArrows(eye, input.yaw, input.pitch);
     // The shots are drawn against this frame's camera and gun: a gun's shot leaves its barrel.
     let yaw = input.yaw + fx.shakeYaw, pitch = input.pitch + fx.shakePitch + camFeel.pitch;

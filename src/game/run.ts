@@ -1372,4 +1372,10 @@ export class Run {
   /** The act's spec (name) for the screens. */
   actSpec() { return ACT_SPECS[this.progress.act]; }
   bossNext(): boolean { return bossNext(this.progress); }
+
+  /** Whether the room is dark: the darkness modifier, or the Lamplighter's phase 3 (it blows out the braziers). */
+  dark(): boolean {
+    if (this.state.modifiers.includes('darkness')) return true;
+    return !!this.setup?.boss && bossFor(this.progress.act).id === 'lamplighter' && (this.state.boss?.phase ?? 0) >= 3;
+  }
 }

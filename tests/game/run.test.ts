@@ -808,3 +808,23 @@ describe('Run: a lone shield never stalls a room', () => {
     expect(shieldBlocks(t, [0, 0, -10])).toBe(true);
   });
 });
+
+describe('Run: the Lamplighter puts the lights out in phase 3', () => {
+  it('is lit in phases 1-2 and dark from phase 3', async () => {
+    const r = rig();
+    const { run } = r;
+    await run.start(SEED, 1000);
+    await run.answer('a pistol');
+    run.debugJump(2, 'boss');
+    for (let i = 0; i < ARRIVE + 5; i++) tick(run);
+    expect(run.state.phase).toBe('fighting');
+    const boss = run.sim.targets.find((t) => t.alive && t.kind === 'boss')!;
+    expect(boss).toBeTruthy();
+    expect(run.state.boss?.phase).toBe(1);
+    expect(run.dark()).toBe(run.state.modifiers.includes('darkness'));
+    boss.hp = boss.maxHp * 0.2;
+    for (let i = 0; i < 10; i++) tick(run);
+    expect(run.state.boss?.phase).toBeGreaterThanOrEqual(3);
+    expect(run.dark()).toBe(true);
+  });
+});
