@@ -441,6 +441,7 @@ export class Fx {
     f1.renderOrder = f2.renderOrder = 5;
     this.flash.add(f1, f2);
     this.flash.visible = false;
+    this.flash.userData.measure = 'fx'; // debug.measure: an effect, not the gun
 
     const vignette = canvasTexture((c, s) => {
       const g = c.createRadialGradient(s / 2, s / 2, s * 0.2, s / 2, s / 2, s * 0.72);

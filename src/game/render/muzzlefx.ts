@@ -135,6 +135,7 @@ export class MuzzleFx {
     this.group.add(this.star, this.core, this.cone, this.ring, this.bloom);
     for (const o of this.group.children) o.renderOrder = 5;
     this.group.visible = false;
+    this.group.userData.measure = 'fx'; // debug.measure: an effect, not the gun
   }
 
   /** The gun now in hand: its muzzle, family, colour and kick. */

@@ -69,7 +69,8 @@ export function classify(scene: THREE.Scene, gun: THREE.Object3D | null, enemyRo
   const out = new Map<THREE.Object3D, MeasureKind>();
   const walk = (o: THREE.Object3D, inherited: MeasureKind | null): void => {
     let k = inherited;
-    if (o === gun) k = 'gun';
+    if (o.userData.measure === 'fx') k = 'fx'; // an effect hung on the gun (its flash) or anything else marked
+    else if (o === gun) k = 'gun';
     else if (enemyRoots.has(o)) k = 'enemy';
     else if (!k && o.userData.measure && o.userData.measure !== 'fx') k = o.userData.measure as MeasureKind;
     if (isRenderable(o)) out.set(o, k ?? (looksFx(o) ? 'fx' : 'world'));

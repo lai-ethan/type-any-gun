@@ -42,7 +42,7 @@ import { recipeModel } from './conceptlook';
 import { modelGeometries } from './shotmesh';
 import type { ShotModel } from './shotmodels';
 import { accentOf, gunMaterialColors } from './gunmats';
-import { VIEW_ANCHOR, VIEW_SCALE, VIEW_TURN } from './viewbounds';
+import { VIEW_ANCHOR, VIEW_FOV, VIEW_SCALE, VIEW_TURN } from './viewbounds';
 import { colorOf, type GunDrawer } from './scene';
 import { Spring } from './spring';
 import { ClipPlayer } from './curve';
@@ -58,6 +58,32 @@ export { Spring } from './spring';
 const ANCHOR = new THREE.Vector3(...VIEW_ANCHOR);
 const ANCHOR_TURN = new THREE.Euler(...VIEW_TURN);
 const ANCHOR_SCALE = VIEW_SCALE;
+/** Most of the screen (0..1) the gun's estimated cover may take (estimateCover errs high; measured pixels stay under 0.22). */
+export const VIEW_COVER_CAP = 0.17;
+/** Aiming down sights: the grip's camera-space spot (centred, a touch low) and how fast the pose eases in (1/s). */
+const ADS_ANCHOR: readonly [number, number, number] = [0.02, -0.12, -0.36];
+const ADS_RATE = 12;
+
+const HULL_IDX: number[] = [];
+const HULL: number[] = [];
+/** The area of the convex hull of `pts` (x, y), by monotone chain (no allocation after the first call). */
+export function hullArea(pts: readonly { x: number; y: number }[]): number {
+  const idx = HULL_IDX, h = HULL;
+  idx.length = 0;
+  for (let i = 0; i < pts.length; i++) idx.push(i);
+  idx.sort((a, b) => pts[a]!.x - pts[b]!.x || pts[a]!.y - pts[b]!.y);
+  const cross = (o: number, a: number, b: number) =>
+    (pts[a]!.x - pts[o]!.x) * (pts[b]!.y - pts[o]!.y) - (pts[a]!.y - pts[o]!.y) * (pts[b]!.x - pts[o]!.x);
+  h.length = 0;
+  // Lower hull, then upper, in one array.
+  for (const i of idx) { while (h.length >= 2 && cross(h[h.length - 2]!, h[h.length - 1]!, i) <= 0) h.pop(); h.push(i); }
+  const lowerLen = h.length + 1;
+  for (let k = idx.length - 2; k >= 0; k--) { const i = idx[k]!; while (h.length >= lowerLen && cross(h[h.length - 2]!, h[h.length - 1]!, i) <= 0) h.pop(); h.push(i); }
+  h.pop();
+  let a = 0;
+  for (let i = 0; i < h.length; i++) { const p = pts[h[i]!]!, q = pts[h[(i + 1) % h.length]!]!; a += p.x * q.y - q.x * p.y; }
+  return Math.abs(a) / 2;
+}
 /** How strongly a glowing gun's (look.glow) parts light themselves. */
 export const GLOW_LOOK_INTENSITY = 0.7;
 
@@ -328,7 +354,24 @@ export class GunView implements GunDrawer {
   private readonly ch = (name: Channel): number => this.fireAnim.value(name) + this.reloadAnim.value(name) + this.equipAnim.value(name)
     + this.miscAnim.value(name) * this.inspectW;
 
+  private readonly camera: THREE.Camera;
+  /** Aiming down sights, eased 0..1 (setAds): the gun slides to the centre, square to the view. */
+  private adsW = 0;
+  private adsOn = false;
+  /** 1 while scoped in far enough that the scope overlay replaces the gun. */
+  private scopeHide = false;
+  /** The screen budget's scale on the gun (≤ 1): shrinks it toward the cap instead of letting it grow past. */
+  private fit = 1;
+  /** The last frame's estimated screen cover (0..1), for checks. */
+  viewCover = 0;
+
+  /** Aiming down sights (eased), and whether a scope overlay hides the gun once in. */
+  setAds(on: boolean, scope = false): void { this.adsOn = on; this.scopeHide = scope; }
+  /** The ADS weight now (0..1), for the crosshair and the scope overlay. */
+  get ads(): number { return this.adsW; }
+
   constructor(camera: THREE.Camera) {
+    this.camera = camera;
     this.anchor.position.copy(ANCHOR);
     this.anchor.rotation.copy(ANCHOR_TURN);
     this.anchor.scale.setScalar(ANCHOR_SCALE);
@@ -336,9 +379,11 @@ export class GunView implements GunDrawer {
     this.rig.add(this.muzzle);
     this.chargeOrb = new THREE.Mesh(GEO.ball, this.chargeMat);
     this.chargeOrb.visible = false;
+    this.chargeOrb.userData.measure = 'fx';
     this.muzzle.add(this.chargeOrb);
     this.despOrb = new THREE.Mesh(GEO.ball, this.despMat);
     this.despOrb.visible = false;
+    this.despOrb.userData.measure = 'fx';
     this.muzzle.add(this.despOrb);
     this.rig.add(this.gripArm, this.offArm);
     camera.add(this.anchor);
@@ -762,6 +807,75 @@ export class GunView implements GunDrawer {
 
     this.updateParts(dt);
     this.updateThrown(dt);
+    this.place(dt);
+  }
+
+  /**
+   * Hangs the gun for this frame: the ADS pose, the zoom compensation (a narrower view would
+   * magnify a gun hung on the camera: it is drawn smaller by the same ratio), and the screen
+   * budget (fitView): over VIEW_COVER_CAP it is scaled down at once, under it eases back.
+   */
+  private place(dt: number): void {
+    this.adsW += ((this.adsOn ? 1 : 0) - this.adsW) * Math.min(1, dt * ADS_RATE);
+    if (Math.abs(this.adsW - (this.adsOn ? 1 : 0)) < 1e-3) this.adsW = this.adsOn ? 1 : 0;
+    const cam = this.camera as THREE.PerspectiveCamera;
+    const r = cam.isPerspectiveCamera ? Math.tan((cam.fov * Math.PI) / 360) / Math.tan((VIEW_FOV * Math.PI) / 360) : 1;
+    const w = this.adsW;
+    const pose = () => {
+      this.anchor.position.set(
+        (ANCHOR.x + (ADS_ANCHOR[0] - ANCHOR.x) * w) * r,
+        (ANCHOR.y + (ADS_ANCHOR[1] - ANCHOR.y) * w) * r,
+        ANCHOR.z + (ADS_ANCHOR[2] - ANCHOR.z) * w,
+      );
+      this.anchor.rotation.set(ANCHOR_TURN.x * (1 - w), ANCHOR_TURN.y * (1 - w), ANCHOR_TURN.z * (1 - w));
+      this.anchor.scale.setScalar(ANCHOR_SCALE * this.fit * r * (1 - 0.12 * w));
+      this.anchor.updateMatrixWorld(true);
+    };
+    // Ease back toward full size, then shrink at once if this pose is over the budget.
+    this.fit = Math.min(1, this.fit + dt * 0.6);
+    pose();
+    let cover = this.estimateCover();
+    if (cover > VIEW_COVER_CAP) {
+      this.fit *= Math.sqrt(VIEW_COVER_CAP / cover) * 0.98;
+      pose();
+      cover = this.estimateCover();
+    }
+    this.viewCover = cover;
+    // Fully scoped in: the overlay is the sight.
+    this.rig.visible = !(this.scopeHide && w > 0.85);
+  }
+
+  private readonly pts: THREE.Vector3[] = Array.from({ length: 8 }, () => new THREE.Vector3());
+  private readonly viewM = new THREE.Matrix4();
+  /**
+   * The gun's screen cover, estimated: every visible mesh's box projected (its 2D hull, clipped to
+   * the screen), summed, and never more than the union's box. Overlaps count twice, so it errs high.
+   */
+  private estimateCover(): number {
+    const cam = this.camera as THREE.PerspectiveCamera;
+    if (!cam.isPerspectiveCamera) return 0;
+    cam.updateMatrixWorld();
+    // Camera space → clip: the projection alone (the anchor hangs on the camera).
+    let sum = 0, ux0 = 1, ux1 = -1, uy0 = 1, uy1 = -1;
+    this.viewM.copy(cam.matrixWorldInverse);
+    this.anchor.traverseVisible((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh || o.userData.measure === 'fx' || !m.geometry) return;
+      if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
+      const b = m.geometry.boundingBox!;
+      for (let i = 0; i < 8; i++) {
+        const p = this.pts[i]!.set(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z)
+          .applyMatrix4(m.matrixWorld).applyMatrix4(this.viewM);
+        if (-p.z < cam.near) p.z = -cam.near;
+        p.applyMatrix4(cam.projectionMatrix);
+        p.x = Math.max(-1, Math.min(1, p.x)); p.y = Math.max(-1, Math.min(1, p.y));
+      }
+      const a = hullArea(this.pts);
+      sum += a / 4;
+      for (const p of this.pts) { ux0 = Math.min(ux0, p.x); ux1 = Math.max(ux1, p.x); uy0 = Math.min(uy0, p.y); uy1 = Math.max(uy1, p.y); }
+    });
+    const box = ux1 > ux0 && uy1 > uy0 ? ((ux1 - ux0) * (uy1 - uy0)) / 4 : 0;
+    return Math.min(sum, box);
   }
 
   private updateParts(dt: number): void {

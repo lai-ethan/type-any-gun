@@ -85,6 +85,13 @@
     .hud-crosshair.lob .hud-cross-ring { --ring: 9px; border-width: 2px; }
     .hud-crosshair.lob .hud-cross-land:not([hidden]) { display: block; }
     .hud-crosshair.bracket.full { --ink: #ffd23f; }
+    /* The sniper's scope (main.ts toggles .on when scoped in): a dark ring round a clear circle and a thin reticle. */
+    #scope { position: fixed; inset: 0; pointer-events: none; display: none; z-index: 4;
+      background: radial-gradient(circle at 50% 50%, transparent 0, transparent min(36vh, 36vw), rgba(0,0,0,0.92) calc(min(36vh, 36vw) + 2px)); }
+    #scope.on { display: block; }
+    #scope::before, #scope::after { content: ''; position: absolute; background: rgba(0,0,0,0.85); }
+    #scope::before { left: 50%; top: calc(50% - min(36vh, 36vw)); width: 2px; height: calc(2 * min(36vh, 36vw)); margin-left: -1px; }
+    #scope::after { top: 50%; left: calc(50% - min(36vh, 36vw)); height: 2px; width: calc(2 * min(36vh, 36vw)); margin-top: -1px; }
     .hud-crosshair.flash { animation: hud-cross-flash 0.22s ease-out; }
     @keyframes hud-cross-flash { 0% { --ink: #ff3a3a; filter: drop-shadow(0 0 6px #ff3a3a); } 100% { filter: none; } }
     /* Hit marker: four diagonal bars that pop on a hit; a red X on a kill, gold on a crit. */

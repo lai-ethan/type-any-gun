@@ -72,6 +72,9 @@ import { companionsOf } from '../sim/companions';
 /** Sim steps per frame at most; a longer stall is dropped rather than caught up. */
 const MAX_STEPS = 5;
 /** Real seconds counted per frame at most (a frame after a long stall). */
+/** ADS zoom for every gun, and for a sniper (its scope). */
+const ADS_MIN_ZOOM = 1.6;
+const ADS_SNIPER_ZOOM = 3.5;
 const MAX_FRAME_S = 0.25;
 /** How long the gun's building animation is planned to last, by interpreter (seconds). */
 const MODEL_BUILD_S = 6;
@@ -149,6 +152,8 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   const input = new Input(canvas, () => !paused());
   /** The view's zoom from aiming down sights (1 = none). */
   let adsZoom = 1;
+  /** The sniper's scope overlay (index.html #scope). */
+  const scopeEl = document.getElementById('scope') ?? document.body.appendChild(Object.assign(document.createElement('div'), { id: 'scope' }));
   const auraFeet = new THREE.Vector3();
 
   // The gun in hand, by its part layout: a new room (or a scaled copy of the same gun)
@@ -566,7 +571,8 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     hf.charge01 = chargeFraction();
     hf.dash01 = mo.dashReady01;
     hf.speed = mo.hSpeed;
-    hf.gap = crosshairGap(sim.recipe.emitter.spreadDeg, heat, mo.speed01 + Math.max(0, (mo.hSpeed - PLAYER.speed) / PLAYER.speed), me.airborne);
+    // Aimed down sights the crosshair tightens with the gun's pose.
+    hf.gap = crosshairGap(sim.recipe.emitter.spreadDeg, heat, mo.speed01 + Math.max(0, (mo.hSpeed - PLAYER.speed) / PLAYER.speed), me.airborne) * (1 - 0.55 * gun.ads);
     const rc = sim.recipe;
     hf.shape = crosshairShape(rc.emitter.kind);
     if (hf.shape === 'circle') hf.ringPx = coneRadiusPx(rc.emitter.spreadDeg, view.camera.fov, window.innerHeight, hf.gap);
@@ -831,8 +837,15 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     eye[0] = me.pos[0] + s.x; eye[1] = me.pos[1] + PLAYER.eyeHeight + mo.eyeOffset + camFeel.drop + s.y; eye[2] = me.pos[2] + s.z;
     view.setFovKick(Math.max(mo.fovKick, camFeel.fov));
     // Aiming down sights with a scoped gun (Emitter.zoom) narrows the view on top of the speed kick.
-    adsZoom = adsZoomStep(adsZoom, (debugInput?.ads ?? input.ads) && !dead(), sim.recipe.emitter.zoom, dt);
+    // Every gun zooms when aimed (ADS_MIN_ZOOM); a sniper at least ADS_SNIPER_ZOOM behind a scope overlay.
+    const aiming = (debugInput?.ads ?? input.ads) && !dead();
+    const scoped = gun.family === 'sniper';
+    const zoomTo = Math.max(scoped ? ADS_SNIPER_ZOOM : ADS_MIN_ZOOM, sim.recipe.emitter.zoom ?? 1);
+    adsZoom = adsZoomStep(adsZoom, aiming, zoomTo, dt);
     view.setZoom(adsZoom);
+    gun.setAds(aiming, scoped);
+    scopeEl.classList.toggle('on', scoped && gun.ads > 0.85 && !debugView);
+    document.body.classList.toggle('ads', gun.ads > 0.5);
     // Running buffs and boosts, seconds left.
     const timers: { name: string; s: number }[] = activeBuffs(sim);
     if (sim.damageBoostS > 0) timers.push({ name: 'damage', s: sim.damageBoostS });
