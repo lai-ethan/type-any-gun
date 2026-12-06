@@ -120,13 +120,14 @@ export const BOSS_CRIT_MULT = 1.5;
  */
 /**
  * A boss's weak point by phase: the face first (HEAD_ZONES.boss, where every rig draws its eye,
- * lantern or core), then a vent low on its back (go round it), then the core in its chest. The
- * renderer lights the current one (robots.ts weak glow).
+ * lantern or core), then a vent low on its back (go round it), then a crown vent on top behind
+ * the face (shoot from above or the side). Never the body's centre: a body shot is not a crit.
+ * The renderer lights the current one (robots.ts weak glow).
  */
 export const BOSS_WEAK_ZONES: readonly { up: number; fwd: number; r: number }[] = [
   { up: 1.35, fwd: 0.3, r: 0.42 },
   { up: 0.75, fwd: -1.05, r: 0.48 },
-  { up: 0.35, fwd: 1.05, r: 0.44 },
+  { up: 1.5, fwd: -0.5, r: 0.42 },
 ];
 
 export function headZone(t: Target, out: Vec3): number {
