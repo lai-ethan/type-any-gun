@@ -315,8 +315,8 @@ export function zoomedFov(base: number, kick: number, zoom: number): number {
 
 // ------------------------------------------------------------------ the gun's note
 
-/** What the gun card's note line needs of a recipe (read defensively: any field may be missing or of another shape). */
-type NoteRecipe = { emitter?: { kind?: unknown; [k: string]: unknown }; projectile?: unknown; rules?: unknown; look?: { name?: unknown; [k: string]: unknown }; noChange?: unknown; changed?: unknown };
+/** What the gun card's note line reads of a recipe (defensively: any field may be missing or of another shape). */
+type NoteRecipe = { emitter?: { kind?: unknown }; projectile?: unknown; rules?: unknown; look?: { name?: unknown }; noChange?: unknown; changed?: unknown };
 
 function sameGun(a: NoteRecipe, b: NoteRecipe): boolean {
   try {
@@ -332,8 +332,10 @@ function sameGun(a: NoteRecipe, b: NoteRecipe): boolean {
  * (the recipe says so itself, `noChange: true` or `changed: false`, or it equals the gun
  * before), else how a charge gun fires ("hold to charge · release to fire"), else none.
  */
-export function gunNote(prev: NoteRecipe | null | undefined, next: NoteRecipe | null | undefined, edited: boolean): string {
-  if (!next) return '';
+export function gunNote(prevIn: unknown, nextIn: unknown, edited: boolean): string {
+  if (!nextIn || typeof nextIn !== 'object') return '';
+  const next = nextIn as NoteRecipe;
+  const prev = prevIn && typeof prevIn === 'object' ? prevIn as NoteRecipe : null;
   const said = next.noChange === true || next.changed === false;
   if (edited && (said || (prev && sameGun(prev, next)))) return 'no change';
   if (next.emitter?.kind === 'charge') return 'hold to charge · release to fire';
