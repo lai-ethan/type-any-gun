@@ -39,8 +39,12 @@ describe('hold families beyond guns', () => {
         const l = gunLayout(unnamed, e, undefined, family);
         expect(l.parts.length).toBeGreaterThanOrEqual(3);
         const x = layoutExtent(l);
-        expect(x.maxY, `${family} ${e.kind}`).toBeLessThan(-0.1);
-        if (family === 'mouth') {
+        if (family === 'head') {
+          // A helmet rim across the top edge, centred on the crosshair.
+          expect(x.minY, 'head at the top').toBeGreaterThan(0.6);
+          expect(Math.abs(x.minX + x.maxX), 'head centred').toBeLessThan(0.12);
+        } else expect(x.maxY, `${family} ${e.kind}`).toBeLessThan(-0.1);
+        if (family === 'head') { /* checked above */ } else if (family === 'mouth') {
           // Centred on the crosshair along the bottom edge.
           expect(Math.abs(x.minX + x.maxX), 'mouth centred').toBeLessThan(0.12);
           expect(x.maxY).toBeLessThan(-0.45);
@@ -51,7 +55,8 @@ describe('hold families beyond guns', () => {
         const arms = [...placed(a.gripParts, a.grip), ...(a.offHidden ? [] : placed(a.offParts, a.off))];
         expect(viewExtent([...l.parts, ...arms], l.scale).width01, `${family} ${e.kind} arms`).toBeLessThanOrEqual(0.3);
         const style = familyStyle(family, e, unnamed);
-        for (const c of [reloadClip(style), fireClip(style), EQUIP, INSPECT, EMPTY_CLICK]) {
+        // A head plays none of the frame's clips (GunView.headFixed): only its own butt.
+        for (const c of family === 'head' ? [] : [reloadClip(style), fireClip(style), EQUIP, INSPECT, EMPTY_CLICK]) {
           if (!c) continue;
           for (let t = 0; t <= 1.0001; t += 0.05) {
             const v = viewExtent(l.parts, l.scale, 16 / 9, undefined, poseAt(c, t));
@@ -64,7 +69,7 @@ describe('hold families beyond guns', () => {
   }
 
   it('the glove, the boot and the mouth hide the gun hand', () => {
-    for (const f of ['fist', 'foot', 'mouth']) expect(armLayout(unnamed, STARTER.emitter, undefined, f).gripParts).toHaveLength(0);
+    for (const f of ['fist', 'foot', 'mouth', 'head']) expect(armLayout(unnamed, STARTER.emitter, undefined, f).gripParts).toHaveLength(0);
     expect(armLayout(unnamed, STARTER.emitter, undefined, 'spray').gripParts.length).toBeGreaterThan(0);
   });
 });

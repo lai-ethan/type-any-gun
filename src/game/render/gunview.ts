@@ -388,8 +388,8 @@ export class GunView implements GunDrawer {
     this.heat = 0;
     this.fireAnim.stop();
     this.reloadAnim.stop();
-    // A new gun is raised into the hand.
-    this.equipAnim.play(EQUIP);
+    // A new gun is raised into the hand (a head is not raised: it is yours).
+    if (!this.headFixed()) this.equipAnim.play(EQUIP);
     this.miscAnim.stop();
     this.idleS = 0;
 
@@ -540,6 +540,11 @@ export class GunView implements GunDrawer {
     this.despRate = rate > 1 ? rate : 1;
   }
 
+  /** A head (a headbutt's helmet rim) stays put at the top edge: no equip, kick, reload or inspect clips. */
+  private headFixed(): boolean {
+    return this.family === 'head';
+  }
+
   onEvent(e: SimEvent): void {
     // The camera's hurt roll and kill punch ride on the events main.ts already sends here.
     CamFeel.active?.onEvent(e);
@@ -547,6 +552,8 @@ export class GunView implements GunDrawer {
       case 'fire': {
         this.interruptIdle();
         this.sinceFire = 0;
+        // A headbutt is its own clip (buttClip on the `butt` parts): the frame does not kick.
+        if (this.headFixed()) return;
         const f = this.feel;
         if (f.back === 0) {
           const clip0 = fireClip(this.style);
@@ -572,7 +579,7 @@ export class GunView implements GunDrawer {
         this.interruptIdle();
         this.reloadS = Math.max(0.05, e.s);
         this.reloadT = 0;
-        this.reloadAnim.play(reloadClip(this.style), this.reloadS);
+        if (!this.headFixed()) this.reloadAnim.play(reloadClip(this.style), this.reloadS);
         this.beats = reloadBeatTimes(this.style, this.reloadS);
         this.beatsDone = 0;
         this.fireAnim.stop();
@@ -637,7 +644,7 @@ export class GunView implements GunDrawer {
     // Inspect after standing idle a while; anything else eases it out (no pop).
     const still = moveSpeed < 0.5 && Math.abs(yawRate) < 0.6 && this.reloadS <= 0 && !this.fireAnim.playing && this.charge <= 0 && this.assembleS <= 0;
     this.idleS = still ? this.idleS + dt : 0;
-    if (this.idleS >= INSPECT_AFTER_S && !this.miscAnim.playing && this.style !== 'beam') {
+    if (this.idleS >= INSPECT_AFTER_S && !this.miscAnim.playing && this.style !== 'beam' && !this.headFixed()) {
       this.miscAnim.play(INSPECT);
       this.inspectW = 1;
       this.idleS = -INSPECT.seconds;

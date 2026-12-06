@@ -564,7 +564,8 @@ export function gunLayout(look: Look, emitter: Emitter, recipe?: Pick<Recipe, 'r
   const def = familyDef(family);
   const base = def.layout(emitter);
   const melee = family === 'thrown' || family === 'blade' || family === 'hammer' || family === 'saw' || family === 'fist';
-  if (!melee) base.parts.push(...extras(emitter, base.muzzle, def.shows ?? []));
+  // A body (a mouth, a foot, a head) wears no magazines, scopes or barrels.
+  if (!melee && !def.hold.gripHidden) base.parts.push(...extras(emitter, base.muzzle, def.shows ?? []));
   if (!melee && !(def.hold.gripHidden)) {
     let top = -Infinity, bottom = Infinity;
     for (const p of base.parts) { top = Math.max(top, p.pos[1]); bottom = Math.min(bottom, p.pos[1]); }

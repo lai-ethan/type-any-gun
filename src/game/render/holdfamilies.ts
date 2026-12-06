@@ -15,7 +15,7 @@
 // Same gun-space conventions as gunparts.ts (metres, grip near the origin, -z forward).
 // Pure data: importing this file registers them.
 
-import type { Emitter } from '../../recipe/schema';
+import { EMITTER_KINDS, type Emitter } from '../../recipe/schema';
 import { registerFamilyWords, registerHoldFamily } from './gunfamily';
 import { familyDef, registerGunFamily, type FamilyDef, type GunLayout, type PartPaint, type PartSpec } from './gunparts';
 
@@ -99,13 +99,6 @@ function mouth(_e: Emitter): GunLayout {
     const fang = i === 1 || i === 4;
     teeth.push(part('box', [0.03, fang ? 0.05 : 0.032, 0.026], at(dx, -0.045 + (fang ? 0.01 : 0), -0.115 + Math.abs(i - 2.5) * 0.012), 'white', level, 'snap'));
   }
-  // The upper teeth hang just out of view above the lower ones and come down to meet them on each bite.
-  for (let i = 0; i < 5; i++) {
-    const dx = (i - 2) * 0.05;
-    const fang = i === 1 || i === 3;
-    teeth.push(part('box', [0.034, fang ? 0.06 : 0.036, 0.026], at(dx, 0.07 - (fang ? 0.012 : 0), -0.125 + Math.abs(i - 2) * 0.012), 'white', level, 'bite'));
-  }
-  teeth.push(part('box', [0.3, 0.04, 0.1], at(0, 0.1, -0.1), 'secondary', level, 'bite')); // upper gum
   return {
     parts: [
       part('box', [0.32, 0.05, 0.1], at(0, -0.1, -0.085), 'secondary', level, 'snap'), // gum line
@@ -138,18 +131,18 @@ function foot(_e: Emitter): GunLayout {
  * the view, centred on the crosshair, that rears up and slams forward on every butt.
  */
 function head(_e: Emitter): GunLayout {
-  const cx = -0.23;
+  const cx = -0.2; // gun frame → screen centre
   const level: [number, number, number] = [-0.04, -0.15, -0.06];
   const at = (dx: number, y: number, z: number): [number, number, number] => [cx + dx, y - 0.06 * dx, z + 0.15 * dx];
   return {
     parts: [
-      part('box', [0.42, 0.05, 0.14], at(0, 0.2, -0.12), 'primary', level, 'butt'), // brow of the helmet
-      part('box', [0.44, 0.022, 0.15], at(0, 0.172, -0.125), 'dark', level, 'butt'), // rim
-      part('box', [0.1, 0.012, 0.152], at(0, 0.165, -0.125), 'glow', level, 'butt'), // rim stripe
-      part('box', [0.05, 0.05, 0.06], at(-0.2, 0.19, -0.1), 'secondary', level, 'butt'), // ear guard
-      part('box', [0.05, 0.05, 0.06], at(0.2, 0.19, -0.1), 'secondary', level, 'butt'),
+      part('box', [0.22, 0.06, 0.14], at(0, 0.77, -0.2), 'primary', level, 'butt'), // brow of the helmet
+      part('box', [0.23, 0.022, 0.15], at(0, 0.73, -0.205), 'dark', level, 'butt'), // rim
+      part('box', [0.08, 0.012, 0.152], at(0, 0.722, -0.205), 'glow', level, 'butt'), // rim stripe
+      part('box', [0.04, 0.05, 0.06], at(-0.1, 0.75, -0.18), 'secondary', level, 'butt'), // ear guards
+      part('box', [0.04, 0.05, 0.06], at(0.1, 0.75, -0.18), 'secondary', level, 'butt'),
     ],
-    muzzle: at(0, 0.1, -0.22),
+    muzzle: at(0, 0.3, -0.22),
     scale: 1,
   };
 }
@@ -183,7 +176,7 @@ export const HOLD_FAMILIES: Record<string, FamilyDef> = {
   hands: { layout: hands, hold: { grip: [0, -0.01, -0.01], off: [-0.04, -0.2, 0.1], offPose: 'flat', offHidden: true }, shows: ['spread', 'beam', 'single', 'burst', 'charge', 'thrown'] },
   mouth: { layout: mouth, hold: { grip: [0, 0, 0], off: [-0.04, -0.2, 0.1], offPose: 'flat', offHidden: true, gripHidden: true }, shows: ['spread', 'beam', 'single', 'burst', 'charge', 'thrown'] },
   foot: { layout: foot, hold: { grip: [0, 0, 0], off: [-0.04, -0.2, 0.1], offPose: 'flat', offHidden: true, gripHidden: true }, shows: ['spread', 'beam', 'single', 'burst', 'charge', 'thrown'] },
-  head: { layout: head, hold: { grip: [0, 0, 0], off: [-0.04, -0.2, 0.1], offPose: 'flat', offHidden: true, gripHidden: true }, shows: ['spread', 'beam', 'single', 'burst', 'charge', 'thrown'] },
+  head: { layout: head, hold: { grip: [0, 0, 0], off: [-0.04, -0.2, 0.1], offPose: 'flat', offHidden: true, gripHidden: true }, shows: EMITTER_KINDS },
   trap: { layout: trap, hold: { grip: [0, -0.02, -0.03], off: [-0.04, -0.2, 0.1], offPose: 'flat', offHidden: true }, shows: ['spread', 'beam', 'single', 'burst', 'charge', 'thrown'] },
 };
 
