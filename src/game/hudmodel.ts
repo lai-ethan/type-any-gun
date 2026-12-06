@@ -381,7 +381,11 @@ export interface BudgetPanel {
   /** "big magazine  +18" rows; a guessed word says what it was guessed as. */
   items: { words: string; cost: string; /** |cost| as a share of the whole budget, 0-1. */ share: number; kind: BudgetKind; became: string; base: boolean; guess?: boolean }[];
   /** The typed sentence in pieces: spans with their status, and the text between them (status null). */
-  sentence: { text: string; status: ReadStatus | null; became: string; /** What these words cost ("+78"), when a line item is theirs. */ cost?: string }[];
+  sentence: {
+    text: string; status: ReadStatus | null; became: string; /** What these words cost ("+78"), when a line item is theirs. */ cost?: string;
+    /** Heard but built as nothing and free ("flavour only: ...", "not built: ..."): drawn quietly (dim, italic). */
+    quiet?: boolean;
+  }[];
   /** Content words nothing read ("not understood: sings opera"). */
   unknown: string[];
   /** Before → after (edits only), from the guns as equipped: damage, rate, mag, reload, charge, effect power. */
@@ -408,6 +412,14 @@ function diffLabel(became: string): string | null {
 
 /** The first number in a stat span ("damage 7.7 → 15" → 15, the number it said it went to). */
 const saidTo = (became: string): string | null => /→\s*([\d.]+)/.exec(became)?.[1] ?? null;
+
+/**
+ * Words that were heard but built as nothing and cost nothing: "flavour only: ..." and "not built: ..." (a
+ * condition or drawback the gun cannot do). Words nothing understood are not quiet: they are "not understood".
+ */
+export function quietSaid(became: string): boolean {
+  return /^(?:flavour only|not built)\b/i.test(became) && !/not understood/i.test(became);
+}
 
 /**
  * The panel for a typed gun or change: `result` is interpret()'s (readback, budget: the composed ledger at the
@@ -454,7 +466,7 @@ export function budgetPanel(result: { readback?: readonly ReadSpan[]; budget?: B
     const it = s.status === 'applied' || s.status === 'guess' || s.status === 'merged'
       ? items.find((x) => !priced.has(x) && x.words.toLowerCase() === words.toLowerCase()) : undefined;
     if (it) priced.add(it);
-    sentence.push({ text: words, status: s.status, became: s.became, ...(it ? { cost: signed(costOf(it)) } : {}) });
+    sentence.push({ text: words, status: s.status, became: s.became, ...(it ? { cost: signed(costOf(it)) } : {}), ...(quietSaid(s.became) ? { quiet: true } : {}) });
     at = s.end;
   }
   if (at < text.length) sentence.push({ text: text.slice(at), status: null, became: '' });
@@ -473,7 +485,7 @@ export function budgetPanel(result: { readback?: readonly ReadSpan[]; budget?: B
     total: b.total, spent: b.spent, tuning: Math.max(0, Math.round(opts.tuning ?? 0)), segments,
     items: rows,
     sentence,
-    unknown: spans.filter((s) => s.status === 'unknown').map((s) => s.text),
+    unknown: spans.filter((s) => s.status === 'unknown' && !quietSaid(s.became)).map((s) => s.text),
     diff,
     trade: [limitTrade(spans, items), before && after ? tradeLine(statLines) : ''].filter((x) => x !== '').join(' · '),
   };

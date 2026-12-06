@@ -220,7 +220,7 @@ export function budgetNodes(p: BudgetPanel, maxRows = 6): HTMLElement[] {
   const said = el('div', 'hud-budget-said');
   for (const part of p.sentence) {
     if (part.status === null) { said.appendChild(document.createTextNode(part.text)); continue; }
-    const sp = el('span', `rb rb-${part.status}`, part.text);
+    const sp = el('span', `rb rb-${part.status}${part.quiet ? ' rb-quiet' : ''}`, part.text);
     if (part.became) sp.title = part.became;
     said.appendChild(sp);
     // What the words cost, right after them.
