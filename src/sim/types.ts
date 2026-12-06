@@ -228,6 +228,11 @@ export type SimEvent =
   | { t: 'enemySpawn'; target: number; kind: string; pos: Vec3; rank?: EnemyRank }
   | { t: 'enemyWindup'; target: number; kind: string; s: number }
   | { t: 'bossSummon'; target: number; count: number } | { t: 'bossPhase'; target: number; phase: number }
+  // bosses.ts: bossTell = a data-driven boss started winding up `pattern` (its `shape`), firing in
+  // `leftS`; pos is where it stands, aim the locked yaw toward the player, points landing x,z pairs.
+  // bossAttack = the wind-up ended and the attack fired.
+  | { t: 'bossTell'; target: number; pattern: string; shape: string; leftS: number; pos: Vec3; aim: number; points: number[] }
+  | { t: 'bossAttack'; target: number; pattern: string }
   // pickup: the player collected pickup `kind` (world.ts DropKind) at `pos`. revive: an extra life was spent
   // (the player is back at `pips`). companion: a companion (`kind`, companions.ts) arrived or left.
   | { t: 'pickup'; kind: string; pos: Vec3 } | { t: 'revive'; pips: number }

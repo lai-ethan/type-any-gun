@@ -36,6 +36,7 @@ import { NAV_BAND_TOP, NAV_MIN_S, NAV_REFRESH_S, buildGrid, floorAt, navStep, no
 import { addDrop, tellOf, tuneOf, worldOf, type Drop, type PendingSpawn, type DropKind, type Hazard, type SimMods, type Telegraph, type World } from './world';
 import { active, buff, buffsOf, maxPips, perksOf, power as buffPower } from './buffs';
 import { decoyPoint } from './companions';
+import { bossTelegraphs, stepBossProgram } from './bosses';
 import type { Affix, EnemyAI, EnemyRank, EnemyVariant, Shot, ShotFate, SimEvent, Target, Vec3 } from './types';
 
 export type BaseKind = Exclude<Target['kind'], 'dummy'>;
@@ -896,12 +897,29 @@ function stepEnemy(sim: Sim, w: World, t: Target, edt: number, events: SimEvent[
         if (ai.spawnS <= 0) { ai.spawnS += HEALER_EVERY_S / fireMul; heal(sim, w, t); }
         break;
       }
-      case 'boss':
+      case 'boss': {
+        if (w.bossProgram) {
+          // A data-driven boss (bosses.ts): it holds still to tell and attack, strides when an attack says so.
+          const m = stepBossProgram(sim, w.bossProgram, t, dt, events);
+          if (m.t === 'hold') { wx = 0; wz = 0; sp = 0; snap = true; }
+          else if (m.t === 'stride') {
+            const sx = m.x - pos[0];
+            const sz = m.z - pos[2];
+            const sl = Math.hypot(sx, sz);
+            if (sl > 0.3) { wx = sx / sl; wz = sz / sl; sp = m.speed; snap = true; } else { wx = 0; wz = 0; sp = 0; snap = true; }
+          } else {
+            if (d > reach + 6) goToPlayer();
+            else strafe(0.6);
+            sp = speed * (w.bossProgram.speed / ENEMY_STATS.boss.speed);
+          }
+          break;
+        }
         stepBoss(sim, w, t, ai, d, ux, uz, dt, events);
         if (d > reach + 5) goToPlayer();
         else strafe(0.5);
         sp = speed * (ai.phase === 3 ? 1.5 : ai.phase === 2 ? 1.15 : 1);
         break;
+      }
     }
   }
 
@@ -1182,7 +1200,7 @@ export function blockShot(sim: Sim, s: Shot, tg: Target, events: SimEvent[]): Sh
 // ---------------------------------------------------------------- fire
 
 /** Adds an orb at (x, y, z) with velocity (vx, vy, vz); false at the cap. */
-function spawnOrb(sim: Sim, x: number, y: number, z: number, vx: number, vy: number, vz: number, radius = ORB_RADIUS, gravity?: number, blast?: number): boolean {
+export function spawnOrb(sim: Sim, x: number, y: number, z: number, vx: number, vy: number, vz: number, radius = ORB_RADIUS, gravity?: number, blast?: number): boolean {
   if (sim.orbs.length >= MAX_ORBS) return false;
   // The run's orbSpeedMul (RunTune) on straight orbs; a shell's arc is aimed at its landing point and keeps its speed.
   const k = gravity === undefined ? tuneOf(sim).orbSpeedMul : 1;
@@ -1977,6 +1995,7 @@ function buildTelegraphs(sim: Sim, w: World): void {
     tell(w, 'bomb', o.pos[0] + o.vel[0] * tl, 0, o.pos[2] + o.vel[2] * tl, o.blast, tl);
   }
   for (const b of w.blasts) tell(w, 'fuse', b.pos[0], b.pos[1], b.pos[2], b.radius, b.leftS);
+  if (w.bosses.size > 0) bossTelegraphs(sim, (k, x, y, z, r, s, tx, tz) => { tell(w, k, x, y, z, r, s, undefined, tx, tx === undefined ? undefined : 0.06, tz); });
 }
 
 /** Appends the next pooled telegraph to w.telegraphs, filled in (`to` only when tx is given), and returns it. */

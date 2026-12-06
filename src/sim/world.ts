@@ -13,6 +13,7 @@
 import { makeRng, type Rng } from './rng';
 import type { NavGrid } from './nav';
 import type { Sim } from './sim';
+import type { BossBrain, BossProgram } from './bosses';
 import type { Affix, EnemyRank, Vec3 } from './types';
 
 export type HazardKind = 'lava' | 'spikes';
@@ -46,7 +47,8 @@ export interface Drop { id: number; kind: DropKind; pos: Vec3; ageS: number; pla
  *   heal    a healer's beam from `pos` to `to`
  */
 export interface Telegraph {
-  kind: 'spawn' | 'sniper' | 'charge' | 'lunge' | 'bomb' | 'fuse' | 'heal';
+  /** boss: a flare round a boss winding up; aim: a floor line along a boss attack's path (bosses.ts). */
+  kind: 'spawn' | 'sniper' | 'charge' | 'lunge' | 'bomb' | 'fuse' | 'heal' | 'boss' | 'aim';
   pos: Vec3; to?: Vec3; radius: number;
   /** Seconds until it happens (0 for ongoing ones such as heal). */
   leftS: number;
@@ -122,6 +124,10 @@ export interface World {
   telegraphs: Telegraph[];
   feed: FeedItem[];
   mods: SimMods;
+  /** The room's boss program (bosses.ts); null: the built-in Warden patterns (stepBoss). The run sets it. */
+  bossProgram: BossProgram | null;
+  /** Boss state machines by target id. */
+  bosses: Map<number, BossBrain>;
   /** Spikes are up (hurting) now. */
   spikesUp: boolean;
   /** Barrels already gone off (target ids). */
@@ -165,6 +171,7 @@ export function worldOf(sim: Sim): World {
       mods: { enemySpeed: 1, explosive: false, lift: 0, harmless: false, dropChance: 1 },
       spikesUp: false, spent: new Set(), handled: new Set(), due: [], tellPool: [], tellTo: [],
       // Its own stream, so enemy choices never shift the gun's spread draws.
+      bossProgram: null, bosses: new Map(),
       rng: makeRng((sim.cfg.seed ^ 0x5eed1e55) >>> 0), pickRng: makeRng((sim.cfg.seed ^ 0x9d2c5680) >>> 0), nav: null, nextDropId: 1,
     };
     worlds.set(sim, w);
