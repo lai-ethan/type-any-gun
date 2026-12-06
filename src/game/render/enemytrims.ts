@@ -14,6 +14,8 @@
 //   volatile      a red-orange cube that pulses faster as it nears death
 //   regenerating  a green plus that turns
 //   warding       a cyan ring that spins; warded allies wear a cyan bubble (tg.ward)
+//   splitting     two violet halves that drift apart and back
+//   shielded      a blue diamond frame (its own ward shows as the bubble)
 //
 // robots.ts animates them (animateTrims) and passes nothing per frame but time.
 
@@ -49,6 +51,8 @@ export const AFFIX_COLORS: Readonly<Record<Affix, number>> = {
   volatile: 0xff5a1a,
   regenerating: 0x4aff7a,
   warding: 0x5ae8ff,
+  splitting: 0xc77aff,
+  shielded: 0x6f8cff,
 };
 const AFFIX_MATS = Object.fromEntries(
   (Object.keys(AFFIX_COLORS) as Affix[]).map((a) => [a, basic(AFFIX_COLORS[a], `affix-${a}`)]),
@@ -160,6 +164,15 @@ export function dressTrims(P: THREE.Object3D, root: THREE.Object3D, head: THREE.
         }
         box(g, m, 0.08, 0.08, 0.08, 0, 0, 0);
         break;
+      case 'splitting':
+        for (const s of [-1, 1]) box(g, m, 0.13, 0.26, 0.13, s * 0.09, 0, 0);
+        break;
+      case 'shielded':
+        for (let i = 0; i < 4; i++) {
+          const a = (i / 4) * Math.PI * 2;
+          box(g, m, 0.26, 0.06, 0.06, Math.sin(a) * 0.13, Math.cos(a) * 0.13, 0).rotation.z = -a + Math.PI / 4;
+        }
+        break;
     }
     P.add(g);
     out.icon = g;
@@ -198,6 +211,15 @@ export function animateTrims(tr: Trims, t: number, phase: number, hp01: number, 
       break;
     case 'warding':
       g.rotation.y = t * 3 + phase;
+      break;
+    case 'splitting': {
+      const gap = 0.04 * Math.max(0, Math.sin(t * 3 + phase));
+      g.children[0]!.position.x = -0.09 - gap;
+      g.children[1]!.position.x = 0.09 + gap;
+      break;
+    }
+    case 'shielded':
+      g.rotation.y = Math.sin(t * 1.2 + phase) * 0.8;
       break;
     default:
       break;
