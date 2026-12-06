@@ -22,12 +22,14 @@ function check(u: Understanding, c: string): boolean {
       case 'w': return u.wishes.some((w) => any.includes(w));
       case 'c': return u.parts.emitter.count! >= Number(val);
       case 'm': return p?.mass === Number(val);
+      case 's': return any.includes(u.parts.projectile.shape);
       default: throw new Error(`unknown check ${c}`);
     }
   }
   if (c.startsWith('n~')) return u.name.toLowerCase().includes(c.slice(2));
   if (c === 'np') return u.payloads.length === 0;
   if (c === 'left') return u.leftovers.length > 0;
+  if (c === 'lunge') return (u.parts.emitter.lunge ?? 0) > 0;
   if (c === 'grav') return (u.parts.projectile.gravity ?? 0) > 0;
   if (c === 'melee') return u.look.model === null;
   if (c === 'model') return u.look.model !== null;

@@ -21,9 +21,10 @@ export function schemaLegal(u: Understanding): boolean {
   return true;
 }
 
-/** Not a plain pistol: some rule, a non-straight flight, or a different emitter kind. */
+/** Not a plain pistol: some rule, a non-straight flight, a different emitter kind, a sound wave or a lunge. */
 export function nonPlain(u: Understanding): boolean {
-  return u.parts.rules.length > 0 || flights(u).some((f) => f !== 'straight') || u.parts.emitter.kind !== STARTER.emitter.kind;
+  return u.parts.rules.length > 0 || flights(u).some((f) => f !== 'straight') || u.parts.emitter.kind !== STARTER.emitter.kind
+    || u.parts.projectile.shape === 'wave' || (u.parts.emitter.lunge ?? 0) > 0;
 }
 
 const PAYLOAD_SOURCES = /^(surface|trait|element|material|mass|size|shape|chain):/;

@@ -5,6 +5,7 @@
 //   r=effect (some rule has this effect kind)  f=flight  w=wish  left (has leftovers)
 //   n~word (name contains word, case-insensitive)  c=N (emitter count ≥ N)  grav (gravity > 0)
 //   melee (an arm's-length attack: no flying model)  model (a flying model exists)
+//   s=shape (projectile shape)  lunge (a melee lunge)
 
 export const IDEAS = `
 # ── animals ──
@@ -16,7 +17,7 @@ a dragon | d=summon r=summonPet +scary
 a t rex | d=summon +biting
 bee gun | d=shoot +swarm c=3 +alive
 gun that shoots bees | d=shoot f=homing +stinging
-wasp launcher | d=launch +stinging r=zone/burn
+wasp launcher | d=launch +stinging r=poison
 hornet spray | d=spray +alive
 throw frogs | d=throw f=bouncing/homing +hopping
 frog rain | d=rain f=airdrop +alive
@@ -29,7 +30,7 @@ octopus launcher | +alive ~slippery
 jellyfish gun | +stinging
 porcupine launcher | ~spiky r=mark
 hedgehog cannon | ~spiky
-skunk spray | d=spray +smelly r=fear
+skunk spray | d=spray +smelly r=repelAura
 pigeon launcher | +flying
 chicken cannon | +alive model
 throw a goose | +loud
@@ -60,7 +61,7 @@ hot sauce spray | d=spray +spicy r=burn
 chili pepper gun | r=burn
 ice cream bazooka | d=launch r=freeze
 ice pop gun | r=freeze/slowEnemies
-honey spray | d=spray ~sticky r=slowEnemies
+honey spray | d=spray ~sticky r=glue
 syrup hose | d=stream ~sticky
 ketchup squirter | d=stream
 mustard gun | +edible
@@ -84,14 +85,14 @@ gelatin cannon | p=gelatin
 spaghetti whip | d=whip
 noodle whip | d=whip
 cheese wheel | +edible
-stinky cheese launcher | +smelly r=fear
+stinky cheese launcher | +smelly r=repelAura
 moldy bread launcher | +gross
 rotten eggs | +gross
-egg cannon | ~brittle r=split
+egg cannon | ~brittle r=shatter
 throw eggs | d=throw ~brittle
 coconut launcher | ~hard
 pineapple grenade | d=throw/launch
-garlic aura | d=aura r=fear
+garlic aura | d=aura r=repelAura
 onion gun | +smelly
 durian launcher | +smelly
 lemon spray | +sour
@@ -105,11 +106,11 @@ baguette sword | d=swing
 salami bat | d=swing
 fish stick gun | +edible
 # ── gross and bodily ──
-poop launcher | d=launch @blob +gross r=slowEnemies w=puddle
+poop launcher | d=launch @blob +gross r=glue r=puddle r=repelAura
 poo cannon | +gross
 dookie blaster | +gross
 poopoo gun | +gross
-fart spray | d=spray %gas !stink r=zone r=fear
+fart spray | d=spray %gas !stink r=gasCloud
 fart cloud | d=cloud %gas
 my farts are deadly | d=cloud b=butt h=none
 fart | d=cloud b=butt
@@ -128,7 +129,7 @@ barf cannon | +gross
 spit | b=mouth
 spit at them | b=mouth
 loogie launcher | +gross
-burp | d=shout b=mouth r=push
+burp | d=shout b=mouth s=wave
 belch blast | +loud
 sweat spray | %liquid
 earwax cannon | +gross
@@ -143,8 +144,8 @@ drool hose | d=stream
 tears | %liquid
 pimple popper | +gross
 # ── body attacks ──
-bite with my mouth | d=bite b=mouth h=teeth r=leech melee
-bite | d=bite b=mouth r=leech
+bite with my mouth | d=bite b=mouth h=teeth r=eat lunge melee
+bite | d=bite b=mouth r=eat lunge
 chomp | d=bite
 nibble | d=bite
 bite them | d=bite
@@ -159,7 +160,7 @@ kick | d=kick r=launchEnemy/push melee
 kick them | d=kick b=foot h=boot
 roundhouse kick | d=kick
 knee them | d=kick b=knee
-stomp | d=slam r=push
+stomp | d=slam r=slam
 ground pound | d=slam
 belly flop | d=slam b=belly
 butt slam | d=slam b=butt
@@ -170,8 +171,8 @@ kiss | r=charm
 lick them | b=tongue +gross
 laser eyes | d=beam b=eyes h=none
 stare at them | d=beam b=eyes
-yell | d=shout r=push
-scream | d=shout
+yell | d=shout s=wave
+scream | d=shout s=wave
 roar | d=shout +loud
 sing | d=shout r=stunDance
 whistle | d=shout/summon
@@ -208,9 +209,9 @@ pencil gun | ~sharp f=piercing
 scissors | ~sharp
 fork launcher | ~sharp f=piercing
 knife throw | f=piercing
-plate launcher | ~brittle r=split
+plate launcher | ~brittle r=shatter
 glass bottle | ~brittle
-throw glass | ~brittle r=split
+throw glass | ~brittle r=shatter
 mirror shards | ~brittle/sharp
 vase launcher | ~brittle
 light bulb grenade | ~brittle
@@ -220,7 +221,7 @@ rubber duck launcher | %rubber
 anvil dropper | d=trap m=5
 drop a piano | d=rain m=5
 piano launcher | grav r=push
-bowling ball launcher | ~hard f=bouncing
+bowling ball launcher | ~hard f=sliding
 hammer | d=swing
 sledgehammer | d=swing h=hammer
 chainsaw | ~sharp +loud
@@ -252,7 +253,7 @@ basketball cannon | f=bouncing
 soccer ball | f=bouncing
 dodgeball | f=bouncing
 beach ball | m=1
-hockey puck | @disc ~slippery f=bouncing
+hockey puck | @disc ~slippery f=sliding
 golf ball gun | ~hard
 teddy bear launcher | ~soft
 whoopee cushion | +funny
@@ -290,14 +291,14 @@ wind blast | !wind r=push
 mud launcher | ~sticky/slippery
 slime gun | ~sticky
 sand blaster | %sand
-glue gun | ~sticky r=slowEnemies
+glue gun | ~sticky r=glue
 oil spray | ~slippery
 acid spray | !acid r=zone
 poison dart | !poison
 toxic sludge | +toxic
 radioactive goo | !radiation
 bubble gun | +floaty
-smoke bomb | r=slowEnemies
+smoke bomb | r=blind
 steam cannon | %gas
 sun ray | +glowing
 moon launcher | m=5

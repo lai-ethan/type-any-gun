@@ -10,11 +10,12 @@ describe("the owner's examples", () => {
     expect(u.hold).toBe('launcher');
     expect(main(u)!.shape).toBe('disc');
     expect(main(u)!.surface).toEqual(expect.arrayContaining(['hard', 'slippery']));
-    expect(flights(u)).toContain('bouncing');
+    // Flight 'sliding' drops it to the floor, rebounds it off walls and knocks over what it hits.
+    expect(flights(u)).toContain('sliding');
+    expect(flights(u)).not.toContain('bouncing');
     expect(u.parts.projectile.gravity).toBeGreaterThanOrEqual(1.5);
-    expect(u.behaviours.some((b) => /slides along the ground/.test(b.note))).toBe(true);
-    expect(hasRule(u, 'launchEnemy') || hasRule(u, 'push')).toBe(true);
-    expect(u.wishes).toEqual(expect.arrayContaining(['slideFlight', 'knockDown']));
+    expect(u.behaviours.some((b) => /slides along the ground/.test(b.note) && b.from === 'surface:slippery')).toBe(true);
+    expect(u.wishes).toEqual([]);
     expect(u.look.model!.shape).toBe('disc');
     expect(u.look.model!.colors[0]).toMatch(/^#[0-9a-f]{6}$/);
     expect(u.name).toBe('Shell Launcher');
@@ -32,10 +33,10 @@ describe("the owner's examples", () => {
     expect(p.traits).toEqual(expect.arrayContaining(['gross', 'smelly']));
     expect(u.feel.impact).toBe('splat');
     expect(u.feel.trail).toBe('stink');
-    expect(hasRule(u, 'slowEnemies', 'onHit')).toBe(true); // sticks
-    expect(hasRule(u, 'slowEnemies', 'onExpire')).toBe(true); // slippery puddle
-    expect(hasRule(u, 'fear')).toBe(true); // the stink repels
-    expect(u.wishes).toEqual(expect.arrayContaining(['puddle', 'glue']));
+    expect(hasRule(u, 'glue', 'onHit')).toBe(true); // sticks
+    expect(hasRule(u, 'puddle', 'onExpire')).toBe(true); // slippery puddle
+    expect(hasRule(u, 'repelAura')).toBe(true); // the stink repels
+    expect(u.wishes).toEqual([]);
     expect(u.feel.tone).toBe('silly');
     expect(u.name).toBe('Poop Launcher');
     expect(schemaLegal(u)).toBe(true);
@@ -49,10 +50,11 @@ describe("the owner's examples", () => {
     const p = main(u)!;
     expect(p.material).toBe('gas');
     expect(p.element).toBe('stink');
-    const linger = u.parts.rules.find((r) => r.effect.kind === 'zone' && r.trigger === 'onExpire');
+    const linger = u.parts.rules.find((r) => r.effect.kind === 'gasCloud' && r.trigger === 'onExpire');
     expect(linger?.effect.durationS).toBeGreaterThanOrEqual(2);
-    expect(hasRule(u, 'fear')).toBe(true);
-    expect(u.wishes).toEqual(expect.arrayContaining(['gasCloud', 'ignite']));
+    expect(linger?.effect.count).toBe(2); // enemies inside flee
+    expect(linger?.effect.fuel).toBe(1); // fire sets it off
+    expect(u.wishes).toEqual([]);
     expect(u.hold).toBe('sprayer');
     expect(u.feel.sound).toBe('rasp');
     expect(u.name).toBe('Fart Spray');
@@ -67,9 +69,9 @@ describe("the owner's examples", () => {
     expect(u.hold).toBe('teeth');
     expect(u.look.model).toBeNull();
     expect(u.look.wishFamily).toBe('teeth');
-    expect(hasRule(u, 'leech') || hasRule(u, 'heal')).toBe(true);
-    expect(hasRule(u, 'blink', 'onFire')).toBe(true);
-    expect(u.wishes).toEqual(expect.arrayContaining(['lunge', 'eatHeal']));
+    expect(hasRule(u, 'eat', 'onHit')).toBe(true);
+    expect(u.parts.emitter.lunge).toBe(3);
+    expect(u.wishes).toEqual([]);
     expect(u.feel.impact).toBe('chomp');
     expect(u.name).toBe('The Bite');
     expect(schemaLegal(u)).toBe(true);
