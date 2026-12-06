@@ -255,7 +255,56 @@ function scaleChildDamage(r: Recipe, f: number): Recipe {
   };
 }
 
-/** Over budget: damage, then prices, then rule power, then rule power with child damage. */
+/** Emitter rate is never lowered below this fraction of its starting value. */
+const RATE_FLOOR = 0.4;
+/** Soft prices: reload is first raised no further than this, and a charge no longer than this. */
+const SOFT_RELOAD_S = 3;
+const SOFT_CHARGE_S = 2.5;
+/** Rule power is first lowered to this fraction; the rest goes only after the hard prices. */
+const SOFT_POWER = 0.5;
+
+/** Magazine the soft prices keep: a quarter of it, but at least 4 (or all of it, if smaller). */
+export function softMagazine(m0: number): number {
+  return Math.max(Math.min(m0, 4), Math.ceil(m0 / 4));
+}
+
+/**
+ * The largest magazine in [floor, current] that fits, else `floor` (integer
+ * bisection; cost rises with magazine).
+ */
+function lowerMagazine(r: Recipe, floor: number, fits: (x: Recipe) => boolean): Recipe {
+  const m0 = r.emitter.magazine;
+  if (m0 <= floor) return r;
+  let lo = floor;
+  let hi = m0;
+  if (!fits(withEmitter(r, { magazine: lo }))) return withEmitter(r, { magazine: lo });
+  while (hi - lo > 1) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (fits(withEmitter(r, { magazine: mid }))) lo = mid; else hi = mid;
+  }
+  return withEmitter(r, { magazine: fits(withEmitter(r, { magazine: hi })) ? hi : lo });
+}
+
+/** An emitter price moved toward `target`, only as far as needed (no change if it is already there). */
+function payPrice(r: Recipe, field: 'reloadS' | 'chargeS' | 'kick' | 'selfDamage', target: number, fits: (x: Recipe) => boolean): Recipe {
+  // The sim only charges the charge emitter: a charge on any other is no price.
+  if (field === 'chargeS' && r.emitter.kind !== 'charge') return r;
+  const from = r.emitter[field];
+  if (from >= target) return r;
+  return smallestStep((s) => withEmitter(r, { [field]: lerp(from, target, s) }), fits);
+}
+
+/**
+ * Over budget, each step only as far as needed, stopping as soon as the gun fits:
+ *   1. damage, to 40%;
+ *   2. emitter rate, to 40%;
+ *   3. soft prices: magazine to softMagazine, reload to 3 s, charge to 2.5 s;
+ *   4. rule power, to half;
+ *   5. hard prices: reload to 8 s, charge to 6 s, magazine to 1, kick, self damage;
+ *   6. the rest of rule power, then rule power with child damage.
+ * Damage and rate go before any price so that a strong gun stays a usable one
+ * (a magazine of one or a six-second charge is the last resort, not the first).
+ */
 function lower(start: Recipe, budget: number): Recipe {
   const fits = (x: Recipe) => cost(x) <= budget;
   let r = start;
@@ -264,37 +313,38 @@ function lower(start: Recipe, budget: number): Recipe {
   r = smallestStep((s) => withDamage(start, lerp(d0, d0 * DAMAGE_FLOOR, s)), fits);
   if (fits(r)) return r;
 
-  // Magazine is an integer: the largest magazine that fits, else 1.
-  const m0 = r.emitter.magazine;
-  if (m0 > 1) {
-    const base = r;
-    let lo = 1;
-    let hi = m0;
-    if (fits(withEmitter(base, { magazine: 1 }))) {
-      while (hi - lo > 1) {
-        const mid = Math.floor((lo + hi) / 2);
-        if (fits(withEmitter(base, { magazine: mid }))) lo = mid; else hi = mid;
-      }
-    }
-    r = withEmitter(base, { magazine: lo });
+  const damaged = r;
+  const rate0 = r.emitter.rate;
+  const rateTo = Math.max(LIMITS.rate[0], rate0 * RATE_FLOOR);
+  if (rateTo < rate0) {
+    r = smallestStep((s) => withEmitter(damaged, { rate: lerp(rate0, rateTo, s) }), fits);
     if (fits(r)) return r;
   }
 
-  // kick does not enter cost(): it is paid only if the gun is still over after the charge.
-  const prices = [
-    ['reloadS', LIMITS.reloadS[1]], ['chargeS', LIMITS.chargeS[1]], ['kick', LIMITS.kick[1]], ['selfDamage', LIMITS.selfDamage[1]],
-  ] as const;
-  for (const [field, target] of prices) {
-    // The sim only charges the charge emitter: a charge on any other is no price.
-    if (field === 'chargeS' && r.emitter.kind !== 'charge') continue;
-    const base = r;
-    const from = base.emitter[field];
-    if (from >= target) continue;
-    r = smallestStep((s) => withEmitter(base, { [field]: lerp(from, target, s) }), fits);
+  r = lowerMagazine(r, softMagazine(r.emitter.magazine), fits);
+  if (fits(r)) return r;
+  for (const [field, target] of [['reloadS', SOFT_RELOAD_S], ['chargeS', SOFT_CHARGE_S]] as const) {
+    r = payPrice(r, field, target, fits);
     if (fits(r)) return r;
   }
 
-  // Rule power alone: the largest common factor that fits (smallest step down from 1).
+  const soft = r;
+  r = smallestStep((s) => scalePower(soft, 1 - (1 - SOFT_POWER) * s), fits);
+  if (fits(r)) return r;
+
+  // kick does not enter cost(): it is paid only if the gun is still over after the charge and magazine.
+  r = payPrice(r, 'reloadS', LIMITS.reloadS[1], fits);
+  if (fits(r)) return r;
+  r = payPrice(r, 'chargeS', LIMITS.chargeS[1], fits);
+  if (fits(r)) return r;
+  r = lowerMagazine(r, 1, fits);
+  if (fits(r)) return r;
+  for (const [field, target] of [['kick', LIMITS.kick[1]], ['selfDamage', LIMITS.selfDamage[1]]] as const) {
+    r = payPrice(r, field, target, fits);
+    if (fits(r)) return r;
+  }
+
+  // The rest of rule power: the largest common factor that fits.
   const priced = r;
   r = smallestStep((s) => scalePower(priced, 1 - s), fits);
   if (fits(r)) return r;
@@ -313,10 +363,12 @@ function raise(start: Recipe, budget: number): Recipe {
 
 /**
  * The recipe moved into [60%, 100%] of `budget` where it can be. Over budget:
- * lower damage (to no less than 40%), then pay prices in order (magazine toward 1,
- * reloadS toward 8, chargeS toward 6 on the charge emitter, kick to 1, selfDamage
- * toward 2), then scale every rule's power, then rule power and child damage
- * together. Each step goes only as far as needed. Under 60%: raise damage, capped at 100. Rules and kinds are
+ * lower damage (to no less than 40%), then rate (to no less than 40%), then soft
+ * prices (magazine to a quarter but at least 4, reload to 3 s, charge to 2.5 s),
+ * then rule power to half, then hard prices (reloadS toward 8, chargeS toward 6
+ * on the charge emitter, magazine toward 1, kick to 1, selfDamage toward 2), then
+ * the rest of rule power, then rule power and child damage together (see lower).
+ * Each step goes only as far as needed. Under 60%: raise damage, capped at 100. Rules and kinds are
  * never removed or changed. Pure; the output passes normalize unchanged and has a
  * fresh description. A recipe already in range comes back the same apart from that.
  */

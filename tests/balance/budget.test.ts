@@ -241,16 +241,18 @@ group('fitToBudget', () => {
     const r = fitToBudget(killsEverything, 100);
     expect(cost(r)).toBeLessThanOrEqual(100);
     expect(r.rules.map((x) => x.effect.kind)).toEqual(killsEverything.rules.map((x) => x.effect.kind));
-    // Damage to its floor, then magazine and reload in full; a spread gun has no charge to pay
-    // (the sim only charges the charge emitter), so kick and then self damage pay the rest:
-    // one heavy volley every 8 s that hurts its owner.
-    expect(r.projectile.damage).toBeCloseTo(0.4 * killsEverything.projectile.damage, 9);
+    // Damage and rate to their floors, then every price in full; a spread gun has no charge to
+    // pay (the sim only charges the charge emitter), so kick and then self damage pay the rest:
+    // one heavy volley every 8 s. The magazine's last step (2 to 1) overshoots, so damage is
+    // raised a little back toward the floor of the budget.
+    expect(r.projectile.damage).toBeGreaterThanOrEqual(0.4 * killsEverything.projectile.damage);
+    expect(r.projectile.damage).toBeLessThan(0.5 * killsEverything.projectile.damage);
+    expect(r.emitter.rate).toBeCloseTo(0.4 * killsEverything.emitter.rate, 9);
     expect(r.emitter.magazine).toBe(1);
     expect(r.emitter.reloadS).toBe(8);
     expect(r.emitter.chargeS).toBe(0);
-    expect(r.emitter.kick).toBe(1);
-    expect(r.emitter.selfDamage).toBeGreaterThan(0);
-    expect(cost(r)).toBeGreaterThan(0.6 * 100);
+    expect(r.rules.map((x) => x.effect.power)).toEqual([0.5, 0.5, 0.5]);
+    expect(cost(r)).toBeGreaterThanOrEqual(0.6 * 100);
   });
 
   it('does not mutate its input', () => {
@@ -269,33 +271,66 @@ group('fitToBudget', () => {
     expect(r.projectile.damage).toBeGreaterThanOrEqual(24);
     expect(r.emitter).toEqual(strong.emitter);
 
-    const r2 = fitToBudget(withProjectile({ damage: 100 }, withEmitter({ rate: 20, magazine: 200 })), 100);
+    // Then rate, no lower than 40%, before any price.
+    const fast = withProjectile({ damage: 100 }, withEmitter({ rate: 20, magazine: 30, reloadS: 0.5 }));
+    const budget = cost(withProjectile({ damage: 40 }, withEmitter({ rate: 12 }, fast)));
+    const r2 = fitToBudget(fast, budget);
     expect(r2.projectile.damage).toBeCloseTo(40, 9);
-    expect(r2.emitter.magazine).toBeLessThan(200);
+    expect(r2.emitter.rate).toBeLessThan(20);
+    expect(r2.emitter.rate).toBeGreaterThanOrEqual(12 - 1e-6);
+    expect(r2.emitter).toMatchObject({ magazine: 30, reloadS: 0.5 });
   });
 
-  it('applies prices in order: magazine, reload, charge, kick, self damage', () => {
+  it('applies prices in order: soft magazine, reload and charge, then hard reload, charge, magazine, kick, self damage', () => {
+    // Soft prices alone fit: a quarter of the magazine (at least 4), reload up to 3 s.
+    const mid = withProjectile({ damage: 100 }, withEmitter({ rate: 10, magazine: 40, reloadS: 0.2, kick: 0 }));
+    const soft = withProjectile({ damage: 40 }, withEmitter({ rate: 4, magazine: 10, reloadS: 3 }, mid));
+    const s = fitToBudget(mid, cost(soft) * 1.001);
+    expect(s.emitter.rate).toBeCloseTo(4, 9);
+    expect(s.emitter.magazine).toBe(10);
+    expect(s.emitter.reloadS).toBeGreaterThan(0.2);
+    expect(s.emitter.reloadS).toBeLessThanOrEqual(3);
+    expect(s.emitter.kick).toBe(0);
+    // Far over: the hard prices, reload to 8 before the magazine, which goes only as low as it must.
     const r = fitToBudget(withProjectile({ damage: 100 }, withEmitter({ rate: 20, count: 6, magazine: 200, reloadS: 0.2, kick: 0 })), 100);
     expect(cost(r)).toBeLessThanOrEqual(100);
-    expect(r.emitter.magazine).toBe(1);
-    expect(r.emitter.reloadS).toBeGreaterThan(0.2);
-    // Reload alone suffices here (about 1.3 s), so later prices are untouched.
-    expect(r.emitter.reloadS).toBeLessThan(8);
-    expect(cost(r)).toBeCloseTo(100, 6);
+    expect(cost(r)).toBeGreaterThan(90); // the magazine is an integer: within one round of the budget
+    expect(r.emitter.rate).toBeCloseTo(8, 9);
+    expect(r.emitter.reloadS).toBe(8);
+    expect(r.emitter.magazine).toBeGreaterThan(1);
+    expect(r.emitter.magazine).toBeLessThan(50);
     expect(r.emitter.chargeS).toBe(0);
     expect(r.emitter.kick).toBe(0);
     expect(r.emitter.selfDamage).toBe(0);
+    // A charge gun pays a soft charge (to 2.5 s) before the hard prices.
+    const charged = withProjectile({ damage: 100 }, withEmitter({ kind: 'charge', chargeS: 0.8, rate: 2, magazine: 8, reloadS: 0.5, kick: 0 }));
+    const c = fitToBudget(charged, cost(withEmitter({ chargeS: 2.4, magazine: 4, reloadS: 3, rate: 0.8 }, withProjectile({ damage: 40 }, charged))));
+    expect(c.emitter.chargeS).toBeGreaterThan(0.8);
+    expect(c.emitter.chargeS).toBeLessThanOrEqual(2.5);
+    expect(c.emitter.magazine).toBe(4);
+    expect(c.emitter.reloadS).toBe(3);
   });
 
-  it('scales rule power when prices are not enough, never removing a rule', () => {
+  it('scales rule power when soft prices are not enough, before any hard price, never removing a rule', () => {
     const r = fitToBudget(healStorm, 100);
     expect(cost(r)).toBeLessThanOrEqual(100);
-    expect(r.emitter).toMatchObject({ magazine: 1, reloadS: 8, chargeS: 6, kick: 1, selfDamage: 2 });
+    expect(r.emitter).toMatchObject({ magazine: 4, reloadS: 3, chargeS: 2.5, kick: 0.3, selfDamage: 0 });
     const powers = r.rules.map((x) => x.effect.power);
-    expect(powers.every((p) => p < 1 && p > 0)).toBe(true);
+    // Up to half the power goes before the hard prices.
+    expect(powers.every((p) => p < 1 && p >= 0.5)).toBe(true);
     // One common factor: equal powers stay equal.
     expect(new Set(powers).size).toBe(1);
     expect(r.rules.map((x) => [x.trigger, x.effect.kind])).toEqual(healStorm.rules.map((x) => [x.trigger, x.effect.kind]));
+  });
+
+  it('pays the hard prices once rule power is down to half, then the rest of rule power', () => {
+    // The same storm on a third of the budget.
+    const r = fitToBudget(healStorm, 35);
+    expect(cost(r)).toBeLessThanOrEqual(35);
+    expect(r.emitter).toMatchObject({ magazine: 1, reloadS: 8, chargeS: 6, kick: 1, selfDamage: 2 });
+    const powers = r.rules.map((x) => x.effect.power);
+    expect(powers.every((p) => p < 0.5 && p > 0)).toBe(true);
+    expect(new Set(powers).size).toBe(1);
   });
 
   it('fits nested spawn recipes, keeping every rule and kind at every level', () => {
@@ -366,7 +401,7 @@ group('fitToBudget', () => {
   it('refreshes the description', () => {
     const r = fitToBudget(healStorm, 100);
     expect(r.description).toBe(describe(r));
-    expect(r.description).toContain('Takes 6 s to charge');
+    expect(r.description).toContain('Takes 2.5 s to charge');
   });
 
   it('every effect kind on every trigger fits room 1', () => {
