@@ -57,6 +57,17 @@ export interface EnemyAI {
   /** Last x, z where the enemy stood clear of every solid (NaN until it has). */
   safeX: number;
   safeZ: number;
+  /**
+   * A leap up onto a higher surface (enemies.ts): seconds of wind-up left (> 0 while telling),
+   * then seconds into the jump (leapAir ≥ 0 while airborne; absent or < 0 when not leaping),
+   * from leapFrom to the centre point leapTo.
+   */
+  leapS?: number;
+  leapAir?: number;
+  leapFrom?: Vec3;
+  leapTo?: Vec3;
+  /** Seconds the player has stood above this enemy, close, out of its reach (anti-camp leap). */
+  campS?: number;
   /** Seconds this enemy has been in contact with the player without a break (contact wind-up). */
   contactS: number;
   /**

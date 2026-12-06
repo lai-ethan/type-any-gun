@@ -183,8 +183,10 @@ describe('contact through a bridge', () => {
     for (let i = 0; i < 60 * 4; i++) {
       s.player.pos = [0, 2.8, 0];
       s.player.vel = [0, 0, 0];
-      // Held right beside the player (a boss otherwise keeps its distance).
+      // Held right beside the player (a boss otherwise keeps its distance), and kept from leaping
+      // up beside them (the anti-camp leap, enemies.ts): this is about reaching through the slab.
       b.pos[0] = 0; b.pos[2] = -2.2;
+      b.ai!.campS = -1e9;
       for (const e of s.step(IDLE)) if (e.t === 'playerHurt') hurt++;
     }
     return hurt;

@@ -32,7 +32,7 @@ import { dealDamage } from './effect-handlers';
 import { flightHitWall } from './flight';
 import { DT, type Sim } from './sim';
 import { sweepSphereSphere } from './collide';
-import { NAV_BAND_TOP, NAV_MIN_S, NAV_REFRESH_S, buildGrid, cellOf, floorAt, flowDir, pathClear, refreshField, sightClear } from './nav';
+import { NAV_BAND_TOP, NAV_MIN_S, NAV_REFRESH_S, buildGrid, floorAt, navStep, nodeOf, pathClear, refreshField, sightClear, surfaceLine, type NavMove } from './nav';
 import { addDrop, worldOf, type Drop, type DropKind, type Hazard, type SimMods, type Telegraph, type World } from './world';
 import { active, buff, buffsOf, maxPips, perksOf, power as buffPower } from './buffs';
 import { decoyPoint } from './companions';
@@ -269,6 +269,16 @@ export const STUN_SHRUG = 4;
 const SHRUGGED = ['freeze', 'charm'] as const;
 /** Enemies leaving a lifted floor sink at this speed, m/s. */
 export const FALL_SPEED = 10;
+/** Leaps up onto higher surfaces (stairs too tall to step, crate tops, ledges): wind-up, airtime, arc height above the higher end. */
+export const LEAP_TELL_S = 0.5;
+export const LEAP_AIR_S = 0.45;
+export const LEAP_ARC_M = 0.8;
+/** A leap starts within this much (plus the body radius) of the higher cell's centre. */
+export const LEAP_FROM_M = 1.3;
+/** Anti-camp: seconds a player may stand above an enemy, within CAMP_RANGE_M, before it leaps up beside them (CAMP_LEAP_MAX_M at most). */
+export const CAMP_S = 4;
+export const CAMP_RANGE_M = 5;
+export const CAMP_LEAP_MAX_M = 8;
 /** Seconds a telegraphed spawn shows before the enemy arrives (queueSpawn default). */
 export const SPAWN_TELL_S = 1;
 
@@ -546,7 +556,7 @@ function refreshNav(sim: Sim, w: World): void {
   const g = w.nav;
   const p = sim.player.pos;
   const since = sim.time - g.at;
-  if (since >= NAV_REFRESH_S - EPS || (since >= NAV_MIN_S - EPS && cellOf(g, p[0], p[2]) !== g.goal)) refreshField(g, p[0], p[2], sim.time);
+  if (since >= NAV_REFRESH_S - EPS || (since >= NAV_MIN_S - EPS && nodeOf(g, p[0], p[1], p[2]) !== g.goal)) refreshField(g, p[0], p[2], sim.time, p[1]);
 }
 
 /** Speed factor from the gun's statuses: slow, big, critter; and low gravity for everyone. */
@@ -564,22 +574,112 @@ function stunned(t: Target): boolean {
   return t.status.freeze! > 0 || t.status.float! > 0;
 }
 
-const flow: [number, number] = [0, 0];
+const move: NavMove = { dx: 0, dz: 0, tx: 0, tz: 0, th: 0, leap: false };
+
+/** Where an enemy's feet are: its centre less its hover height. */
+function feetOf(t: Target): number {
+  return t.pos[1] - (t.ai?.hover ?? ENEMY_STATS[kindOf(t)].height);
+}
+
 /**
- * Unit xz direction from `t` toward (gx, gz): straight when the way is clear of
- * walls, else down the flow field toward the player (`viaPlayer`), into out.
+ * Unit xz direction from `t` toward (gx, gz) with feet at gy: straight when the way is clear
+ * of walls for its height and needs no climb, else down the height-aware flow field toward the
+ * player, into out. Where the field's next node is a leap up and the enemy is at its edge, a
+ * leap starts (telegraphed: enemyWindup).
  */
-function seek(sim: Sim, w: World, t: Target, gx: number, gz: number, out: [number, number]): void {
+function seek(sim: Sim, w: World, t: Target, gx: number, gz: number, out: [number, number], gy: number, events: SimEvent[]): void {
   const p = t.pos;
   const dx = gx - p[0];
   const dz = gz - p[2];
   const d = Math.hypot(dx, dz);
   if (d < EPS) { out[0] = 0; out[1] = 0; return; }
-  if (pathClear(sim.cfg.solids, p[0], p[2], gx, gz, t.radius * 0.9) || !w.nav || !flowDir(w.nav, p[0], p[2], flow)) {
+  const feet = feetOf(t);
+  // Straight when the way is clear and level (a goal higher up is climbed to along the field, whose
+  // steps are walkable: a straight line could step off a stair and meet the next step too tall).
+  const level = gy <= feet + 0.6 || d < t.radius + 1;
+  if ((level && pathClear(sim.cfg.solids, p[0], p[2], gx, gz, t.radius * 0.9, feet, gy) && (!w.nav || surfaceLine(w.nav, p[0], p[2], gx, gz, feet))) || !w.nav || !navStep(w.nav, p[0], feet, p[2], move)) {
     out[0] = dx / d; out[1] = dz / d;
     return;
   }
-  out[0] = flow[0]; out[1] = flow[1];
+  out[0] = move.dx; out[1] = move.dz;
+  if (move.leap && Math.hypot(move.tx - p[0], move.tz - p[2]) <= t.radius + LEAP_FROM_M) startLeap(t, move.tx, move.th, move.tz, events);
+}
+
+/** Is the point `p` (feet) about level with `t`'s feet (a lunge or a dash along the ground reaches it)? */
+function sameLevel(t: Target, p: Vec3): boolean {
+  return Math.abs(p[1] - feetOf(t)) <= 0.5;
+}
+
+/** Starts a telegraphed leap of `t` onto the surface at height `top` around (x, z). */
+function startLeap(t: Target, x: number, top: number, z: number, events: SimEvent[]): void {
+  const ai = t.ai!;
+  if ((ai.leapS ?? 0) > 0 || (ai.leapAir ?? -1) >= 0) return;
+  const hover = ai.hover ?? ENEMY_STATS[kindOf(t)].height;
+  ai.leapS = LEAP_TELL_S;
+  ai.leapAir = -1;
+  ai.leapFrom = [t.pos[0], t.pos[1], t.pos[2]];
+  ai.leapTo = [x, top + hover, z];
+  t.vel[0] = 0; t.vel[1] = 0; t.vel[2] = 0;
+  events.push({ t: 'enemyWindup', target: t.id, kind: kindOf(t), s: LEAP_TELL_S });
+}
+
+/** True while `t` is winding up or in the air on a leap. */
+function leaping(t: Target): boolean {
+  const ai = t.ai;
+  return !!ai && ((ai.leapS ?? 0) > 0 || (ai.leapAir ?? -1) >= 0);
+}
+
+/** One step of a leap: the wind-up (standing, turning to it), then an arc to the landing point. */
+function stepLeap(t: Target, dt: number): void {
+  const ai = t.ai!;
+  const from = ai.leapFrom!;
+  const to = ai.leapTo!;
+  if ((ai.leapS ?? 0) > 0) {
+    ai.leapS = Math.max(0, ai.leapS! - dt);
+    const fx = to[0] - from[0];
+    const fz = to[2] - from[2];
+    const fl = Math.hypot(fx, fz);
+    if (fl > EPS) { t.facing[0] = fx / fl; t.facing[1] = 0; t.facing[2] = fz / fl; }
+    if (ai.leapS <= 0) ai.leapAir = 0;
+    return;
+  }
+  ai.leapAir = Math.min(LEAP_AIR_S, ai.leapAir! + dt);
+  const k = ai.leapAir / LEAP_AIR_S;
+  const peak = Math.max(from[1], to[1]) + LEAP_ARC_M;
+  // A parabola through from (k 0), the peak and to (k 1): y = a + bk + ck² with the vertex at the peak.
+  const y0 = from[1];
+  const y1 = to[1];
+  const s0 = Math.sqrt(Math.max(0, peak - y0));
+  const s1 = Math.sqrt(Math.max(0, peak - y1));
+  const kp = s0 + s1 > EPS ? s0 / (s0 + s1) : 0.5;
+  const y = kp > EPS && kp < 1 - EPS
+    ? peak - (k < kp ? (peak - y0) * ((kp - k) / kp) ** 2 : (peak - y1) * ((k - kp) / (1 - kp)) ** 2)
+    : y0 + (y1 - y0) * k;
+  t.pos[0] = from[0] + (to[0] - from[0]) * k;
+  t.pos[1] = y;
+  t.pos[2] = from[2] + (to[2] - from[2]) * k;
+  t.vel[0] = 0; t.vel[1] = 0; t.vel[2] = 0;
+  if (k >= 1) { ai.leapAir = -1; ai.leapS = 0; }
+}
+
+/**
+ * Anti-camp: a player standing above an enemy, within CAMP_RANGE_M, out of its reach (the
+ * field cannot get it there, or it is not getting there) for CAMP_S, is leapt at: the enemy
+ * lands beside the player at the player's height (CAMP_LEAP_MAX_M at most), whatever it is.
+ */
+function antiCamp(sim: Sim, t: Target, d: number, dt: number, events: SimEvent[]): void {
+  const ai = t.ai!;
+  const p = sim.player.pos;
+  const up = p[1] - feetOf(t);
+  if (up <= 0.3 || d > CAMP_RANGE_M || up > CAMP_LEAP_MAX_M || leaping(t)) { ai.campS = 0; return; }
+  ai.campS = (ai.campS ?? 0) + dt;
+  if (ai.campS < CAMP_S) return;
+  ai.campS = 0;
+  const dx = t.pos[0] - p[0];
+  const dz = t.pos[2] - p[2];
+  const l = Math.hypot(dx, dz) || 1;
+  const m = minDist(t) * 0.9;
+  startLeap(t, p[0] + (dx / l) * m, p[1], p[2] + (dz / l) * m, events);
 }
 
 const dir2: [number, number] = [0, 0];
@@ -602,6 +702,7 @@ function stepEnemy(sim: Sim, w: World, t: Target, edt: number, events: SimEvent[
     return;
   }
   const dt = edt;
+  if (leaping(t)) { stepLeap(t, dt); return; }
   const charmed = t.status.charm! > 0;
   // Scared or turned into a critter: runs from the player and never attacks.
   const scared = t.status.fear! > 0 || t.status.critter! > 0;
@@ -615,6 +716,10 @@ function stepEnemy(sim: Sim, w: World, t: Target, edt: number, events: SimEvent[
   const speed = ENEMY_STATS[kind].speed * (ai.speedMul ?? 1) * w.mods.enemySpeed * statusSpeed(sim, t);
   const fireMul = ai.fireMul ?? 1;
   const reach = minDist(t);
+  if (!charmed && !scared) {
+    antiCamp(sim, t, d, dt, events);
+    if (leaping(t)) return;
+  }
 
   // Wanted direction (wx, wz), speed factor, and what to face.
   let wx = 0;
@@ -625,7 +730,7 @@ function stepEnemy(sim: Sim, w: World, t: Target, edt: number, events: SimEvent[
   let fz = uz;
   let other: Target | null = null;
 
-  const goToPlayer = () => { seek(sim, w, t, pl[0], pl[2], dir2); wx = dir2[0]; wz = dir2[1]; };
+  const goToPlayer = () => { seek(sim, w, t, pl[0], pl[2], dir2, pl[1], events); wx = dir2[0]; wz = dir2[1]; };
   const strafe = (s: number) => { wx += -uz * ai.strafe * s; wz += ux * ai.strafe * s; };
   /** Keep between lo and hi from the player; walk to it when out of sight. */
   const band = (lo: number, hi: number, seen: boolean) => {
@@ -668,7 +773,7 @@ function stepEnemy(sim: Sim, w: World, t: Target, edt: number, events: SimEvent[
         } else {
           ai.fireS -= dt;
           if (d > reach) goToPlayer();
-          if (ai.fireS <= 0 && d < LUNGE_RANGE && d > reach + 0.5 && pathClear(sim.cfg.solids, pos[0], pos[2], pl[0], pl[2], t.radius)) {
+          if (ai.fireS <= 0 && d < LUNGE_RANGE && d > reach + 0.5 && sameLevel(t, pl) && pathClear(sim.cfg.solids, pos[0], pos[2], pl[0], pl[2], t.radius, feetOf(t))) {
             ai.act = ACT_TELL; ai.actS = LUNGE_TELL_S; ai.actX = ux; ai.actZ = uz;
             events.push({ t: 'enemyWindup', target: t.id, kind, s: LUNGE_TELL_S });
           }
@@ -691,7 +796,7 @@ function stepEnemy(sim: Sim, w: World, t: Target, edt: number, events: SimEvent[
         } else {
           ai.fireS -= dt;
           if (d > reach) goToPlayer();
-          if (ai.fireS <= 0 && d < CHARGE_RANGE && d > 4 && pathClear(sim.cfg.solids, pos[0], pos[2], pl[0], pl[2], t.radius)) {
+          if (ai.fireS <= 0 && d < CHARGE_RANGE && d > 4 && sameLevel(t, pl) && pathClear(sim.cfg.solids, pos[0], pos[2], pl[0], pl[2], t.radius, feetOf(t))) {
             ai.act = ACT_TELL; ai.actS = CHARGE_TELL_S; ai.actX = ux; ai.actZ = uz;
             events.push({ t: 'enemyWindup', target: t.id, kind, s: CHARGE_TELL_S });
           }
@@ -702,7 +807,8 @@ function stepEnemy(sim: Sim, w: World, t: Target, edt: number, events: SimEvent[
         if (d > reach) goToPlayer();
         break;
       case 'swarm': case 'splitling': {
-        if (d > SURROUND_FROM) goToPlayer();
+        // The surround ring only on the player's level: one below climbs first.
+        if (d > SURROUND_FROM || Math.abs(feetOf(t) - pl[1]) > 0.5) goToPlayer();
         else {
           // Each unit takes its own slot on the contact ring, the ring turning slowly: they surround.
           const a = t.id * 2.39996 + sim.time * 0.5;
@@ -768,7 +874,7 @@ function stepEnemy(sim: Sim, w: World, t: Target, edt: number, events: SimEvent[
           const ax = ally.pos[0] - pos[0];
           const az = ally.pos[2] - pos[2];
           const ad = Math.hypot(ax, az);
-          if (ad > HEALER_RANGE * 0.5) { seek(sim, w, t, ally.pos[0], ally.pos[2], dir2); wx = dir2[0]; wz = dir2[1]; }
+          if (ad > HEALER_RANGE * 0.5) { seek(sim, w, t, ally.pos[0], ally.pos[2], dir2, feetOf(ally), events); wx = dir2[0]; wz = dir2[1]; }
           else strafe(0.4);
         } else band(12, 18, canSee(sim, t));
         ai.spawnS -= dt;
@@ -963,7 +1069,10 @@ function touchesPlayer(sim: Sim, t: Target): boolean {
   const lo = p[1] + CONTACT_FEET;
   const hi = p[1] + PLAYER_HEIGHT;
   const y = t.pos[1] < lo ? lo : t.pos[1] > hi ? hi : t.pos[1];
-  return sightClear(sim.cfg.solids, t.pos[0], t.pos[1], t.pos[2], p[0], y, p[2]);
+  // Reaching up to a player standing higher (on a crate it is beside): from the top of its body.
+  const from = y > t.pos[1] ? Math.min(t.pos[1] + t.radius * 0.9, y) : t.pos[1];
+  if (from !== t.pos[1] && !sightClear(sim.cfg.solids, t.pos[0], t.pos[1], t.pos[2], t.pos[0], from, t.pos[2])) return false;
+  return sightClear(sim.cfg.solids, t.pos[0], from, t.pos[2], p[0], y, p[2]);
 }
 
 /** touchesPlayer aims its clear-line check no lower than this above the player's feet (just above what they stand on). */
@@ -1419,10 +1528,11 @@ function separate(sim: Sim): void {
  */
 function place(sim: Sim, t: Target): void {
   const ai = t.ai!;
+  if (leaping(t)) return;
   keepClearOfPlayer(sim, t);
   if (!stunned(t)) {
     const hover = ai.hover ?? ENEMY_STATS[kindOf(t)].height;
-    const want = floorAt(sim.cfg.solids, t.pos[0], t.pos[2], t.radius) + hover;
+    const want = floorAt(sim.cfg.solids, t.pos[0], t.pos[2], t.radius, t.pos[1] - hover) + hover;
     if (t.pos[1] < want) t.pos[1] = want;
     else if (t.pos[1] > want) t.pos[1] = Math.max(want, t.pos[1] - FALL_SPEED * DT * sim.timeScale);
   }
