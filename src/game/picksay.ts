@@ -62,8 +62,6 @@ const WHEN: Partial<Record<Trigger, string>> = {
 const HIT_LIKE = new Set<Trigger>(['onHit', 'onExpire', 'onBounce']);
 /** Effects that land on everything within their radius when not set off by a hit. */
 const AREA_ROW = new Set<EffectKind>(['freeze', 'fear', 'blind', 'knockDown', 'charm', 'corpseExplode', 'shrink', 'mark', 'slowEnemies', 'stunDance', 'polymorph', 'launchEnemy'] as EffectKind[]);
-/** Statuses a boss or mini-boss shrugs off (sim/extra-effects.ts big). */
-const SPARES_BIG = new Set<EffectKind>(['fear', 'stunDance', 'polymorph', 'launchEnemy'] as EffectKind[]);
 /** The dash's cooldown (game/player.ts PLAYER.dashCooldownS), said on a dash card. */
 const PLAYER_DASH_COOLDOWN_S = 1;
 const LASTING = new Set<Trigger>(['whenLowHealth', 'whileAiming', 'whileCrouching', 'whileMoving', 'whileStill', 'whileSliding', 'whenAirborne', 'whenFullHealth', 'always']);
@@ -196,12 +194,11 @@ export function effectRows(kind: EffectKind, rule?: Rule): string[] {
     }
   })();
   // A one-number card gets a second where one exists: the reach of an effect that lands around a point (not on the
-  // enemy hit), what a status that throws enemies about spares, a dash's cooldown.
+  // enemy hit), a dash's cooldown.
   if (rows.length === 1 && e) {
     const onTarget = rule !== undefined && (HIT_LIKE.has(rule.trigger) || rule.trigger === 'onHeadshot');
     // A kill blast's reach is its radius whatever set it (the enemy blows up around itself).
     if ((!onTarget || kind === 'corpseExplode') && e.radius >= 1 && AREA_ROW.has(kind)) rows.push(`RADIUS ${num(e.radius)} M`);
-    else if (SPARES_BIG.has(kind)) rows.push('NOT BOSSES');
     else if (rule?.trigger === 'onDash') rows.push(`EVERY DASH · ${num(PLAYER_DASH_COOLDOWN_S)} S`);
   }
   const n = rule?.n;

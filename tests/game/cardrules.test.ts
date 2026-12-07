@@ -107,7 +107,8 @@ describe('every card says its own numbers', () => {
   it('BLINK adds a blink and nothing else: the gun keeps its damage, the card shows the blink distance', async () => {
     const run = await newRun('pump shotgun');
     const t = (await run.tryOption(PICK_BY_ID.get('blink')!))!;
-    expect(t.rows.map((r) => r.text)).toEqual(['BLINK 6 M']);
+    // Its distance and how often it comes (a dash's cooldown): a one-number card says a second where one exists.
+    expect(t.rows.map((r) => r.text)).toEqual(['BLINK 6 M', 'EVERY DASH · 1 S']);
     expect(t.after.projectile.damage).toBeLessThanOrEqual(t.before.projectile.damage * 1.12);
     expect(grantsBudget(PICK_BY_ID.get('blink')!)).toBe(false);
     expect(grantsBudget(PICK_BY_ID.get('damage')!)).toBe(true);
