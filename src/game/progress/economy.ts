@@ -78,27 +78,34 @@ export const BASE_PRICES = {
   /** One pip: cheap enough to be the common buy, dear enough that Rest matters. */
   heal: 30,
   /** +1 max pip (and fill it): once per visit. */
-  maxPip: 75,
+  maxPip: 60,
   /** Reroll the shelf. */
   reroll: 12,
   /** EXTRA PICK: one more PICK A CHANGE, now (the hook, so priced like a good perk). */
   change: 45,
+  /** TUNE-UP: the gun's first effect hits TUNE_EFFECT_MUL harder (or its damage TUNE_DAMAGE_MUL with none); dearer each time. */
+  tune: 40,
   perk: { common: 40, rare: 60, epic: 90, legendary: 150 } as Readonly<Record<Rarity, number>>,
 } as const;
 /** Prices grow 40% an act (a little faster than income's 30%: the late heavy rosters pay more per room). */
-export const PRICE_PER_ACT = 0.4;
+export const PRICE_PER_ACT = 0.3;
 /** Pips a workshop sells per visit. */
-export const HEALS_PER_VISIT = 2;
+export const HEALS_PER_VISIT = 3;
+/** A TUNE-UP: the gun's first effect × this (its power), or its damage × TUNE_DAMAGE_MUL when it has none. */
+export const TUNE_EFFECT_MUL = 1.3;
+export const TUNE_DAMAGE_MUL = 1.15;
+/** Each TUNE-UP or EXTRA PICK bought at a workshop costs this much more than the one before it there. */
+export const REPEAT_PRICE_MUL = 1.3;
 /** Perks on the shelf. */
 export const SHELF_SIZE = 3;
 
-export interface Prices { heal: number; maxPip: number; reroll: number; change: number; perk: Record<Rarity, number> }
+export interface Prices { heal: number; maxPip: number; reroll: number; change: number; tune: number; perk: Record<Rarity, number> }
 
 export function workshopPrices(act: ActNumber, priceMul = 1): Prices {
   const f = (1 + PRICE_PER_ACT * (act - 1)) * priceMul;
   const p = (x: number) => Math.max(1, Math.round(x * f));
   return {
-    heal: p(BASE_PRICES.heal), maxPip: p(BASE_PRICES.maxPip), reroll: p(BASE_PRICES.reroll), change: p(BASE_PRICES.change),
+    heal: p(BASE_PRICES.heal), maxPip: p(BASE_PRICES.maxPip), reroll: p(BASE_PRICES.reroll), change: p(BASE_PRICES.change), tune: p(BASE_PRICES.tune),
     perk: { common: p(BASE_PRICES.perk.common), rare: p(BASE_PRICES.perk.rare), epic: p(BASE_PRICES.perk.epic), legendary: p(BASE_PRICES.perk.legendary) },
   };
 }
@@ -113,6 +120,8 @@ export interface Workshop {
   rerolls: number;
   /** EXTRA PICKs bought here (each draws its own cards). */
   picks?: number;
+  /** TUNE-UPs bought here. */
+  tunes?: number;
 }
 
 /** A workshop's stock: the shelf is a draft with +1 luck (shops lean rarer than room drafts). */
@@ -122,14 +131,15 @@ export function openWorkshop(rng: Rng, act: ActNumber, draft: DraftContext, pric
 }
 
 export type WorkshopBuy =
-  | { t: 'heal' } | { t: 'maxPip' } | { t: 'change' } | { t: 'reroll' } | { t: 'perk'; id: string; rarity: Rarity };
+  | { t: 'heal' } | { t: 'maxPip' } | { t: 'change' } | { t: 'tune' } | { t: 'reroll' } | { t: 'perk'; id: string; rarity: Rarity };
 
 /** Price of a buy at this workshop; rerolls get 50% dearer each time. */
 export function priceOf(w: Workshop, b: WorkshopBuy): number {
   switch (b.t) {
     case 'heal': return w.prices.heal;
     case 'maxPip': return w.prices.maxPip;
-    case 'change': return w.prices.change;
+    case 'change': return Math.round(w.prices.change * REPEAT_PRICE_MUL ** (w.picks ?? 0));
+    case 'tune': return Math.round(w.prices.tune * REPEAT_PRICE_MUL ** (w.tunes ?? 0));
     case 'reroll': return Math.round(w.prices.reroll * 1.5 ** w.rerolls);
     case 'perk': return w.prices.perk[b.rarity];
   }
@@ -167,12 +177,17 @@ export function healAfterBoss(h: Health, mods: Pick<ModNumbers, 'healOnBoss'>): 
   return { ...h, pips: Math.min(h.maxPips, h.pips + Math.max(0, Math.round(mods.healOnBoss))) };
 }
 
-export type RestChoice = 'heal' | 'fortify';
+/** A Rest's third choice: heal AND +1 max health for this much scrap (× the act's prices). */
+export const REST_BOTH_PRICE = 45;
+export const restBothPrice = (act: ActNumber, priceMul = 1): number => Math.max(1, Math.round(REST_BOTH_PRICE * (1 + PRICE_PER_ACT * (act - 1)) * priceMul));
+
+export type RestChoice = 'heal' | 'fortify' | 'both';
 /** Hard ceiling on max pips (mods.ts CLAMPS.maxPips). */
 export const MAX_PIPS = 9;
 
 /** A Rest: heal restHeal pips, or fortify (+1 max pip, and that pip filled). */
 export function rest(h: Health, choice: RestChoice, mods: Pick<ModNumbers, 'restHeal'>): Health {
+  if (choice === 'both') return rest(rest(h, 'fortify', mods), 'heal', mods);
   if (choice === 'heal') return { ...h, pips: Math.min(h.maxPips, h.pips + Math.max(0, Math.round(mods.restHeal))) };
   const maxPips = Math.min(MAX_PIPS, h.maxPips + 1);
   return { ...h, maxPips, pips: Math.min(maxPips, h.pips + (maxPips > h.maxPips ? 1 : 0)) };

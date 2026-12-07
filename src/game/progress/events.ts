@@ -28,8 +28,11 @@ export interface EventGain {
   maxPip?: number;
   extraPicks?: number;
   rerolls?: number;
-  /** Stake this share of the scrap held: win it again with `chance`, else lose it. */
-  gamble?: { share: number; chance: number };
+  /**
+   * A bet: stake `flat` scrap (× the act's income) or else this share of the scrap held; with `chance` win it again
+   * (and `win`'s prize), else lose it. A share bet needs GAMBLE_MIN_HELD scrap held: a few scrap is no stake.
+   */
+  gamble?: { share: number; chance: number; flat?: number; win?: { extraPicks?: number; maxPip?: number } };
 }
 
 export interface EventOption { label: string; cost: EventCost; gain: EventGain }
@@ -47,8 +50,12 @@ const LEAVE: EventOption = { label: 'Leave', cost: {}, gain: {} };
 export const EVENTS: readonly GameEvent[] = [
   { id: 'medic', title: 'The Back-Room Medic', text: 'Pays in health',
     options: [{ label: '−1 health · rare+ perk', cost: { pips: 1 }, gain: { draft: 'rare' } }, LEAVE] },
-  { id: 'dice', title: 'Loaded Dice', text: 'Half your scrap, even odds',
-    options: [{ label: 'Bet half your scrap · 50% to double', cost: {}, gain: { gamble: { share: 0.5, chance: 0.5 } } }, LEAVE] },
+  { id: 'dice', title: 'Loaded Dice', text: 'Real stakes, even odds',
+    options: [
+      { label: 'Bet 40 scrap · 50%: +1 pick and +40', cost: {}, gain: { gamble: { share: 0, chance: 0.5, flat: 40, win: { extraPicks: 1 } } } },
+      { label: 'Bet half your scrap · 50% to double', cost: {}, gain: { gamble: { share: 0.5, chance: 0.5 } } },
+      LEAVE,
+    ] },
   { id: 'crate', title: 'The Humming Crate', text: 'Something inside wants out',
     options: [{ label: '+60 scrap · Dull Rounds 3 rooms', cost: { curse: { id: 'dull', rooms: 3 } }, gain: { scrap: 60 } }, LEAVE] },
   { id: 'field-kit', title: 'Field Kit', text: 'Bandages, for scrap',
@@ -96,11 +103,20 @@ export function rollEvent(seed: number, act: ActNumber, step: number, lane: numb
 /** Scrap in an event scaled by the act (the economy's 30% an act). */
 export const eventScrap = (n: number, act: ActNumber): number => Math.round(n * (1 + 0.3 * (act - 1)));
 
+/** A bet of a share of the scrap held needs this much held (act-scaled): ±5 scrap is no stake. */
+export const GAMBLE_MIN_HELD = 40;
+
+/** The scrap a bet stakes now. */
+export function gambleStake(g: NonNullable<EventGain['gamble']>, act: ActNumber, scrapHeld: number): number {
+  return g.flat ? eventScrap(g.flat, act) : Math.floor(scrapHeld * g.share);
+}
+
 /** Why option `o` cannot be taken now, or null. A pip cost may never take the last pip. */
 export function optionBlocked(o: EventOption, act: ActNumber, held: { pips: number; scrap: number }): string | null {
   if (o.cost.pips && held.pips <= o.cost.pips) return 'Need health';
   if (o.cost.scrap && held.scrap < eventScrap(o.cost.scrap, act)) return 'Need scrap';
-  if (o.gain.gamble && held.scrap < 2) return 'Nothing to bet';
+  const g = o.gain.gamble;
+  if (g && (g.flat ? held.scrap < gambleStake(g, act, held.scrap) : held.scrap < eventScrap(GAMBLE_MIN_HELD, act))) return 'Need scrap';
   return null;
 }
 
@@ -122,9 +138,10 @@ export function optionTerms(o: EventOption, act: ActNumber, scrapHeld = 0): Opti
   const g = o.gain, c = o.cost;
   const gets: string[] = [], costs: string[] = [];
   if (g.gamble) {
-    const stake = Math.floor(scrapHeld * g.gamble.share);
+    const stake = gambleStake(g.gamble, act, scrapHeld);
     const pct = Math.round(g.gamble.chance * 100);
-    gets.push(`${pct}%: +${stake} SCRAP`);
+    const prize = [g.gamble.win?.extraPicks ? `+${g.gamble.win.extraPicks} PICK` : '', g.gamble.win?.maxPip ? `+${g.gamble.win.maxPip} MAX HEALTH` : ''].filter(Boolean);
+    gets.push(`${pct}%: +${stake} SCRAP${prize.map((x) => ` · ${x}`).join('')}`);
     costs.push(`${100 - pct}%: −${stake} SCRAP`);
   }
   if (g.draft) gets.push(DRAFT_SAY[g.draft]);

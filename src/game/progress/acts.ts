@@ -148,7 +148,7 @@ export const ACT_SPECS: Readonly<Record<ActNumber, ActSpec>> = {
     threat0: 10, threatPerStep: 1.5, eliteShare: 0, affixChance: 0, minibosses: ['shield', 'charger'], waves: 3, budget0: 100, boss: 'warden',
     // The first room is chasers and shooters; the rest a step or two after (shields need flanking: step 3).
     // Swarm from step 2 and one group a room at most: the second room is a step up, never 25 bodies at once.
-    intro: { swarm: 2, splitter: 1, charger: 1, shield: 3, bomber: 2 }, enemyHpMul: 0.85, enemyFireMul: 1, enemySpeedMul: 0.9, maxSwarm: 1,
+    intro: { swarm: 3, splitter: 1, charger: 2, shield: 3, bomber: 3 }, enemyHpMul: 0.85, enemyFireMul: 1, enemySpeedMul: 0.9, maxSwarm: 1,
     // The first wave is the smallest: a starting gun meets a few, then more.
     waveRamp: 0.6,
     // Act I never takes the health bar in a few seconds: one pip in any 3 s at most (5 health lasts 12 s of the worst).
@@ -158,19 +158,20 @@ export const ACT_SPECS: Readonly<Record<ActNumber, ActSpec>> = {
     // Ranged fire is spaced: at most one orb or shell a second across the room, so it can be read and dodged.
     volleyGapS: 1.0,
     // The Warden teaches: a real lull between attacks, and its first 10 s are slow and clearly told.
-    bossRestS: 2.2, bossCalmS: 10,
+    bossRestS: 2.6, bossCalmS: 10,
   },
   2: {
-    act: 2, name: 'Act II', roster: { chaser: 12, shooter: 16, shield: 14, swarm: 12, sniper: 12, bomber: 12, splitter: 12, healer: 8, charger: 8 },
+    act: 2, name: 'Act II', roster: { chaser: 14, shooter: 16, shield: 10, swarm: 12, sniper: 10, bomber: 10, splitter: 12, healer: 8, charger: 8 },
     // 22 ≈ act I's last rooms in threat, but with half the bodies.
-    threat0: 22, threatPerStep: 3, eliteShare: 0.12, affixChance: 0.3, minibosses: ['bomber', 'shield', 'sniper'], waves: 4, budget0: 240, boss: 'lamplighter',
-    enemyHpMul: 1.35, enemyFireMul: 1.05, enemySpeedMul: 1, burstPips: 2, burstWindowS: 5, attackTokens: 3, approachS: 1.5, approachMul: 0.8, volleyGapS: 0.5, bossRestS: 1, bossCalmS: 8,
+    // Ranged fire is the act's teacher, so it is spaced (0.8 s between shots across a room) and a little slower.
+    threat0: 18, threatPerStep: 3, eliteShare: 0.12, affixChance: 0.3, minibosses: ['bomber', 'shield', 'sniper'], waves: 4, budget0: 240, boss: 'lamplighter',
+    enemyHpMul: 1.35, enemyFireMul: 0.8, enemySpeedMul: 1, burstPips: 1, burstWindowS: 3, attackTokens: 2, approachS: 1.5, approachMul: 0.8, volleyGapS: 1.0, bossRestS: 1.2, bossCalmS: 8,
   },
   3: {
     act: 3, name: 'Act III', roster: { chaser: 8, shooter: 6, shield: 14, swarm: 12, sniper: 14, bomber: 12, splitter: 10, healer: 10, charger: 14 },
     // 26 at step 0, 38 by step 4: hard because of who comes, under 64 bodies.
-    threat0: 26, threatPerStep: 3, eliteShare: 0.18, affixChance: 0.5, minibosses: ['charger', 'healer', 'sniper'], waves: 5, budget0: 400, boss: 'foundry-mind',
-    enemyHpMul: 1.6, enemyFireMul: 1.1, enemySpeedMul: 1, burstPips: 2, burstWindowS: 4, attackTokens: 4, approachS: 0.5, approachMul: 1, volleyGapS: 0.3, bossRestS: 0.8, bossCalmS: 6,
+    threat0: 23, threatPerStep: 3, eliteShare: 0.18, affixChance: 0.5, minibosses: ['charger', 'healer', 'sniper'], waves: 5, budget0: 400, boss: 'foundry-mind',
+    enemyHpMul: 1.6, enemyFireMul: 0.95, enemySpeedMul: 1, burstPips: 1, burstWindowS: 2.5, attackTokens: 3, approachS: 0.8, approachMul: 0.9, volleyGapS: 0.6, bossRestS: 1.1, bossCalmS: 8,
   },
 };
 
@@ -249,6 +250,8 @@ export interface ComposeOptions {
   node: CombatNode;
   /** RunMods.threatMul / eliteChanceAdd / affixChanceAdd (defaults neutral). */
   threatMul?: number;
+  /** The gun's share of act I's threat (GunTags.threat): applied last, the opener's cap included. */
+  gunMul?: number;
   eliteChanceAdd?: number;
   affixChanceAdd?: number;
 }
@@ -274,7 +277,7 @@ export function roomThreat(o: ComposeOptions): number {
   const base = (o.act === 1 && step === 1 ? Math.min(SECOND_ROOM_THREAT, a.threat0 + a.threatPerStep) : a.threat0 + a.threatPerStep * step)
     + (STEP_THREAT[o.act]?.[step] ?? 0);
   const t = base * NODE_THREAT[o.node] * (o.node === 'boss' && o.act === 1 ? ACT1_ESCORT_MUL : 1) * (o.act === 1 ? ACT1_RISK_THREAT[o.node] ?? 1 : 1) * (o.threatMul ?? 1);
-  return isOpener(o) ? Math.min(OPENER_THREAT, t) : t;
+  return (isOpener(o) ? Math.min(OPENER_THREAT, t) : t) * (o.gunMul ?? 1);
 }
 
 /**
@@ -283,13 +286,13 @@ export function roomThreat(o: ComposeOptions): number {
  */
 export const STEP_THREAT: Readonly<Partial<Record<ActNumber, Readonly<Partial<Record<number, number>>>>>> = {
   // Act I's middle rooms (where shields and the swarm arrive) a little lighter: a first-time player loses about one health a room.
-  1: { 2: -1.5, 3: -2.5, 4: -2 },
+  1: { 2: -3, 3: -4.5, 4: -5 },
   2: { 0: -5, 1: -3 },
   3: { 0: -6, 1: -3 },
 };
 
 /** Act I's second step is a step up from the opener, not a wall: its base threat (15 by the act's slope) is held to this; node and run multipliers still apply. */
-export const SECOND_ROOM_THREAT = 9;
+export const SECOND_ROOM_THREAT = 8;
 
 /** The run's first room (act 1, step 0): at most this many threat points (12 → about 7 enemies). */
 export const OPENER_THREAT = 7;
@@ -488,7 +491,7 @@ export interface BossSpec {
 
 export const BOSSES: readonly BossSpec[] = [
   {
-    id: 'warden', name: 'The Warden', title: 'Keeper of the Yards', act: 1, hpMul: 0.75, speed: 2.5, radius: 1.5, arena: 'warden-coliseum',
+    id: 'warden', name: 'The Warden', title: 'Keeper of the Yards', act: 1, hpMul: 0.62, speed: 2.5, radius: 1.5, arena: 'warden-coliseum',
     weakPoint: 'the glowing eye on its front face (crit ×1.5)',
     notes: 'The existing boss (sim/enemies.ts stepBoss), kept as act 1’s teacher. Changes: every pattern gets the tell below '
       + '(today rings fire with no wind-up), and the phase-2 swarm call respects maxAlive. Hovers, turns to face the player.',
@@ -549,7 +552,7 @@ export const BOSSES: readonly BossSpec[] = [
       + 'ring becomes lava (existing hazard) with a 2 s floor-glow tell.',
     phases: [
       { fromHp: 1, patterns: ['mind-lattice', 'mind-rivets'], onEnter: 'arms unfold; a scan line passes over the arena' },
-      { fromHp: 0.65, patterns: ['mind-lattice', 'mind-slam', 'mind-rivets'], adds: { kind: 'charger', count: 1, everyS: 20, maxAlive: 1 },
+      { fromHp: 0.65, patterns: ['mind-lattice', 'mind-slam', 'mind-rivets'], adds: { kind: 'charger', count: 1, everyS: 28, maxAlive: 1 },
         onEnter: 'rebuilds any lost arm; summons an elite charger (telegraphed spawn)' },
       { fromHp: 0.3, patterns: ['mind-overload', 'mind-lattice', 'mind-slam'], adds: { kind: 'healer', count: 1, everyS: 25, maxAlive: 1 },
         onEnter: 'outer ring turns to lava after a 2 s glow; music drops to the heartbeat layer' },

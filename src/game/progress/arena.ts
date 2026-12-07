@@ -32,8 +32,8 @@ const m = (id: ArenaModifier, label: string, blurb: string, minAct: ActNumber, w
 export const ARENA_MODIFIERS: Readonly<Record<ArenaModifier, ArenaModifierSpec>> = {
   darkness: m('darkness', 'BLACKOUT', 'LIGHTS OUT · ENEMIES HARD TO SEE', 1, 8, 'harder'),
   double: m('double', 'DOUBLE TROUBLE', '2× ENEMIES · KEEP MOVING', 2, 6, 'harder'),
-  explosive: m('explosive', 'VOLATILE', 'ENEMIES BLOW UP · KILL THEM AT RANGE', 1, 8, 'mixed'),
-  swift: m('swift', 'OVERCLOCKED', 'ENEMIES 25% FASTER · BACK UP', 1, 8, 'harder'),
+  explosive: m('explosive', 'VOLATILE', 'ENEMIES BLOW UP · KILL THEM AT RANGE', 2, 8, 'mixed'),
+  swift: m('swift', 'OVERCLOCKED', 'ENEMIES 25% FASTER · BACK UP', 2, 8, 'harder'),
   elites: m('elites', 'ELITE SQUAD', 'MORE ELITE ENEMIES', 2, 6, 'harder'),
   barrels: m('barrels', 'POWDER KEG', 'BARRELS EXPLODE · SHOOT THEM NEAR ENEMIES', 1, 9, 'mixed'),
   overcharged: m('overcharged', 'OVERCHARGED', '2× PICKUPS', 1, 8, 'easier'),
@@ -103,23 +103,31 @@ function clashes(a: ArenaModifier, b: ArenaModifier): boolean {
 export interface SurgeRow { kind: string; count: number; atS: number; affix?: string }
 
 /**
- * SWARM SURGE: one swarm pack joins each wave (by arrival time) while the room stays within
- * MAX_ROOM_UNITS and the wave within LIVE_CAP.
+ * SWARM SURGE: one swarm pack joins each wave (by arrival time), at most `maxPacks`, while the room stays within
+ * `maxUnits` (MAX_ROOM_UNITS) and the wave within LIVE_CAP.
  */
-export function withSwarmSurge<T extends SurgeRow>(rows: readonly T[], make: (atS: number) => T): T[] {
+export function withSwarmSurge<T extends SurgeRow>(rows: readonly T[], make: (atS: number) => T, maxPacks = Infinity, maxUnits = MAX_ROOM_UNITS): T[] {
   // A splitter counts its splitlings, and so does a splitting elite (acts.ts affixUnits).
   const units = (r: SurgeRow) => r.count * ((r.kind === 'splitter' ? unitsOf('splitter' as RosterKind) : 1) + affixUnits(r.affix as Affix | undefined));
   let total = rows.reduce((n, r) => n + (r.kind === 'boss' ? 0 : units(r)), 0);
   const out = [...rows];
   const times = [...new Set(rows.filter((r) => r.kind !== 'boss').map((r) => r.atS))].sort((a, b) => a - b);
+  let packs = 0;
   for (const t of times) {
+    if (packs >= maxPacks) break;
     const wave = out.filter((r) => r.atS === t && r.kind !== 'boss').reduce((n, r) => n + units(r), 0);
-    if (total + SWARM_GROUP > MAX_ROOM_UNITS || wave + SWARM_GROUP > LIVE_CAP) continue;
+    if (total + SWARM_GROUP > maxUnits || wave + SWARM_GROUP > LIVE_CAP) continue;
     out.push(make(t));
+    packs++;
     total += SWARM_GROUP;
   }
   return out.sort((a, b) => a.atS - b.atS);
 }
+
+/** SWARM SURGE in act I: one pack joins the room (the first act's rooms stay a handful of bodies). */
+export const ACT1_SURGE_PACKS = 1;
+/** Act I rooms (endless challenges included) send at most this many enemies all told. */
+export const ACT1_ROOM_UNITS = 20;
 
 /** LAVA TIDE: a step of new lava glows (inert) this long before it burns, s. */
 export const LAVA_GRACE_S = 2;

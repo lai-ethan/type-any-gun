@@ -37,6 +37,8 @@ describe('event option terms', () => {
     const o = EVENT_BY_ID.get('broker')!.options[1]!;
     expect(optionTerms(o, 2).costs).toEqual([`−${eventScrap(50, 2)} SCRAP`]);
     const bet = EVENT_BY_ID.get('dice')!.options[0]!;
-    expect(optionTerms(bet, 1, 41)).toEqual({ gets: ['50%: +20 SCRAP'], costs: ['50%: −20 SCRAP'] });
+    expect(optionTerms(bet, 1, 41)).toEqual({ gets: ['50%: +40 SCRAP · +1 PICK'], costs: ['50%: −40 SCRAP'] });
+    const half = EVENT_BY_ID.get('dice')!.options[1]!;
+    expect(optionTerms(half, 1, 101)).toEqual({ gets: ['50%: +50 SCRAP'], costs: ['50%: −50 SCRAP'] });
   });
 });

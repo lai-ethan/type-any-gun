@@ -185,6 +185,8 @@ export interface GunTags {
   flights: readonly string[];
   effects: readonly string[];
   triggers: readonly string[];
+  /** Act I's rooms send this share of their threat for the gun's tempo (balance/handling.ts gunThreat; 1 when absent). */
+  threat?: number;
 }
 
 /** Matches a gun when ANY listed tag is present. */

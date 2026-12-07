@@ -275,7 +275,11 @@ describe('events and curses', () => {
     const a = chooseEvent(p, 0);
     const b = chooseEvent(p, 0);
     expect(a.scrap).toBe(b.scrap);
-    expect([50, 150]).toContain(a.scrap);
+    // A 40-scrap stake: won back with a pick, or lost.
+    expect([60, 140]).toContain(a.scrap);
+    expect(a.extraPicks - p.extraPicks).toBe(a.scrap > 100 ? 1 : 0);
+    const half = chooseEvent(p, 1);
+    expect([50, 150]).toContain(half.scrap);
     expect(a.eventResult).toMatch(/won|lost/);
     expect(optionBlocked(EVENTS.find((e) => e.id === 'dice')!.options[0]!, 1, { pips: 3, scrap: 0 })).not.toBeNull();
   });
@@ -295,7 +299,8 @@ describe('events and curses', () => {
       expect(r.curses.length).toBe(i < 2 ? 1 : 0);
     }
     expect(r.mods.damageMul).toBeCloseTo(foldMods({ perks: r.perks }).damageMul, 5);
-    expect(curseLine([{ id: 'dull', rooms: 2 }])).toBe('Dull Rounds (2 rooms)');
+    expect(curseLine([{ id: 'dull', rooms: 2 }])).toBe('DULL ROUNDS −15% DAMAGE · 2 FIGHTS');
+    expect(curseLine([{ id: 'marked', rooms: 1 }])).toBe('MARKED +20% ENEMIES · 1 FIGHT');
     expect(tickCurses(addCurse([], 'debt', 1))).toEqual([]);
   });
 

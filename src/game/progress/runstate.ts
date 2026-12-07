@@ -17,7 +17,7 @@
 import { ACT_SPECS, STEPS_PER_ACT, actBudget, composeRoom, scalingRoom, type ActNumber, type CombatNode, type RoomPlan } from './acts';
 import { draftPerks, rerollDraft, takePerk, type Draft, type DraftContext } from './draft';
 import {
-  EMPTY_DRAFT_SCRAP, cacheReward, cannotBuy, clearScrap, healAfterBoss, healAfterClear, objectiveScrap, openWorkshop, priceOf, rest,
+  EMPTY_DRAFT_SCRAP, cacheReward, cannotBuy, clearScrap, healAfterBoss, healAfterClear, objectiveScrap, openWorkshop, priceOf, rest, restBothPrice,
   setMaxPips, type Health, type RestChoice, type Workshop, type WorkshopBuy,
 } from './economy';
 import { foldMods, type GunTags, type RunMods } from './mods';
@@ -28,7 +28,7 @@ import { choicesAfter, generateActMap, type ActMap, type MapNode } from './runma
 import { START_BONUS_BY_ID } from './starts';
 import { dailySpec } from './daily';
 import { CURSES, addCurse, tickCurses, type ActiveCurse } from './curses';
-import { EVENT_BY_ID, eventScrap, optionBlocked, rollEvent, type GameEvent } from './events';
+import { EVENT_BY_ID, eventScrap, gambleStake, optionBlocked, rollEvent, type GameEvent } from './events';
 
 export type ProgressPhase = 'map' | 'room' | 'boss' | 'pick' | 'draft' | 'cache' | 'workshop' | 'rest' | 'event' | 'won' | 'dead';
 
@@ -72,6 +72,8 @@ export interface RunProgress {
   rerolls: number;
   /** Extra picks granted (a start bonus, an event), taken at the next clear. */
   extraPicks: number;
+  /** TUNE-UPs bought this run (the run makes the gun hit harder for each; run.ts tuneUp). */
+  tuneUps?: number;
   /** The open PICK A CHANGE, while phase is 'pick'. */
   pick: OpenPick | null;
   draft: Draft | null;
@@ -208,8 +210,10 @@ export function roomSetup(p: RunProgress): RoomSetup {
   const step = boss ? STEPS_PER_ACT : p.node!.step;
   const node: CombatNode = boss ? 'boss' : (p.node!.type as CombatNode);
   const rng = subRng(p.seed, 'room', p.act, step, boss ? 'boss' : p.node!.lane);
+  // Act I's rooms are sized for the gun in hand: a slow single-shot gun meets fewer enemies (GunTags.threat).
+  const gunThreat = p.act === 1 ? Math.max(0.5, Math.min(1, p.gun?.threat ?? 1)) : 1;
   const plan = composeRoom(rng, {
-    act: p.act, step, node, threatMul: p.mods.threatMul, eliteChanceAdd: p.mods.eliteChanceAdd, affixChanceAdd: p.mods.affixChanceAdd,
+    act: p.act, step, node, threatMul: p.mods.threatMul, gunMul: gunThreat, eliteChanceAdd: p.mods.eliteChanceAdd, affixChanceAdd: p.mods.affixChanceAdd,
   });
   return {
     plan, node, budget: actBudget(p.act, step) * p.mods.budgetMul, scalingRoom: scalingRoom(p.act, step),
@@ -348,7 +352,9 @@ export function leaveCache(p: RunProgress): RunProgress {
 /** A Rest choice; back to the map. */
 export function restAt(p: RunProgress, choice: RestChoice): RunProgress {
   if (p.phase !== 'rest') throw new Error('not at a rest');
-  return { ...p, health: rest(p.health, choice, p.mods), phase: 'map', node: null };
+  const cost = choice === 'both' ? restBothPrice(p.act, p.mods.priceMul) : 0;
+  if (cost > p.scrap) throw new Error('not enough scrap');
+  return { ...p, scrap: p.scrap - cost, health: rest(p.health, choice, p.mods), phase: 'map', node: null };
 }
 
 /** Buys at the open workshop (throws with the reason when it cannot). */
@@ -368,6 +374,8 @@ export function buy(p: RunProgress, b: WorkshopBuy): RunProgress {
       const n = w.picks ?? 0;
       return { ...q, phase: 'pick', workshop: { ...w, picks: n + 1 }, pick: { source: 'workshop', step: p.node?.step ?? 0, draws: 50 * n, left: 1 } };
     }
+    // TUNE-UP: the run (run.ts tuneUp) makes the gun's first effect (or its damage) hit harder.
+    case 'tune': return { ...q, workshop: { ...w, tunes: (w.tunes ?? 0) + 1 }, tuneUps: (q.tuneUps ?? 0) + 1 };
     case 'reroll': {
       const rng = subRng(p.seed, 'workshop-reroll', p.act, p.node?.step ?? 0, w.rerolls);
       const shelf = openWorkshop(rng, p.act, { ...draftCtx(p), avoid: w.shelf }, p.mods.priceMul).shelf;
@@ -420,11 +428,14 @@ export function chooseEvent(p: RunProgress, i: number): RunProgress {
   if (o.cost.curse) { curses = addCurse(curses, o.cost.curse.id, o.cost.curse.rooms); said.push(`cursed: ${CURSES[o.cost.curse.id].name}`); }
   const g = o.gain;
   if (g.scrap) { const n = Math.round(eventScrap(g.scrap, p.act) * p.mods.scrapMul); scrap += n; said.push(`+${n} scrap`); }
+  let wonPicks = 0;
   if (g.gamble) {
-    const stake = Math.floor(scrap * g.gamble.share);
+    const stake = gambleStake(g.gamble, p.act, scrap);
     const won = subRng(p.seed, 'event-bet', p.act, step).next() < g.gamble.chance;
     scrap += won ? stake : -stake;
     said.push(won ? `won ${stake} scrap` : `lost ${stake} scrap`);
+    if (won && g.gamble.win?.extraPicks) { wonPicks = g.gamble.win.extraPicks; said.push(`+${wonPicks} pick`); }
+    if (won && g.gamble.win?.maxPip) { for (let k = 0; k < g.gamble.win.maxPip; k++) health = rest(health, 'fortify', p.mods); said.push(`+${g.gamble.win.maxPip} max health`); }
   }
   if (g.heal) { health = { ...health, pips: Math.min(health.maxPips, health.pips + g.heal) }; said.push(`+${g.heal} health`); }
   if (g.healFull) { health = { ...health, pips: health.maxPips }; said.push('healed to full'); }
@@ -436,7 +447,7 @@ export function chooseEvent(p: RunProgress, i: number): RunProgress {
     ? 'You walk away' : said.join(', ');
   let q: RunProgress = {
     ...p, health, scrap: Math.max(0, scrap), curses, event: null, eventResult: `${ev.title}: ${result}`,
-    extraPicks: p.extraPicks + (g.extraPicks ?? 0), rerolls: p.rerolls + (g.rerolls ?? 0),
+    extraPicks: p.extraPicks + (g.extraPicks ?? 0) + wonPicks, rerolls: p.rerolls + (g.rerolls ?? 0),
   };
   if (curses !== p.curses) q = refold(q, q.perks);
   if (g.draft) return openDraft(q, g.draft === 'common' ? null : g.draft, `event-${ev.id}`);

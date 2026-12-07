@@ -37,7 +37,7 @@ export function tickCurses(list: readonly ActiveCurse[]): ActiveCurse[] {
   return list.map((c) => ({ ...c, rooms: c.rooms - 1 })).filter((c) => c.rooms > 0);
 }
 
-/** "Dull Rounds (2 rooms) · Jitters (1 room)" for the HUD, or '' with none. */
+/** The trade spelled out for the HUD and the map while it lasts: "MARKED +20% ENEMIES · 3 FIGHTS" (joined by " · "), or '' with none. */
 export function curseLine(list: readonly ActiveCurse[]): string {
-  return list.map((c) => `${CURSES[c.id].name} (${c.rooms} room${c.rooms === 1 ? '' : 's'})`).join(' · ');
+  return list.map((c) => `${CURSES[c.id].name.toUpperCase()} ${CURSES[c.id].blurb} · ${c.rooms} FIGHT${c.rooms === 1 ? '' : 'S'}`).join(' · ');
 }

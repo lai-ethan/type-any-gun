@@ -68,7 +68,7 @@ describe('the second step is a step up, not a wall', () => {
     expect(t(1, 1)).toBeGreaterThan(t(1, 0));
     expect(t(1, 1)).toBeLessThan(t(1, 2));
     expect(t(1, 1, 'challenge')).toBeLessThanOrEqual(SECOND_ROOM_THREAT);
-    expect(t(2, 1)).toBe(22);
+    expect(t(2, 1)).toBe(18);
     expect(t(2, 0)).toBeLessThan(t(2, 1));
     expect(t(2, 1)).toBeLessThan(t(2, 2));
   });
@@ -82,11 +82,11 @@ describe('boss hp', () => {
 
   it('climbs about ×1.5 from act I to II and ×1.3 from II to III (it was ×4.5 and ×2.5, then ×2.2 and ×1.8, then ×1.9 and ×1.7 before the boss damage cap)', () => {
     const [a, b, c] = ACTS.map((act) => bossHp(act));
-    // Act I's Warden is the gentle first boss: ×0.75 hp and act I's ×0.85 enemy hp on the old 2250.
-    expect(a).toBeCloseTo(2250 * 0.75 * 0.85, 3);
-    expect(b! / a!).toBeGreaterThan(1.4 / (0.75 * 0.85));
-    // Acts II and III's bosses demand more than they did (the decent bot won too often): about ×1.75 from I to II.
-    expect(b! / a!).toBeLessThan(1.8 / (0.75 * 0.85));
+    // Act I's Warden is the gentle first boss: ×0.62 hp (a novice's fight about 35 s) and act I's ×0.85 enemy hp on the old 2250.
+    expect(a).toBeCloseTo(2250 * 0.62 * 0.85, 3);
+    expect(b! / a!).toBeGreaterThan(1.4 / (0.62 * 0.85));
+    // Acts II and III's bosses demand more than the Warden: about ×2.1 from I to II.
+    expect(b! / a!).toBeLessThan(1.8 / (0.62 * 0.85));
     expect(c! / b!).toBeGreaterThan(1.2);
     expect(c! / b!).toBeLessThan(1.4);
   });
@@ -112,7 +112,7 @@ describe('no cliff at act III, a gentle act I', () => {
     expect(t(3, 0)).toBeLessThan(36);
     expect(t(3, 0)).toBeLessThanOrEqual(t(2, 4) * 1.3);
     expect(t(3, 1)).toBeGreaterThan(t(3, 0));
-    expect(t(3, 2)).toBe(32);
+    expect(t(3, 2)).toBe(29);
   });
   it("act I climbs gently: rooms 1 and 2 small, then the plain slope, never a step down", () => {
     expect(t(1, 0)).toBeLessThan(t(1, 2));
