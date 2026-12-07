@@ -380,6 +380,32 @@ const disc: ShotModel = {
   ],
 };
 
+/** A black hole: a pitch-black ball inside a glowing purple ring of matter, spinning flat. */
+const blackHole: ShotModel = {
+  motion: 'spin', rate: 9, trail: '#8040ff',
+  parts: [
+    { s: 'ball', w: 0.9, h: 0.9, d: 0.9, c: '#050208' },
+    { s: 'ring', w: 1.5, h: 0.1, d: 1.5, c: '#a060ff', glow: true },
+    { s: 'ring', w: 1.15, h: 0.08, d: 1.15, c: '#ff9a40', glow: true },
+    { s: 'ring', w: 1.0, h: 0.06, d: 1.0, rx: 1.2, c: '#6030c0', glow: true },
+  ],
+};
+
+/** A circular saw blade: a steel disc with a ring of teeth and a hub, spinning flat. */
+const sawBlade: ShotModel = {
+  motion: 'spin', rate: 26, trail: '#c8ced6',
+  parts: [
+    { s: 'cyl', w: 1.3, h: 0.06, d: 1.3, c: '#b8c0ca' },
+    { s: 'ring', w: 0.86, h: 0.08, d: 0.86, c: '#8a929c' },
+    { s: 'cyl', w: 0.34, h: 0.1, d: 0.34, c: '#4a4f57' },
+    { s: 'cyl', w: 0.12, h: 0.12, d: 0.12, c: '#111111' },
+    ...Array.from({ length: 12 }, (_, i) => {
+      const a = (i / 12) * Math.PI * 2;
+      return { s: 'tet' as const, w: 0.2, h: 0.06, d: 0.2, x: Math.cos(a) * 0.7, z: Math.sin(a) * 0.7, ry: -a, c: '#e8ecf0' };
+    }),
+  ],
+};
+
 const bolt: ShotModel = {
   motion: 'face', rate: 2, trail: P,
   parts: [
@@ -651,7 +677,9 @@ export const SHOT_MODELS: Readonly<Record<string, { keys: readonly string[]; mod
   sword: { keys: ['sword', 'swords', 'knife', 'knives', 'dagger', 'blade', '🗡️', '🗡', '⚔️', '⚔', '🔪'], model: sword },
   shuriken: { keys: ['shuriken', 'shurikens', 'ninja star', 'throwing star'], model: shuriken },
   boomerang: { keys: ['boomerang', 'boomerangs', '🪃'], model: boomerang },
-  disc: { keys: ['disc', 'discs', 'disk', 'frisbee', 'cd', 'dvd', 'saw', 'sawblade', '💿', '📀', '🥏'], model: disc },
+  disc: { keys: ['disc', 'discs', 'disk', 'frisbee', 'cd', 'dvd', '💿', '📀', '🥏'], model: disc },
+  blackHole: { keys: ['black hole', 'black holes', 'blackhole', 'singularity', 'vortex', 'wormhole'], model: blackHole },
+  sawBlade: { keys: ['saw', 'sawblade', 'saw blade', 'buzzsaw', 'buzz saw', 'circular saw'], model: sawBlade },
   bolt: { keys: ['bolt', 'bolts', 'lightning', 'thunderbolt', 'thunder', 'zap', 'electric', '⚡'], model: bolt },
   cube: { keys: ['cube', 'cubes', 'dice', 'die', 'ice cube', 'block', 'blocks', '🧊', '🎲'], model: cube },
   gear: { keys: ['gear', 'gears', 'cog', 'cogs', '⚙️', '⚙'], model: gear },

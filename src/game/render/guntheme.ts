@@ -675,6 +675,13 @@ export function themeLayout(layout: GunLayout, family: GunFamily, grip: readonly
   }
   const ls = loadedSize(family);
   if (ls > 0) parts.push(part('ball', [ls, ls, ls], [muzzle[0], muzzle[1], muzzle[2] - ls * 0.35], 'main', [0, 0, 0], 'loaded'));
+  // A gun named only for the thing it fires ("a teddy bear", "my homework"): one of the things sits big on top, so
+  // the hand reads as that thing's launcher at a glance (the muzzle's own small one is easy to miss).
+  if (ls > 0 && theme.derived && !framed && !body && !melee && !holds && !theme.object && family !== 'thrown') {
+    const top = bodyBox(parts.filter((p) => p.role !== 'loaded'));
+    const big = Math.min(0.09, Math.max(0.07, (top.z1 - top.z0) * 0.3));
+    parts.push(part('ball', [big, big, big], [(top.x0 + top.x1) / 2, top.y1 + big * 0.55, top.z0 + (top.z1 - top.z0) * 0.5], 'main', [0, 0, 0], 'loaded'));
+  }
   // A live payload crawls over the body (bees on a hive).
   if ((theme.desc.alive || theme.desc.shape === 'creature') && !body && !holds) {
     const box = bodyBox(parts);
