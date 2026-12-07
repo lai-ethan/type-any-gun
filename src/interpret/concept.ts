@@ -553,7 +553,8 @@ async function mergeInner(text: string, opts: MatchOptions, plain: MatchDetail, 
   text = text.replace(/^\s*(?:new|new\s+gun|change|edit|update)\s*:\s*/i, '');
   const cut = withoutRename(text);
   // "piano dropped from the sky": how it arrives is the matcher's airstrike, not part of the thing.
-  const u = understand(cut.replace(SKY, ' '));
+  // A count of barrels ("2-barrel") is the frame's (frame.ts), never the thing the words are about.
+  const u = understand(cut.replace(SKY, ' ').replace(/\b(?:\d+|one|two|three|four|five|six|seven|eight|double|twin|triple|quad)[\s-]+barrel(?:l?ed|s)?\b/gi, ' '));
   if (u.plain || u.confidence < MIN_CONFIDENCE) return plain;
   const owned = ownedWords(u, plain, cut);
   // A body attack leads only when its verb alone means nothing to the matcher ("kick", not "dance").

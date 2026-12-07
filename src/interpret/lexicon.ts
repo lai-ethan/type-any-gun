@@ -826,9 +826,11 @@ export const LEXICON: LexiconEntry[] = [
     { look: { recoil: 'none' } })),
   emitter(['recoil', 'kick', 'kicks', 'kickback', 'strong recoil', 'huge recoil', 'big recoil', 'heavy recoil', 'brutal recoil'],
     { kick: 1 }, { look: { recoil: 'heavy' } }),
-  emitter(['cursed', 'unstable', 'risky', 'reckless', 'volatile', 'hurts me', 'hurts you', 'self damage', 'backfire', 'backfires',
-    'dangerous', 'blood magic', 'sacrifice', 'kamikaze', 'suicidal', 'glass cannon', 'double edged', 'costs health'], { selfDamage: 0.5 },
-  { look: DARK }),
+  // Only words that say the gun hurts its holder do (the owner: "cursed", "glass cannon" are a look, never a cost).
+  emitter(['hurts me', 'hurts you', 'self damage', 'backfire', 'backfires', 'blood magic', 'sacrifice', 'kamikaze', 'suicidal', 'double edged',
+    'costs health', 'costs me health', 'hurts the user', 'damages me'], { selfDamage: 0.5 }, { look: DARK }),
+  look(['glassy', 'see through', 'translucent'], colours('#c0e8f0', '#e8f8ff')),
+  look(['cursed', 'unstable', 'risky', 'reckless', 'dangerous'], DARK),
 
   // ── The player: buffs, health, movement ────────────────────────────────────
   // Said of the player ("makes me faster", "I can fly"): these read before the shot words they
@@ -862,7 +864,9 @@ export const LEXICON: LexiconEntry[] = [
   on(['extra life', 'extra lives', 'one up', '1 up', 'second life', 'second chance', 'revive', 'revives', 'respawn',
     'nine lives', 'cheat death', 'cheats death', 'phoenix', 'resurrect', 'resurrection', 'come back to life', 'undying'],
   'extraLife', 'onRoomStart'),
-  on(['invisible', 'invisibility', 'makes me invisible', 'me invisible', 'cloak', 'cloaking', 'cloaked', 'vanish', 'vanishes',
+  // "an invisible gun": the gun is hard to see, a look (the owner); the player turns invisible only when the words say so.
+  look(['invisible', 'see through gun', 'transparent'], { faint: 1 }),
+  on(['invisibility', 'makes me invisible', 'me invisible', 'i am invisible', 'im invisible', 'i turn invisible', 'makes you invisible', 'cloak', 'cloaking', 'cloaked', 'vanish', 'vanishes',
     'unseen', 'stealth mode', 'turn invisible', 'go invisible', 'predator cloak'], 'invisibility', 'always'),
   on(['makes me bigger', 'me bigger', 'makes me huge', 'me huge', 'makes me giant', 'me giant', 'i grow', 'grow me', 'grows me',
     'giant mode', 'mega mode', 'super size me', 'make me big', 'makes me big', 'me big', 'titan mode'], 'growSelf', 'always'),

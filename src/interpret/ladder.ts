@@ -135,10 +135,26 @@ function typoAllowed(w: string, cand: string, d: number): boolean {
   if (cand.length < 4 || cand[0] !== w[0]) return false;
   // A one-letter change is as often another real word ("unread"/"undead", "bolts"/"bots") as a typo:
   // only in longer words (a swap of neighbours always). Two edits only in long words that keep their ends.
+  // One vowel for another, or a doubled letter dropped, in a word that sounds the same ("poisen", "hamer") is a typo.
+  if (d === 1 && w.length >= 5 && skeleton(w) === skeleton(cand)) return true;
+  // One letter dropped from a longer word, its start kept ("goden" → golden, "sient" → silent).
+  if (d === 1 && w.length >= 5 && cand.length === w.length + 1 && w.slice(0, 2) === cand.slice(0, 2)) return true;
   if (d === 1 && w.length < 6 && !transposed(w, cand)) return false;
   if (d === 1 && cand.length === w.length && w.length < 7 && !transposed(w, cand)) return false;
-  if (d === 2 && (w.length < 8 || w.slice(0, 2) !== cand.slice(0, 2) || w.slice(-2) !== cand.slice(-2))) return false;
+  // Two edits: long words that keep their ends, or words of six letters or more that sound the same ("lanchur").
+  if (d === 2 && !((w.length >= 8 && w.slice(0, 2) === cand.slice(0, 2) && w.slice(-2) === cand.slice(-2))
+    || (w.length >= 6 && cand.length >= 6 && Math.abs(cand.length - w.length) <= 1 && w.at(-1) === cand.at(-1) && skeleton(w) === skeleton(cand)))) return false;
   return d <= 2;
+}
+
+/**
+ * How a word sounds, roughly: doubled letters once, "-ur"/"-or"/"-ar" said "-er", "-ey"/"-ie" said "-y", "ph" as
+ * "f", "ck" as "k", and its vowels after the first letter dropped ("lanchur", "launcher" → "lnchr").
+ */
+export function skeleton(w0: string): string {
+  let w = w0.toLowerCase().replace(/ph/g, 'f').replace(/ck/g, 'k').replace(/(.)\1+/g, '$1');
+  w = w.replace(/(?:ur|or|ar|re)$/, 'er').replace(/(?:ey|ie)$/, 'y');
+  return w[0] + w.slice(1).replace(/[aeiouy]/g, '');
 }
 
 /**
@@ -151,7 +167,7 @@ export function correctTypo(w: string, known: Iterable<string>, prefixes: readon
   for (const cand of weapons) {
     if (cand.length === w.length + 1 && cand[0] === w[0] && editDistance(w, cand, 1) === 1) return cand;
   }
-  const max = w.length >= 7 ? 2 : 1;
+  const max = w.length >= 6 ? 2 : 1;
   let best: string | undefined;
   let bestD = max + 1;
   for (const cand of known) {
@@ -159,10 +175,17 @@ export function correctTypo(w: string, known: Iterable<string>, prefixes: readon
     const d = editDistance(w, cand, max);
     if (!typoAllowed(w, cand, d)) continue;
     // At the same distance a swap of neighbours (the commonest typo) wins: "thonrs" is "thorns", not "thors".
-    const score = d * 2 - (transposed(w, cand) ? 1 : 0);
-    if (score < bestD * 2 - (best !== undefined && transposed(w, best) ? 1 : 0)) { bestD = d; best = cand; }
+    // And a word that sounds the same beats one that does not ("barning" is burning, not barking).
+    const sc = (c: string, k: number) => k * 4 - (transposed(w, c) ? 2 : 0) - (skeleton(w) === skeleton(c) ? 1 : 0);
+    if (best === undefined || sc(cand, d) < sc(best, bestD)) { bestD = d; best = cand; }
   }
   if (best !== undefined) return best;
+  // Said as it sounds ("lanchur" → launcher, "bazuka" → bazooka): the only known word that sounds the same.
+  if (w.length >= 5) {
+    const k = skeleton(w);
+    const same = [...new Set([...known].filter((c) => c.length >= 5 && c[0] === w[0] && c.at(-1) === w.at(-1) && Math.abs(c.length - w.length) <= 3 && skeleton(c) === k))];
+    if (same.length === 1) return same[0];
+  }
   for (const pre of prefixes) {
     if (w.length < 6 || w.length < pre.length || w[0] !== pre[0]) continue;
     if (editDistance(w.slice(0, pre.length), pre, 1) <= 1) return pre + w.slice(pre.length);

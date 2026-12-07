@@ -8,11 +8,12 @@ import { describe } from '../recipe/describe';
 import { lostIdeas, nameWithout } from './replaced';
 import { creatureSaid } from './creatures';
 import type { Budget } from '../balance/ledger';
-import { LASER_SHOTS, correctSpelling, knowsWord, matchDetailed, type Embedder, type MatchDetail, type SpellFix } from './matcher';
+import { LASER_SHOTS, correctSpelling, genericName, withoutRename, knowsWord, matchDetailed, type Embedder, type MatchDetail, type SpellFix } from './matcher';
 import { readBack, type ReadSpan } from './readback';
 import { EFFECT_FLIGHTS, unitSaid, unitsOf, wordsOf } from './trace';
 import type { StatKey } from './stats';
 import type { GunModel } from './model';
+import { canonCounts, composeFixes, type CountFix } from './numbers';
 import { mergeTags, parseTags, withDescriptions, type TagRead } from './tags';
 
 /**
@@ -290,7 +291,7 @@ export function toName(r: Recipe): string[] {
  * A reading of the spelt-right text said in the words as typed: each row's span moves back onto the typed text
  * (a misspelt word's row is its typed word, "shotgnu"), the budget's words likewise, and a note says each fix.
  */
-export function asTyped(o: Outcome, typed: string, fixes: readonly SpellFix[]): Outcome {
+export function asTyped(o: Outcome, typed: string, fixes: readonly (SpellFix | CountFix)[]): Outcome {
   // Offsets in the spelt text → offsets in the typed text.
   const segs: { s: number; e: number; ts: number; te: number }[] = [];
   let delta = 0;
@@ -310,16 +311,148 @@ export function asTyped(o: Outcome, typed: string, fixes: readonly SpellFix[]): 
     }
     return p + d;
   };
-  const readback = o.readback?.map((x) => {
+  const readback0 = o.readback?.map((x) => {
     const start = back(x.start, false);
     const end = Math.max(start, back(x.end, true));
     const text = typed.slice(start, end);
     return { ...x, start, end, text, ...(text !== x.text ? { read: x.text } : {}) };
   });
-  const swapWords = (s: string): string => fixes.reduce((a, f) => a.replace(new RegExp(`\\b${f.to}\\b`, 'i'), f.from), s);
-  const budget = o.budget ? { ...o.budget, items: o.budget.items.map((it) => ({ ...it, words: swapWords(it.words) })) } : undefined;
-  const notes = fixes.map((f) => `${f.from}: read as "${f.to}" (a typo)`);
+  // Rows a rewrite folded onto the same typed words: the one that says something stays.
+  const readback = readback0?.filter((x, i) => !readback0.some((y, j) => j !== i && y.start === x.start && y.end === x.end
+    && (x.status === 'filler' || /^PART OF\b/.test(x.became)) && !(y.status === 'filler' || /^PART OF\b/.test(y.became))));
+  const swapWords = (s: string): string => fixes.reduce((a, f) => a.replace(new RegExp(`\\b${f.to.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i'), f.from), s);
+  // A budget row of part of a rewritten count ("13" of "13-barrel") is the row of all of it ("thirteen barrel").
+  const whole = (s: string): string => fixes.find((f) => 'note' in f && f.note && f.to.toLowerCase().split(/[\s-]+/).includes(s.toLowerCase()))?.from ?? swapWords(s);
+  const items0 = o.budget ? o.budget.items.map((it) => ({ ...it, words: whole(it.words) })) : [];
+  // Two rows of the same words are one.
+  const items: typeof items0 = [];
+  for (const it of items0) {
+    const same = items.find((x) => x.words.toLowerCase() === it.words.toLowerCase() && !x.base && !it.base);
+    if (same) { same.cost += it.cost; same.share += it.share; } else items.push({ ...it });
+  }
+  const budget = o.budget ? { ...o.budget, items } : undefined;
+  const notes = fixes.filter((f) => !('repeat' in f)).map((f) => ('note' in f && f.note ? `${f.from}: read as ${f.note}` : `${f.from}: read as "${f.to}" (a typo)`));
   return { ...o, ...(readback ? { readback } : {}), ...(budget ? { budget } : {}), readNotes: [...notes, ...o.readNotes.filter((n) => !notes.includes(n))] };
+}
+
+/**
+ * A word typed again ("tiny tiny tiny"): one row over all of it that says how many times ("TINY ×3 · SMALLER SHOTS"),
+ * or that it was said already when it built nothing more.
+ */
+function sayRepeats(o0: Outcome, fixes: readonly CountFix[], typed: string): Outcome {
+  const o = sayMadeOf(o0, fixes);
+  const reps = fixes.filter((f) => f.repeat);
+  if (reps.length === 0 || !o.readback) return o;
+  let readback = o.readback.map((x) => ({ ...x }));
+  for (const f of reps) {
+    const word = f.to.replace(/^very\s+/, '').toUpperCase();
+    const over = readback.filter((x) => x.start >= f.start && x.end <= f.end);
+    const main = over.find((x) => x.status === 'applied' || x.status === 'guess') ?? over.find((x) => x.status !== 'filler') ?? over[0];
+    const tag = `${word} ×${f.repeat}`;
+    if (!main) {
+      readback.push({ text: typed.slice(f.start, f.end), start: f.start, end: f.end, status: 'merged', became: `${tag} · ALREADY SAID` });
+    } else {
+      main.start = f.start; main.end = f.end; main.text = typed.slice(f.start, f.end);
+      main.became = main.status === 'filler' || main.became === '' ? `${tag} · ALREADY SAID` : `${tag} · ${main.became}`;
+      if (main.status === 'filler') main.status = 'merged';
+    }
+    readback = readback.filter((x) => !(x !== main && x.start >= f.start && x.end <= f.end));
+  }
+  readback.sort((a, b) => a.start - b.start);
+  // The budget's row of the word is the row of all of it.
+  const budget = o.budget ? { ...o.budget, items: o.budget.items.map((it) => {
+    const f = reps.find((r) => [r.to, r.to.replace(/^very\s+/, '')].includes(it.words.toLowerCase()));
+    return f ? { ...it, words: typed.slice(f.start, f.end) } : it;
+  }) } : undefined;
+  return { ...o, readback, ...(budget ? { budget } : {}) };
+}
+
+/** Name words that only say "a gun". */
+const NAME_GENERIC = /^(?:gun|launcher|blaster|shooter|caller|thrower|spitter|lobber|weapon)$/i;
+/** Quality phrases that are never part of a name ("Never Reloads Laser"). */
+const NAME_QUALITY = /\b(?:never|always|no)\s+(?:reloads?|misses|stops|jams|runs\s+out)\b\s*/gi;
+/** Asking words and hedges never name a gun ("Somehow Shooter"). */
+const NAME_FILLER = /^(?:how|somehow|maybe|perhaps|probably|possibly|kind|sort|just|please|anyway)$/i;
+const titled = (w: string) => w.split(/[\s-]+/).map((x) => x.charAt(0).toUpperCase() + x.slice(1)).join(' ');
+
+/**
+ * The name keeps the head noun typed: the gun is named for its base word ("laser harpoon" → "Laser Harpoon",
+ * "a violin that shoots bees" → "Bee Violin") with at most two words before it, never a quality phrase
+ * ("Never Reloads"); a theme word ("monday") names a plain gun ("Monday Gun") and says it is a look only.
+ */
+function headName(o: Outcome, text: string, previous: Recipe | undefined): Outcome {
+  if (previous || !o.readback || withoutRename(text) !== text) return o;
+  let name = o.recipe.look.name.replace(NAME_QUALITY, '').split(' ').filter((w) => !NAME_FILLER.test(w)).join(' ').trim() || o.recipe.look.name;
+  const rows = [...o.readback].sort((a, b) => a.start - b.start);
+  const baseAt = rows.findIndex((x) => /^BASE GUN · /.test(x.became) || /THE GUN ITSELF/.test(x.became));
+  if (baseAt >= 0) {
+    const base = rows[baseAt]!;
+    const said = (base.read ?? base.text).toLowerCase().trim();
+    const head = said.split(/\s+/).at(-1)!.replace(/(?:(?<=[sxz]|ch|sh)es|s)$/, '');
+    const has = (w: string) => name.toLowerCase().split(/[\s-]+/).some((x) => x === w || x.replace(/s$/, '') === w);
+    // A maker's name ("glock") is named as the kind of gun it is (matcher.genericName).
+    const brand = genericName(titled(head)) !== titled(head);
+    if (head.length >= 3 && !has(head) && !brand && /^[a-z]+$/.test(head) && !/^(?:gun|guns|weapon|thing)$/.test(head)) {
+      const mods = name.split(' ').filter((w) => !NAME_GENERIC.test(w) && !/-Shaped$/i.test(w));
+      name = [...mods.slice(-2), titled(head)].join(' ');
+    }
+    // A weapon word before the gun's own ("laser harpoon") says how it looks, and names it.
+    const prev = rows[baseAt - 1];
+    if (prev && /^[A-Z]+ LOOK · LOOK ONLY$/.test(prev.became) && /^[\s-]*$/.test(text.slice(prev.end, base.start))) {
+      const w = titled((prev.read ?? prev.text).toLowerCase().trim());
+      if (!name.toLowerCase().includes(w.toLowerCase())) name = `${w} ${name}`.split(' ').slice(-4).join(' ');
+    }
+  }
+  // A gun that IS a thing is named for it, not for what it fires ("Frozen Trombone", "Twin Banjo").
+  const obj = o.recipe.look.object;
+  if (obj && !o.recipe.look.companion) {
+    const ws = name.split(' ');
+    if (ws.length > 2 && NAME_GENERIC.test(ws.at(-1)!) && ws.slice(0, -1).some((w) => obj.toLowerCase().split(' ').includes(w.toLowerCase()))) name = ws.slice(0, -1).join(' ');
+  }
+  if (!o.recipe.look.companion) name = name.replace(/\bCaller$/, 'Launcher');
+  let readback = o.readback;
+  // A theme ("monday", "regret"): a plain gun, the word its look only.
+  if (o.recipe.guess && baseAt < 0 && name.split(' ').length === 1 && !NAME_GENERIC.test(name)) {
+    name = `${name} Gun`;
+    readback = readback.map((x) => (/ LOOK \(guess\)$/.test(x.became) ? { ...x, became: x.became.replace(/ LOOK \(guess\)$/, ' · LOOK ONLY (guess)') } : x));
+  }
+  if (name === o.recipe.look.name && readback === o.readback) return o;
+  const recipe = { ...o.recipe, look: { ...o.recipe.look, name } };
+  return { ...o, readback, recipe: { ...recipe, description: describe(recipe) } };
+}
+
+/** "glass cannon": a cannon of glass, named and said as typed ("Glass Cannon", "GLASS LOOK · LOOK ONLY"). */
+function sayMadeOf(o: Outcome, fixes: readonly CountFix[]): Outcome {
+  const looks = fixes.filter((f) => f.look);
+  if (looks.length === 0) return o;
+  const word = looks[0]!.look!;
+  const cap = word.charAt(0).toUpperCase() + word.slice(1);
+  const name = o.recipe.look.name.replace(/\bTranslucent\b/, cap);
+  const readback = o.readback?.map((x) => (looks.some((f) => x.start === f.start && x.end === f.end) ? { ...x, status: 'applied' as const, became: `${word.toUpperCase()} LOOK · LOOK ONLY`, kind: 'look' as const } : x));
+  // Glass of its own never shatters or splits: only words that ask for it do.
+  const asked = (o.readback ?? []).some((x) => /shatter|split|shard|splinter|break/i.test(x.text));
+  const rules = asked ? o.recipe.rules : o.recipe.rules.filter((r) => r.effect.kind !== 'shatter' && r.effect.kind !== 'split');
+  const recipe = finish({ ...o.recipe, rules, look: { ...o.recipe.look, name } });
+  const said = asked ? readback : readback?.map((x) => ({ ...x, became: x.became.split(' · ').filter((p) => p !== 'SHATTER' && p !== 'SPLIT').join(' · ') }));
+  const budget = asked || !o.budget ? o.budget : { ...o.budget, items: o.budget.items.map((it) => ({ ...it, became: it.became.split(' · ').filter((p) => p !== 'SHATTER' && p !== 'SPLIT').join(' · ') })) };
+  return { ...o, recipe: { ...recipe, description: describe(recipe) }, ...(said ? { readback: said } : {}), ...(budget ? { budget } : {}) };
+}
+
+/**
+ * A pellet gun's barrels say how they fire with its pellets: "5 BARRELS · 8 PELLETS A PULL" (one pull fires all
+ * its pellets, from all its barrels), never a count the gun does not fire.
+ */
+function sayBarrels(o: Outcome): Outcome {
+  const e = o.recipe.emitter;
+  if (!o.readback || e.kind !== 'spread' || e.count < 2) return o;
+  const readback = o.readback.map((x) => {
+    const m = /^(\d+) BARRELS?(?: · SMALL CHANGE)?$/.exec(x.became);
+    if (!m) return x;
+    const head = x.became.replace(/ · SMALL CHANGE$/, '');
+    const drawn = o.recipe.look.barrels ?? Number(m[1]);
+    return { ...x, became: drawn < Number(m[1]) ? `${head} · ${drawn} MAX · ${e.count} PELLETS` : `${head} · ${e.count} PELLETS A PULL` };
+  });
+  return { ...o, readback };
 }
 
 async function run(input: unknown, previousInput: unknown, deps: InterpretDeps): Promise<Outcome> {
@@ -358,16 +491,20 @@ export async function interpret(text: string, previous: Recipe | undefined, deps
     const typed = cut(typeof text === 'string' ? text.trim() : '', MAX_TEXT);
     // Misspelt words are read as the words they stand for, everywhere (matcher.correctSpelling): a typo builds
     // exactly what its right spelling builds. The rows keep the words as typed.
-    const spelt = typed !== '' ? await correctSpelling(typed) : { text: typed, fixes: [] };
+    // Counts said any way ("quintuple barrel", "thirteen", "two-barrel") are read as the one form the reader
+    // reads exactly (numbers.ts), and a word typed again ("tiny tiny tiny") once, more strongly.
+    const counted = canonCounts(typed);
+    const spelt0 = counted.text !== '' ? await correctSpelling(counted.text) : { text: counted.text, fixes: [] };
+    const spelt = { text: spelt0.text, fixes: composeFixes(counted.fixes, spelt0.fixes) };
     result = await run(spelt.fixes.length > 0 ? spelt.text : text, previous, d);
     const t = spelt.text;
     if (t !== '') result = await withReadback(result, t, isObj(previous) ? finish(previous) : undefined, d);
     if (t !== '' && isObj(previous)) result = sayReplaced(result, t, finish(previous));
     if (t !== '') {
       const before = isObj(previous) ? finish(previous) : undefined;
-      result = sayTwin(sayLaser(sayUnits(sayVibe(sayObject(sayCreature(result), before)), before), t), t);
+      result = headName(sayBarrels(sayTwin(sayLaser(sayUnits(sayVibe(sayObject(sayCreature(result), before)), before), t), t)), t, before);
     }
-    if (spelt.fixes.length > 0) result = asTyped(result, typed, spelt.fixes);
+    if (spelt.fixes.length > 0) result = sayRepeats(asTyped(result, typed, spelt.fixes), counted.fixes, typed);
     delete result.detail;
   } catch {
     result = { recipe: finish(isObj(previous) ? previous : STARTER), via: 'matcher', coverage: 0, modelMs: null, unreadWords: [], readNotes: [] };

@@ -9,6 +9,7 @@
 // The held-back words are blanked (same length, so every other row keeps its place) and the text is read again,
 // so the gun, its name and its budget are what the kept words alone build. Pure apart from the reader it is given.
 
+import { canonCounts } from './numbers';
 import { normalize, type Recipe } from '../recipe/schema';
 import { describe } from '../recipe/describe';
 import type { InterpretResult } from './index';
@@ -102,19 +103,34 @@ export function powerfulIdeas(r: Recipe, rows: readonly ReadSpan[]): Idea[] {
 
 /** A shot count typed as a number and a noun ("5 barrels", "ten pellets", "3 cats"). */
 const NUM_WORDS: Readonly<Record<string, number>> = { two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12 };
-const COUNT_NOUNS = 'barrels?|shots?|pellets?|bullets?|projectiles?|arrows?|rockets?|missiles?|bolts?|nails?|darts?|grenades?|fireballs?|lasers?|orbs?|blades?|knives|spikes?|shells?';
+const COUNT_NOUNS = 'barrels?|shots?|rounds?|pellets?|bullets?|projectiles?|arrows?|rockets?|missiles?|bolts?|nails?|darts?|grenades?|fireballs?|lasers?|orbs?|blades?|knives|spikes?|shells?';
 
-/** The shot counts typed as "<number> <shot noun>" (the gun's own thing counts too: "5 cats"). */
+/** The shot counts typed as "<number> <shot noun>" (the gun's own thing counts too: "5 cats"), any way a count is said. */
 export function typedCounts(text: string, r: Recipe): { n: number; start: number; end: number; numEnd: number; noun: string }[] {
+  // Read on the counts said the one way (numbers.ts: "quintuple barrel" → "5-barrel"), placed back on the typed words.
+  const { text: canon, fixes } = canonCounts(text);
+  const back = (p: number, end: boolean): number => {
+    let d = 0;
+    for (const f of fixes) {
+      const cs = f.start + d, ce = cs + f.to.length;
+      if (p < cs) break;
+      if (p < ce || (p === ce && end)) return end ? f.end : f.start;
+      d += f.to.length - (f.end - f.start);
+    }
+    return p - d;
+  };
   const thing = r.projectile.thing ? `|${r.projectile.thing.replace(/[^a-z ]/gi, '')}s?` : '';
-  const re = new RegExp(`\\b(\\d+|${Object.keys(NUM_WORDS).join('|')})\\s+(?:[a-z]+\\s+)?(${COUNT_NOUNS}${thing})\\b`, 'gi');
+  const re = new RegExp(`\\b(\\d+|${Object.keys(NUM_WORDS).join('|')})[\\s-]+(?:[a-z]+\\s+)??(${COUNT_NOUNS}${thing})\\b`, 'gi');
   const out: { n: number; start: number; end: number; numEnd: number; noun: string }[] = [];
-  for (const m of text.matchAll(re)) {
+  for (const m of canon.matchAll(re)) {
     const n = /^\d+$/.test(m[1]!) ? Number(m[1]) : NUM_WORDS[m[1]!.toLowerCase()]!;
-    if (n < 2 || n > 20) continue;
+    if (n < 2 || n > 100) continue;
     // "a revolver with 6 shots", "holds 8 rounds": what it holds (a magazine), not what it fires at once.
-    if (/^(?:shots?|rounds?|bullets?|shells?)$/i.test(m[2]!) && /\b(?:with|holds?|holding)\s+(?:an?\s+)?$/i.test(text.slice(0, m.index!))) continue;
-    out.push({ n, start: m.index!, end: m.index! + m[0].length, numEnd: m.index! + m[1]!.length, noun: m[2]!.toUpperCase() });
+    if (/^(?:shots?|rounds?|bullets?|shells?)$/i.test(m[2]!) && /\b(?:with|holds?|holding)\s+(?:an?\s+)?$/i.test(canon.slice(0, m.index!))) continue;
+    const start = back(m.index!, false);
+    const end = back(m.index! + m[0].length, true);
+    const numEnd = Math.max(start + 1, back(m.index! + m[1]!.length, true));
+    out.push({ n, start, end, numEnd, noun: /^barrel/i.test(m[2]!) ? 'BARRELS' : m[2]!.toUpperCase() });
   }
   return out;
 }
@@ -129,7 +145,7 @@ function accountCounts(text: string, capped: StartCapped): StartCapped {
   let readback = [...(result.readback ?? [])];
   for (const c of typedCounts(text, result.recipe)) {
     const over = readback.filter((s) => s.start < c.end && c.start < s.end);
-    if (over.some((s) => /^LATER\b|SHOTS \d|×\d/i.test(s.became))) continue;
+    if (over.some((s) => /^LATER\b|SHOTS \d|×\d|PELLETS A PULL/i.test(s.became))) continue;
     if (held.some((h) => h.count !== undefined && h.count >= c.n)) continue;
     const numSpan = readback.find((s) => s.start <= c.start && c.numEnd <= s.end);
     if (count >= c.n) {
@@ -148,6 +164,18 @@ function accountCounts(text: string, capped: StartCapped): StartCapped {
     }
   }
   return held === capped.held && readback.every((s, i) => s === capped.result.readback?.[i]) ? capped : { result: { ...result, readback }, held };
+}
+
+/**
+ * A held idea's LATER row names the typed word that asked for it when its effect does not ("LATER · DRAGON · BURN",
+ * "LATER · TELEPORTING · BLINK"; "LATER · HOMING" names itself).
+ */
+export function laterRow(text: string, rows: readonly { start: number; end: number }[], say: string): string {
+  const first = [...rows].sort((a, b) => a.start - b.start)[0];
+  const words = first ? text.slice(first.start, first.end).toUpperCase().replace(/[^\p{L}\p{N}\s-]/gu, '').trim().split(/\s+/).filter(Boolean) : [];
+  const SAY = say.toUpperCase();
+  const named = words.length === 0 || words.some((w) => SAY.includes(/^\d+$/.test(w) ? w : w.slice(0, Math.min(4, w.length))));
+  return named ? `LATER · ${say}` : `LATER · ${words.slice(0, 2).join(' ')} · ${say}`;
 }
 
 /** An idea as a held-back idea: its words (all its rows, in order) and how it is said. */
@@ -216,6 +244,9 @@ async function capIdeas(text: string, result: InterpretResult, reread: (t: strin
   let blanked = text;
   for (const i of heldIdeas) for (const r of i.rows) blanked = blanked.slice(0, r.start) + ' '.repeat(r.end - r.start) + blanked.slice(r.end);
   let next = heldIdeas.length > 0 ? await reread(blanked) : result;
+  // The reader reads the text trimmed: a held first word moves every row; they go back to their typed place.
+  const lead = heldIdeas.length > 0 ? blanked.length - blanked.trimStart().length : 0;
+  if (lead > 0 && next.readback) next = { ...next, readback: next.readback.map((s) => ({ ...s, start: s.start + lead, end: s.end + lead })) };
   const base = Math.min(...[kept, ...heldIdeas].map((i) => i?.count?.from ?? Infinity), next.recipe.emitter.count);
   let recipe = held.length > 0 ? without(next.recipe, held, Number.isFinite(base) ? base : 1) : next.recipe;
   // The held ideas' own rows are said LATER; every other row (the weapon between them, say) keeps its place.
@@ -224,6 +255,15 @@ async function capIdeas(text: string, result: InterpretResult, reread: (t: strin
   // at them ("taped together" → a blast), and that guess is not what the player typed.
   const unbuilt = (s: ReadSpan) => rows.find((r) => r.status === 'unknown' && r.start === s.start && r.end === s.end);
   let readback = (next.readback ?? []).filter((s) => !heldRow(s)).map((s) => unbuilt(s) ?? s);
+  // A word kept unbuilt has no priced row either (never both built and NOT BUILT).
+  const unbuiltWords = new Set(readback.filter((s) => s.status === 'unknown').map((s) => s.text.toLowerCase()));
+  if (unbuiltWords.size > 0 && next.budget) {
+    const drop = next.budget.items.filter((it) => !it.base && unbuiltWords.has(it.words.toLowerCase()));
+    if (drop.length > 0) {
+      const freed = drop.reduce((a, it) => a + it.cost, 0);
+      next = { ...next, budget: { ...next.budget, spent: next.budget.spent - freed, items: next.budget.items.filter((it) => !drop.includes(it)) } };
+    }
+  }
   // A multi-shot kept as the one extra: at most startShotCap shots now, the rest later.
   if (overCap) {
     const cap = startShotCap(overCap.from);
@@ -246,12 +286,14 @@ async function capIdeas(text: string, result: InterpretResult, reread: (t: strin
         return row;
       });
     }
+    // Rows that cover the very same words are one.
+    readback = readback.filter((s, i) => !(/^PART OF\b/.test(s.became) && readback.some((o, j) => j !== i && o.start === s.start && o.end === s.end && !/^PART OF\b/.test(o.became))));
     // The budget's rows say the same (a row for "fires + shots" read from the words as typed).
     if (next.budget) next = { ...next, budget: { ...next.budget, items: next.budget.items.map(capSaid) } };
-    held.unshift({ text: kept!.rows.slice().sort((a, b) => a.start - b.start).map((r) => text.slice(r.start, r.end)).join(' '), say: `×${overCap.to} SHOTS`, units: [], count: overCap.to });
+    held.unshift({ text: [...new Set(kept!.rows.slice().sort((a, b) => a.start - b.start).map((r) => text.slice(r.start, r.end)))].join(' '), say: `×${overCap.to} SHOTS`, units: [], count: overCap.to });
   }
   const later: ReadSpan[] = heldIdeas.flatMap((i, k) => i.rows.map((r) => ({
-    text: text.slice(r.start, r.end), start: r.start, end: r.end, status: 'merged' as const, became: `LATER · ${held[k + (overCap ? 1 : 0)]!.say}`,
+    text: text.slice(r.start, r.end), start: r.start, end: r.end, status: 'merged' as const, became: laterRow(text, [r], held[k + (overCap ? 1 : 0)]!.say),
   })));
   readback = [...readback, ...later].sort((a, b) => a.start - b.start);
   next = { ...next, recipe: { ...recipe, description: describe(recipe) }, readback };

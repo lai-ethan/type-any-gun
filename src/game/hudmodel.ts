@@ -660,7 +660,9 @@ function ideaNotes(spans: readonly ReadSpan[], sentence: BudgetPanel['sentence']
     if ((s.status !== 'applied' && s.status !== 'guess') || priced.has(s.text.toLowerCase()) || quietSaid(s.became) || /^BASE GUN\b/.test(s.became)) continue;
     if (out.some((n) => n.words.toLowerCase().split(/\s+/).includes(s.text.toLowerCase()))) continue;
     // The same idea said by another row already shown ("fires" beside "5 shots", "cats" beside a held "5 cats").
-    if (/\bLATER\b/i.test(s.became) || spans.some((o) => o !== s && (o.became === s.became || /^LATER\b/i.test(o.became)) && (priced.has(o.text.toLowerCase()) || /^LATER\b/i.test(o.became))
+    // A look word is its own idea, whatever is beside it ("teleporting wooden": the wood is still said).
+    const look = /\b(?:LOOK|COLOUR|FINISH|PAINT|HARD TO SEE|BARRELS?|SHOT)\b/.test(s.became.toUpperCase());
+    if (/\bLATER\b/i.test(s.became) || spans.some((o) => o !== s && (o.became === s.became || (/^LATER\b/i.test(o.became) && !look)) && (priced.has(o.text.toLowerCase()) || /^LATER\b/i.test(o.became))
       && (o.became === s.became || Math.abs(o.start - s.end) <= 1 || Math.abs(s.start - o.end) <= 1))) continue;
     add(s.text, freeSaid(s.text, s.became, after));
   }
@@ -672,7 +674,7 @@ export function freeSaid(words: string, became: string, r?: Recipe | null): stri
   const up = became.toUpperCase().replace(/ \(GUESS\)$/, '');
   const did = /^RECOIL [\d.]+ → 0$/.test(up) || /^RECOIL .* → 0\b/.test(up) ? 'STEADY' : didSaid(up, r, words);
   const w = words.toUpperCase().replace(/\s+/g, ' ').trim();
-  return did === '' || did === w ? w : `${w} · ${did}`;
+  return did === '' || did === w ? w : did.startsWith(`${w} `) && /\d/.test(w) ? did : `${w} · ${did}`;
 }
 
 /**

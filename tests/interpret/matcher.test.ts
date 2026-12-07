@@ -105,9 +105,10 @@ describe('matchRecipe: archetypes', () => {
     expect(kinds(grenade)).toContain('explode');
   });
 
-  it('the first weapon noun wins', async () => {
-    expect((await matchRecipe('a laser shotgun')).emitter.kind).toBe('beam');
-    expect((await matchRecipe('a shotgun laser')).emitter.kind).toBe('spread');
+  it('the head noun wins: the last of weapon nouns side by side ("laser shotgun" is a shotgun), else the first', async () => {
+    expect((await matchRecipe('a laser shotgun')).emitter.kind).toBe('spread');
+    expect((await matchRecipe('a shotgun laser')).emitter.kind).toBe('beam');
+    expect((await matchRecipe('a shotgun that shoots lasers')).emitter.kind).toBe('spread');
   });
 });
 

@@ -73,24 +73,24 @@ describe('rung 5: a guess by subject', () => {
     expect(subjectOf(['zesty', 'pistol'])).toBe('shot');
   });
 
-  it('an unknown word does something, the same thing every time, and is noted as a guess', async () => {
+  it('a real word no gun idea reads ("zesty") adds no effect nobody asked for, the same every time (the owner)', async () => {
     const a = await matchDetailed('a zesty pistol');
     const b = await matchDetailed('a zesty pistol');
     expect(a.recipe).toEqual(b.recipe);
     const plain = await matchRecipe('a pistol');
-    expect(a.recipe.rules.length + a.recipe.projectile.flight.length).toBeGreaterThan(plain.rules.length + plain.projectile.flight.length);
-    expect(a.readNotes.some((n) => n.startsWith('zesty →') && n.endsWith('(guess)'))).toBe(true);
+    expect(a.recipe.rules).toEqual(plain.rules);
+    expect(a.recipe.projectile.flight).toEqual(plain.projectile.flight);
+    expect(a.readNotes.some((n) => n.endsWith('(guess)'))).toBe(false);
     expect(a.unreadWords).toEqual([]);
-    // A guess is not a read: coverage stays low so the model, when loaded, is asked.
+    // Not read: coverage stays low so the model, when loaded, is asked.
     expect(a.coverage).toBeLessThan(0.8);
   });
 
-  it('a player clause gets a player idea, an enemy clause an enemy idea', async () => {
+  it('a player or enemy clause of a word nothing reads adds nothing', async () => {
     const player = await matchRecipe('a pistol that makes me zesty');
     const enemy = await matchRecipe('a pistol that makes enemies zesty');
-    const playerKinds = new Set(['speedBoost', 'jumpBoost', 'glide', 'shield', 'heal', 'invisibility', 'armor', 'maxPipUp', 'thorns', 'luck', 'dropPickup', 'blink', 'lowGravitySelf']);
-    expect(kinds(player).some((k) => playerKinds.has(k))).toBe(true);
-    expect(kinds(enemy).length).toBeGreaterThan(0);
+    expect(kinds(player)).toEqual([]);
+    expect(kinds(enemy)).toEqual([]);
   });
 
   it('a clause\'s unread words make one guess, not one each', async () => {
@@ -133,9 +133,9 @@ describe('the model reads what the matcher would only guess', () => {
   const tags: TagRead = { emitter: 'none', flights: [], rules: [{ when: 'onHit', do: 'freeze' }], child: 'none', power: 3, rate: 3, size: 3, speed: 3, name: '', emoji: '', color: '' };
   const model: GunModel = { ready: true, generate: async () => tags };
 
-  it('with tags, the guess is gone and the note says so', async () => {
+  it('with tags, the model reads what the matcher left unread, and the note says so', async () => {
     const guessed = await interpret('a zesty pistol', undefined, {});
-    expect(guessed.readNotes.some((n) => n.endsWith('(guess)'))).toBe(true);
+    expect(guessed.readNotes.some((n) => n.endsWith('(guess)'))).toBe(false);
     const res = await interpret('a zesty pistol', undefined, { model });
     expect(res.via).toBe('model');
     expect(res.readNotes).toContain('the rest read by the model');

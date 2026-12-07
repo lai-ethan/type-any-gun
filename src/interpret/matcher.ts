@@ -17,7 +17,7 @@ import {
   AIRSTRIKE, AIRSTRIKE_SHELLS, ARCHETYPES, DESPERATE, GLYPHS, GUN_WORDS, LEXICON, ORBIT, THEME_GLYPHS, THEME_LOOKS, WALLS, fx,
   type LexiconEntry,
 } from './lexicon';
-import { SYNONYMS, buildIndex, correctTypo, guessFor, readWord, stems } from './ladder';
+import { SYNONYMS, buildIndex, correctTypo, editDistance, guessFor, readWord, stems } from './ladder';
 import { CLASS_BOUNDS } from '../balance/classes';
 import { EFFECT_ADJ, NAMER_WORDS, shortName, singular, type NameParts } from './name';
 import { applyStats, readStats, type StatChange } from './stats';
@@ -439,7 +439,15 @@ const KNOWN_WORDS: ReadonlySet<string> = new Set([
 ]);
 const KNOWN_PREFIXES: readonly string[] = [...ARCHETYPES, ...LEXICON].flatMap((e) => e.phrases).filter((p) => p.endsWith('*')).map((p) => p.slice(0, -1));
 /** Typo candidates: known words of four letters or more, weapon words first (a near tie goes to the weapon). */
-const TYPO_TARGETS: readonly string[] = [...new Set([...ARCHETYPES.flatMap((e) => e.phrases.flatMap((p) => p.split(' '))), ...GUN_WORDS, ...KNOWN_WORDS])]
+/** Things players type most that are read by the knowledge base, not the lexicon: a typo of one is the thing. */
+const COMMON_THINGS = ('toaster trombone umbrella pumpkin octopus cactus banana spider guitar violin trumpet anvil harpoon ukulele banjo '
+  + 'hammer piano pizza penguin shark dragon skeleton lollipop chicken tornado rubber teapot kettle shovel frying pan sausage burger '
+  + 'pineapple watermelon carrot potato tomato pickle cupcake donut cookie pancake waffle balloon trumpet saxophone tuba drum cymbal '
+  + 'toilet plunger bucket barrel bottle bubble rainbow lightning thunder volcano meteor comet planet galaxy unicorn dinosaur giraffe '
+  + 'elephant monkey squirrel hamster rabbit turtle snake lizard parrot pigeon flamingo octopus jellyfish lobster crab whale dolphin '
+  + 'golden silver purple orange yellow').split(' ');
+const TYPO_TARGETS: readonly string[] = [...new Set([...ARCHETYPES.flatMap((e) => e.phrases.flatMap((p) => p.split(' '))), ...GUN_WORDS, ...KNOWN_WORDS,
+  ...Object.keys(GLYPHS).filter((k) => /^[a-z]+$/.test(k)), ...COMMON_THINGS])]
   .filter((w) => w.length >= 4 && !/\d/.test(w) && !w.endsWith('*'));
 /** One-word weapon nouns of five letters or more: a dropped letter in one is a typo ("pistl"). */
 const WEAPON_NOUNS: ReadonlySet<string> = new Set(ARCHETYPES.flatMap((e) => e.phrases).filter((p) => !p.includes(' ') && !p.endsWith('*') && p.length >= 5));
@@ -450,11 +458,14 @@ const WEAPON_NOUNS: ReadonlySet<string> = new Set(ARCHETYPES.flatMap((e) => e.ph
 let realWord: (w: string) => boolean = () => false;
 /** A real thing (a noun the knowledge base knows): the concept engine reads what it is; the matcher never guesses at it. */
 let realNoun: (w: string) => boolean = () => false;
+/** A word the knowledge base knows as a noun at all (also when it is a verb or an adjective too). */
+let anyNoun: (w: string) => boolean = () => false;
 let realWords: Promise<void> | undefined;
 async function loadRealWords(): Promise<void> {
   realWords ??= Promise.all([import('./concepts/knowledge'), loadWords()]).then(([k]) => {
     realWord = (w) => (['n', 'a', 'v', 'w'] as const).some((p) => k.lookup(w, p) !== undefined);
     realNoun = (w) => k.lookup(w, 'n') !== undefined && k.lookup(w, 'a') === undefined && k.lookup(w, 'v') === undefined;
+    anyNoun = (w) => k.lookup(w, 'n') !== undefined;
   }).catch(() => {});
   await realWords;
 }
@@ -706,6 +717,11 @@ function nameParts(raw: string[], archetype: Hit | undefined, child: Reading['no
   };
 }
 
+/** Weapon words that say how a thing is fired ("shuriken launcher", "laser gun"). */
+const DELIVERY_WORDS = /^(?:launchers?|guns?|cannons?|blasters?|throwers?|shooters?|lobbers?|spitters?)$/;
+/** A fresh gun (no previous gun to edit). */
+const fresh0 = (previous: Recipe | undefined): boolean => previous === undefined;
+
 /** Fresh gun or, with `previous`, a changed one. Never throws. */
 export async function matchRecipe(text: string, opts: MatchOptions = {}): Promise<Recipe> {
   return (await matchDetailed(text, opts)).recipe;
@@ -750,6 +766,14 @@ export function knowsWord(t: string): boolean {
   return knownWord(t.toLowerCase());
 }
 
+/** True when `b` is `a` with two neighbouring letters swapped. */
+function swappedPair(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  const d: number[] = [];
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) d.push(i);
+  return d.length === 2 && d[1] === d[0]! + 1 && a[d[0]!] === b[d[1]!] && a[d[1]!] === b[d[0]!];
+}
+
 /** A misspelt word and what it was read as, at its place in the typed text. */
 export interface SpellFix { start: number; end: number; from: string; to: string }
 
@@ -762,7 +786,9 @@ export async function correctSpelling(text: string): Promise<{ text: string; fix
   if (typeof text !== 'string' || text.trim() === '') return { text, fixes: [] };
   await loadRealWords();
   const fixes: SpellFix[] = [];
-  const words = [...text.matchAll(/[\p{L}]+/gu)];
+  // A name the player gives ("call it Big Bertha") is theirs, spelt as typed.
+  const named = RENAME_RE.exec(text);
+  const words = [...text.matchAll(/[\p{L}]+/gu)].filter((m) => !named || m.index! < named.index || m.index! >= named.index + named[0].length);
   let out = '';
   let at = 0;
   for (let k = 0; k < words.length; k++) {
@@ -786,6 +812,9 @@ export async function correctSpelling(text: string): Promise<{ text: string; fix
       const near = TYPO_TARGETS.filter((c) => c.length === w.length + 1 && c[0] === w[0] && [...c].some((_, i) => c.slice(0, i) + c.slice(i + 1) === w));
       if (near.length === 1) to = near[0];
     }
+    // A word the word list holds ("garden") is only taken for a one-letter slip of another, never a guess by sound.
+    if (to !== undefined && to !== w && inWordList(w) && w.length >= 5 && !(editDistance(w, to, 2) === 1
+      && (swappedPair(w, to) || (w.length >= 6 && (w.length !== to.length || w.length >= 7))))) to = undefined;
     // "an d": the split "and".
     if (to === undefined && w === 'd' && words[k - 1]?.[0].toLowerCase() === 'an') to = 'and';
     if (to === undefined || to === w) continue;
@@ -926,8 +955,10 @@ export const LASER_SHOTS = /\b(?:laser|lazer|lasor|lazor)s?[\s-]+(?:bullets?|rou
  * "a revolver with laser bullets": on a gun that is not a laser, the shots look like laser bolts (thin, glowing,
  * sparking). Look only: how the gun fires stays its own.
  */
+/** "laser pistol", "laser harpoon": a laser word before the weapon that is the gun. */
+const LASER_BEFORE = /\b(?:laser|lazer)\s+(?=(?:pistols?|revolvers?|rifles?|shotguns?|smgs?|snipers?|miniguns?|crossbows?|bows?|harpoons?|cannons?|uzis?|magnums?|blasters?|launchers?)\b)/i;
 function laserLook(text: string, r: Recipe): Recipe {
-  if (!LASER_SHOTS.test(text) || r.emitter.kind === 'beam' || r.emitter.kind === 'melee') return r;
+  if (!(LASER_SHOTS.test(text) || LASER_BEFORE.test(text)) || r.emitter.kind === 'beam' || r.emitter.kind === 'melee') return r;
   const p = r.projectile;
   return { ...r, projectile: { ...p, shape: 'shard', glyph: '', model: undefined, size: Math.min(p.size, 0.1) },
     look: { ...r.look, glow: 1, trail: 'spark', impact: r.look.impact ?? 'zap' } };
@@ -1542,12 +1573,15 @@ async function matchAt(fullText: string, depth: number, previous: Recipe | undef
       // A real word the lexicon does not read is the concept engine's to read (what it is), never a guessed part.
       const at = raw.indexOf(c.tok.t);
       const inPair = (at > 0 && realWord(`${raw[at - 1]} ${c.tok.t}`)) || (at >= 0 && at + 1 < raw.length && realWord(`${c.tok.t} ${raw[at + 1]}`));
+      // The owner: a word that is no gun idea ("long", "somehow", "thirteen") never adds an effect nobody asked for.
       if (realNoun(c.tok.t) || inPair || isQuantityWord(c.tok.t)) {
         const seg = segments[c.seg]!;
         seg.used[seg.toks.findIndex((t) => t.i === c.tok.i)] = true;
         notes.push(`'${c.tok.t}' kept for flavour only`);
         continue;
       }
+      // Any other real word is left unread (the concept engine and the readback say what it is), never guessed.
+      if (!anyNoun(c.tok.t) && (realWord(c.tok.t) || inWordList(c.tok.t))) continue;
       bySeg.set(c.seg, [...(bySeg.get(c.seg) ?? []), c]);
     }
     for (const [s, words] of bySeg) {
@@ -1585,11 +1619,18 @@ async function matchAt(fullText: string, depth: number, previous: Recipe | undef
   // A new weapon noun in an edit replaces how the gun fires and its shot's numbers (a shotgun made a minigun
   // fires one bullet at a time, not eight); the gun keeps its rules, flights and look.
   const live = hits.filter((h) => !h.negated);
-  const archetype = live.find((h) => h.archetype);
-  const kinded = (h: Hit): boolean => !h.archetype && h.entry.apply.emitter?.kind !== undefined;
   // How the gun fires: a firing mode ("charged", "burst fire") always; otherwise, with no weapon noun, what
   // the gun shoots ("a sword that shoots beams") before any other word.
   const inObject = (h: Hit): boolean => shotObject?.toks.some((t) => t.i === h.at) ?? false;
+  // The head noun is the gun ("laser harpoon" is a harpoon, "pistol shotgun" a shotgun): the last weapon noun of
+  // the first clause that names one, unless it is what the gun fires ("a shotgun that shoots lasers").
+  const named0 = live.filter((h) => h.archetype && !inObject(h)).sort((a, b) => a.at - b.at);
+  let head0 = named0[0];
+  // Only a run of weapon nouns side by side ("laser harpoon"), never one later in the sentence ("a revolver with lasers").
+  // A launcher word after a weapon noun ("shuriken launcher") fires it: the weapon noun before stays the gun.
+  if (fresh0(previous)) for (const h of named0.slice(1)) if (head0 && h.at === head0.at + head0.len && !DELIVERY_WORDS.test(raw.slice(h.at, h.at + h.len).join(' '))) head0 = h;
+  const archetype = head0 ?? live.find((h) => h.archetype);
+  const kinded = (h: Hit): boolean => !h.archetype && h.entry.apply.emitter?.kind !== undefined;
   // A melee weapon named as what is shot ("shoots swords") is a shot, not a swing.
   const swingsAsShot = (h: Hit): boolean => h.entry.apply.emitter?.kind === 'melee' && inObject(h);
   const kindHit = live.find((h) => kinded(h) && h.entry.mode)

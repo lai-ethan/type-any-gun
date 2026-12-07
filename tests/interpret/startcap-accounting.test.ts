@@ -43,7 +43,7 @@ describe('the start gun accounts for every typed idea', () => {
       }
       // Every held idea is said: its own LATER row, or a capped count's "NOW · MORE LATER".
       for (const h of held) {
-        const shown = panel.later.includes(`LATER · ${h.say}`) || [...panel.items.map((i) => i.said), ...panel.notes.map((n) => n.said)].some((s) => /(?:MORE|×\d+) LATER/.test(s));
+        const shown = panel.later.some((l) => l === `LATER · ${h.say}` || (l.startsWith('LATER · ') && l.endsWith(` · ${h.say}`))) || [...panel.items.map((i) => i.said), ...panel.notes.map((n) => n.said)].some((s) => /(?:MORE|×\d+) LATER/.test(s));
         if (!shown) bad.push(`${t} · held ${h.say} not shown`);
       }
     }
@@ -54,7 +54,8 @@ describe('the start gun accounts for every typed idea', () => {
     const t = 'homing teleport shotgun that freezes with 5 barrels';
     const { result, held } = await capStartGun(t, await read(t), read);
     const panel = budgetPanel(result, t, null, result.recipe)!;
-    expect(panel.notes.map((n) => n.said)).toContain(`5 BARRELS · ALREADY ×${result.recipe.emitter.count}`);
+    // A pellet gun's barrels say its pellets: one pull fires them all, from all its barrels.
+    expect(panel.notes.map((n) => n.said)).toContain(`5 BARRELS · ${result.recipe.emitter.count} PELLETS A PULL`);
     expect(held.map((h) => h.say)).toEqual(['BLINK', 'FREEZE']);
   });
 

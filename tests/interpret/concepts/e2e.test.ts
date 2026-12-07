@@ -129,6 +129,7 @@ describe('2,000 generated prompts (delivery × noun × modifier), end to end', (
     // "drizzly harpy eagle staff" no longer bounces, so a few nouns with no effect of their own are plain.
     // 10 → 20: a thing brings no effect that is not obvious (the owner): a baby, a geiger counter or a walkie talkie
     // no longer marks, charms or bonks, so more of these are a plain gun in the thing's look.
-    expect(plain.length, plain.join('; ')).toBeLessThanOrEqual(20);
+    // 20 → 26: a word no gun idea reads (an adjective the lexicon lacks) no longer has an effect guessed for it (the owner).
+    expect(plain.length, plain.join("; ")).toBeLessThanOrEqual(26);
   }, 120_000);
 });

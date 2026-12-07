@@ -133,6 +133,8 @@ export interface Look {
   hold?: Hold; trail?: TrailKind; impact?: ImpactKind;
   /** 1: the gun and its shots glow (emissive) in the dark. */
   glow?: 1;
+  /** 1: an "invisible" gun: drawn nearly see-through (a faint outline), its shots too. Look only. */
+  faint?: 1;
   /** 1: silenced: a muffled shot sound, and enemies are alerted by the shots only close by (sim SILENT_ALERT_M). */
   silent?: 1;
   /** 0.4-3: how big the gun and its shot models are drawn, relative to normal ("make it huge"). Absent = 1. */
@@ -431,6 +433,7 @@ function normalizeLook(input: unknown): Look {
     ...(TRAIL_KINDS.includes(l.trail as TrailKind) && l.trail !== 'none' ? { trail: l.trail as TrailKind } : {}),
     ...(IMPACT_KINDS.includes(l.impact as ImpactKind) ? { impact: l.impact as ImpactKind } : {}),
     ...(l.glow === 1 ? { glow: 1 as const } : {}),
+    ...(l.faint === 1 ? { faint: 1 as const } : {}),
     ...(l.silent === 1 ? { silent: 1 as const } : {}),
     ...passive('scale', l.scale, 1, LIMITS.scale),
     ...(noun(l.companion) ? { companion: noun(l.companion)! } : {}),

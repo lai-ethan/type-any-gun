@@ -111,21 +111,32 @@ export function frameOf(text: string): Frame | undefined {
   let t = ` ${text.toLowerCase()} `;
   const verb = SHOT_VERB.exec(t);
   const cut = verb ? verb.index : t.length;
-  let best: { at: number; frame: Frame } | undefined;
+  const all: { at: number; end: number; frame: Frame }[] = [];
+  const orig = t;
   for (const [re, frame] of FRAMES) {
     re.lastIndex = 0;
     for (const m of t.matchAll(re)) {
       if (m[0].trim() === '') continue;
       const at = m.index! + (m[0].length - m[0].trimStart().length);
-      if (at < cut && (!best || at < best.at)) best = { at, frame };
+      if (at < cut) all.push({ at, end: m.index! + m[0].trimEnd().length, frame });
       t = t.slice(0, m.index!) + ' '.repeat(m[0].length) + t.slice(m.index! + m[0].length);
     }
   }
+  all.sort((a, b) => a.at - b.at);
+  // The head noun of a run of weapon nouns is the gun ("pistol shotgun" is a shotgun).
+  let best = all[0];
+  for (const n of all.slice(1)) if (best && n.at >= best.end && /^\s*$/.test(orig.slice(best.end, n.at)) && !/^\s*(?:launchers?|guns?|cannons?|blasters?)\b/.test(orig.slice(n.at))) best = n;
   return best?.frame;
 }
 
 /** Words that make a thing what a gun fires, not what it is ("banana launcher", "fish gun"). */
 const THING_HEAD = /\b(?:guns?|launchers?|cannons?|blasters?|shooters?|throwers?|bazookas?|rifles?|pistols?|shotguns?|snipers?|smgs?|miniguns?|crossbows?|bows?|slingshots?|catapults?|mortars?|turrets?|staffs?|wands?|weapons?|shoots?|fires?|throws?|launch(?:es)?|lobs?|spits?|sprays?)\b/i;
+
+/** The last word of the first clause ("2-barrel frozen trombone" → trombone), or undefined. */
+function headNoun(text: string): string | undefined {
+  const clause = text.toLowerCase().replace(/['’`]/g, '').split(/[,.;!?]|\b(?:that|which|who|and|with|but|plus|when|while|if)\b/)[0] ?? '';
+  return clause.replace(/[^a-z\s-]/g, ' ').trim().split(/[\s-]+/).at(-1) || undefined;
+}
 
 /** The thing the gun IS, or undefined ("rubber duck cannon" → duck; "a shotgun that fires ducks" → undefined). */
 export function objectOf(text: string, thing: string | undefined): string | undefined {
@@ -317,6 +328,12 @@ export function withFrame(typed: string, read: string, previous: Recipe | undefi
   // A live thing (a cat, a dog) is fired, never held as the gun.
   const alive = /^[a-z]+\.[a-z]+\.[a-z-]*\.a\./.test(out.projectile.model ?? '');
   if (only && !alive && (out.projectile.thing || out.projectile.glyph) && !(/s$/.test(only) && only !== out.projectile.thing)) look.object = out.projectile.thing ?? only;
+  // "frozen trombone", "2-barrel banjo": a thing that is the head noun of the words, with no weapon or firing word,
+  // is the gun too (the words before it say how it looks or works).
+  if (!only && !prev && !named && !look.object && recipe.emitter.kind !== 'melee' && !THING_HEAD.test(typed) && !alive && out.projectile.thing) {
+    const head = headNoun(typed);
+    if (head && (head === out.projectile.thing || head.replace(/s$/, '') === out.projectile.thing) && !/s$/.test(head.replace(/ss$/, ''))) look.object = out.projectile.thing;
+  }
   // A weapon or a thing named in an edit replaces what the gun was guessed from.
   if (prev && (named || obj) && out.guess) delete out.guess;
   // Barrels typed are shots per pull (not a spread's pellets, a beam or a swing).

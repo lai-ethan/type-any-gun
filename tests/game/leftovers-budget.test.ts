@@ -182,10 +182,11 @@ describe('panel honesty: one row per phrase, the real base, no phantom guesses',
     expect(p.items.map((i) => i.words)).toContain('speed boost when I slide');
     expect(p.items.map((i) => i.words)).not.toContain('when');
   });
-  it('"cursed" and "hurts me" say the same thing: priced together as a drawback', async () => {
+  it('"hurts me" is the drawback; "cursed" is only a look (the owner: no cost nobody asked for)', async () => {
     const { p } = await rows('a cursed revolver that hurts me but deals triple damage');
-    const pair = p.items.find((i) => i.words === 'cursed + hurts me')!;
-    expect(pair.cost.startsWith('−')).toBe(true);
+    const hurt = p.items.find((i) => /hurts me/.test(i.words))!;
+    expect(hurt.cost.startsWith('−')).toBe(true);
+    expect(p.items.some((i) => i.words === 'cursed' && /HURTS/.test(i.said))).toBe(false);
     expect(p.items.some((i) => i.words.startsWith('deals'))).toBe(false);
   });
   it('a thing with no weapon noun is the base ("toaster (base)")', async () => {

@@ -207,13 +207,13 @@ sneaky,stealthy,stealth,ninja_like,sly,furtive,covert,secretive,crafty,cunning,u
 royal,regal,kingly,queenly,majestic,noble,imperial,princely,crowned,sovereign +valuable %metal #ffd700 #8020a0
 fancy,posh,luxurious,deluxe,elegant,classy,swanky,expensive,pricey,lavish,opulent,rich,premium,ritzy,exquisite,bougie +valuable +cute
 cheap,shoddy,junky,trashy,cheapo,knockoff,ramshackle,rickety,janky,scrappy,tattered,tatty,shabby ~brittle +funny
-ancient,old,aged,antique,elderly,vintage,prehistoric,archaic,primeval,medieval,fossilized,mummified,crumbling,retro ~rough ~brittle +cursed #8a7a5a
+ancient,old,aged,antique,elderly,vintage,prehistoric,archaic,primeval,medieval,fossilized,mummified,crumbling,retro ~rough ~brittle #8a7a5a
 young,new,newborn,baby,babyish,infant,juvenile,youthful,toddler,fresh,brand_new,pristine,rookie s-1 +cute
 cyber,robotic,robot,robo,cybernetic,techno,high_tech,digital,futuristic,sci_fi,scifi,cyberpunk,machine,bionic,mecha,electronic,computerized,artificial,steampunk,clockwork,wind_up,windup +mechanical %metal ~hard
 mechanical,motorized,engine_powered,hydraulic,diesel,geared<cyber +loud
 explosive,boomy,blasting,detonating,booming,dynamite,tnt,exploding,erupting,kaboom,bomb_like,incendiary,pyrotechnic,combustible +explosive +loud !fire
 volatile,hair_trigger,temperamental<explosive +angry
-unstable,glitchy,glitching,shaky,precarious,wonky,unsteady,flickering,flux +explosive +dizzy +transform
+unstable,glitchy,glitching,shaky,precarious,wonky,unsteady,flickering,flux +explosive
 homing,heat_seeking,self_guided,guided,tracking,targeting,locked_on,auto_aim,aimbot,seeker,hunting,stalking,chasing,pursuing,following,hound_like +seeking
 smart,clever,intelligent,brainy,genius,witty,wise,shrewd,savvy,astute,nerdy,geeky,big_brain,tactical,strategic +seeking
 ricocheting,rebounding,ricochet,boinging,pinging,springing,pogo ~bouncy +hopping
@@ -222,7 +222,7 @@ spinning,spin,whirling,twirling,twisting,rotating,revolving,gyrating,swirling,sp
 flying,airborne,winged,wing,soaring,gliding,hovering,aerial,flapping,fluttering,jetpack,levitating,aloft,swooping,rocket_powered,rocket +flying +floaty
 floating,floaty,buoyant,afloat,drifting,suspended,balloon_like,balloony,inflated,inflatable,helium,anti_gravity,antigravity,bobbing,adrift +floaty m-1
 ghostly,ghost,ghosty,phantom,spectral,wraith_like,ethereal,incorporeal,spirit_like,ectoplasmic,vaporous,ghostlike %energy +ghostly +floaty
-invisible,unseen,hidden,cloaked,vanishing,disappearing,fading,imperceptible,undetectable,phased,intangible +ghostly +transform
+invisible,unseen,hidden,cloaked,vanishing,disappearing,fading,imperceptible,undetectable,phased,intangible #e8f4ff
 loud,deafening,blaring,ear_splitting,earsplitting,roaring,screaming,shrieking,shrill,piercing,raucous,rowdy,noisy,boisterous,bellowing,howling,screechy,squealing,amplified +loud !sound
 silent,quiet,hushed,mute,soundless,noiseless,whisper,whispering,peaceful,tranquil,still,calm,serene,muffled,silenced,speechless,inaudible -loud
 musical,melodic,tuneful,harmonic,symphonic,orchestral,singing,sing_song,chanting,humming,whistling,lyrical,rhythmic,jazzy,groovy,rocking,rapping,dancing,choir,operatic,serenading +musical $chime

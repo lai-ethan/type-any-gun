@@ -252,7 +252,9 @@ export function readIntent(text0: string, known: (w: string) => boolean = () => 
     return ' that fires ';
   });
   // "six barrel pistol" is a pistol with six barrels (the barrels are the gun's, not a wooden barrel it shoots).
-  t = t.replace(/\b(\d|two|three|four|five|six|seven|eight)[\s-]+barrel(?:s|ed|led)?\s+([a-z]+)\b/gi, (_m, n: string, what: string) => ` ${what} with ${n} barrels `);
+  // The barrels go after the whole noun phrase ("2-barrel frozen trombone" → "frozen trombone with 2 barrels").
+  t = t.replace(/\b(\d+|two|three|four|five|six|seven|eight)[\s-]+barrel(?:s|ed|led)?\s+((?!(?:that|which|who|and|with|but|plus|or|when|while|if)\b)[a-z]+(?:\s+(?!(?:that|which|who|and|with|but|plus|or|when|while|if)\b)[a-z]+){0,3})\b/gi,
+    (_m, n: string, what: string) => ` ${what} with ${n} barrels `);
   t = t.replace(/\bswiss[\s-]+army\b/g, (m) => {
     notes.push({ words: wordsOf(m), note: 'flavour only: "swiss army"', kind: 'flavour' });
     return ' ';
@@ -372,7 +374,7 @@ export function readIntent(text0: string, known: (w: string) => boolean = () => 
   for (const m of t.matchAll(BARRELS_RE)) {
     const n = NUMBER_WORD[m[1]!.toLowerCase()] ?? Number(m[1]);
     const more = /more|extra|additional|another/i.test(m[0]);
-    notes.push({ words: wordsOf(m[0]), note: `${more ? `+${n}` : n} barrels`, kind: "read" });
+    notes.push({ words: wordsOf(m[0]), note: `${more ? `+${n}` : n} barrel${n === 1 && !more ? "" : "s"}`, kind: "read" });
   }
 
   // Moods ("an angry thundercloud", "a sad gun"): a feeling is flavour, never a mechanic.

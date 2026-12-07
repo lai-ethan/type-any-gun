@@ -336,7 +336,8 @@ export const MECHANICS: readonly Mechanic[] = [
   { name: 'jump boost', re: /\b(double jump|jump higher|bunnyhop|bhop)\b|^jump\b/, ok: (f) => anyKind(f, 'jumpBoost') },
   { name: 'glide', re: /\b(glid\w*|parachute|soaring)\b/, ok: (f) => anyKind(f, 'glide') },
   { name: 'jetpack', re: /\b(jetpack|rocketpack)\b/, ok: (f) => anyKind(f, 'jetpack') },
-  { name: 'invisible', re: /\b(invisib\w*|invis|cloak\w*|camouflaged)\b/, ok: (f) => anyKind(f, 'invisibility') },
+  // "an invisible gun" is a gun hard to see (look only, the owner); the player turns invisible when the words say so.
+  { name: 'invisible', re: /\b(invisibility|cloak\w*|(?:makes?|turns?|go|goes)\s+(?:me\s+)?invisible|me\s+invisible)\b/, ok: (f) => anyKind(f, 'invisibility') },
   { name: 'armor', re: /\b(armou?r|tankiness)\b/, ok: (f) => anyKind(f, 'armor') },
   { name: 'thorns', re: /\b(thorns|prickly)\b/, ok: (f) => anyKind(f, 'thorns') },
   { name: 'revive', re: /\b(revives?|phoenix|extra life|rez)\b/, ok: (f) => anyKind(f, 'extraLife') },

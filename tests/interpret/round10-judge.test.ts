@@ -85,7 +85,7 @@ describe('3. each row names what its own word did', () => {
     expect(r.projectile.flight).toContain('boomerang');
     expect(kinds).not.toContain('poison');
     expect(held.map((h) => h.say)).toEqual(['RICOCHET']);
-    expect(row('off walls')!.became).toMatch(/LATER · RICOCHET/);
+    expect(row('off walls')!.became).toMatch(/LATER · (?:[A-Z ]+ · )?RICOCHET/);
     expect(row('saw blade')!.became).toMatch(/^SAW BLADE SHOT/);
     expect(row('boomerang')!.became).toMatch(/COMES BACK/);
     expect((result.readback ?? []).some((s) => /POISON/.test(s.became))).toBe(false);

@@ -43,7 +43,10 @@ const FILLER = new Set(('the a an of to and or with that which it its it\'s is a
   + 'would will should you i want wanna me my mine your this these those some so just now then also add adds give gives have has had get gets '
   + 'let lets put but as for in on at by from into onto very really super kinda sort like ok okay yeah hey uh um lol bro dude fr ngl tbh '
   + 'one gun weapon thing thingy deal deals dealing dealt does do totally completely absolutely utterly entirely truly seriously literally '
-  + 'basically actually honestly only quite fairly rather cool coolest best greatest awesome epic neat nice amazing ever').split(/\s+/));
+  + 'basically actually honestly only quite fairly rather cool coolest best greatest awesome epic neat nice amazing ever '
+  // Asking words and hedges ("how", "somehow", "maybe", "kind of"): they ask, they build nothing.
+  + 'how somehow maybe perhaps probably possibly kind sorta anyway anyways somewhat idk hmm umm need needs wish hope guess think '
+  + 'imagine something someone thats theres heres whats').split(/\s+/));
 /** Kept out of FILLER: "one" and "gun", "like", "on", "at" ... can be meaningful; these are only filler when nothing else reads them. */
 const SOFT_FILLER = new Set(['one', 'gun', 'weapon', 'like', 'on', 'at', 'in', 'into', 'for', 'from', 'as', 'thing', 'thingy', 'that', 'which', 'it', 'its']);
 
@@ -69,6 +72,8 @@ const PHRASES: Map<string, string[][]> = (() => {
 /** Weapon nouns the archetypes do not list that are the gun itself (a sword is the base, not a +1 extra). */
 const BASE_NOUNS = new Set(('sword swords katana blade axe hammer spear dagger knife mace scythe club bat saber sabre rapier halberd glaive '
   + 'greatsword longsword cutlass machete lance trident flail warhammer battleaxe').split(' '));
+/** Weapon words that say how a thing is fired ("shuriken launcher"): what comes before them is what they fire. */
+const DELIVERY_HEAD = /^(?:launchers?|guns?|cannons?|blasters?|throwers?|shooters?|lobbers?|spitters?)$/;
 const ARCH_WORDS = new Set(ARCHETYPES.flatMap((a) => a.phrases).map((p) => p.toLowerCase()));
 
 interface Tok { w: string; start: number; end: number }
@@ -191,7 +196,7 @@ const playKey = (r: Recipe): string => {
   return JSON.stringify([n.emitter, n.projectile, n.rules, n.look.glow ?? 0, n.look.silent ?? 0, n.look.scale ?? 1, n.look.body, n.look.hold ?? '',
     n.look.companion ?? '']);
 };
-const colourKey = (r: Recipe): string => `${r.look.primary}${r.look.secondary}`;
+const colourKey = (r: Recipe): string => `${r.look.primary}${r.look.secondary}${r.look.faint ? '|faint' : ''}`;
 /** What the hand shows (frame.ts): the weapon's silhouette, barrels, attachments, the thing it is. */
 const shapeKey = (r: Recipe): string => `${r.look.frame ?? ''}|${r.look.barrels ?? ''}|${(r.look.attach ?? []).join('+')}|${r.look.object ?? ''}`;
 const FRAME_SAID: Record<string, string> = {
@@ -202,7 +207,7 @@ function shapeSummary(a: Recipe, b: Recipe): string {
   const parts: string[] = [];
   if (b.look.object && b.look.object !== a.look.object) parts.push(`${b.look.object.toUpperCase()}-SHAPED GUN`);
   if (b.look.frame && b.look.frame !== a.look.frame) parts.push(`${FRAME_SAID[b.look.frame] ?? b.look.frame.toUpperCase()} FRAME`);
-  if ((b.look.barrels ?? 0) !== (a.look.barrels ?? 0) && b.look.barrels) parts.push(`${b.look.barrels} BARRELS`);
+  if ((b.look.barrels ?? 0) !== (a.look.barrels ?? 0) && b.look.barrels) parts.push(`${b.look.barrels} BARREL${b.look.barrels === 1 ? '' : 'S'}`);
   const attach = (x: string) => (x === 'laser' ? 'LASER SIGHT' : x === 'drum' ? 'DRUM MAG' : x.toUpperCase());
   for (const x of b.look.attach ?? []) if (!(a.look.attach ?? []).includes(x)) parts.push(`${attach(x)} ON`);
   for (const x of a.look.attach ?? []) if (!(b.look.attach ?? []).includes(x)) parts.push(`${attach(x)} OFF`);
@@ -461,7 +466,10 @@ export async function readBack(text: string, previous: Recipe | undefined, full:
     }
     const words = flatten(typed).replace(/'/g, '').trim();
     const ws = words.split(/\s+/);
-    if (!s.stat && ws.every((w) => FILLER.has(w)) && !ws.some((w) => SOFT_FILLER.has(w) && ARCH_WORDS.has(w))) {
+    // "how long", "as long as", "so long": asking or joining, not a long gun.
+    const prevWord = flatten(text.slice(0, s.start)).replace(/'/g, '').trim().split(/\s+/).at(-1) ?? '';
+    const asked = !s.stat && /^(?:long|much|many|far|often)$/.test(words) && /^(?:how|as|so)$/.test(prevWord);
+    if (asked || (!s.stat && ws.every((w) => FILLER.has(w)) && !ws.some((w) => SOFT_FILLER.has(w) && ARCH_WORDS.has(w)))) {
       out.push({ text: typed, start: s.start, end: s.end, status: 'filler', became: '' });
       continue;
     }
@@ -472,7 +480,18 @@ export async function readBack(text: string, previous: Recipe | undefined, full:
         : { text: typed, start: s.start, end: s.end, status: 'unknown', became: 'NOT BUILT · MADE-UP' });
       continue;
     }
-    const isArch = ARCH_WORDS.has(words) || ARCH_WORDS.has(words.replace(/s$/, '')) || BASE_NOUNS.has(words) || BASE_NOUNS.has(words.replace(/s$/, ''));
+    const archWord = (w: string) => ARCH_WORDS.has(w) || ARCH_WORDS.has(w.replace(/s$/, '')) || BASE_NOUNS.has(w) || BASE_NOUNS.has(w.replace(/s$/, ''));
+    // A weapon noun right before another ("laser harpoon"): the last is the gun, this one how it looks.
+    const nextSpan = spans.find((o) => o.start >= s.end);
+    const nextWords = nextSpan ? flatten(text.slice(nextSpan.start, nextSpan.end)).replace(/'/g, '').trim() : '';
+    // A launcher word after it ("shuriken launcher", "rocket launcher") fires it: not a look.
+    const beforeArch = !previous && nextSpan !== undefined && /^[\s-]*$/.test(text.slice(s.end, nextSpan.start))
+      && archWord(nextWords) && !DELIVERY_HEAD.test(nextWords);
+    const isArch = archWord(words) && !beforeArch;
+    if (archWord(words) && beforeArch && !s.stat) {
+      out.push({ text: typed, start: s.start, end: s.end, status: 'applied', became: `${words.toUpperCase()} LOOK · LOOK ONLY`, kind: 'look' });
+      continue;
+    }
     let without: Recipe | undefined;
     if (ablations < MAX_ABLATIONS) {
       ablations++;
@@ -532,6 +551,11 @@ export async function readBack(text: string, previous: Recipe | undefined, full:
       priced.push({ words: typed, became, full: full.recipe, without: without! });
       continue;
     }
+    // "invisible": the gun is hard to see (look only).
+    if (without && !without.look.faint && full.recipe.look.faint && /^(?:invisible|transparent)$/.test(words)) {
+      out.push({ text: typed, start: s.start, end: s.end, status: 'applied', became: `${words.toUpperCase()} · GUN HARD TO SEE · LOOK ONLY`, kind: 'look' });
+      continue;
+    }
     if (without && shapeKey(without) !== shapeKey(full.recipe)) {
       // A thing that is the gun and fires the shots, with no weapon noun, is the base ("toaster (base)").
       if (full.recipe.look.object && without.look.object !== full.recipe.look.object && !base && !previous
@@ -543,6 +567,12 @@ export async function readBack(text: string, previous: Recipe | undefined, full:
     }
     if (without && colourKey(without) !== colourKey(full.recipe) && ws.some((w) => COLOUR_WORDS.has(w))) {
       out.push({ text: typed, start: s.start, end: s.end, status: 'applied', became: 'COLOUR', kind: 'look' });
+      continue;
+    }
+    // A word that only changed how the gun looks ("cursed": a dark finish) says so.
+    if (without && colourKey(without) !== colourKey(full.recipe) && ws.length === 1 && !FILLER.has(words) && !SOFT_FILLER.has(words) && known(words)
+      && full.recipe.look.name.toLowerCase().split(/[\s-]+/).includes(words)) {
+      out.push({ text: typed, start: s.start, end: s.end, status: 'applied', became: `${words.toUpperCase()} LOOK`, kind: 'look' });
       continue;
     }
     if (FILLER.has(words) || SOFT_FILLER.has(words)) {
@@ -562,6 +592,7 @@ export async function readBack(text: string, previous: Recipe | undefined, full:
     }
     const knows = ws.every((w) => known(w));
     if (note && !note.guess) out.push({ text: typed, start: s.start, end: s.end, status: 'merged', became: `READ AS ${note.to.toUpperCase()}` });
+    else if (knows && FIRE_VERBS.has(words)) out.push({ text: typed, start: s.start, end: s.end, status: 'merged', became: 'SAYS WHAT IT FIRES' });
     else if (knows) out.push({ text: typed, start: s.start, end: s.end, status: 'merged', became: ALREADY });
     else out.push({ text: typed, start: s.start, end: s.end, status: 'unknown', became: `NOT BUILT · ${words.toUpperCase()}` });
   }
@@ -579,7 +610,9 @@ export async function readBack(text: string, previous: Recipe | undefined, full:
   }
   // No weapon noun: the thing the gun is or shoots ("a toaster", "a pet dog") is the base gun, not an extra.
   if (!base && !previous) {
-    const at = priced.findIndex((p) => /\b(?:SHOT|SINGLE SHOTS|STREAM|SPREAD|BEAM|THROWN|MELEE|SUMMON\w*)\b/.test(p.became));
+    // What it fires first ("TROMBONE SHOT"), never a count of barrels.
+    const thingAt = priced.findIndex((p) => /\bSHOT\b/.test(p.became) && !/\bBARRELS?\b/.test(p.became));
+    const at = thingAt >= 0 ? thingAt : priced.findIndex((p) => /\b(?:SHOT|SINGLE SHOTS|STREAM|SPREAD|BEAM|THROWN|MELEE|SUMMON\w*)\b/.test(p.became) && !/\bBARRELS?\b/.test(p.became));
     if (at >= 0) {
       const p = priced.splice(at, 1)[0]!;
       base = { words: p.words, became: `BASE GUN · ${p.became}` };
