@@ -24,6 +24,9 @@
 import type { Effect, EffectKind, Flight, Recipe, Rule, Trigger } from '../recipe/schema';
 import { LIMITS } from '../recipe/schema';
 import { PERK_BY_ID } from './progress/perks';
+import { GUARD_HITS } from '../sim/guard';
+import { BAYONET_MULT } from '../sim/melee';
+import { AKIMBO_RATE } from '../recipe/schema';
 import { hashSeed, makeRng, pickWeighted } from './progress/rng';
 import type { HeldIdea } from '../interpret/startcap';
 import { effectLine, effectSay, flightLine, newRule, num, type Say } from './picksay';
@@ -261,7 +264,7 @@ export const PICK_POOL: readonly PickOption[] = [
   // ---------------------------------------------------------------- more
   { id: 'barrel', title: '+1 BARREL', rule: 'One more barrel: one more shot every pull', say: (c) => `${c.after.emitter.count} SHOTS EVERY PULL`, cat: 'more', gun: addBarrel,
     fits: (r) => flies(r) && r.emitter.count < 12, weight: 1.3 },
-  { id: 'mag', title: 'BIGGER MAG', rule: 'Twice the rounds before a reload', say: 'MORE ROUNDS BEFORE A RELOAD', cat: 'more', edit: 'bigger magazine', fits: (r) => notMelee(r) && r.emitter.magazine < 100 },
+  { id: 'mag', title: 'BIGGER MAG', rule: 'Twice the rounds before a reload', say: '×2 ROUNDS BEFORE A RELOAD', cat: 'more', edit: 'bigger magazine', fits: (r) => notMelee(r) && r.emitter.magazine < 100 },
   { id: 'rate', title: 'FASTER FIRE', rule: 'Fires faster', say: (c) => (c.after.emitter.kind === 'melee' ? 'MORE SWINGS EVERY SECOND' : 'MORE SHOTS EVERY SECOND'), cat: 'more', edit: 'fires faster', fits: (r) => r.emitter.rate < 15, weight: 1.2 },
   { id: 'reload', title: 'FASTER RELOAD', rule: 'Reloads faster', say: 'LESS TIME STUCK RELOADING', cat: 'more', edit: 'reloads faster', fits: (r) => notMelee(r) && r.emitter.reloadS > 0.5 },
   { id: 'range', title: 'MORE RANGE', rule: 'Shots fly further', say: 'SHOTS FLY FURTHER BEFORE FADING', cat: 'more', edit: 'more range', fits: (r) => flies(r) && r.projectile.speed * r.projectile.lifeS < 300 },
@@ -296,9 +299,9 @@ export const PICK_POOL: readonly PickOption[] = [
     fits: (r) => r.projectile.thing !== undefined && CREATURE_UP[r.projectile.thing] !== undefined, weight: 3 },
 
   // ---------------------------------------------------------------- wild
-  wild('kills-explode', 'KILLS EXPLODE', 'Every kill bursts and hurts what is near', ruleLine('explode'), { gun: withRules(rule('onKill', 'explode', { power: 0.45, radius: 3 })),
+  wild('kills-explode', 'KILLS EXPLODE', 'Every kill bursts and hurts what is near', ruleLine('explode'), { gun: withRules(rule('onKill', 'explode', { power: 0.9, radius: 4 })),
     fits: (r) => room(r) && !hasTrigger(r, 'onKill', 'explode') }),
-  wild('last-round', 'LAST ROUND', 'The last round in the mag hits much harder', 'LAST ROUND IN THE MAG HITS HARDER', { edit: 'last shot in the mag crits',
+  wild('last-round', 'LAST ROUND', 'Emptying the mag makes the gun hit harder for a few seconds', ruleLine('damageBoost'), { gun: withRules(rule('onLastShot', 'damageBoost', { power: 0.6, durationS: 3 })),
     fits: (r) => room(r) && notMelee(r) && r.emitter.magazine > 1 && !hasTrigger(r, 'onLastShot') }),
   wild('reload-wave', 'RELOAD SHOCKWAVE', 'Reloading blasts everything near you', (c) => `RELOAD BLASTS ENEMIES ${num(newRule(c, 'explode')?.effect.radius ?? 4)} M AROUND`, { gun: withRules(rule('onReload', 'explode', { power: 0.4, radius: 4 })),
     fits: (r) => room(r) && notMelee(r) && !hasTrigger(r, 'onReload') }),
@@ -312,22 +315,22 @@ export const PICK_POOL: readonly PickOption[] = [
     fits: (r) => room(r) && !hasTrigger(r, 'onKillStreak') }),
   wild('streak-damage', 'KILL STREAK · DAMAGE', 'Three kills without a hit make it hit harder', ruleLine('damageBoost'), { gun: withRules(rule('onKillStreak', 'damageBoost', { power: 0.6, durationS: 4 }, { n: 3 })),
     fits: (r) => room(r) && !hasTrigger(r, 'onKillStreak') }),
-  wild('twin', 'TWIN GUN', 'A second gun in the other hand; each hits softer', 'A SECOND GUN IN THE OTHER HAND', { gun: (r) => ({ ...r, emitter: { ...r.emitter, hands: 2 } }), trade: true,
+  wild('twin', 'TWIN GUN', 'A second gun in the other hand; each hits softer', `+1 GUN · ${num(AKIMBO_RATE * 100)}% FIRE RATE`, { gun: (r) => ({ ...r, emitter: { ...r.emitter, hands: 2 } }), trade: true,
     fits: (r) => notMelee(r) && (r.emitter.hands ?? 1) < 2 && r.emitter.kind !== 'charge' }),
   wild('glass', 'GLASS ROUNDS', 'Much harder hits for one less health', 'EVERY HIT DOES +60% DAMAGE', { perk: 'glass-rounds', trade: true, cost: '−1 MAX HEALTH' }),
   wild('magnet', 'MAGNET', 'Health and power-ups drift to you', ruleLine('magnet'), { gun: withRules(rule('always', 'magnet', { power: 0.6, durationS: 1 })),
     fits: (r) => room(r) && !hasEffect(r, 'magnet') }),
-  wild('miss-ammo', 'MISSES RETURN AMMO', 'A shot that hits nothing comes back to the mag', 'A SHOT THAT MISSES COMES BACK', { gun: withRules(rule('onMiss', 'ammoRefill', { power: 0.3 })),
+  wild('miss-ammo', 'MISSES RETURN AMMO', 'A shot that hits nothing comes back to the mag', 'A MISS PUTS 30% OF A MAG BACK', { gun: withRules(rule('onMiss', 'ammoRefill', { power: 0.3 })),
     fits: (r) => room(r) && flies(r) && !hasTrigger(r, 'onMiss') }),
-  wild('pet', 'PET', 'A little ally joins you each room', 'A SMALL PET FIGHTS BESIDE YOU', { gun: withRules(rule('onRoomStart', 'summonPet', { power: 0.4, count: 1, durationS: 10 })),
+  wild('pet', 'PET', 'A little ally joins you each room', ruleLine('summonPet'), { gun: withRules(rule('onRoomStart', 'summonPet', { power: 0.4, count: 1, durationS: 10 })),
     fits: (r) => room(r) && !hasEffect(r, 'summonPet', 'summonDrone', 'summonTurret') }),
-  wild('turret', 'TURRET', 'A small turret sets up when a room starts', 'A TURRET SETS UP EACH ROOM', { gun: withRules(rule('onRoomStart', 'summonTurret', { power: 0.4, count: 1, durationS: 10 })),
+  wild('turret', 'TURRET', 'A small turret sets up when a room starts', ruleLine('summonTurret'), { gun: withRules(rule('onRoomStart', 'summonTurret', { power: 0.4, count: 1, durationS: 10 })),
     fits: (r) => room(r) && !hasEffect(r, 'summonPet', 'summonDrone', 'summonTurret'), minAct: 2 }),
-  wild('desperate', 'DESPERATE', 'The less health, the harder and faster it fires', 'LOW HEALTH · HITS HARDER, FASTER', { gun: (r) => ({ ...r, emitter: { ...r.emitter, desperation: Math.min(1, (r.emitter.desperation ?? 0) + 0.6) } }),
+  wild('desperate', 'DESPERATE', 'The less health, the harder and faster it fires', 'AT 1 HEALTH · +60% DAMAGE AND RATE', { gun: (r) => ({ ...r, emitter: { ...r.emitter, desperation: Math.min(1, (r.emitter.desperation ?? 0) + 0.6) } }),
     fits: (r) => (r.emitter.desperation ?? 0) < 0.4 }),
-  wild('rear', 'FIRES BACK TOO', 'Every shot has a twin fired behind you', 'EVERY SHOT ALSO FIRES BEHIND YOU', { gun: (r) => ({ ...r, emitter: { ...r.emitter, rear: 1 } }), fits: (r) => flies(r) && !r.emitter.rear }),
-  wild('guard', 'HELD SHIELD', 'Right mouse or crouch raises a shield in front', 'RIGHT MOUSE RAISES A SHIELD AHEAD', { gun: (r) => ({ ...r, emitter: { ...r.emitter, guard: 1 } }), fits: (r) => !r.emitter.guard }),
-  wild('bayonet', 'BAYONET', 'Point blank, it stabs instead of shooting', 'POINT BLANK, IT STABS INSTEAD', { gun: (r) => ({ ...r, emitter: { ...r.emitter, bayonet: 1 }, look: { ...r.look, attach: [...new Set([...(r.look.attach ?? []), 'bayonet' as const])] } }),
+  wild('rear', 'FIRES BACK TOO', 'Every shot has a twin fired behind you', '+1 SHOT BEHIND YOU EVERY PULL', { gun: (r) => ({ ...r, emitter: { ...r.emitter, rear: 1 } }), fits: (r) => flies(r) && !r.emitter.rear }),
+  wild('guard', 'HELD SHIELD', 'Right mouse or crouch raises a shield in front', `RIGHT MOUSE · SHIELD STOPS ${GUARD_HITS} HITS`, { gun: (r) => ({ ...r, emitter: { ...r.emitter, guard: 1 } }), fits: (r) => !r.emitter.guard }),
+  wild('bayonet', 'BAYONET', 'Point blank, it stabs instead of shooting', `POINT BLANK · STAB ×${BAYONET_MULT} DAMAGE`, { gun: (r) => ({ ...r, emitter: { ...r.emitter, bayonet: 1 }, look: { ...r.look, attach: [...new Set([...(r.look.attach ?? []), 'bayonet' as const])] } }),
     fits: (r) => flies(r) && !r.emitter.bayonet }),
   wild('ramp', 'RAMP UP', 'Hits build up damage the longer you keep firing', 'KEEP FIRING · DAMAGE BUILDS TO ×2', { gun: withRules(rule('onHit', 'rampDamage', { power: 0.4 })),
     fits: (r) => room(r) && !hasEffect(r, 'rampDamage') }),

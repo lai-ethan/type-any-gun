@@ -43,7 +43,7 @@ import type { ReadSpan } from '../interpret/readback';
 import { MAX_CHARS, MAX_WORDS } from '../interpret/name';
 import { gunFamily } from './render/gunfamily';
 import './render/gunframes';
-import { carryTyped, heldId, offerPlan, shapeLoses, type PickCandidate, type PickCategory, type PickOption, type PickScreen } from './picks';
+import { PICK_BY_ID, carryTyped, heldId, offerPlan, shapeLoses, type PickCandidate, type PickCategory, type PickOption, type PickScreen } from './picks';
 import { heldSay, sayOf } from './picksay';
 import { changeRows, lostFlights, withDps } from './gundiff';
 import { statDiff } from '../balance/ledger';
@@ -853,6 +853,17 @@ export class Run {
     return c ? { title: c.title, say: c.say, rows: c.rows, before: c.before, after: c.armed, ...(c.perk ? { perk: c.perk } : {}) } : null;
   }
 
+  /** For checks (the page's debug hooks): takes pool card `id` as a pick would; false when it changes nothing. */
+  async debugCard(id: string): Promise<boolean> {
+    const o = PICK_BY_ID.get(id);
+    if (!o) throw new Error(`no card ${id}`);
+    const card = await this.planChange(o, o.trade === true);
+    if (!card) return false;
+    this.commitCard(card);
+    this.showHud();
+    return true;
+  }
+
   /** A planned card made real: the gun (or the perk), the ledger, the panel, the prompts. */
   private commitCard(card: PlannedCard): void {
     if (card.perk) {
@@ -1036,6 +1047,9 @@ export class Run {
     if (!trade && o.cat !== 'shape' && o.cat !== 'held') {
       const about = aboutOf(o, result.asked ?? []);
       diff = diff.filter((d) => d.label === 'damage' || d.label === 'dps' || about.has(d.label) || d.to === 'new' || d.to === 'gone');
+      // A damage row that barely moved ("DAMAGE 97 → 100") reads as a weak card: a behaviour card says its own
+      // numbers in its line instead.
+      if (o.cat !== 'more') diff = diff.filter((d) => !((d.label === 'damage' || d.label === 'dps') && d.better && Number(d.to.replace(/[^\d.]/g, '')) < 1.12 * Number(d.from.replace(/[^\d.]/g, ''))));
     }
     // "+ BURN" rows say again what the card's line says: the card keeps the numbers that moved.
     const all = changeRows(diff, 5).filter((r) => !/^\+ /.test(r.text));

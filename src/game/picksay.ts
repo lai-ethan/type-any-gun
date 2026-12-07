@@ -6,13 +6,17 @@
 
 import type { EffectKind, Flight, Recipe, Rule, Trigger } from '../recipe/schema';
 import {
-  BOOST_S, BURN_DPS, BURN_S, CHARM_PER_POWER_S, FREEZE_BASE_S, FREEZE_PER_POWER_S, MARK_BONUS, MARK_S, SHIELD_S, SHOCK_CHAINS,
+  BOOST_S, BURN_DPS, BURN_S, CHARM_PER_POWER_S, EXPLODE_DAMAGE, LEECH_DAMAGE_PER_PIP, FREEZE_BASE_S, FREEZE_PER_POWER_S, MARK_BONUS, MARK_S, SHIELD_S, SHOCK_CHAINS,
   SHOCK_CHAINS_MAX, SHRINK_DAMAGE_TAKEN, SPLIT_MAX, SPLIT_MIN, ZONE_DPS,
 } from '../sim/effect-handlers';
 import { BLINK_M, FEAR_S } from '../sim/extra-effects';
-import { DOWN_S, GLUE_S, POISON_STACKS } from '../sim/matter';
-import { MAX_BOUNCES, ORBIT_RADIUS, PIERCE_MAX, PLAYER_HOMING_TURN_DEG_PER_S } from '../sim/flight';
+import { CORPSE_DAMAGE, MAGNET_RADIUS, SLOW_FRACTION } from '../sim/enemies';
+import { COMPANION_DAMAGE, DRONE_EVERY_S, PET_DPS, TURRET_EVERY_S } from '../sim/companions';
+import { RAMP_MAX } from '../sim/buffs';
+import { CHOKE_DPS, DOWN_S, GLUE_S, POISON_STACKS } from '../sim/matter';
+import { ACCEL_MAX, MAX_BOUNCES, ORBIT_RADIUS, PIERCE_MAX, PLAYER_HOMING_TURN_DEG_PER_S } from '../sim/flight';
 import type { HeldIdea } from '../interpret/startcap';
+import { GUARD_HITS } from '../sim/guard';
 
 /** The most characters a card's line may take (it sits on one line of a card a third of the screen wide). */
 export const SAY_MAX = 34;
@@ -72,21 +76,21 @@ export function effectSay(kind: EffectKind, rule?: Rule): string {
       case 'freezeTime': return 'HITS STOP TIME FOR A MOMENT';
       case 'poison': return `HITS POISON · STACKS ×${POISON_STACKS}`;
       case 'shock': return `HITS ARC TO ${Math.min(SHOCK_CHAINS_MAX, Math.max(SHOCK_CHAINS, Math.round(e?.count ?? 1)))} MORE ENEMIES`;
-      case 'explode': return `HITS BLAST · ${r} M AROUND`;
-      case 'slowEnemies': return `HIT ENEMIES SLOW DOWN · ${d} S`;
+      case 'explode': return `HITS BLAST ${num(EXPLODE_DAMAGE * p)} DMG · ${r} M`;
+      case 'slowEnemies': return `HIT ENEMIES SLOW ${pct(SLOW_FRACTION * Math.min(1, Math.max(0.3, p)))} · ${d} S`;
       case 'pull': return `HITS DRAG ENEMIES IN · ${r} M`;
       case 'push': return `HITS SHOVE ENEMIES BACK · ${r} M`;
       case 'mark': return `HIT ENEMIES TAKE +${pct(MARK_BONUS * p)} · ${MARK_S} S`;
-      case 'leech': return 'DAMAGE YOU DEAL SLOWLY HEALS YOU';
+      case 'leech': return `+1 HEALTH PER ${LEECH_DAMAGE_PER_PIP} DMG DEALT`;
       case 'blind': return `HIT ENEMIES LOSE YOU · ${d} S`;
       case 'knockDown': return `HITS KNOCK ENEMIES DOWN · ${num(lerp(DOWN_S, p))} S`;
       case 'glue': return `HITS GLUE ENEMIES IN PLACE · ${GLUE_S} S`;
       case 'shrink': return `HIT ENEMIES SHRINK · TAKE +${pct(SHRINK_DAMAGE_TAKEN - 1)}`;
       case 'fear': return `HIT ENEMIES RUN AWAY · ${num(lerp(FEAR_S, p))} S`;
-      case 'gasCloud': return 'SHOTS LEAVE A POISON CLOUD';
+      case 'gasCloud': return `SHOTS LEAVE GAS · ${num(CHOKE_DPS * p)} DMG/S`;
       case 'zone': return `HITS LEAVE FIRE · ${num(ZONE_DPS * p)} DMG/S`;
       case 'charm': return `HIT ENEMIES FIGHT FOR YOU · ${num(CHARM_PER_POWER_S * p)} S`;
-      case 'corpseExplode': return 'ENEMIES YOU HIT BURST ON DEATH';
+      case 'corpseExplode': return `HIT ENEMIES DIE IN A ${num(CORPSE_DAMAGE * (0.5 + p))} DMG BLAST`;
       case 'chainOnDeath': return 'KILLS SPREAD TO NEARBY ENEMIES';
       case 'split': return `HITS SPLIT INTO ${Math.min(SPLIT_MAX, Math.max(SPLIT_MIN, Math.round(e?.count ?? 2)))} SHOTS`;
       case 'spawn': return 'HITS RELEASE MORE SHOTS';
@@ -95,15 +99,15 @@ export function effectSay(kind: EffectKind, rule?: Rule): string {
       case 'teleport': return 'HITS TELEPORT YOU THERE';
       case 'shield': return `SHIELD BLOCKS HITS ${SHIELD_S} S`;
       case 'heal': return 'MENDS 1 HEALTH';
-      case 'summonPet': return 'A PET FIGHTS BESIDE YOU';
-      case 'summonTurret': return 'A TURRET FIGHTS BESIDE YOU';
-      case 'summonDrone': return 'A DRONE FIGHTS BESIDE YOU';
+      case 'summonPet': return `PET BITES ${num(lerp(PET_DPS, p))} DMG/S`;
+      case 'summonTurret': return `TURRET SHOOTS ${num(lerp(COMPANION_DAMAGE, p) / TURRET_EVERY_S)} DMG/S`;
+      case 'summonDrone': return `DRONE SHOOTS ${num(lerp(COMPANION_DAMAGE, p) / DRONE_EVERY_S)} DMG/S`;
       case 'summonOrbs': return 'ORBS CIRCLE AND CUT ENEMIES';
       case 'summonDecoy': return 'A DECOY DRAWS ENEMY FIRE';
-      case 'magnet': return 'HEALTH AND PICKUPS FLY TO YOU';
+      case 'magnet': return `PICKUPS FLY TO YOU FROM ${MAGNET_RADIUS} M`;
       case 'damageBoost': return `+${pct(p)} DAMAGE${lasting ? '' : ` · ${BOOST_S} S`}`;
       case 'rateBoost': return `+${pct(p)} FIRE RATE${lasting ? '' : ` · ${BOOST_S} S`}`;
-      case 'rampDamage': return 'KEEP FIRING · DAMAGE BUILDS UP';
+      case 'rampDamage': return `KEEP FIRING · DAMAGE BUILDS TO ×${RAMP_MAX}`;
       case 'ammoRefill': return 'REFILLS SOME AMMO';
       case 'slam': return `A SHOCKWAVE HITS ${r} M AROUND`;
       case 'slowTime': return 'TIME SLOWS FOR A MOMENT';
@@ -133,11 +137,11 @@ export function flightSay(f: Flight, after?: Recipe): string {
     case 'homing': return `SHOTS CURVE ${PLAYER_HOMING_TURN_DEG_PER_S}°/S TO ENEMIES AHEAD`;
     case 'bouncing': return `SHOTS BOUNCE OFF WALLS ×${after?.projectile.bounces ?? MAX_BOUNCES}`;
     case 'piercing': return `SHOTS PASS THROUGH ${PIERCE_MAX} ENEMIES`;
-    case 'boomerang': return 'SHOTS FLY OUT AND COME BACK';
+    case 'boomerang': return 'SHOTS COME BACK · HIT TWICE';
     case 'orbiting': return `SHOTS CIRCLE YOU ${ORBIT_RADIUS} M OUT`;
     case 'airdrop': return 'SHOTS FALL ON ENEMIES FROM ABOVE';
-    case 'phasing': return 'SHOTS PASS THROUGH COVER';
-    case 'accelerating': return 'SHOTS SPEED UP AS THEY FLY';
+    case 'phasing': return 'SHOTS PASS THROUGH ALL COVER';
+    case 'accelerating': return `SHOTS SPEED UP · ×${ACCEL_MAX} BY THE END`;
     case 'sticky': return 'SHOTS STICK WHERE THEY LAND';
     case 'sliding': return 'SHOTS SLIDE ALONG THE FLOOR';
     default: return 'SHOTS FLY STRAIGHT';
@@ -158,7 +162,7 @@ export function sayOf(say: Say, c: SayCtx): string {
 }
 
 const EXTRA_LINE: Readonly<Record<string, string>> = {
-  guard: 'RIGHT MOUSE RAISES A SHIELD', hands: 'A SECOND GUN IN THE OTHER HAND', ring: 'SHOTS FIRE ALL AROUND YOU',
+  guard: `RIGHT MOUSE · SHIELD STOPS ${GUARD_HITS} HITS`, hands: 'A SECOND GUN IN THE OTHER HAND', ring: 'SHOTS FIRE ALL AROUND YOU',
   rear: 'EVERY SHOT ALSO FIRES BEHIND', aimAssist: 'SHOTS BEND ONTO WEAK POINTS',
 };
 
