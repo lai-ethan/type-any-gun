@@ -104,6 +104,11 @@ const SHOULDER_RE = /\b(an?\s+|the\s+|my\s+)?([a-z]+)\s+(?:that\s+)?(?:sits|sitt
 /** Words of mood: how the gun feels, never what it does (an effect word is not a mood: "scary" scares). */
 export const MOOD_RE = /\b(?:angry|angrier|mad|grumpy|furious|sad|sadder|gloomy|moody|lonely|melancholy|melancholic|depressed|depressing|upset|annoyed|irritated|livid|fuming|seething|angy|cranky|grouchy|sulky|bored|boring|blue\s+(?=mood)|miserable|cheerful|joyful|jolly|merry|chill|calm|serene|peaceful|nostalgic|wistful|anxious|nervous|emo)\b/gi;
 
+/** A pet word right before a creature and a launcher noun ("pet goldfish launcher", "pet cat cannon"). */
+const PET_LAUNCHER = /\b(pets?|tame|tamed)\s+((?:[a-z]+\s+){0,2}?(?:launcher|gun|cannon|blaster|shooter|thrower|bazooka|catapult|slingshot|rifle|pistol|shotgun|minigun|crossbow|sling|mortar)s?)\b/gi;
+/** Words that ask for a creature that fights beside the player. */
+const PET_ASKED = /\b(?:follows?\s+me|by\s+my\s+side|helps?\s+me|fights?\s+for\s+me|guards?\s+me|protects?\s+me|fetch\w*|with\s+(?:an?\s+|my\s+)?(?:pet|companion|sidekick|familiar))\b/i;
+
 const NUMBER_WORD: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, another: 1, an: 1 };
 const BARRELS_RE = /\b(\d|one|two|three|four|five|six|seven|eight|another)\s+(?:more\s+|extra\s+|additional\s+)?barrels?\b/gi;
 
@@ -208,6 +213,15 @@ export function readIntent(text0: string, known: (w: string) => boolean = () => 
     notes.push({ words: [w], note: `flavour only: "${w}"`, kind: 'flavour' });
     return ' ';
   });
+
+  // "a pet goldfish launcher": a launcher of a creature fires the creature; "pet" is how it feels about it. A
+  // companion is made only when it is asked to follow or help ("that follows me", "with a pet cat").
+  if (!PET_ASKED.test(t)) {
+    t = t.replace(PET_LAUNCHER, (m, pet: string, rest: string) => {
+      notes.push({ words: [pet.toLowerCase()], note: `flavour only: "${pet.toLowerCase()}"`, kind: 'flavour' });
+      return ` ${rest}`;
+    });
+  }
 
   // Sounds.
   t = t.replace(SOUND_RE, (m) => {
