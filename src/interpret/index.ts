@@ -484,6 +484,37 @@ function sayNegated(o: Outcome, negs: readonly Negated[], text: string): Outcome
   return { ...o, recipe: { ...recipe, description: describe(recipe) }, readback, ...(budget ? { budget } : {}) };
 }
 
+/** Row parts that move one stat, each way: never both on one gun's rows. */
+const BOTH_WAYS: readonly { up: RegExp; down: RegExp }[] = [
+  { up: /^(?:BIGGER SHOTS|DRAWN BIGGER)$/, down: /^(?:SMALLER SHOTS|DRAWN SMALLER)$/ },
+];
+/** Words that ask a size outright: their row wins over a size a thing brought. */
+const SIZE_WORD = /\b(?:tiny|small|smaller|little|mini|micro|big|bigger|huge|giant|enormous|massive|large|mega|colossal|gigantic)\b/i;
+
+/**
+ * No two rows move the same stat opposite ways ("BIGGER SHOTS" on "enormous" and "DRAWN SMALLER" on "bullet"): the row
+ * of a word that asks the size outright says it (the last such word typed), the other row drops that part.
+ */
+function oneWay(o: Outcome, text: string): Outcome {
+  if (!o.readback) return o;
+  let readback = o.readback;
+  for (const { up, down } of BOTH_WAYS) {
+    const has = (re: RegExp) => readback.filter((x) => x.became.split(' · ').some((p) => re.test(p.replace(/ \(guess\)$/, ''))));
+    const ups = has(up), downs = has(down);
+    if (ups.length === 0 || downs.length === 0) continue;
+    const asked = [...ups, ...downs].filter((x) => SIZE_WORD.test(x.text)).sort((a, b) => a.start - b.start).at(-1);
+    const keepUp = asked ? ups.includes(asked) : ups[0]!.start > downs[0]!.start;
+    const drop = keepUp ? down : up;
+    readback = readback.map((x) => {
+      const parts = x.became.split(' · ');
+      const kept = parts.filter((p) => !drop.test(p.replace(/ \(guess\)$/, '')));
+      return kept.length === parts.length ? x : { ...x, became: kept.join(' · ') || 'LOOK' };
+    });
+  }
+  void text;
+  return readback === o.readback ? o : { ...o, readback };
+}
+
 async function run(input: unknown, previousInput: unknown, deps: InterpretDeps): Promise<Outcome> {
   const text = cut(typeof input === 'string' ? input.trim() : '', MAX_TEXT);
   const previous = isObj(previousInput) ? finish(previousInput) : undefined;
@@ -546,12 +577,16 @@ export async function interpret(text: string, previous: Recipe | undefined, deps
       if (!before && withoutRename(t) === t && result.via !== 'model') {
         const name = typedName(result.recipe.look.name, t, result.recipe, result.readback ?? []);
         if (name !== result.recipe.look.name) {
+          const old = result.recipe.look.name.toLowerCase();
           const recipe = { ...result.recipe, look: { ...result.recipe.look, name } };
-          result = { ...result, recipe: { ...recipe, description: describe(recipe) } };
+          // The base row named for the old name says the new one.
+          const budget = result.budget ? { ...result.budget, items: result.budget.items.map((it) => (it.base && it.words.toLowerCase() === old ? { ...it, words: name.toLowerCase() } : it)) } : undefined;
+          result = { ...result, recipe: { ...recipe, description: describe(recipe) }, ...(budget ? { budget } : {}) };
         }
       }
     }
     if (neg.negs.length > 0) result = sayNegated(result, neg.negs, spelt.text);
+    result = oneWay(result, spelt.text);
     if (spelt.fixes.length > 0) result = sayRepeats(asTyped(result, typed, spelt.fixes), counted.fixes, typed);
     delete result.detail;
   } catch {

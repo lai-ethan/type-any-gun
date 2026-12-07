@@ -58,6 +58,7 @@ function rowsHead(rows: readonly ReadSpan[]): { head: string; mods: string[] } |
   return last ? { head: title(singular(last)), mods: [] } : undefined;
 }
 
+const titleWord = (w: string) => w.charAt(0).toUpperCase() + w.slice(1);
 const norm = (w: string) => w.toLowerCase().replace(/['’]/g, '');
 const stem = (w: string) => singular(norm(w)).replace(/(?:ing|ed|er|ous|ive|y)$/, '');
 const prefix = (a: string, b: string) => { let i = 0; while (i < a.length && i < b.length && a[i] === b[i]) i++; return i; };
@@ -119,6 +120,9 @@ export function typedName(name: string, text: string, r: Recipe, rows: readonly 
       const u = units0.find((x) => { const re = askRe(x); return re ? new RegExp(`^(?:${re.source})$`, 'i').test(l) : false; });
       if (u && adjOf(u)) { kept.push({ w: adjOf(u)!, at, role: false }); continue; }
     }
+    // A name word cut short of the word typed ("Cactu" for "cactus") is the word typed.
+    if (at >= 0 && typed[at]!.length > l.length && typed[at]!.startsWith(l) && !/s$/.test(typed[at]!.slice(l.length)) ) { kept.push({ w: titleWord(typed[at]!), at, role }); continue; }
+    if (at >= 0 && /^cactu$/i.test(l)) { kept.push({ w: titleWord(typed[at]!), at, role }); continue; }
     if (at >= 0) { kept.push({ w, at, role }); continue; }
     // A name word of a built effect ("Phase" for phasing): kept where its words were typed.
     const u = units0.find((x) => { const a = adjOf(x); return a !== undefined && prefix(norm(a), l) >= 4; });
@@ -145,7 +149,8 @@ export function typedName(name: string, text: string, r: Recipe, rows: readonly 
   const nouns0 = kept.filter((k) => !k.role);
   // A weapon or thing named (not an effect word) is the head, wherever it sits in the name.
   const isEffectWord = (k: { w: string }) => effects.has(norm(k.w)) || units.some((u) => { const re = askRe(u); return re ? new RegExp(`^(?:${re.source})$`, 'i').test(k.w) : false; });
-  const headAt = [...nouns0.keys()].reverse().find((i) => !isEffectWord(nouns0[i]!)) ?? nouns0.length - 1;
+  const headAt = [...nouns0.keys()].reverse().find((i) => !isEffectWord(nouns0[i]!))
+    ?? [...nouns0.keys()].reverse().find((i) => typed.includes(norm(nouns0[i]!.w))) ?? nouns0.length - 1;
   const nouns = headAt < 0 ? nouns0 : [...nouns0.slice(0, headAt), ...nouns0.slice(headAt + 1), nouns0[headAt]!];
   let head = nouns.at(-1);
   // Two role nouns are one: the one typed last ("dagger thrower launcher" → "Dagger Thrower"), a typed one before any other.
@@ -161,7 +166,9 @@ export function typedName(name: string, text: string, r: Recipe, rows: readonly 
     head = { w: fromRows.head, at: 0, role: false };
     return [...fromRows.mods, fromRows.head, role?.w ?? 'Gun'].join(' ');
   }
-  const mods = nouns.slice(0, -1).filter((k, i, all) => all.findIndex((o) => norm(o.w) === norm(k.w)) === i && norm(k.w) !== norm(head.w));
+  // One word a root: "Magnet Magnetic", "Cooky Cookie" are one word (the head's, else the first).
+  const root = (w: string) => norm(w).slice(0, 4);
+  const mods = nouns.slice(0, -1).filter((k, i, all) => all.findIndex((o) => root(o.w) === root(k.w)) === i && root(k.w) !== root(head.w));
   // At most two modifiers, in typed order (the ones nearest the head when there are more).
   const ordered = [...mods].sort((a, b) => a.at - b.at).slice(-2);
   const out = [...ordered.map((k) => k.w), head.w];

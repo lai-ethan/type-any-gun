@@ -180,11 +180,13 @@ export function compose(input: ComposeInput): Composed {
   let { rate, damage, speed, gravity, lifeS, kick, count, spreadDeg, magazine } = base;
   let shotSize = base.size * sizeMul;
   // A thing fired straight keeps the plain gun's numbers: its weight is its look, not a hidden trade.
-  if (!melee && delivery !== 'beam' && delivery !== 'shoot') {
+  // A thing fired from a gun (shot or launched) keeps the delivery's numbers: what it is made of is its look.
+  const plainShot = delivery === 'shoot' || delivery === 'launch';
+  if (!melee && (delivery === 'throw' || delivery === 'roll' || delivery === 'trap')) {
     damage *= massMul;
     rate /= Math.sqrt(massMul);
     speed /= Math.sqrt(massMul);
-    if (delivery === 'launch' || delivery === 'throw' || delivery === 'roll') gravity = gravity * massMul;
+    gravity = gravity * massMul;
     kick = kick * massMul;
   } else if (melee) {
     damage *= massMul;
@@ -293,7 +295,7 @@ export function compose(input: ComposeInput): Composed {
   if (surf('slippery') && !hardish && !gas && !tMain('alive')) {
     addRule({ trigger: 'onExpire', kinds: ['puddle', 'slowEnemies'], power: 0.5, radius: 2.5, durationS: 4, ...fuel, prio: 7, from: 'surface:slippery', note: 'leaves a slippery puddle they slide in' });
   }
-  if (surf('rough') && !melee) { damage *= 1.1; note('stat:damage', 'surface:rough', 'rough and scraping'); }
+  if (surf('rough') && !melee && !plainShot) { damage *= 1.1; note('stat:damage', 'surface:rough', 'rough and scraping'); }
 
   if (mass >= 4 && !melee && !gas && delivery !== 'beam') addRule({ trigger: 'onHit', kinds: ['push'], power: clamp(0.2 + (mass - 3) * 0.2, LIMITS.power), radius: 1.5, prio: 6, from: `mass:${mass}`, note: 'the weight knocks them back' });
   if (mass >= 5 && size >= 4 && !gas) addRule({ trigger: 'onHit', kinds: ['knockDown', 'launchEnemy'], power: 0.6, prio: 5, from: `size:${size}`, note: 'so big it flattens them' });
@@ -326,8 +328,8 @@ export function compose(input: ComposeInput): Composed {
 
   // Materials.
   if (gas && delivery !== 'cloud' && delivery !== 'spray') addRule({ trigger: 'onExpire', kinds: ['gasCloud', 'zone'], power: 0.25, radius: 2.5, durationS: 3, count: cloudStatus, ...fuel, prio: 8, from: `material:${props.material ?? 'gas'}`, note: 'lingers as a cloud where it lands' });
-  if (mat('paper') || mat('cloth')) { damage *= 0.7; rate *= 1.3; }
-  if (mat('metal') && !melee) { damage *= 1.15; note('stat:damage', 'material:metal', 'solid metal hits hard'); }
+  if ((mat('paper') || mat('cloth')) && !plainShot) { damage *= 0.7; rate *= 1.3; }
+  if (mat('metal') && !melee && !plainShot) { damage *= 1.15; note('stat:damage', 'material:metal', 'solid metal hits hard'); }
   if (mat('energy') && !melee) { speed *= 1.3; note('stat:speed', 'material:energy', 'pure energy flies fast'); }
   if (mat('shadow')) addFlight('phasing', 'material:shadow', 'slips through walls');
   if (mat('light') || t('blinding')) addRule({ trigger: 'onHit', kinds: ['blind', 'slowEnemies'], power: 0.4, radius: 2, durationS: 2, prio: 6, from: mat('light') ? 'material:light' : 'trait:blinding', note: 'dazzles them blind' });
@@ -349,7 +351,7 @@ export function compose(input: ComposeInput): Composed {
     note('emitter:count', 'trait:swarm', 'comes as a swarm');
   }
   if (t('fast')) { speed *= 1.4; rate *= 1.15; addFlight('accelerating', 'trait:fast', 'picks up speed'); }
-  if (t('slow')) { speed *= 0.65; damage *= 1.2; note('stat:speed', 'trait:slow', 'slow but hits harder'); }
+  if (t('slow') && !plainShot) { speed *= 0.65; damage *= 1.2; note('stat:speed', 'trait:slow', 'slow but hits harder'); }
   if (t('seeking')) addFlight('homing', 'trait:seeking', 'seeks out enemies');
   if (t('returning')) addFlight('boomerang', 'trait:returning', 'comes back to you');
   if (t('ghostly')) addFlight('phasing', 'trait:ghostly', 'passes through walls');

@@ -88,9 +88,10 @@ const fitted = (r: Recipe) => { const f = fitToBudget(r, 100); return cost(f) <=
 // plain 1 → 5: a made-up word ("squibbler", "glurp gun") only tints a plain gun now (the owner: it never adds an effect).
 // plain 5 → 16 (round 12, the owner's effect allowlist, allow.ts): a thing with no effect any player expects is its
 // look only (a plasma ball no longer burns, a stomp no longer explodes, popcorn no longer splits, a rooster no longer shoves).
-// untraceable 140 → 165 (round 12): the payload properties no longer bring their guessed statuses (a rubber duck,
-// a teddy bear, ketchup, bug spray), so fewer ideas are explained by a payload behaviour; they are drawn as themselves.
-const CEILING = { plain: 16, untraceable: 165, model: 99, hold: 28 };
+// untraceable 140 → 175 (round 12): the payload properties no longer bring their guessed statuses (a rubber duck,
+// a teddy bear, ketchup, bug spray) and a thing fired from a gun keeps the plain numbers (no hidden mass trade), so fewer
+// ideas are explained by a payload behaviour; they are drawn as themselves.
+const CEILING = { plain: 16, untraceable: 175, model: 99, hold: 28 };
 
 describe('300 ideas, end to end', () => {
   it('there are 300', () => expect(IDEAS.length).toBeGreaterThanOrEqual(300));

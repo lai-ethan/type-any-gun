@@ -36,7 +36,7 @@ const MULTIPLES: Readonly<Record<string, number>> = {
 const READER_MULTIPLES = new Set(['single', 'double', 'twin', 'dual', 'triple', 'quad', 'quadruple']);
 /** Number words the reader itself reads (matcher NUMBER_WORDS): only the others are said as digits. */
 const READER_NUMBERS = new Set(['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'twenty',
-  'fifty', 'hundred', 'dozen', 'couple', 'few', 'several']);
+  'fifty', 'dozen', 'couple', 'few', 'several']);
 
 /** The number one word says (a digit run, a number word, a multiplicative, a misspelling of one), or undefined. */
 export function countWord(w0: string): number | undefined {
