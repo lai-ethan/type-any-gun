@@ -560,7 +560,9 @@ export const LEXICON: LexiconEntry[] = [
   on(['echo', 'echoes', 'repeat', 'repeats', 'twice', 'hits twice', 'double hit'], 'split', 'onHit', { count: 2 }),
   on(['fortune', 'jackpot', 'casino', 'gamble', 'gambling', 'dice', 'random', 'chaos', 'chaotic', 'unpredictable'],
     'ricochet', 'onHit', {}, { look: colours('#ffd700', '#2fbf4a') }),
-  on(['music', 'musical', 'song', 'songs', 'bass', 'dubstep', 'sound', 'sound wave', 'guitar', 'speaker', 'speakers', 'boombox'],
+  // A guitar or a speaker is the thing it is (its notes are its shots): it makes no one dance unasked.
+  projectile(['guitar', 'speaker', 'speakers', 'boombox'], {}, { look: { sound: 'chime' } }),
+  on(['music', 'musical', 'song', 'songs', 'bass', 'dubstep', 'sound', 'sound wave'],
     'stunDance', 'onHit', { power: 0.4 }, { look: { sound: 'chime', primary: '#ff4dd2', secondary: '#4dffea' } }),
   on(['zone', 'area', 'aoe', 'area of effect', 'field', 'puddle', 'pool', 'on the ground', 'lingering', 'linger', 'lingers', 'aura', 'trail', 'leaves a trail',
     'carpet', 'swamp', 'quicksand', 'tar'], 'zone', 'onHit', { power: 0.4, radius: 3, durationS: 3 }),

@@ -36,7 +36,7 @@ import type { SimEvent } from '../../sim/types';
 import { armLayout, familyDef, gunLayout, type PartSpec } from './gunparts';
 import { gunTheme, themeLayout, typedOf, viewSignature, type Finish, type GunTheme } from './guntheme';
 import { buildPayloadModel } from './payloadmodel';
-import { gunFamily, setShownCompanion, type GunFamily } from './gunfamily';
+import { gunFamily, isHeldThing, setShownCompanion, type GunFamily } from './gunfamily';
 import { HELD_PAYLOAD } from './holdfamilies';
 import { GuardPlate } from './guardplate';
 import { GUARD_REARM_S } from '../../sim/guard';
@@ -301,6 +301,13 @@ export class GunView implements GunDrawer {
   /** Shows or hides the whole held gun (debug.view's parked camera hides it). */
   setVisible(on: boolean): void { this.anchor.visible = on; }
   private readonly rig = new THREE.Group();
+  /**
+   * A second gun in the other hand (Emitter.hands 2: "two pistols", "akimbo", "3 shotguns"): the gun and its
+   * grip hand mirrored to the left of the view, following the right gun's every move each frame.
+   */
+  private readonly twinAnchor = new THREE.Group();
+  private readonly twinRig = new THREE.Group();
+  private twinPairs: { src: THREE.Object3D; dst: THREE.Object3D }[] = [];
   private parts: Part[] = [];
   private thrown: Thrown[] = [];
   /** Materials of thrown-out builds, disposed once their parts are gone. */
@@ -476,6 +483,9 @@ export class GunView implements GunDrawer {
     this.muzzle.add(this.despOrb);
     this.rig.add(this.gripArm, this.offArm);
     camera.add(this.anchor);
+    this.twinAnchor.add(this.twinRig);
+    this.twinAnchor.visible = false;
+    camera.add(this.twinAnchor);
     camera.add(this.guard.node, ...this.guard.rearmBar);
   }
 
@@ -688,6 +698,10 @@ export class GunView implements GunDrawer {
     const fresh = this.modKeys === null ? new Set<string>() : new Set([...mods].filter((k) => !this.modKeys!.has(k)));
     specs.forEach((spec, i) => { if (spec.role === 'mod' && fresh.has(modKey(spec))) this.parts[i]!.fresh = true; });
     this.modKeys = mods;
+    // Two guns in hand: the second one, mirrored, in the left hand (which then holds it instead of the right gun).
+    const pair = (emitter.hands ?? 1) >= 2 && emitter.kind !== 'melee' && !isHeldThing(this.family)
+      && !['hands', 'thrown', 'shield', 'whistle', 'remote', 'trap', 'fist', 'foot', 'head', 'mouth'].includes(this.family);
+    this.buildTwin(pair);
     this.mats = [...byPaint.values(), ...hues.values()];
     // look.glow ("glowing", "neon"): every painted part lights itself in its own colour, so the gun reads in the dark.
     if (look.glow === 1) {
@@ -989,7 +1003,7 @@ export class GunView implements GunDrawer {
     this.offArm.position.y += reach * (this.mag.x * 0.3 + this.magX);
     this.offArm.position.z += this.pumpX * 0.045 + Math.max(0, this.slide.x * 0.1) * (this.style === 'pump' ? 1 : 0);
     // A thrown gun: the off hand drops away while the throwing hand winds and throws.
-    this.offArm.visible = !this.offHidden && (this.style !== 'throw' || lower < 0.5);
+    this.offArm.visible = !this.offHidden && (this.style !== 'throw' || lower < 0.5) && this.twinPairs.length === 0;
 
     this.updateParts(dt);
     this.updateThrown(dt);
@@ -1036,6 +1050,40 @@ export class GunView implements GunDrawer {
     this.viewCentre = this.centreEst;
     // Fully scoped in: the overlay is the sight.
     this.rig.visible = !(this.scopeHide && w > 0.85);
+    this.syncTwin(w);
+  }
+
+  /** Builds the left-hand twin from the right gun's parts and grip hand (shared geometry and materials), or clears it. */
+  private buildTwin(on: boolean): void {
+    for (const c of [...this.twinRig.children]) this.twinRig.remove(c);
+    this.twinPairs = [];
+    this.twinAnchor.visible = on;
+    if (!on) return;
+    const srcs: THREE.Object3D[] = [...this.parts.map((p) => p.mesh), this.gripArm];
+    for (const src of srcs) {
+      const dst = src.clone(true);
+      this.twinRig.add(dst);
+      this.twinPairs.push({ src, dst });
+    }
+  }
+
+  /** The twin mirrors the right gun across the view's middle; it lowers out of the way when aiming down sights. */
+  private syncTwin(w: number): void {
+    if (this.twinPairs.length === 0) return;
+    const a = this.anchor;
+    this.twinAnchor.visible = a.visible && w < 0.5 && this.rig.visible;
+    this.twinAnchor.position.set(-a.position.x, a.position.y - w * 0.2, a.position.z);
+    this.twinAnchor.rotation.set(a.rotation.x, -a.rotation.y, -a.rotation.z);
+    this.twinAnchor.scale.set(-a.scale.x, a.scale.y, a.scale.z);
+    this.twinRig.position.copy(this.rig.position);
+    this.twinRig.quaternion.copy(this.rig.quaternion);
+    this.twinRig.scale.copy(this.rig.scale);
+    for (const { src, dst } of this.twinPairs) {
+      dst.position.copy(src.position);
+      dst.quaternion.copy(src.quaternion);
+      dst.scale.copy(src.scale);
+      dst.visible = src.visible;
+    }
   }
 
   private readonly pts: THREE.Vector3[] = Array.from({ length: 8 }, () => new THREE.Vector3());

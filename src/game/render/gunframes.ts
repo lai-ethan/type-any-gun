@@ -672,6 +672,9 @@ const GUN_AFTER = /^(?:[\s-]+[a-z]+){0,2}?[\s-]+(?:guns?|launchers?|blasters?|ca
  * model; undefined for a named weapon class or a thing that has its own model.
  */
 export function heldThingFamily(look: Partial<Look>, e: Pick<Emitter, 'kind'>, said: string): string | undefined {
+  if (look.object && OBJECT_GUNS[look.object]) return undefined;
+  // A held thing drawn by its kind (a hatchet, a brick) stays that, even when a shot model of it exists.
+  if (look.object) for (const [name, re] of HELD_THING_WORDS) if (re.test(look.object)) return `held-${name}`;
   if (look.object && objectGunModel(look.object)) return undefined;
   const isThing = e.kind === 'melee' || look.hold === 'hands' || look.hold === 'held' || look.object !== undefined
     || (look.frame === undefined && e.kind !== 'beam' && e.kind !== 'stream');

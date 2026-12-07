@@ -278,10 +278,12 @@ function launcher(e: Emitter, look?: Look): GunLayout {
     const x = tubes === 1 ? 0 : (i - 0.5) * 0.1;
     const r = tubes === 1 ? 0.058 : 0.046;
     out.push(part('cyl', [r, 0.6, r], [x, ty, -0.12], 'primary', [HALF_PI, 0, 0])); // tube
-    out.push(part('cyl', [r * 1.22, 0.06, r * 1.22], [x, ty, 0.19], 'dark', [HALF_PI, 0, 0])); // flared back
+    out.push(part('cyl', [r * 1.22, 0.06, r * 1.22], [x, ty, 0.19], 'dark', [HALF_PI, 0, 0])); // back collar
     out.push(part('cyl', [r * 1.15, 0.05, r * 1.15], [x, ty, -0.41], 'metal', [HALF_PI, 0, 0])); // front collar
     out.push(part('ring', [r * 1.02, r * 1.02, r * 1.02], [x, ty, -0.44], 'glow')); // hot mouth
-    out.push(part('ball', [r * 0.75, r * 0.75, r * 1.2], [x, ty, -0.42], 'secondary', [0, 0, 0], 0, 'mag')); // warhead nose
+    // The warhead sits out of the mouth: a fat body and a pointed nose, so the silhouette reads as a rocket launcher.
+    out.push(part('ball', [r * 0.78, r * 0.78, r * 1.2], [x, ty, -0.42], 'secondary', [0, 0, 0], 0, 'mag'));
+    out.push(part('cone', [r * 0.7, 0.05, r * 0.7], [x, ty, -0.465], 'secondary', [-HALF_PI, 0, 0], 0, 'mag'));
   }
   const w = tubes === 1 ? 0.13 : 0.22;
   return {
@@ -297,7 +299,7 @@ function launcher(e: Emitter, look?: Look): GunLayout {
       part('box', [0.036, 0.075, 0.036], [0, -0.03, -0.2], 'dark'), // foregrip
       part('box', [0.03, 0.03, 0.1], [0, 0.005, -0.2], 'metal'),
     ],
-    muzzle: [0, ty, -0.47],
+    muzzle: [0, ty, -0.49],
     scale: 0.66,
   };
 }
@@ -575,13 +577,14 @@ function attachParts(look: Look, e: Emitter, base: GunLayout, def: FamilyDef): P
     // The cluster sticks out past the muzzle, so the count reads from behind the gun too.
     const len = 0.11, ahead = attach.has('silencer') ? 0.005 : n > 4 ? 0.035 : 0.06;
     const front = mz - ahead;
-    const cells = barrelGridAt(n, mx, my, 0.036);
+    const gap = 0.036;
+    const cells = barrelGridAt(n, mx, my, gap);
     for (const [x, y] of cells) {
       out.push(barrel(0.013, len, [x, y, front + len / 2], 'metal'));
       out.push(part('ring', [0.015, 0.015, 0.015], [x, y, front - 0.004], 'glow'));
     }
     const xs = cells.map((c) => c[0]), ys = cells.map((c) => c[1]);
-    out.push(part('box', [Math.max(...xs) - Math.min(...xs) + 0.036, Math.max(...ys) - Math.min(...ys) + 0.036, 0.022],
+    out.push(part('box', [Math.max(...xs) - Math.min(...xs) + gap, Math.max(...ys) - Math.min(...ys) + gap, 0.03],
       [(Math.max(...xs) + Math.min(...xs)) / 2, (Math.max(...ys) + Math.min(...ys)) / 2, mz + 0.01], 'secondary'));
     base.muzzle = [mx, my, front - 0.01];
   }

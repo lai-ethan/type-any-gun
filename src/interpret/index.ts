@@ -210,6 +210,19 @@ function sayObject(o: Outcome, previous: Recipe | undefined): Outcome {
   return done ? { ...o, readback } : o;
 }
 
+const COUNT_WORD: Record<string, number> = { two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8 };
+/** "3 shotguns": a gun in each hand, and the row says the count typed and the two held ("3 SHOTGUNS · 2 IN HAND · 2 MAX"). */
+function sayTwin(o: Outcome, text: string): Outcome {
+  if (!o.readback || (o.recipe.emitter.hands ?? 1) < 2) return o;
+  const m = /\b(\d+|two|three|four|five|six|seven|eight)\s+(pistols|revolvers|shotguns|rifles|smgs|uzis|miniguns|blasters|handguns|magnums|crossbows|guns)\b/i.exec(text);
+  if (!m) return o;
+  const n = COUNT_WORD[m[1]!.toLowerCase()] ?? Number(m[1]);
+  if (!(n >= 2)) return o;
+  const readback = o.readback.map((x) => (x.start <= m.index && m.index < x.end && /TWIN GUN/.test(x.became)
+    ? { ...x, became: [`${n} ${m[2]!.toUpperCase()}`, '2 IN HAND', ...(n > 2 ? ['2 MAX'] : []), ...x.became.split(' · ')].join(' · ') } : x));
+  return { ...o, readback };
+}
+
 /**
  * Nothing is in the gun without a row naming it: each effect and each flight that is not straight is said on
  * the row of the words that asked or named it ("RAILGUN · PIERCING"), else on the first row that built something.
@@ -352,7 +365,7 @@ export async function interpret(text: string, previous: Recipe | undefined, deps
     if (t !== '' && isObj(previous)) result = sayReplaced(result, t, finish(previous));
     if (t !== '') {
       const before = isObj(previous) ? finish(previous) : undefined;
-      result = sayLaser(sayUnits(sayVibe(sayObject(sayCreature(result), before)), before), t);
+      result = sayTwin(sayLaser(sayUnits(sayVibe(sayObject(sayCreature(result), before)), before), t), t);
     }
     if (spelt.fixes.length > 0) result = asTyped(result, typed, spelt.fixes);
     delete result.detail;

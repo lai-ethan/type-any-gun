@@ -124,6 +124,9 @@ export function frameOf(text: string): Frame | undefined {
   return best?.frame;
 }
 
+/** Words that make a thing what a gun fires, not what it is ("banana launcher", "fish gun"). */
+const THING_HEAD = /\b(?:guns?|launchers?|cannons?|blasters?|shooters?|throwers?|bazookas?|rifles?|pistols?|shotguns?|snipers?|smgs?|miniguns?|crossbows?|bows?|slingshots?|catapults?|mortars?|turrets?|staffs?|wands?|weapons?|shoots?|fires?|throws?|launch(?:es)?|lobs?|spits?|sprays?)\b/i;
+
 /** The thing the gun IS, or undefined ("rubber duck cannon" → duck; "a shotgun that fires ducks" → undefined). */
 export function objectOf(text: string, thing: string | undefined): string | undefined {
   const t = text.toLowerCase();
@@ -306,6 +309,14 @@ export function withFrame(typed: string, read: string, previous: Recipe | undefi
     && out.rules.some((x) => x.effect.kind === 'pull')) {
     out.projectile = { ...out.projectile, thing: 'black hole' };
   }
+  // "a banana", "spoon", "a teddy bear", "my homework": a text that names only a thing, with no weapon or launcher
+  // word, is a gun that IS the thing (drawn as it) and fires it.
+  const only = !prev && !named && !look.object && recipe.emitter.kind !== 'melee' && !THING_HEAD.test(typed)
+    ? thingOnly(typed.replace(/^\s*(?:my|your|our)\s+/i, '')) : undefined;
+  // Many of a thing ("bees", "cats") are what it fires, not what it is.
+  // A live thing (a cat, a dog) is fired, never held as the gun.
+  const alive = /^[a-z]+\.[a-z]+\.[a-z-]*\.a\./.test(out.projectile.model ?? '');
+  if (only && !alive && (out.projectile.thing || out.projectile.glyph) && !(/s$/.test(only) && only !== out.projectile.thing)) look.object = out.projectile.thing ?? only;
   // A weapon or a thing named in an edit replaces what the gun was guessed from.
   if (prev && (named || obj) && out.guess) delete out.guess;
   // Barrels typed are shots per pull (not a spread's pellets, a beam or a swing).

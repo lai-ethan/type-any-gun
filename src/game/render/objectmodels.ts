@@ -15,6 +15,7 @@
 
 import { findShotModel, modelExtent, registerShotModelKeys, type ModelPart, type ShotModel } from './shotmodels';
 import './shotmodeltable';
+import './thingmodels';
 
 const H = Math.PI / 2;
 

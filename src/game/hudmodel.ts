@@ -436,7 +436,7 @@ function laterSaid(became: string, r?: Recipe | null, words = ''): string {
 const TIMED = new Set(['burn', 'freeze', 'poison', 'slowEnemies', 'stunDance', 'fear', 'charm', 'blind', 'glue', 'shrink', 'polymorph', 'zone', 'gasCloud', 'puddle', 'critter']);
 /** Finishes a metal is drawn in: "GOLD · GOLD FINISH". */
 const METALS = /^(?:GOLD|GOLDEN|SILVER|CHROME|BRONZE|COPPER|BRASS|STEEL|IRON|PLATINUM|NICKEL)$/;
-const SAID_MAX = 34;
+const SAID_MAX = 38;
 
 /**
  * What a row's words did, in a few caps fragments with their numbers ("FIRES TOASTER · BURN 3 S", "GOLD FINISH",

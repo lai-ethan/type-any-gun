@@ -59,10 +59,10 @@ describe('1. a dropped phrase gets a NOT BUILT row; "never reloads" is built', (
     expect(shown).toContain('SILENT · QUIET SHOT · NO MUZZLE BANG');
   });
 
-  it('a known word that built nothing alone is NOT BUILT, not "already said"', async () => {
-    const { notBuilt, row } = await start('pizza cutter frisbee');
-    expect(row('frisbee')!.status).toBe('unknown');
-    expect(notBuilt).toMatch(/FRISBEE/);
+  it('a known word that built nothing is NOT BUILT, not "already said"', async () => {
+    const { notBuilt, row } = await start('sniper that never');
+    expect(row('never')!.status).toBe('unknown');
+    expect(notBuilt).toMatch(/NEVER/);
   });
 });
 
