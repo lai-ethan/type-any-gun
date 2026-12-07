@@ -43,7 +43,6 @@ import { applyPins, ledgerAt, nextLedger, pinsAfter, tuningMul, typedChargeS, ty
 import { capStartGun, type HeldIdea } from '../interpret/startcap';
 import type { ReadSpan } from '../interpret/readback';
 import { MAX_CHARS, MAX_WORDS } from '../interpret/name';
-import { gunFamily } from './render/gunfamily';
 import './render/gunframes';
 import { PICK_BY_ID, SHAPE_ROWS_MIN, carryTyped, familyOf, grantsBudget, heldId, offerPlan, shapeLoses, shapeRows, type PickCandidate, type PickCategory, type PickOption, type PickScreen } from './picks';
 import { heldSay, ownRows, sayOf } from './picksay';
@@ -500,7 +499,7 @@ const sameGun = (a: Recipe, b: Recipe) => JSON.stringify(normalize(a)) === JSON.
 
 /** What a planned card adds, as idea keys: its new effects and flights, its held idea's units, its own id. */
 function cardIdeas(c: PlannedCard): string[] {
-  const out = new Set<string>([`id:${c.id.replace(/^held:/, '')}`, `title:${c.title.replace(/^MAKE IT A /, '')}`]);
+  const out = new Set<string>([`id:${c.id.replace(/^held:/, '')}`, `title:${c.title.replace(/ FRAME$/, '')}`]);
   const had = new Set(c.before.rules.map((r) => r.effect.kind));
   for (const r of c.armed.rules) if (!had.has(r.effect.kind)) out.add(`fx:${IDEA_OF[r.effect.kind] ?? r.effect.kind}`);
   const flew = new Set(c.before.projectile.flight);
@@ -558,6 +557,25 @@ export function keptName(before: string, after: string, shape: boolean): string 
 }
 
 const BARREL_WORDS = /^(?:twin|triple|quad|double)$/i;
+
+/**
+ * A frame card's name: the gun's typed name with the frame's noun after it ("Rubber Duck" + minigun = "Rubber Duck
+ * Minigun", "Pistol" + crossbow = "Pistol Crossbow"); an earlier graft's noun (`graft`) is replaced, not stacked.
+ * Within MAX_WORDS and MAX_CHARS the words furthest from the noun go first.
+ */
+export function graftName(name: string, frame: string, graft: string | null = null): string {
+  let base = name.trim();
+  if (graft) {
+    const re = new RegExp(`\\s*\\b${graft.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
+    base = base.replace(re, '').trim();
+  }
+  const noun = frame.split(/\s+/).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+  if (new RegExp(`\\b${frame}$`, 'i').test(base)) return base;
+  const ws = base.split(/\s+/).filter(Boolean);
+  const nn = noun.split(' ').length;
+  while (ws.length > 0 && (ws.length + nn > MAX_WORDS || `${ws.join(' ')} ${noun}`.length > MAX_CHARS)) ws.shift();
+  return ws.length > 0 ? `${ws.join(' ')} ${noun}` : noun;
+}
 /** A name's noun length: two words for "Grenade Launcher", else one. */
 const nounLen = (ws: readonly string[]) => (ws.length >= 2 && NOUN_HEAD.has(ws[ws.length - 2]!.toLowerCase()) ? 2 : 1);
 /** At most this many words in front of the gun's noun ("Shocking Magnetic Gun"): the readback keeps the full list. */
@@ -636,6 +654,8 @@ export class Run {
   heldBack: HeldIdea[] = [];
   /** The run's PICK A CHANGE screens so far (cards shown, the one taken): a passed-over card rests, a stat card stacks a few times. */
   pickHistory: PickScreen[] = [];
+  /** The frame noun the last frame card grafted on ("minigun"), replaced by the next one; null with none. */
+  graft: string | null = null;
   /** The open pick's cards (null while they are drawn, or with no pick open), and what they were drawn for. */
   private cards: PlannedCard[] | null = null;
   private cardsKey = '';
@@ -707,6 +727,7 @@ export class Run {
     this.tunes = 0;
     this.heldBack = [];
     this.pickHistory = [];
+    this.graft = null;
     this.lastClear = null;
     this.cards = null;
     this.cardsKey = '';
@@ -934,6 +955,8 @@ export class Run {
       this.progress = setGun(this.progress, { ...gunTags(this.typed), threat: gunThreat(this.sim.recipe) });
     }
     if (card.held !== undefined) this.heldBack = this.heldBack.filter((_, k) => k !== card.held);
+    const frame = PICK_BY_ID.get(card.id)?.frame;
+    if (frame && !card.perk) this.graft = frame;
     this.state.prompts.push(card.title);
     this.tally({ t: 'prompt', text: card.title, act: this.progress.act, first: false });
     this.refreshMods();
@@ -1073,10 +1096,16 @@ export class Run {
     }
     if (sameGun(result.recipe, this.typed)) return null;
     // A card's name keeps what was picked before (keptName); a typed edit (applyEdit) reads as the range reads it.
-    const named = o.id === 'typed' ? result.recipe.look.name : o.id === 'shape-creature' ? capName(result.recipe.look.name.split(' '), 1, []) : keptName(this.typed.look.name, result.recipe.look.name, o.cat === 'shape');
-    // A kept word that names a thing ("Bowling") would draw that thing: a shape card draws its own shape.
-    const drawsAs = (name: string) => gunFamily({ ...result.recipe.look, name }, result.recipe.emitter, result.recipe);
-    if (named !== result.recipe.look.name && (o.cat !== 'shape' || drawsAs(named) === drawsAs(result.recipe.look.name))) result = { ...result, recipe: normalize({ ...result.recipe, look: { ...result.recipe.look, name: named } }) };
+    if (o.cat === 'shape' && o.frame) {
+      // A frame is a graft: the typed name stays in front of the new noun ("Rubber Duck Minigun"), and the gun keeps
+      // its typed colours on the new frame.
+      const t = this.typed.look;
+      const look = { ...result.recipe.look, name: graftName(t.name, o.frame, this.graft), primary: t.primary, secondary: t.secondary, ...(t.paint ? { paint: t.paint } : {}), ...(t.glow ? { glow: t.glow } : {}) };
+      result = { ...result, recipe: normalize({ ...result.recipe, look }) };
+    } else {
+      const named = o.id === 'typed' ? result.recipe.look.name : o.id === 'shape-creature' ? capName(result.recipe.look.name.split(' '), 1, []) : keptName(this.typed.look.name, result.recipe.look.name, false);
+      if (named !== result.recipe.look.name) result = { ...result, recipe: normalize({ ...result.recipe, look: { ...result.recipe.look, name: named } }) };
+    }
     // Only a card about the gun's numbers (MORE, a held idea, a shape) grants the budget step (tuningMul): an effect,
     // flight or wild card adds what it says and nothing else (a blink never brings a damage bump with it).
     const edits = this.edits + (grantsBudget(o) ? 1 : 0);

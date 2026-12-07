@@ -3,7 +3,7 @@
 // gun's damage a second unless the card states a trade.
 
 import { describe, expect, it } from 'vitest';
-import { CATEGORY_WEIGHTS, PICK_BY_ID, PICK_CATEGORIES, PICK_POOL, offerPlan, offerable, type PickCategory } from '../../src/game/picks';
+import { CATEGORY_WEIGHTS, PICK_BY_ID, PICK_CATEGORIES, PICK_POOL, offerPlan, offerable, type PickCategory, type PickScreen } from '../../src/game/picks';
 import { SAY_MAX } from '../../src/game/picksay';
 import { PERK_BY_ID } from '../../src/game/progress/perks';
 import { Run } from '../../src/game/run';
@@ -107,17 +107,22 @@ describe('drawing an offer', () => {
     }
   });
 
-  it('shape and wild cards come often in every act, and more of them later', async () => {
+  it('wild cards come often in every act and more later; a shape only where one may come (one screen in four)', async () => {
     const gun = await gunOf('pistol');
+    // Four screens with no shape before: a shape may come on this one.
+    const open: PickScreen[] = Array.from({ length: 4 }, () => ({ offered: [], taken: null }));
     const share = (act: number) => {
       const n: Record<string, number> = {};
-      for (let s = 0; s < 400; s++) for (const c of offerPlan({ seed: s, act, step: 1, source: 'room', draws: 0, gun, perks: {}, held: [] }).order.slice(0, 3)) n[c] = (n[c] ?? 0) + 1;
+      for (let s = 0; s < 400; s++) for (const c of offerPlan({ seed: s, act, step: 1, source: 'room', draws: 0, gun, perks: {}, held: [], history: open }).order.slice(0, 3)) n[c] = (n[c] ?? 0) + 1;
       return n;
     };
     const one = share(1), three = share(3);
     const all = (n: Record<string, number>) => Object.values(n).reduce((x, y) => x + y, 0);
     expect(((one.wild ?? 0) + (one.shape ?? 0)) / all(one)).toBeGreaterThan(0.3);
     expect((three.wild ?? 0) + (three.shape ?? 0)).toBeGreaterThan((one.wild ?? 0) + (one.shape ?? 0));
+    // A screen right after a shape screen has no shape in its order at all.
+    const after: PickScreen[] = [...open, { offered: ['shape-crossbow'], taken: null }];
+    for (let s = 0; s < 50; s++) expect(offerPlan({ seed: s, act: 2, step: 1, source: 'room', draws: 0, gun, perks: {}, held: [], history: after }).order).not.toContain('shape');
     expect(CATEGORY_WEIGHTS[1]!.wild).toBeLessThan(CATEGORY_WEIGHTS[3]!.wild);
   });
 

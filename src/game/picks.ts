@@ -5,13 +5,16 @@
 //
 // Categories (at most one of each per offer):
 //   held    an idea the player typed at the start that the start cap held back (startcap.ts): when any remain,
-//           one card is always one of them, taking turns (heldTurns: each comes up within two screens, one
+//           up to two cards (three while four or more are held) are them, taking turns (heldTurns: each comes up
+//           within the first three screens, one
 //           passed over comes back, never on two screens running);
 //   effect  one status or effect added (burn, freeze, poison, shock, explode, slow, pull, push, mark, lifesteal…);
 //   flight  how the shots fly (gentle homing, bounce, pierce, split, boomerang, orbit, from the sky…);
 //   more    a number up (+1 barrel, magazine, fire rate, reload, range, bigger shots, damage);
-//   shape   "make it a X": a different weapon (any of 19; related ones more often), keeping every shot, effect,
-//           flight and creature typed or picked (carryTyped), or not offered; a shape shown rests SHAPE_REST screens;
+//   shape   "X FRAME": a different frame grafted onto the typed gun (any of 19; related ones more often; the name
+//           keeps the typed words in front, "Rubber Duck Minigun"), keeping every shot, effect,
+//           flight and creature typed or picked (carryTyped), or not offered; one screen in four at most, three a run,
+//           and a frame passed over never returns (shapeAllowed);
 //   wild    a one-line rule with a catch or a twist (crouch shield, kills explode, glass rounds, the old perks).
 // Every act mixes all five (seeded per screen); shape and wild grow in acts II–III, an elite or boss clear always
 // offers a wild card, and every second screen has a shape or a wild card. Across screens (the run's pick history):
@@ -41,7 +44,7 @@ export const PICK_CATEGORIES: readonly PickCategory[] = ['held', 'effect', 'flig
 
 export interface PickOption {
   id: string;
-  /** The card's caps title ("BURN", "MAKE IT A CROSSBOW", "CROUCH · SHIELD"). */
+  /** The card's caps title ("BURN", "CROSSBOW FRAME", "CROUCH · SHIELD"). */
   title: string;
   /** One line: what it does (for the pool's documentation and checks). */
   rule: string;
@@ -68,6 +71,8 @@ export interface PickOption {
   weight?: number;
   /** Or a weight from the gun (a shape related to it comes up more often). */
   weightFor?: (r: Recipe) => number;
+  /** A shape card: the frame noun it grafts on ("minigun"); the gun keeps its typed name in front ("Rubber Duck Minigun"). */
+  frame?: string;
   /** The card's own number rows (default: what its new rules and flights say, picksay.ts ownRows). */
   numbers?: (c: SayCtx) => string[];
 }
@@ -222,11 +227,12 @@ export function shapeRows(before: Recipe, after: Recipe): { text: string; better
   type Row = { text: string; better: boolean; size: number };
   const out: Row[] = [];
   const add = (label: string, a: number, b: number, higher: boolean, unit = '') => {
-    if (!(a > 0) && !(b > 0)) return;
-    if (a > 0 && b > 0 && Math.abs(Math.log(b / a)) < Math.log(1 + SHAPE_ROW_MIN)) return;
+    // Only a stat both guns have (never "— → 3 M": the say-line tells what the frame brings).
+    if (!(a > 0) || !(b > 0)) return;
+    if (Math.abs(Math.log(b / a)) < Math.log(1 + SHAPE_ROW_MIN)) return;
     if (num(a) === num(b)) return;
-    const f = (x: number) => (x > 0 ? `${num(x)}${unit}` : '—');
-    out.push({ text: `${label} ${f(a)} → ${f(b)}`, better: (b > a) === higher, size: a > 0 && b > 0 ? Math.abs(Math.log(b / a)) : 10 });
+    const f = (x: number) => `${num(x)}${unit}`;
+    out.push({ text: `${label} ${f(a)} → ${f(b)}`, better: (b > a) === higher, size: Math.abs(Math.log(b / a)) });
   };
   const ea = before.emitter, eb = after.emitter;
   const melee = ea.kind === 'melee' || eb.kind === 'melee';
@@ -241,6 +247,8 @@ export function shapeRows(before: Recipe, after: Recipe): { text: string; better
   }
   add('SPREAD', ea.spreadDeg, eb.spreadDeg, false, '°');
   add('CHARGE', ea.kind === 'charge' ? ea.chargeS : 0, eb.kind === 'charge' ? eb.chargeS : 0, false, ' S');
+  // A charge gun grafted onto a frame that fires at once: said once, and only when the wait was real.
+  if (ea.kind === 'charge' && eb.kind !== 'charge' && ea.chargeS >= 0.3) out.push({ text: 'NO CHARGE', better: true, size: 5 });
   add('BLAST', blastOf(before), blastOf(after), true, ' M');
   return out.sort((x, y) => y.size - x.size).slice(0, SHAPE_ROWS_MAX).map(({ text, better }) => ({ text, better }));
 }
@@ -250,7 +258,7 @@ export function shapeRows(before: Recipe, after: Recipe): { text: string; better
  * along, carryTyped); the shapes related to the gun (`near`) come up more often. Never the shape it already is.
  */
 const shape = (to: string, near: (r: Recipe) => boolean, rule_: string, play: string, o: Partial<PickOption> = {}): PickOption => ({
-  id: `shape-${to.replace(/\s+/g, '-')}`, title: `MAKE IT A ${to.toUpperCase()}`, rule: rule_, say: play, cat: 'shape', edit: `make it a ${to}`,
+  id: `shape-${to.replace(/\s+/g, '-')}`, title: `${to.toUpperCase()} FRAME`, rule: rule_, say: play, cat: 'shape', edit: `make it a ${to}`, frame: to,
   fits: (r) => r.emitter.kind !== 'melee' && !new RegExp(`\\b${to}\\b`, 'i').test(r.look.name),
   weightFor: (r) => (near(r) ? 2 : 0.7), ...o,
 });
@@ -351,14 +359,14 @@ export const PICK_POOL: readonly PickOption[] = [
     fits: (r) => flies(r) && (r.emitter.zoom ?? 1) < 2 },
 
   // ---------------------------------------------------------------- shape-shift
-  shape('crossbow', (r) => isFrame(r, 'pistol', 'revolver', 'bow', 'wand'), 'A heavy bolt that hits hard', 'SLOW · HEAVY BOLT'),
+  shape('crossbow', (r) => isFrame(r, 'pistol', 'revolver', 'bow', 'wand'), 'A heavy bolt that hits hard', 'SLOW · HEAVY BOLTS'),
   shape('hand cannon', (r) => isFrame(r, 'pistol', 'revolver', 'magnum', 'smg'), 'A huge pistol round', 'FEW ROUNDS · HUGE HITS'),
   shape('revolver', (r) => isFrame(r, 'pistol', 'smg'), 'Six heavy rounds', 'SIX ROUNDS · HEAVY HITS'),
   shape('blunderbuss', (r) => isFrame(r, 'shotgun', 'pump', 'double', 'pistol'), 'A wide cone of pellets', 'CLOSE · WIDE CONE'),
   shape('musket', (r) => isFrame(r, 'rifle', 'bolt', 'sniper', 'shotgun'), 'One long heavy shot', 'ONE SHOT · BIG HIT'),
   shape('harpoon gun', (r) => isFrame(r, 'sniper', 'bolt', 'rifle', 'bow', 'crossbow'), 'A harpoon that drags enemies in', 'SLOW · DRAGS ENEMIES IN'),
   shape('railgun', (r) => isFrame(r, 'sniper', 'bolt', 'rifle', 'railgun'), 'A charged slug through everything', 'CHARGE UP · ONE HUGE HIT'),
-  shape('minigun', (r) => isFrame(r, 'smg', 'rifle', 'minigun', 'flamer'), 'A hail of small rounds', 'FAST · HAIL OF SMALL ROUNDS'),
+  shape('minigun', (r) => isFrame(r, 'smg', 'rifle', 'minigun', 'flamer'), 'A hail of small rounds', 'FAST · SMALL HITS'),
   shape('nail gun', (r) => isFrame(r, 'smg', 'pistol', 'rifle'), 'Fast nails', 'FAST · LIGHT NAILS'),
   shape('grenade launcher', (r) => isFrame(r, 'launcher', 'shotgun', 'pump', 'cannon'), 'Lobbed bursting shells', 'LOBBED · BURSTS ON LANDING'),
   shape('mortar', (r) => isFrame(r, 'launcher', 'cannon'), 'Shells from high above', 'SLOW · SHELLS FROM ABOVE'),
@@ -483,10 +491,23 @@ export const DECLINE_SCREENS = 4;
 export const SHOWN_MAX = 2;
 /** No shape card on the run's first screens: the typed gun is played as it is first. */
 export const SHAPE_FROM_SCREEN = 2;
+/** A screen may show a shape card only when none of the SHAPE_GAP screens before it did (at most 1 screen in 4). */
+export const SHAPE_GAP = 3;
+/** At most this many screens a run show a shape card. */
+export const SHAPE_SCREENS_MAX = 3;
+/** True for a shape card's id (a frame graft or BIGGER CREATURE). */
+export const isShapeId = (id: string): boolean => id.startsWith('shape-');
+/** Whether this screen may show a shape card, given the run's pick screens so far. */
+export function shapeAllowed(history: readonly PickScreen[]): boolean {
+  const n = history.length;
+  if (n < SHAPE_FROM_SCREEN) return false;
+  const with_ = history.filter((h) => h.offered.some(isShapeId));
+  if (with_.length >= SHAPE_SCREENS_MAX) return false;
+  for (let k = Math.max(0, n - SHAPE_GAP); k < n; k++) if (history[k]!.offered.some(isShapeId)) return false;
+  return true;
+}
 /** A card's family: its title before " · " (KILL STREAK · RATE and KILL STREAK · DAMAGE are one), or its own. */
 export const familyOf = (o: Pick<PickOption, 'title'>): string => o.title.split(' · ')[0]!;
-/** A shape card shown is not shown again for this many screens (the shapes take turns). */
-export const SHAPE_REST = 5;
 /** How many times a stat card may be taken in a run (one not listed: STACK_DEFAULT). */
 export const STACK_MAX: Readonly<Record<string, number>> = { mag: 2, reload: 2, range: 2, big: 2, spread: 2, barrel: 3, rate: 3, damage: 3, crit: 2, 'shape-creature': 2 };
 export const STACK_DEFAULT = 2;
@@ -499,8 +520,10 @@ export function historyBlock(id: string, history: readonly PickScreen[]): string
   const n = history.length;
   if (id.startsWith('shape-') && id !== 'shape-creature') {
     if (history.some((h) => h.taken === id)) return 'taken';
-    for (let k = Math.max(0, n - SHAPE_REST); k < n; k++) if (history[k]!.offered.includes(id)) return 'shown';
+    // A frame shown and passed over never comes back this run.
+    if (history.some((h) => h.offered.includes(id))) return 'shown';
   }
+  if (id === 'shape-creature' && history.some((h) => h.offered.includes(id) && h.taken !== id)) return 'declined';
   for (let k = Math.max(0, n - DECLINE_SCREENS); k < n; k++) {
     const h = history[k]!;
     if (h.offered.includes(id) && h.taken !== id) return 'declined';
@@ -557,11 +580,14 @@ export function offerPlan(ctx: OfferContext): OfferPlan {
   const order: PickCategory[] = [];
   if (ctx.held.length > 0) order.push('held');
   const wildFirst = ctx.source === 'elite' || ctx.source === 'boss';
+  // Shape cards are rare (shapeAllowed: one screen in four at most, three a run): on other screens the slot goes
+  // to an effect, a flight or a wild card.
+  const shapes = shapeAllowed(history);
   // Every second screen (and every elite or boss clear) brings a shape or a wild card near the front.
   const oddOne = wildFirst || screen % 2 === 1;
   if (wildFirst) order.push('wild');
-  else if (oddOne) order.push(rng.next() < 0.5 ? 'shape' : 'wild');
-  const rest = (Object.keys(weights) as Exclude<PickCategory, 'held'>[]).filter((c) => !order.includes(c));
+  else if (oddOne) order.push(shapes && rng.next() < 0.5 ? 'shape' : 'wild');
+  const rest = (Object.keys(weights) as Exclude<PickCategory, 'held'>[]).filter((c) => !order.includes(c) && (shapes || c !== 'shape'));
   while (rest.length > 0) {
     const c = pickWeighted(rng, rest, (k) => weights[k])!;
     order.push(c);
@@ -578,7 +604,7 @@ export function offerPlan(ctx: OfferContext): OfferPlan {
     if (o) shown.set(familyOf(o), (shown.get(familyOf(o)) ?? 0) + 1);
   }
   for (const cat of ['effect', 'flight', 'more', 'shape', 'wild'] as const) {
-    if (cat === 'shape' && screen < SHAPE_FROM_SCREEN) continue;
+    if (cat === 'shape' && !shapes) continue;
     const opts = PICK_POOL.filter((o) => o.cat === cat && offerable(o, ctx.gun, act, ctx.perks) && !(o.units ?? []).some((u) => heldUnits.has(u))
       && historyBlock(o.id, history) === '');
     // A weighted shuffle: each option keyed by u^(1/w); a family shown SHOWN_MAX times comes last.
@@ -587,8 +613,11 @@ export function offerPlan(ctx: OfferContext): OfferPlan {
     candidates[cat] = keyed.map(({ o }) => ({ cat, option: o }));
   }
   const worn = new Set([...shown].filter(([, n]) => n >= SHOWN_MAX).map(([f]) => f));
-  return { order, candidates, heldCards: Math.min(candidates.held.length, 2), oddOne, worn };
+  return { order, candidates, heldCards: Math.min(candidates.held.length, heldPerScreen(ctx.held.length)), oddOne, worn };
 }
+
+/** YOURS cards a screen shows: two, three while four or more ideas are held (each comes up within three screens). */
+export const heldPerScreen = (held: number): number => (held >= 4 ? 3 : 2);
 
 /**
  * The held-back ideas this screen offers, in turn: never shown first (typed order), then the one shown longest
