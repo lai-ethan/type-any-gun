@@ -14,7 +14,7 @@
 // fight started); when the room is empty the next entry comes early (the run
 // does this). Counts are individual enemies; swarm counts are whole groups.
 
-import { SWARM_GROUP, type SpawnKind } from '../sim/enemies';
+import { SPLIT_COUNT, SWARM_GROUP, type SpawnKind } from '../sim/enemies';
 import type { Hazard } from '../sim/world';
 import { ARENA_MODIFIERS, ARENA_MODIFIER_IDS, rollArenaModifiers, type ArenaModifier } from './progress/arena';
 import type { AABB, Affix, EnemyRank, Vec3 } from '../sim/types';
@@ -636,8 +636,9 @@ export function actModifiers(seed: number, act: number, step: number, lane: numb
 }
 
 /** Units one wave entry brings (a splitter counts with its two splitlings). */
-export function entryUnits(e: Pick<WaveEntry, 'kind' | 'count'>): number {
-  return e.count * (e.kind === 'splitter' ? 3 : 1);
+export function entryUnits(e: Pick<WaveEntry, 'kind' | 'count' | 'affix'>): number {
+  // A splitter counts its splitlings, and so does a splitting elite (progress/acts.ts affixUnits).
+  return e.count * ((e.kind === 'splitter' ? 1 + SPLIT_COUNT : 1) + (e.affix === 'splitting' ? SPLIT_COUNT : 0));
 }
 
 /**

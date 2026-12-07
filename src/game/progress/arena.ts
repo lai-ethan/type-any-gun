@@ -6,7 +6,7 @@
 //
 // Pure.
 
-import { LIVE_CAP, MAX_ROOM_UNITS, SWARM_GROUP, unitsOf, type ActNumber, type RosterKind } from './acts';
+import { LIVE_CAP, MAX_ROOM_UNITS, SWARM_GROUP, affixUnits, unitsOf, type ActNumber, type Affix, type RosterKind } from './acts';
 import { hashSeed, makeRng, pickWeighted } from './rng';
 
 export type ArenaModifier =
@@ -100,14 +100,15 @@ function clashes(a: ArenaModifier, b: ArenaModifier): boolean {
 }
 
 /** A wave entry as the run holds it (rooms.ts WaveEntry's shape). */
-export interface SurgeRow { kind: string; count: number; atS: number }
+export interface SurgeRow { kind: string; count: number; atS: number; affix?: string }
 
 /**
  * SWARM SURGE: one swarm pack joins each wave (by arrival time) while the room stays within
  * MAX_ROOM_UNITS and the wave within LIVE_CAP.
  */
 export function withSwarmSurge<T extends SurgeRow>(rows: readonly T[], make: (atS: number) => T): T[] {
-  const units = (r: SurgeRow) => r.count * (r.kind === 'splitter' ? unitsOf('splitter' as RosterKind) : 1);
+  // A splitter counts its splitlings, and so does a splitting elite (acts.ts affixUnits).
+  const units = (r: SurgeRow) => r.count * ((r.kind === 'splitter' ? unitsOf('splitter' as RosterKind) : 1) + affixUnits(r.affix as Affix | undefined));
   let total = rows.reduce((n, r) => n + (r.kind === 'boss' ? 0 : units(r)), 0);
   const out = [...rows];
   const times = [...new Set(rows.filter((r) => r.kind !== 'boss').map((r) => r.atS))].sort((a, b) => a - b);
