@@ -41,7 +41,8 @@ describe('held things are drawn as what they are', () => {
     // A jar of something is the gun itself, big in hand (round 10: a held jar read as a tiny blob on a pistol).
     ['a jar of honey', 'objectgun'], ['a jar of angry wasps', 'objectgun'], ['a cup of tea', 'held-cup'], ['a bucket of paint', 'held-can'], ['a bottle', 'held-bottle'],
     ['a bowling ball', 'held-bowling'], ['a brick', 'held-brick'],
-    ['a violin', 'held-strings'], ['a violin that shoots notes', 'held-strings'], ['a drum', 'held-drum'], ['a torch', 'held-torch'], ['a candle', 'held-torch'],
+    // A violin has a hand-made model of its own now (thingmodels.ts): it is drawn as it.
+    ['a violin', 'objectgun'], ['a violin that shoots notes', 'objectgun'], ['a drum', 'held-drum'], ['a torch', 'held-torch'], ['a candle', 'held-torch'],
   ])('%s is drawn as %s', async (t, family) => {
     const d = await drawn(t);
     expect(d.family, t).toBe(family);

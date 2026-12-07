@@ -260,7 +260,8 @@ export function budgetNodes(p: BudgetPanel, maxRows = 6, changesFirst = false): 
     row.append(el('span', 'w', it.words), share, el('span', 'c', it.said));
     list.appendChild(row);
   }
-  if (p.items.length > maxRows) list.appendChild(el('div', 'hud-budget-row more', `+${p.items.length - maxRows} more`));
+  // Rows past the panel's room fold onto one line, each still said by its words ("+ RAINBOW · FIRES RAINBOW"): never dropped.
+  if (p.items.length > maxRows) list.appendChild(el('div', 'hud-budget-row more', foldedRows(p.items.slice(maxRows))));
   const change: HTMLElement[] = [];
   if (p.diff.length > 0) {
     const diff = el('div', 'hud-budget-diff');
@@ -278,6 +279,11 @@ export function budgetNodes(p: BudgetPanel, maxRows = 6, changesFirst = false): 
   parts.push(list);
   if (!changesFirst) parts.push(...change);
   return parts;
+}
+
+/** The build panel's rows past its room, on one line: "+ RAINBOW · FIRES RAINBOW ; DRAGON · BURN 3 S". */
+export function foldedRows(items: readonly { words: string; said: string }[]): string {
+  return `+ ${items.map((i) => `${i.words.replace(/ \(base\)$/, '').toUpperCase()} · ${i.said.split(' · ').slice(0, 2).join(' · ')}`).join(' ; ')}`;
 }
 
 /** How often the open build panel counts down its time on screen (ms). */

@@ -382,21 +382,25 @@ function blade(_e: Emitter): GunLayout {
   };
 }
 
-/** Hammer: a long wrapped haft, a heavy two-faced head across the top, a glowing band round it. */
+/**
+ * Hammer: a long wrapped haft and, across its end, a heavy two-faced head lying side to side (a T, so it reads as a
+ * hammer from behind, never a tube along the barrel line), a glowing band round its middle.
+ */
 function hammer(_e: Emitter): GunLayout {
   const a = 0.1;
   const at = (k: number, up = 0): [number, number, number] => [0, 0.02 + up + Math.sin(a) * k, -Math.cos(a) * k];
+  const k = 0.29;
   return {
     parts: [
       part('cyl', [0.017, 0.12, 0.017], [0, -0.06, 0.03], 'dark', [-0.25, 0, 0]), // grip
       part('ball', [0.022, 0.022, 0.022], [0, -0.125, 0.047], 'metal'), // pommel
-      part('cyl', [0.014, 0.25, 0.014], at(0.12), 'primary', [a - HALF_PI, 0, 0]), // haft
-      part('box', [0.07, 0.07, 0.15], at(0.25, 0.0), 'secondary', [a, 0, 0]), // head
-      part('box', [0.078, 0.078, 0.03], at(0.25, 0.0), 'glow', [a, 0, 0]), // band
-      part('box', [0.08, 0.08, 0.02], at(0.175, 0.0), 'metal', [a, 0, 0]), // striking face (back)
-      part('box', [0.08, 0.08, 0.02], at(0.325, 0.0), 'metal', [a, 0, 0]), // striking face (front)
+      part('cyl', [0.014, k, 0.014], at(k / 2), 'primary', [a - HALF_PI, 0, 0]), // haft
+      part('box', [0.19, 0.075, 0.075], at(k), 'secondary', [a, 0, 0]), // head, across the haft
+      part('box', [0.035, 0.082, 0.082], at(k), 'glow', [a, 0, 0]), // band
+      part('box', [0.022, 0.088, 0.088], [0.095, ...at(k).slice(1)] as [number, number, number], 'metal', [a, 0, 0]), // striking face (right)
+      part('box', [0.022, 0.088, 0.088], [-0.095, ...at(k).slice(1)] as [number, number, number], 'metal', [a, 0, 0]), // striking face (left)
     ],
-    muzzle: at(0.33),
+    muzzle: at(k + 0.04),
     scale: 1,
   };
 }
@@ -570,6 +574,8 @@ function scopeParts(e: Emitter, top: number, mz: number): PartSpec[] {
  */
 function attachParts(look: Look, e: Emitter, base: GunLayout, def: FamilyDef): PartSpec[] {
   const out: PartSpec[] = [];
+  // A swung weapon (a hammer, a sword) wears no gun parts: a "silent" hammer is not a hammer with a silencer tube.
+  if (e.kind === 'melee') return out;
   const attach = new Set(look.attach ?? []);
   const [mx, my, mz] = base.muzzle;
   const n = Math.max(1, Math.min(8, look.barrels ?? 1));

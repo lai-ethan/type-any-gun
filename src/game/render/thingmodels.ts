@@ -227,6 +227,260 @@ const duck = fit({
   ],
 });
 
+// ── More things players ask for (judge round 12): instruments, sea creatures, a dragon's head, food ──
+
+const SPRUCE = '#d9a05a', ROSEWOOD = '#5a2e1a', BRASS = '#e0b040', BRASS_DARK = '#a07a20', STRING = '#f4efe0';
+
+/** A banjo: a round drum body with a white head, a long neck and a peg head. */
+const banjo = fit({
+  motion: 'tumble', rate: 5, trail: STRING,
+  parts: [
+    { s: 'cyl', w: 0.78, h: 0.14, d: 0.78, z: 0.4, rx: H, c: '#b0b4bc' }, // the rim
+    { s: 'cyl', w: 0.7, h: 0.15, d: 0.7, z: 0.4, rx: H, c: '#f2ede0' }, // the drum head
+    { s: 'box', w: 0.12, h: 0.06, d: 1.1, y: 0.04, z: -0.36, c: ROSEWOOD }, // the neck
+    { s: 'box', w: 0.2, h: 0.07, d: 0.22, y: 0.04, z: -0.94, c: ROSEWOOD }, // the peg head
+    ...[-0.03, -0.01, 0.01, 0.03].map((x): ModelPart => ({ s: 'box', w: 0.008, h: 0.01, d: 1.5, x, y: 0.1, z: -0.2, c: STRING })),
+  ],
+});
+
+/** A ukulele: a small guitar, a waisted body of light wood, a sound hole and a short neck. */
+const ukulele = fit({
+  motion: 'tumble', rate: 5, trail: SPRUCE,
+  parts: [
+    { s: 'ball', w: 0.66, h: 0.2, d: 0.6, z: 0.5, c: SPRUCE }, // the lower bout
+    { s: 'ball', w: 0.52, h: 0.2, d: 0.48, z: 0.06, c: SPRUCE }, // the upper bout
+    { s: 'cyl', w: 0.18, h: 0.04, d: 0.18, y: 0.1, z: 0.26, c: '#2a1a10' }, // the sound hole
+    { s: 'box', w: 0.1, h: 0.06, d: 0.7, y: 0.05, z: -0.5, c: ROSEWOOD }, // the neck
+    { s: 'box', w: 0.16, h: 0.06, d: 0.18, y: 0.05, z: -0.9, c: ROSEWOOD }, // the head
+    ...[-0.03, -0.01, 0.01, 0.03].map((x): ModelPart => ({ s: 'box', w: 0.008, h: 0.01, d: 1.3, x, y: 0.12, z: -0.16, c: STRING })),
+  ],
+});
+
+/** A violin: a waisted body of red-brown wood, f-holes, a black fingerboard and a curled scroll. */
+const violin = fit({
+  motion: 'tumble', rate: 5, trail: '#a04a20',
+  parts: [
+    { s: 'ball', w: 0.6, h: 0.2, d: 0.5, z: 0.48, c: '#a04a20' }, // the lower bout
+    { s: 'box', w: 0.34, h: 0.18, d: 0.3, z: 0.16, c: '#8a3a18' }, // the waist
+    { s: 'ball', w: 0.5, h: 0.2, d: 0.42, z: -0.12, c: '#a04a20' }, // the upper bout
+    { s: 'box', w: 0.03, h: 0.03, d: 0.2, x: 0.12, y: 0.1, z: 0.2, c: '#1a0c06' }, // f-holes
+    { s: 'box', w: 0.03, h: 0.03, d: 0.2, x: -0.12, y: 0.1, z: 0.2, c: '#1a0c06' },
+    { s: 'box', w: 0.08, h: 0.05, d: 0.8, y: 0.12, z: -0.3, c: '#141414' }, // the fingerboard
+    { s: 'ring', w: 0.14, h: 0.06, d: 0.14, y: 0.1, z: -0.82, rz: H, c: '#8a3a18' }, // the scroll
+    { s: 'box', w: 0.16, h: 0.04, d: 0.05, y: 0.14, z: 0.34, c: '#e8d8b0' }, // the bridge
+  ],
+});
+
+/** A harpoon: a long shaft, a barbed steel head and a rope ring at the tail. */
+const harpoon = fit({
+  motion: 'face', rate: 0.4, trail: '#c4cad2',
+  parts: [
+    { s: 'cyl', w: 0.07, h: 1.5, d: 0.07, z: 0.15, rx: H, c: WOOD }, // the shaft
+    { s: 'cone', w: 0.16, h: 0.36, d: 0.16, z: -0.78, rx: -H, c: STEEL }, // the point
+    { s: 'wedge', w: 0.06, h: 0.2, d: 0.16, x: 0.09, z: -0.58, rz: -0.5, c: STEEL_DARK }, // barbs
+    { s: 'wedge', w: 0.06, h: 0.2, d: 0.16, x: -0.09, z: -0.58, rz: 0.5, c: STEEL_DARK },
+    { s: 'ring', w: 0.18, h: 0.05, d: 0.18, z: 0.88, rx: H, c: '#d8c080' }, // the rope ring
+  ],
+});
+
+/** A dragon's head: a long scaled snout, horns swept back, a glowing eye each side and a toothy jaw. */
+const dragon = fit({
+  motion: 'face', rate: 0.6, trail: '#ff6020',
+  parts: [
+    { s: 'box', w: 0.5, h: 0.42, d: 0.6, z: 0.3, c: '#2f8a3a' }, // the skull
+    { s: 'wedge', w: 0.4, h: 0.26, d: 0.7, y: 0.02, z: -0.32, ry: Math.PI, c: '#2f8a3a' }, // the snout
+    { s: 'box', w: 0.36, h: 0.1, d: 0.6, y: -0.2, z: -0.22, c: '#246a2c' }, // the jaw
+    ...[-0.12, 0, 0.12].map((x): ModelPart => ({ s: 'cone', w: 0.05, h: 0.08, d: 0.05, x, y: -0.12, z: -0.48, rx: Math.PI, c: '#f4f0e0' })), // teeth
+    { s: 'cone', w: 0.1, h: 0.44, d: 0.1, x: 0.16, y: 0.3, z: 0.6, rx: 2.2, c: '#e8dcc0' }, // horns
+    { s: 'cone', w: 0.1, h: 0.44, d: 0.1, x: -0.16, y: 0.3, z: 0.6, rx: 2.2, c: '#e8dcc0' },
+    { s: 'ball', w: 0.1, h: 0.08, d: 0.1, x: 0.24, y: 0.12, z: 0.1, c: '#ffd030', glow: true }, // eyes
+    { s: 'ball', w: 0.1, h: 0.08, d: 0.1, x: -0.24, y: 0.12, z: 0.1, c: '#ffd030', glow: true },
+    { s: 'wedge', w: 0.08, h: 0.2, d: 0.5, y: 0.28, z: 0.4, c: '#c03020' }, // a crest
+    { s: 'ball', w: 0.1, h: 0.06, d: 0.06, x: 0.08, y: 0.08, z: -0.66, c: '#101010' }, // nostrils
+    { s: 'ball', w: 0.1, h: 0.06, d: 0.06, x: -0.08, y: 0.08, z: -0.66, c: '#101010' },
+  ],
+});
+
+/** A shark: a grey torpedo body, a white belly, a tall dorsal fin and a forked tail. */
+const shark = fit({
+  motion: 'wobble', rate: 3, trail: '#8a96a4',
+  parts: [
+    { s: 'ball', w: 0.42, h: 0.4, d: 1.3, c: '#7d8a98' }, // the body
+    { s: 'ball', w: 0.34, h: 0.2, d: 1.1, y: -0.12, z: -0.04, c: '#eef0f2' }, // the belly
+    { s: 'wedge', w: 0.06, h: 0.4, d: 0.36, y: 0.32, z: 0.06, c: '#6a7684' }, // the dorsal fin
+    { s: 'wedge', w: 0.06, h: 0.36, d: 0.24, y: 0.16, z: 0.72, rx: -0.5, c: '#6a7684' }, // tail, upper
+    { s: 'wedge', w: 0.06, h: 0.26, d: 0.2, y: -0.12, z: 0.7, rx: Math.PI + 0.5, c: '#6a7684' }, // tail, lower
+    { s: 'wedge', w: 0.3, h: 0.04, d: 0.24, x: 0.24, y: -0.1, z: -0.1, rz: -0.4, c: '#6a7684' }, // side fins
+    { s: 'wedge', w: 0.3, h: 0.04, d: 0.24, x: -0.24, y: -0.1, z: -0.1, rz: 0.4, c: '#6a7684' },
+    { s: 'ball', w: 0.06, h: 0.06, d: 0.06, x: 0.15, y: 0.06, z: -0.46, c: '#101010' }, // eyes
+    { s: 'ball', w: 0.06, h: 0.06, d: 0.06, x: -0.15, y: 0.06, z: -0.46, c: '#101010' },
+    { s: 'box', w: 0.2, h: 0.03, d: 0.04, y: -0.1, z: -0.58, c: '#f8f8f8' }, // teeth
+  ],
+});
+
+/** A snake: a coiled green body in rings, a head with a forked red tongue. */
+const snake = fit({
+  motion: 'scurry', rate: 6, trail: '#4aa040',
+  parts: [
+    { s: 'ring', w: 0.8, h: 0.18, d: 0.8, z: 0.24, c: '#4aa040' }, // coils
+    { s: 'ring', w: 0.62, h: 0.18, d: 0.62, y: 0.14, z: 0.24, c: '#3a8a32' },
+    { s: 'ring', w: 0.44, h: 0.18, d: 0.44, y: 0.28, z: 0.24, c: '#4aa040' },
+    { s: 'ball', w: 0.26, h: 0.18, d: 0.36, y: 0.36, z: -0.3, c: '#3a8a32' }, // the head
+    { s: 'ball', w: 0.05, h: 0.05, d: 0.05, x: 0.08, y: 0.44, z: -0.38, c: '#f0e020', glow: true }, // eyes
+    { s: 'ball', w: 0.05, h: 0.05, d: 0.05, x: -0.08, y: 0.44, z: -0.38, c: '#f0e020', glow: true },
+    { s: 'box', w: 0.02, h: 0.01, d: 0.2, y: 0.34, z: -0.56, c: '#d02020' }, // the tongue
+  ],
+});
+
+/** An octopus: a round head with big eyes and eight curling arms. */
+const octopus = fit({
+  motion: 'wobble', rate: 3, trail: '#d05aa0',
+  parts: [
+    { s: 'ball', w: 0.7, h: 0.66, d: 0.7, y: 0.26, c: '#d05aa0' }, // the head
+    { s: 'ball', w: 0.14, h: 0.16, d: 0.08, x: 0.16, y: 0.24, z: -0.32, c: '#f8f8f8' }, // eyes
+    { s: 'ball', w: 0.14, h: 0.16, d: 0.08, x: -0.16, y: 0.24, z: -0.32, c: '#f8f8f8' },
+    { s: 'ball', w: 0.06, h: 0.08, d: 0.04, x: 0.16, y: 0.22, z: -0.36, c: '#101010' },
+    { s: 'ball', w: 0.06, h: 0.08, d: 0.04, x: -0.16, y: 0.22, z: -0.36, c: '#101010' },
+    ...[0, 1, 2, 3, 4, 5, 6, 7].map((i): ModelPart => {
+      const a = (i / 8) * Math.PI * 2;
+      return { s: 'cone', w: 0.12, h: 0.6, d: 0.12, x: Math.sin(a) * 0.3, y: -0.3, z: Math.cos(a) * 0.3, rx: Math.PI + Math.cos(a) * 0.5, rz: -Math.sin(a) * 0.5, c: '#b84a8a' };
+    }),
+  ],
+});
+
+/** A pumpkin: a ribbed orange ball, a green stem and a carved face. */
+const pumpkin = fit({
+  motion: 'roll', rate: 4, trail: '#f08a20',
+  parts: [
+    { s: 'ball', w: 1.0, h: 0.78, d: 0.9, c: '#f08a20' },
+    { s: 'ball', w: 0.6, h: 0.8, d: 0.96, c: '#e07a10' }, // ribs
+    { s: 'ball', w: 0.98, h: 0.8, d: 0.5, c: '#e07a10' },
+    { s: 'cyl', w: 0.12, h: 0.24, d: 0.12, y: 0.46, c: '#4a7a20' }, // the stem
+    { s: 'tet', w: 0.14, h: 0.14, d: 0.06, x: 0.18, y: 0.12, z: -0.44, c: '#2a1404' }, // eyes
+    { s: 'tet', w: 0.14, h: 0.14, d: 0.06, x: -0.18, y: 0.12, z: -0.44, c: '#2a1404' },
+    { s: 'box', w: 0.4, h: 0.08, d: 0.06, y: -0.12, z: -0.44, c: '#2a1404' }, // the grin
+  ],
+});
+
+/** An umbrella: a folded canopy in panels on a shaft with a hooked handle. */
+const umbrellaShot = fit({
+  motion: 'tumble', rate: 6, trail: '#d03040',
+  parts: [
+    { s: 'cone', w: 0.34, h: 1.0, d: 0.34, z: -0.2, rx: -H, c: '#d03040' }, // the folded canopy
+    { s: 'cone', w: 0.3, h: 0.9, d: 0.2, z: -0.18, rx: -H, c: '#a02030' },
+    { s: 'cyl', w: 0.05, h: 0.5, d: 0.05, z: 0.5, rx: H, c: '#303030' }, // the shaft
+    { s: 'ring', w: 0.2, h: 0.05, d: 0.2, y: -0.1, z: 0.78, ry: H, c: '#5a3a20' }, // the hook
+  ],
+});
+
+/** A trumpet: a brass tube with three valves and a flared bell. */
+const trumpetShot = fit({
+  motion: 'face', rate: 0.5, trail: BRASS,
+  parts: [
+    { s: 'cyl', w: 0.1, h: 1.1, d: 0.1, z: 0.1, rx: H, c: BRASS }, // the lead pipe
+    { s: 'cone', w: 0.5, h: 0.4, d: 0.5, z: -0.6, rx: -H, c: BRASS }, // the bell
+    { s: 'cyl', w: 0.44, h: 0.04, d: 0.44, z: -0.79, rx: H, c: BRASS_DARK }, // its rim
+    ...[-0.08, 0.04, 0.16].map((z): ModelPart => ({ s: 'cyl', w: 0.08, h: 0.26, d: 0.08, y: 0.12, z, c: BRASS_DARK })), // valves
+    { s: 'cyl', w: 0.08, h: 0.1, d: 0.08, z: 0.7, rx: H, c: '#c0c0c0' }, // the mouthpiece
+  ],
+});
+
+/** A guitar: a big waisted body with a sound hole, a long neck and a head. */
+const guitarShot = fit({
+  motion: 'tumble', rate: 4, trail: '#c06a2a',
+  parts: [
+    { s: 'ball', w: 0.8, h: 0.2, d: 0.7, z: 0.48, c: '#c06a2a' },
+    { s: 'ball', w: 0.62, h: 0.2, d: 0.54, z: 0.0, c: '#c06a2a' },
+    { s: 'cyl', w: 0.2, h: 0.04, d: 0.2, y: 0.1, z: 0.2, c: '#1a0c06' },
+    { s: 'box', w: 0.1, h: 0.06, d: 0.9, y: 0.05, z: -0.6, c: ROSEWOOD },
+    { s: 'box', w: 0.16, h: 0.06, d: 0.2, y: 0.05, z: -1.04, c: ROSEWOOD },
+    ...[-0.04, -0.02, 0, 0.02, 0.04].map((x): ModelPart => ({ s: 'box', w: 0.006, h: 0.01, d: 1.5, x, y: 0.12, z: -0.24, c: STRING })),
+  ],
+});
+
+/** A giraffe: a spotted body on four long legs, a very long neck and a small horned head. */
+const giraffe = fit({
+  motion: 'scurry', rate: 4, trail: '#e0b040',
+  parts: [
+    { s: 'ball', w: 0.42, h: 0.36, d: 0.62, y: 0.0, z: 0.2, c: '#e0b040' }, // the body
+    ...[[0.14, 0.4], [-0.14, 0.4], [0.14, 0.02], [-0.14, 0.02]].map(([x, z]): ModelPart => ({ s: 'cyl', w: 0.07, h: 0.6, d: 0.07, x, y: -0.44, z, c: '#e0b040' })), // legs
+    { s: 'cyl', w: 0.12, h: 0.8, d: 0.12, y: 0.42, z: -0.18, rx: 0.5, c: '#e0b040' }, // the neck
+    { s: 'box', w: 0.16, h: 0.16, d: 0.32, y: 0.82, z: -0.46, c: '#e0b040' }, // the head
+    { s: 'cyl', w: 0.03, h: 0.1, d: 0.03, x: 0.05, y: 0.94, z: -0.38, c: '#704020' }, // ossicones
+    { s: 'cyl', w: 0.03, h: 0.1, d: 0.03, x: -0.05, y: 0.94, z: -0.38, c: '#704020' },
+    ...[[0.1, 0.08, 0.3], [-0.12, 0.1, 0.1], [0.08, -0.06, 0.0], [-0.06, 0.14, 0.42], [0.0, 0.2, 0.2]].map(([x, y, z]): ModelPart => ({ s: 'ball', w: 0.12, h: 0.12, d: 0.12, x, y, z, c: '#8a5020' })), // spots
+  ],
+});
+
+/** A penguin: a black egg of a body with a white front, an orange beak and feet, little flippers. */
+const penguin = fit({
+  motion: 'wobble', rate: 4, trail: '#202020',
+  parts: [
+    { s: 'ball', w: 0.6, h: 0.9, d: 0.56, c: '#1c1c22' },
+    { s: 'ball', w: 0.44, h: 0.72, d: 0.3, y: -0.06, z: -0.16, c: '#f6f6f6' }, // the front
+    { s: 'cone', w: 0.1, h: 0.18, d: 0.1, y: 0.22, z: -0.36, rx: -H, c: '#f09020' }, // the beak
+    { s: 'ball', w: 0.06, h: 0.06, d: 0.04, x: 0.1, y: 0.3, z: -0.26, c: '#101010' }, // eyes
+    { s: 'ball', w: 0.06, h: 0.06, d: 0.04, x: -0.1, y: 0.3, z: -0.26, c: '#101010' },
+    { s: 'wedge', w: 0.06, h: 0.4, d: 0.2, x: 0.32, y: -0.02, rz: -0.3, c: '#1c1c22' }, // flippers
+    { s: 'wedge', w: 0.06, h: 0.4, d: 0.2, x: -0.32, y: -0.02, rz: 0.3, c: '#1c1c22' },
+    { s: 'box', w: 0.14, h: 0.04, d: 0.18, x: 0.12, y: -0.46, z: -0.08, c: '#f09020' }, // feet
+    { s: 'box', w: 0.14, h: 0.04, d: 0.18, x: -0.12, y: -0.46, z: -0.08, c: '#f09020' },
+  ],
+});
+
+/** A crab: a wide red shell, two big claws forward, little legs each side and eyes on stalks. */
+const crab = fit({
+  motion: 'scurry', rate: 7, trail: '#d04020',
+  parts: [
+    { s: 'ball', w: 0.8, h: 0.3, d: 0.6, c: '#d04020' },
+    { s: 'ball', w: 0.26, h: 0.2, d: 0.3, x: 0.38, y: 0.04, z: -0.44, c: '#e05030' }, // claws
+    { s: 'ball', w: 0.26, h: 0.2, d: 0.3, x: -0.38, y: 0.04, z: -0.44, c: '#e05030' },
+    { s: 'wedge', w: 0.1, h: 0.1, d: 0.16, x: 0.38, y: 0.06, z: -0.62, c: '#f06040' },
+    { s: 'wedge', w: 0.1, h: 0.1, d: 0.16, x: -0.38, y: 0.06, z: -0.62, c: '#f06040' },
+    ...[-0.12, 0.08, 0.26].flatMap((z): ModelPart[] => [
+      { s: 'box', w: 0.3, h: 0.04, d: 0.05, x: 0.48, y: -0.12, z, rz: -0.5, c: '#b03018' },
+      { s: 'box', w: 0.3, h: 0.04, d: 0.05, x: -0.48, y: -0.12, z, rz: 0.5, c: '#b03018' },
+    ]),
+    { s: 'ball', w: 0.07, h: 0.12, d: 0.07, x: 0.1, y: 0.22, z: -0.24, c: '#101010' }, // eyes
+    { s: 'ball', w: 0.07, h: 0.12, d: 0.07, x: -0.1, y: 0.22, z: -0.24, c: '#101010' },
+  ],
+});
+
+/** A cupcake: a pleated paper cup, a swirl of frosting and a cherry. */
+const cupcake = fit({
+  motion: 'tumble', rate: 5, trail: '#f8a0c0',
+  parts: [
+    { s: 'cyl', w: 0.6, h: 0.42, d: 0.6, y: -0.24, c: '#60a8e8' }, // the cup
+    { s: 'ball', w: 0.74, h: 0.36, d: 0.74, y: 0.06, c: '#f8a0c0' }, // frosting
+    { s: 'ball', w: 0.5, h: 0.3, d: 0.5, y: 0.24, c: '#f8b8d0' },
+    { s: 'ball', w: 0.16, h: 0.16, d: 0.16, y: 0.44, c: '#d01830' }, // the cherry
+  ],
+});
+
+/** A pineapple: a crosshatched golden body and a spiky green crown. */
+const pineapple = fit({
+  motion: 'tumble', rate: 4, trail: '#e8b830',
+  parts: [
+    { s: 'ball', w: 0.56, h: 0.8, d: 0.56, y: -0.12, c: '#e8b830' },
+    { s: 'gem', w: 0.58, h: 0.82, d: 0.58, y: -0.12, c: '#c08a20' }, // its crosshatch
+    ...[0, 1, 2, 3, 4].map((i): ModelPart => ({ s: 'cone', w: 0.1, h: 0.4, d: 0.1, x: Math.sin(i * 1.26) * 0.08, y: 0.42, z: Math.cos(i * 1.26) * 0.08,
+      rx: Math.cos(i * 1.26) * 0.4, rz: -Math.sin(i * 1.26) * 0.4, c: '#3a8a2a' })),
+  ],
+});
+
+/** A burger: a sesame bun, a patty, cheese and lettuce. */
+const burger = fit({
+  motion: 'spin', rate: 4, trail: '#c88030',
+  parts: [
+    { s: 'ball', w: 0.9, h: 0.4, d: 0.9, y: 0.2, c: '#d8902c' }, // the top bun
+    { s: 'box', w: 0.9, h: 0.06, d: 0.9, y: 0.0, ry: 0.78, c: '#f0c020' }, // cheese
+    { s: 'cyl', w: 0.92, h: 0.06, d: 0.92, y: 0.04, c: '#4ab030' }, // lettuce
+    { s: 'cyl', w: 0.86, h: 0.16, d: 0.86, y: -0.08, c: '#5a2e18' }, // the patty
+    { s: 'cyl', w: 0.86, h: 0.16, d: 0.86, y: -0.24, c: '#d8902c' }, // the bottom bun
+    ...[[0.18, 0.1], [-0.2, 0.0], [0.0, -0.2], [0.08, 0.24]].map(([x, z]): ModelPart => ({ s: 'ball', w: 0.05, h: 0.03, d: 0.08, x, y: 0.4, z, c: '#fff4d0' })), // seeds
+  ],
+});
+
 /** Every thing here, by noun and emoji. */
 export const THING_MODELS: Readonly<Record<string, { keys: readonly string[]; model: ShotModel }>> = {
   spoon: { keys: ['spoon', 'spoons', 'wooden spoon', 'ladle', '🥄'], model: spoon },
@@ -248,6 +502,24 @@ export const THING_MODELS: Readonly<Record<string, { keys: readonly string[]; mo
   fryingPan: { keys: ['frying pan', 'frying pans', 'pan', 'pans', 'skillet', '🍳'], model: fryingPan },
   pillow: { keys: ['pillow', 'pillows', 'cushion', 'cushions'], model: pillow },
   duck: { keys: ['duck', 'ducks', 'rubber duck', 'rubber ducks', 'rubber ducky', 'duckie', '🦆'], model: duck },
+  banjo: { keys: ['banjo', 'banjos'], model: banjo },
+  ukulele: { keys: ['ukulele', 'ukuleles', 'uke', 'ukes'], model: ukulele },
+  violin: { keys: ['violin', 'violins', 'fiddle', 'fiddles', 'viola', 'cello', '🎻'], model: violin },
+  harpoon: { keys: ['harpoon', 'harpoons'], model: harpoon },
+  dragon: { keys: ['dragon', 'dragons', 'dragon head', 'wyvern', 'drake', '🐉', '🐲'], model: dragon },
+  shark: { keys: ['shark', 'sharks', 'great white', '🦈'], model: shark },
+  snake: { keys: ['snake', 'snakes', 'serpent', 'serpents', 'cobra', 'python', 'viper', '🐍'], model: snake },
+  octopus: { keys: ['octopus', 'octopi', 'octopuses', 'squid', 'kraken', '🐙', '🦑'], model: octopus },
+  pumpkin: { keys: ['pumpkin', 'pumpkins', 'jack o lantern', 'jackolantern', '🎃'], model: pumpkin },
+  umbrella: { keys: ['umbrella', 'umbrellas', 'parasol', '☂️', '☂', '🌂'], model: umbrellaShot },
+  trumpet: { keys: ['trumpet', 'trumpets', 'bugle', 'cornet'], model: trumpetShot },
+  guitar: { keys: ['guitar', 'guitars', 'electric guitar', '🎸'], model: guitarShot },
+  giraffe: { keys: ['giraffe', 'giraffes', '🦒'], model: giraffe },
+  penguin: { keys: ['penguin', 'penguins', '🐧'], model: penguin },
+  crab: { keys: ['crab', 'crabs', '🦀'], model: crab },
+  cupcake: { keys: ['cupcake', 'cupcakes', 'muffin', 'muffins', '🧁'], model: cupcake },
+  pineapple: { keys: ['pineapple', 'pineapples', '🍍'], model: pineapple },
+  burger: { keys: ['burger', 'burgers', 'hamburger', 'hamburgers', 'cheeseburger', '🍔'], model: burger },
 };
 
 for (const { keys, model } of Object.values(THING_MODELS)) registerShotModelKeys(keys, model);

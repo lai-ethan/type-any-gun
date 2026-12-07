@@ -96,6 +96,8 @@ export function hullArea(pts: readonly { x: number; y: number }[]): number {
   for (let i = 0; i < h.length; i++) { const p = pts[h[i]!]!, q = pts[h[(i + 1) % h.length]!]!; a += p.x * q.y - q.x * p.y; }
   return Math.abs(a) / 2;
 }
+/** How much of an "invisible" gun (look.faint) shows: a faint outline. */
+export const FAINT_OPACITY = 0.16;
 /** How strongly a glowing gun's (look.glow) parts light themselves. */
 export const GLOW_LOOK_INTENSITY = 0.7;
 
@@ -292,7 +294,7 @@ export function viewKey(r: Pick<Recipe, 'look' | 'emitter' | 'rules'> & Partial<
   const family = gunFamily(r.look, r.emitter, r);
   const theme = gunTheme(r);
   const layout = themeLayout(gunLayout(r.look, r.emitter, r, family), family, familyDef(family).hold.grip, theme);
-  return `${viewSignature(family, theme, layout)}|${typedOf(r) ?? ''}|${r.look.primary}|${r.look.secondary}|${r.look.recoil}|${r.emitter.kind}|${r.emitter.rate}|${r.look.glow ?? 0}|${r.look.scale ?? 1}|${r.look.paint ?? 0}|${r.look.object ?? ''}`;
+  return `${viewSignature(family, theme, layout)}|${typedOf(r) ?? ''}|${r.look.primary}|${r.look.secondary}|${r.look.recoil}|${r.emitter.kind}|${r.emitter.rate}|${r.look.glow ?? 0}|${r.look.faint ?? 0}|${r.look.scale ?? 1}|${r.look.paint ?? 0}|${r.look.object ?? ''}`;
 }
 
 export class GunView implements GunDrawer {
@@ -316,6 +318,8 @@ export class GunView implements GunDrawer {
   /** Materials of thrown-out builds, disposed once their parts are gone. */
   private oldMaterials: { mats: THREE.Material[]; left: number }[] = [];
   private mats: THREE.MeshStandardMaterial[] = [];
+  /** An invisible gun's (look.faint) see-through copies of unlit materials, disposed with the gun. */
+  private faintMats: THREE.Material[] = [];
   private glow: THREE.MeshStandardMaterial | null = null;
   private readonly chargeOrb: THREE.Mesh;
   private readonly chargeMat = new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
@@ -725,6 +729,23 @@ export class GunView implements GunDrawer {
         m.emissive.copy(m.color).lerp(pal.accent, 0.55);
         m.emissiveIntensity = Math.max(m.emissiveIntensity, GLOW_LOOK_INTENSITY);
       }
+    }
+    // look.faint ("an invisible gun"): drawn nearly see-through, a faint glassy outline of itself.
+    if (look.faint === 1) {
+      const arms = new Set<THREE.Material>(this.armMats.values());
+      this.rig.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        // The hands holding it stay as they are: only the gun is hard to see.
+        if (!mesh.isMesh || (!Array.isArray(mesh.material) && arms.has(mesh.material))) return;
+        const one = (m: THREE.Material) => {
+          const c = m.clone() as THREE.MeshStandardMaterial;
+          c.transparent = true; c.opacity = FAINT_OPACITY; c.depthWrite = false;
+          // Only lit materials join the per-frame tint (an unlit one has no emissive to set).
+          if (c.emissive) { c.emissive.set(0x9fd8ff); c.emissiveIntensity = 0.25; this.mats.push(c); } else this.faintMats.push(c);
+          return c;
+        };
+        mesh.material = Array.isArray(mesh.material) ? mesh.material.map(one) : one(mesh.material);
+      });
     }
     for (const part of this.parts) part.p.target = 1;
   }
@@ -1232,7 +1253,9 @@ export class GunView implements GunDrawer {
     }
     this.parts = [];
     if (this.mats.length > 0) this.oldMaterials.push({ mats: this.mats, left: THROW_S + 0.05 });
+    if (this.faintMats.length > 0) this.oldMaterials.push({ mats: this.faintMats, left: THROW_S + 0.05 });
     this.mats = [];
+    this.faintMats = [];
     this.glow = null;
   }
 

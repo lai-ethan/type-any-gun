@@ -659,6 +659,9 @@ const HELD_THING_WORDS: readonly [string, RegExp][] = [
   ['drum', /\b(?:drums?|tambourines?|bongos?)\b/i],
   ['wind', /\b(?:flutes?|clarinets?|saxophones?|sax|tubas?|horns?|recorders?|oboes?|kazoos?|bagpipes?)\b/i],
 ];
+/** Things with a hand-made model (thingmodels.ts) drawn as it when the gun IS the thing. */
+const OWN_MODEL_THINGS: ReadonlySet<string> = new Set(['violin', 'banjo', 'ukulele', 'fiddle', 'harpoon', 'dragon', 'shark', 'octopus', 'pumpkin',
+  'cupcake', 'pineapple', 'burger', 'penguin', 'crab', 'snake', 'giraffe']);
 /** Weapons that keep their own family whatever thing words come with them ("baseball bat sword"). */
 const OWN_FAMILY_WORDS = /\b(?:sword|katana|knife|knives|dagger|machete|saber|sabre|scythe|cleaver|glaive|spear|hammer|mallet|chainsaw|saw|fist|gloves?)\b/i;
 
@@ -672,7 +675,10 @@ const GUN_AFTER = /^(?:[\s-]+[a-z]+){0,2}?[\s-]+(?:guns?|launchers?|blasters?|ca
  * model; undefined for a named weapon class or a thing that has its own model.
  */
 export function heldThingFamily(look: Partial<Look>, e: Pick<Emitter, 'kind'>, said: string): string | undefined {
-  if (look.object && OBJECT_GUNS[look.object]) return undefined;
+  // A thing with a hand-made model of its own (a guitar, a violin, a banjo) is drawn as that model, not by its kind,
+  // swung or not (a banjo swung as a club is still a banjo).
+  const ownModel = look.object !== undefined && (OBJECT_GUNS[look.object] !== undefined || (OWN_MODEL_THINGS.has(look.object) && objectGunModel(look.object) !== null));
+  if (ownModel) return e.kind === 'melee' ? 'objectgun' : undefined;
   // A held thing drawn by its kind (a hatchet, a brick) stays that, even when a shot model of it exists.
   if (look.object) for (const [name, re] of HELD_THING_WORDS) if (re.test(look.object)) return `held-${name}`;
   if (look.object && objectGunModel(look.object)) return undefined;

@@ -341,7 +341,11 @@ export function gunTheme(input: ThemeInput): GunTheme {
   const weapon = !own && WEAPON_WORD.test(name);
   const hinted = !own && !!nounHint(r);
   // A typed thing the name lost ("owl" read as a "Homing Gun") is still that thing.
-  const thing = !own && !hinted && typedThing(r);
+  // A plain gun named only "Gun" ("xyzzy blorp", "Monday Gun") that fires nothing of its own is the default gun,
+  // tinted: a made-up or an abstract word is never a thing (the owner).
+  const payload = !!(r.projectile?.thing || r.projectile?.model || (r.projectile?.shape === 'glyph' && r.projectile.glyph) || r.look.object);
+  const plainNamed = /(?:^|\s)gun$/i.test(name.trim()) && !payload;
+  const thing = !own && !hinted && typedThing(r) && !plainNamed;
   // Anything else with no descriptor (a made-up word) is invented from its name: still a thing, never a stock gun.
   const desc = own ?? (hinted || (!thing && (weapon || plain)) ? derivedDesc(r) : inventedDesc(r));
   const derived = !own && !hinted && !thing && (weapon || plain);
