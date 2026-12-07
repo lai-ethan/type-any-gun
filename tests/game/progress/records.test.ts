@@ -1,9 +1,9 @@
 // The records board (records.ts), the daily gun, HEAT and the end screen's build recap.
 import { describe, expect, it } from 'vitest';
 import {
-  DAILY_GUNS, RECENT_MAX, addRecord, applyRun, dailySpec, emptyRecords, emptySummary, freshSave, gunFamilyWord, heatLine, tally, type RecentRun,
+  DAILY_GUNS, RECENT_MAX, addRecord, applyRun, dailySpec, emptyRecords, emptySummary, freshSave, gunFamilyWord, heatLine, heatChanges, heatRunLine, TIERS, tally, type RecentRun,
 } from '../../../src/game/progress/index';
-import { recapOf, recentLines, runEndView, statsLines } from '../../../src/game/screenmodel';
+import { recapOf, recentLines, recordsLine, runEndView, statsLines } from '../../../src/game/screenmodel';
 
 const run = (o: Partial<RecentRun> = {}): RecentRun => ({ gun: 'Bee Shotgun', family: 'SHOTGUN', score: 5000, depth: 23, won: false, fightS: 600, heat: 0, daily: null, ...o });
 
@@ -42,6 +42,9 @@ describe('records', () => {
     const v = runEndView(report, s, 'Bee Minigun');
     expect(v.recap).toEqual({ gun: 'BEE MINIGUN', typed: '“shotgun that fires bees”', picks: ['BURN', 'MINIGUN FRAME'], line: '1 KILLS · 14:02 · 12400 PTS · HEAT 2' });
     expect(recapOf('x', s).picks).toHaveLength(2);
+    // The hangar's front shows the board in one line, no tab and no key needed.
+    expect(recordsLine(freshSave())).toBeNull();
+    expect(recordsLine(report.save)).toBe('RECORDS · BEST 12400 · FASTEST WIN 14:02 · 1 WIN IN 1 RUN · LAST WON · BEE MINIGUN');
   });
 });
 
@@ -57,7 +60,18 @@ describe('the daily gun', () => {
 
 describe('heat', () => {
   it('reads terse: HEAT n and what it adds', () => {
-    expect(heatLine(1)).toBe('HEAT 1 · TOUGHER ENEMIES');
-    expect(heatLine(2)).toBe('HEAT 2 · FEWER HEALS · DEARER SHOP');
+    expect(heatLine(1)).toBe('HEAT 1 · ENEMIES +10% HEALTH · +10% SCORE');
+    expect(heatLine(2)).toBe('HEAT 2 · 1 CLEAR IN 6 HEALS NOTHING · SHOP +15% · +10% SCORE');
+    expect(heatLine(5)).toBe('HEAT 5 · ENEMIES AND SHOTS +10% SPEED · +10% SCORE');
+    expect(heatLine(6)).toBe('HEAT 6 · −1 MAX HEALTH · BOSSES +15% HEALTH · +10% SCORE');
+  });
+  it('names every field a tier changes (nothing hidden), and the run line folds the tiers below in', () => {
+    for (const t of TIERS) {
+      const said = heatChanges(t.mods).length;
+      const fields = Object.keys(t.mods).filter((k) => k !== 'xpMul' && k !== 'orbSpeedMul');
+      expect(said).toBe(fields.length);
+    }
+    expect(heatRunLine(0)).toBe('HEAT 0 · AS DESIGNED');
+    expect(heatRunLine(2)).toBe('HEAT 2 · ENEMIES +10% HEALTH · 1 CLEAR IN 6 HEALS NOTHING · SHOP +15% · +21% SCORE');
   });
 });

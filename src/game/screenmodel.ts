@@ -5,7 +5,7 @@
 
 import {
   ACT_SPECS, ARENA_MODIFIERS, BIOME_BY_ID, CHALLENGES, CHIPS, EMPTY_DRAFT_SCRAP, NODE_INFO, OBJECTIVES, PERK_BY_ID, START_BONUSES, STEPS_PER_ACT, TIERS, UNLOCK_TRACK,
-  bossFor, bossNext, clockText, HEAT_SAY, cannotBuy, curseLine, restBothPrice, tuneTarget, TUNE_EFFECT_MUL, TUNE_DAMAGE_MUL, waveGroups, rollArenaModifiers, roomSetup, dailyBoard, nextUnlock, nodeRisk, currentPrompt, dailySpec, mapChoices, nextUnlockOf, priceOf, profileOf, twistsUpTo, validateLoadout,
+  bossFor, bossNext, clockText, HEAT_SAY, heatRunLine, cannotBuy, curseLine, restBothPrice, tuneTarget, TUNE_EFFECT_MUL, TUNE_DAMAGE_MUL, waveGroups, rollArenaModifiers, roomSetup, dailyBoard, nextUnlock, nodeRisk, currentPrompt, dailySpec, mapChoices, nextUnlockOf, priceOf, profileOf, twistsUpTo, validateLoadout,
   type MapNode, type NodeType, type Rarity, type RevealStep, type DailyBoardView, type RunProgress, type RunReport, type RunSummary, type SaveData, type TutorialContext, type WorkshopBuy,
 } from './progress/index';
 
@@ -180,6 +180,8 @@ export interface MapView {
   where: string;
   /** The curses on the run, each with its trade and the fights it still lasts (curseLine), or ''. */
   curses: string;
+  /** The run's HEAT and exactly what it changes (heatRunLine), or null on HEAT 0. */
+  heat: string | null;
 }
 
 export function mapView(p: RunProgress): MapView {
@@ -225,6 +227,7 @@ export function mapView(p: RunProgress): MapView {
     steps: p.map.steps.map((row) => row.map(view)),
     boss: { name: b.name, title: b.title, next: bossNext(p) },
     pips: p.health.pips, maxPips: p.health.maxPips, scrap: p.scrap, perks: perksLine(p.perks), where: whereLine(p), curses: curseLine(p.curses),
+    heat: (p.tier ?? 0) > 0 ? heatRunLine(p.tier) : null,
   };
 }
 
@@ -514,6 +517,20 @@ export function recapOf(gun: string, s: RunSummary): { gun: string; typed: strin
     gun: gun.toUpperCase(), typed: `“${typed}”`, picks: picks.map((p) => p.toUpperCase()),
     line: `${s.kills} KILLS · ${clockText(s.fightS)} · ${s.score} PTS${heat}${s.daily ? ' · DAILY' : ''}`,
   };
+}
+
+/**
+ * The records board in one caps line for the hangar's front (no tab, no key): "RECORDS · BEST 12400 · FASTEST WIN 14:02 ·
+ * 3 WINS IN 9 RUNS · LAST WON · BEE SHOTGUN"; null before the first run ends.
+ */
+export function recordsLine(save: SaveData): string | null {
+  const s = save.stats;
+  if (s.runs <= 0) return null;
+  const fast = save.records?.fastestWinS;
+  const last = save.records?.recent?.[0];
+  return ['RECORDS', `BEST ${s.bestScore}`, fast != null ? `FASTEST WIN ${clockText(fast)}` : `FURTHEST ${depthText(s.bestDepth).toUpperCase()}`,
+    `${s.wins} WIN${s.wins === 1 ? '' : 'S'} IN ${s.runs} RUN${s.runs === 1 ? '' : 'S'}`,
+    ...(last ? [`LAST ${last.won ? 'WON' : depthText(last.depth).toUpperCase()} · ${last.gun.toUpperCase()}`] : [])].join(' · ');
 }
 
 /** The records board's last runs, one line each: "WON · Bee Shotgun · 12400 · Act III boss · 14:02". */

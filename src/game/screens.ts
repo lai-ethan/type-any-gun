@@ -17,7 +17,7 @@ import { CONTROLS, HOW_TO_PLAY, MAP_LEGEND, cacheReveal, countUp, depthText, per
 import type { EventView } from './eventview';
 import type { BudgetPanel } from './hudmodel';
 import { budgetNodes } from './hud';
-import { heatLine, lockReason, tierDetails, type DailyBoardView } from './progress/index';
+import { HEAT_SAY, heatRunLine, lockReason, tierDetails, type DailyBoardView } from './progress/index';
 
 const ROMAN_ACT = ['', 'I', 'II', 'III'] as const;
 import type { LockerEntry } from './progress/index';
@@ -101,6 +101,8 @@ export interface HangarExtras {
   tab: HangarTab; error: string | null; locker: readonly LockerEntry[]; challenges: readonly ChallengeView[]; stats: readonly [string, string][];
   /** The records board's last runs, one terse line each (screenmodel recentLines). */
   recent?: string[];
+  /** The records board in one line, on the hangar's front whatever the tab (screenmodel recordsLine); null before a run ends. */
+  records?: string | null;
   daily: { date: string; twist: string; blurb: string; gun?: string; best?: number | null; board: { score: number; depth: string; gun: string }[]; ranked?: DailyBoardView | null } | null;
   newBadges: Partial<Record<HangarTab, boolean>>;
 }
@@ -285,6 +287,7 @@ export class Screens {
   map(v: MapView, h: { pick(id: string): void; boss(): void }, hint: ScreenHint | null, simple = false): void {
     const panel = this.open_('map', true);
     this.head(panel, v.title, v.biomeBlurb, v.where);
+    if (v.heat) panel.appendChild(el('div', 'scr-heat', v.heat));
     this.hintBox(panel, hint);
     this.stats(panel, v.pips, v.maxPips, v.scrap, [v.curses ? `☠ ${v.curses}` : '', v.perks ? `Perks: ${v.perks}` : ''].filter(Boolean).join(' · '));
     const grid = el('div', 'scr-map');
@@ -732,6 +735,7 @@ export class Screens {
     go.appendChild(this.button('Start', h.start, { key: 'Enter', cls: 'go' }));
     top.appendChild(go);
     panel.appendChild(top);
+    if (x.records) panel.appendChild(el('div', 'scr-records', x.records));
 
     const tabs = el('div', 'scr-tabs');
     const tabList: [HangarTab, string, boolean][] = [
@@ -851,12 +855,14 @@ export class Screens {
     if (onBonus && onBonus.blurb && onBonus.id !== null) bonus.appendChild(el('div', 'scr-line dim scr-opt-note', onBonus.blurb));
     const tiers = el('div', 'scr-box');
     tiers.appendChild(el('div', 'scr-box-title', 'Heat · win to raise it'));
-    const tierGrid = el('div', 'scr-optgrid');
+    const tierGrid = el('div', 'scr-optgrid scr-tiers');
     tiers.appendChild(tierGrid);
     for (const t of v.tiers) {
       const d = tierDetails(t.level);
-      const btn = this.button(`HEAT ${t.level}`, () => h.tier(t.level), { cls: `opt${t.on ? ' on' : ''}`, disabled: t.locked ? `WIN ON HEAT ${t.level - 1}` : null });
-      btn.appendChild(el('span', 'scr-tier-pay', t.locked ? `WIN ON HEAT ${t.level - 1}` : d.payLine));
+      const btn = this.button(`HEAT ${t.level}`, () => h.tier(t.level), { cls: `opt scr-tier${t.on ? ' on' : ''}`, disabled: t.locked ? `WIN ON HEAT ${t.level - 1}` : null });
+      // Exactly what this tier adds, in caps (a locked one says how it opens too).
+      btn.appendChild(el('span', 'scr-tier-pay', HEAT_SAY[t.level] ?? ''));
+      if (t.locked) btn.appendChild(el('span', 'scr-tier-lock', `WIN ON HEAT ${t.level - 1}`));
       btn.title = [t.locked ? d.unlock : d.payLine, d.twist, ...d.keeps].filter(Boolean).join('\n');
       tierGrid.appendChild(btn);
     }
@@ -865,9 +871,9 @@ export class Screens {
       // The picked tier, in full: its twist, what it keeps from below, what it pays.
       const d = tierDetails(on.level);
       const box = el('div', 'scr-tier-detail');
-      if (on.level > 0) box.appendChild(el('div', 'scr-line', heatLine(on.level)));
-      if (d.keeps.length) box.appendChild(el('div', 'scr-line dim', `+ ${d.keeps.join(' · ')}`));
-      box.appendChild(el('div', 'scr-line hot', `${d.payLine} · win to unlock the next`));
+      // The whole run on this tier: every tier below folded in, exact numbers.
+      if (on.level > 0) box.appendChild(el('div', 'scr-line', heatRunLine(on.level)));
+      box.appendChild(el('div', 'scr-line hot', `${d.payLine.toUpperCase()} · WIN TO OPEN HEAT ${on.level + 1}`));
       tiers.appendChild(box);
     }
     cols.append(bonus, tiers);

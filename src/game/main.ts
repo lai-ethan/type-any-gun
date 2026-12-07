@@ -50,7 +50,7 @@ import { eventView } from './eventview';
 import { rangeToggleAllowed } from './rangekey';
 import {
   FIGHT_CONTROLS, cacheView, challengesView, dailyView, draftView, firstRun, hangarView, hintSeen, hintsReset, mapView, perksLine, restView, runEndView, screenHint,
-  recentLines, statsLines, tutorialLine, whereLine, workshopView, type HintKey, type RunEndView,
+  recentLines, recordsLine, statsLines, tutorialLine, whereLine, workshopView, type HintKey, type RunEndView,
 } from './screenmodel';
 import { debugSpawn, grantSave, overrideInput, resetSaveData, type DebugInput, type Mode } from './tag';
 import { Audio as GunAudio } from './render/audio';
@@ -754,7 +754,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     const pr = profileOf(save);
     screens.hangar(hangarView(save), {
       tab, error: hangarError, locker: save.locker, challenges: challengesView(save), stats: statsLines(save),
-      daily: dailyView(save, today()), recent: recentLines(save), newBadges: {},
+      daily: dailyView(save, today()), recent: recentLines(save), records: recordsLine(save), newBadges: {},
     }, {
       start: () => startRun(false),
       daily: () => startRun(true),

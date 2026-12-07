@@ -36,10 +36,40 @@ export const TIERS: readonly Tier[] = [
 
 export const MAX_TIER = TIERS.length - 1;
 
-/** Each tier as HEAT, terse: what it adds ("HEAT 2 · FEWER HEALS"). HEAT n opens by winning on HEAT n − 1. */
-export const HEAT_SAY: readonly string[] = ['AS DESIGNED', 'TOUGHER ENEMIES', 'FEWER HEALS · DEARER SHOP', 'MORE ELITES', 'SHORTER TELLS', 'FASTER ENEMIES', 'LESS HEALTH · TOUGHER BOSSES'];
-/** "HEAT 2 · FEWER HEALS · DEARER SHOP". */
+const pctUp = (m: number): string => `${m >= 1 ? '+' : '−'}${Math.round(Math.abs(m - 1) * 100)}%`;
+const pctAdd = (a: number): string => `${a >= 0 ? '+' : '−'}${Math.round(Math.abs(a) * 100)}%`;
+
+/**
+ * Exactly what a delta changes, terse caps fragments in a fixed order ("ENEMIES +10% HEALTH", "SHOP +15%"); score last,
+ * XP left out (the pay line says it). Every field a tier uses is said: a tier never changes what its line does not name.
+ */
+export function heatChanges(m: ModDelta): string[] {
+  const out: string[] = [];
+  const both = m.enemySpeedMul !== undefined && m.orbSpeedMul !== undefined && m.enemySpeedMul === m.orbSpeedMul;
+  if (m.maxPips !== undefined) out.push(`${m.maxPips > 0 ? '+' : '−'}${Math.abs(m.maxPips)} MAX HEALTH`);
+  if (m.enemyHpMul !== undefined) out.push(`ENEMIES ${pctUp(m.enemyHpMul)} HEALTH`);
+  if (m.bossHpMul !== undefined) out.push(`BOSSES ${pctUp(m.bossHpMul)} HEALTH`);
+  if (m.healOnClear !== undefined) out.push(m.healOnClear < 0 ? `1 CLEAR IN ${Math.round(-1 / m.healOnClear)} HEALS NOTHING` : 'CLEARS HEAL MORE');
+  if (m.priceMul !== undefined) out.push(`SHOP ${pctUp(m.priceMul)}`);
+  if (m.eliteChanceAdd !== undefined) out.push(`ELITES ${pctAdd(m.eliteChanceAdd)}`);
+  if (m.affixChanceAdd !== undefined) out.push(`AFFIXES ${pctAdd(m.affixChanceAdd)}`);
+  if (m.telegraphMul !== undefined) out.push(`TELLS ${pctUp(m.telegraphMul)}`);
+  if (m.enemyFireRateMul !== undefined) out.push(`ENEMY FIRE ${pctUp(m.enemyFireRateMul)}`);
+  if (both) out.push(`ENEMIES AND SHOTS ${pctUp(m.enemySpeedMul!)} SPEED`);
+  else {
+    if (m.enemySpeedMul !== undefined) out.push(`ENEMIES ${pctUp(m.enemySpeedMul)} SPEED`);
+    if (m.orbSpeedMul !== undefined) out.push(`SHOTS ${pctUp(m.orbSpeedMul)} SPEED`);
+  }
+  if (m.scoreMul !== undefined) out.push(`${pctUp(m.scoreMul)} SCORE`);
+  return out;
+}
+
+/** Each tier's own line, terse caps: exactly what it adds ("ENEMIES +10% HEALTH · +10% SCORE"). HEAT n opens by winning on HEAT n − 1. */
+export const HEAT_SAY: readonly string[] = TIERS.map((t) => (t.level === 0 ? 'AS DESIGNED' : heatChanges(t.mods).join(' · ')));
+/** "HEAT 1 · ENEMIES +10% HEALTH · +10% SCORE": the tier's own twist. */
 export const heatLine = (tier: number): string => `HEAT ${clampTier(tier)} · ${HEAT_SAY[clampTier(tier)] ?? ''}`;
+/** Everything a run on `tier` changes, every tier below folded in ("HEAT 2 · ENEMIES +10% HEALTH · … · +21% SCORE"): the map header. */
+export const heatRunLine = (tier: number): string => (clampTier(tier) === 0 ? 'HEAT 0 · AS DESIGNED' : `HEAT ${clampTier(tier)} · ${heatChanges(tierMods(tier)).join(' · ')}`);
 
 /** A tier number clamped to [0, MAX_TIER]. */
 export function clampTier(t: number): number {
