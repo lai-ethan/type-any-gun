@@ -1,4 +1,5 @@
 // The judge's round: what is typed is built (and drawn), what is not built is said, and edits say what they replaced.
+import { thingPalette } from '../../src/interpret/oneeffect';
 import { describe, expect, it } from 'vitest';
 import { interpret, type InterpretResult } from '../../src/interpret/index';
 import type { Recipe } from '../../src/recipe/schema';
@@ -137,7 +138,8 @@ describe('orbiters and areas are the things named', () => {
     }
     expect(kinds((await chain('blades that orbit me'))[0]!.recipe)).not.toContain('burn');
     expect(kinds((await chain('three fireballs circling me'))[0]!.recipe)).not.toContain('explode');
-    expect((await chain('a boomerang that circles around me'))[0]!.recipe.look.primary).toBe('#b27640');
+    // Drawn in the boomerang's own colours (the thing's palette: oneeffect.ts thingColours).
+    expect((await chain('a boomerang that circles around me'))[0]!.recipe.look.primary).toBe(thingPalette('boomerang')![0]);
   });
 
   // One obvious effect (owner ruling): a black hole is its lasting pull, and that pull's area is drawn as the black hole.

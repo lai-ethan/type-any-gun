@@ -24,6 +24,7 @@ import { applyStats, readStats, type StatChange } from './stats';
 import { mechanicsOf, meleeBody, onlyFiller as onlyMechanicFiller, plainEffects } from './mechanics';
 import { readIntent, type IntentNote } from './intent';
 import { creatureFlight, letLoose, withCritter } from './creatures';
+import { thingColours } from './oneeffect';
 import { shapedAs, withFrame } from './frame';
 import { describe } from '../recipe/describe';
 
@@ -783,7 +784,11 @@ export async function matchDetailed(text0: string, opts: MatchOptions = {}): Pro
   const d = await matchPlain(intent.text, opts);
   // What the gun looks like in the hand (frame.ts): the weapon class, its barrels, attachments, colours.
   // A creature shot chases only when it lands and stays (creatures.ts).
-  const recipe = creatureFlight(text0, opts.previous, withFrame(text0, intent.text, opts.previous, d.recipe));
+  // A gun of a thing wears the thing's colours unless a colour was typed (oneeffect.ts thingColours).
+  const framed = creatureFlight(text0, opts.previous, withFrame(text0, intent.text, opts.previous, d.recipe));
+  // An undo brings the gun back exactly, colours and all.
+  const recipe = /^\s*(?:undo|revert|go\s+back|change\s+it\s+back|put\s+it\s+back|take\s+(?:that|it)\s+back|back\s+to\s+|ctrl\s*z)/i.test(text0)
+    ? framed : thingColours(framed, opts.previous ? normalize(opts.previous) : undefined);
   const notes = intent.notes.map((n) => `${n.words.join(' ')}: ${n.note}`);
   // An edit whose look already was what it asks ("make it red" on a red gun) changed nothing: say so.
   let noChange = d.noChange;
@@ -808,7 +813,7 @@ async function shapedGun(s: { thing: string; object: string; rest: string }, opt
   const thing = s.thing.split(' ').map(cap).join(' ');
   const base = plain && !prev ? 'Gun' : d.recipe.look.name.replace(/^.*-Shaped\s+/, '');
   const name = `${thing}-Shaped ${base}`.length <= 28 ? `${thing}-Shaped ${base}` : `${thing}-Shaped Gun`;
-  const recipe = normalize({ ...d.recipe, look: { ...d.recipe.look, object: s.object, name } });
+  const recipe = normalize(thingColours({ ...d.recipe, look: { ...d.recipe.look, object: s.object, name } }, prev));
   if (prev) recipe.undo = prev;
   recipe.description = describe(recipe);
   return { ...d, recipe, defaultName: name, readNotes: [`${s.thing}: the gun is shaped like it`, ...d.readNotes] };

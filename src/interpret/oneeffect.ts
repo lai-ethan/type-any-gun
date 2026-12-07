@@ -5,7 +5,7 @@
 // the thing keeps one effect. A weapon noun's own parts (Rule.of 'arch') are not the thing's. Pure.
 
 import type { Recipe, Rule } from '../recipe/schema';
-import { GLYPHS, LEXICON } from './lexicon';
+import { ARCHETYPES, GLYPHS, LEXICON } from './lexicon';
 import { SIGNATURES } from './signatures';
 import { lookup } from './concepts/knowledge';
 import { HOMING_WORDS } from './creatures';
@@ -104,4 +104,65 @@ export function oneThingEffect(r: Recipe, text: string): Recipe {
   if (units.length <= 1) return r;
   const keep = units.find((u) => !u.startsWith('flight:')) ?? units[0]!;
   return onlyUnit(r, keep, text);
+}
+
+const WEAPON_NOUNS: ReadonlySet<string> = new Set(ARCHETYPES.flatMap((a) => a.phrases).map((p) => p.toLowerCase()));
+
+/**
+ * The thing a gun is of, read from its name ("Bouncing Boomerang Gun" → "boomerang", "Black Hole Gun" →
+ * "black hole"): the longest run of name words that names a thing alone; of the same length, the one nearest
+ * the weapon noun. Its shot's thing when the name says none. Undefined for a plain weapon.
+ */
+export function thingOfName(r: Recipe): string | undefined {
+  const ws = r.look.name.toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, ' ').split(/\s+/).filter(Boolean);
+  for (let n = Math.min(3, ws.length); n >= 1; n--) {
+    for (let i = ws.length - n; i >= 0; i--) {
+      const run = ws.slice(i, i + n).join(' ');
+      // Part of a weapon noun ("water gun", "rocket launcher") is the weapon's, not a thing.
+      if (WEAPON_NOUNS.has(run) || HEADS.test(run) || (i + n < ws.length && WEAPON_NOUNS.has(ws.slice(i, i + n + 1).join(' ')))
+        || (i > 0 && WEAPON_NOUNS.has(ws.slice(i - 1, i + n).join(' ')))) continue;
+      if (thingOnly(`${run} gun`) === run) return run;
+    }
+  }
+  return r.projectile.thing !== undefined && thingOnly(`${r.projectile.thing} gun`) !== undefined ? r.projectile.thing : undefined;
+}
+
+const GLYPH_NOUN = new Map<string, string>();
+for (const [noun, g] of Object.entries(GLYPHS)) if (!GLYPH_NOUN.has(g)) GLYPH_NOUN.set(g, noun);
+
+/** The thing's own colours from the knowledge ("boomerang" → wood, "tar" → black), or undefined. */
+export function thingPalette(thing: string | undefined): [string, string] | undefined {
+  if (!thing) return undefined;
+  try {
+    const c = lookup(thing, 'n')?.entry.props.colors ?? [];
+    if (c.length === 0) return undefined;
+    return [c[0]!, c[1] ?? shade(c[0]!)];
+  } catch {
+    return undefined;
+  }
+}
+
+/** A colour darkened by a third (an accent for a one-colour thing). */
+function shade(hex: string): string {
+  const n = parseInt(hex.slice(1), 16);
+  const ch = (k: number) => Math.round(((n >> k) & 255) * 0.62).toString(16).padStart(2, '0');
+  return `#${ch(16)}${ch(8)}${ch(0)}`;
+}
+
+/** The thing a recipe is of: what its name says ("rubber duck"), else what it shoots or is shaped as. */
+export function thingOfGun(r: Recipe): string | undefined {
+  return thingOfName(r) ?? r.projectile.thing ?? (r.projectile.glyph ? GLYPH_NOUN.get(r.projectile.glyph) : undefined) ?? r.look.object;
+}
+
+/**
+ * A gun of a thing wears the thing's colours (main and accent) unless a colour was typed (Look.paint): a
+ * boomerang gun is wood, a duck gun yellow, a tar gun black. For an edit, only when the thing changed.
+ */
+export function thingColours(r: Recipe, previous: Recipe | undefined): Recipe {
+  if (r.look.paint) return r;
+  const thing = thingOfGun(r);
+  if (previous && thingOfGun(previous) === thing) return r;
+  const pal = thingPalette(thing);
+  if (!pal) return r;
+  return { ...r, look: { ...r.look, primary: pal[0], secondary: pal[1] } };
 }

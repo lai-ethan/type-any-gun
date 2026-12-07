@@ -21,7 +21,7 @@ import { intrinsicOnly, tidyNew } from './tidy';
 import { EFFECT_ADJ, FLIGHT_ADJ, KIND_NOUN, singular } from './name';
 import type { MatchDetail, MatchOptions } from './matcher';
 import { companionIn } from './companion';
-import { oneThingEffect, thingOnly } from './oneeffect';
+import { oneThingEffect, thingOfName, thingOnly } from './oneeffect';
 
 type Read = (text: string, opts: MatchOptions) => Promise<MatchDetail>;
 
@@ -339,7 +339,7 @@ export async function readEdit(text: string, opts: MatchOptions, read: Read): Pr
   let out: MatchDetail;
   // "make it a frisbee" on a boomerang gun: the old thing goes whole (its rules, flights, model and name words).
   const newThing = IS_RE.test(restText.trim()) ? thingOnly(restText) : undefined;
-  const oldThing = newThing !== undefined ? oldThingOf(prev) : undefined;
+  const oldThing = newThing !== undefined ? thingOfName(prev) : undefined;
   let swapped = false;
   if (restText.trim() === '' || !/[\p{L}\p{N}]/u.test(restText)) {
     out = { recipe: r, archetypeFound: false, coverage: 1, unreadWords: [], readNotes: [], readParts: true };
@@ -489,23 +489,6 @@ function replaceWhatIsNamed(before: Recipe, edited: Recipe, fresh: MatchDetail, 
 }
 
 /**
- * The thing a gun is of, read from its name ("Bouncing Boomerang Gun" → "boomerang", "Black Hole Gun" →
- * "black hole"): the longest run of name words that names a thing alone. Undefined for a plain weapon.
- */
-function oldThingOf(r: Recipe): string | undefined {
-  const ws = words(r.look.name.toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, ' '));
-  // Longest first; of the same length, the one nearest the weapon noun ("Bouncing Boomerang Gun" → "boomerang").
-  for (let n = Math.min(3, ws.length); n >= 1; n--) {
-    for (let i = ws.length - n; i >= 0; i--) {
-      const run = ws.slice(i, i + n).join(' ');
-      if (NOUN_PHRASES.has(run) || AGENTS.has(run)) continue;
-      if (thingOnly(`${run} gun`) === run) return run;
-    }
-  }
-  return r.projectile.thing !== undefined && thingOnly(`${r.projectile.thing} gun`) !== undefined ? r.projectile.thing : undefined;
-}
-
-/**
  * "make it a <thing>" on a gun of another thing (round-4 ruling D): the gun becomes the new thing's own gun
  * (`now`, as "<thing> gun" reads fresh) and keeps only what was typed beyond the old thing (`old`, "<old> gun"
  * read fresh): rules and flights the old thing does not bring, a weapon noun's way of firing, a typed colour.
@@ -531,7 +514,7 @@ function swapThing(r: Recipe, old: Recipe, now: Recipe, thing: string, nowWeapon
   const passives = Object.fromEntries(Object.entries({ desperation, aimAssist, zoom, hands, critBonus, rear }).filter(([, v]) => v !== undefined && v !== 0 && v !== 1));
   const emitter = weaponKept ? r.emitter : { ...now.emitter, ...passives };
   // A colour the player typed stays; otherwise the new thing's own.
-  const typedColour = r.look.primary !== old.look.primary || r.look.secondary !== old.look.secondary;
+  const typedColour = (r.look.paint ?? 0) > 0;
   // The name: the new thing's words (its own gun's name when that says it), the weapon noun if one was typed, typed modifiers.
   const thingCaps = words(thing).map(cap);
   const nowName = splitName(now.look.name);
@@ -541,7 +524,7 @@ function swapThing(r: Recipe, old: Recipe, now: Recipe, thing: string, nowWeapon
   const weaponWord = oldHead.at(-1)!;
   const head = weaponKept && (NOUN_PHRASES.has(weaponWord.toLowerCase()) || AGENTS.has(weaponWord.toLowerCase())) ? [...thingCaps, weaponWord]
     : says ? nowWords.filter((w) => !nowName.mods.includes(w) || thingCaps.includes(w)) : [...thingCaps, 'Gun'];
-  const oldWords = new Set(words(oldThingOf(r) ?? '').map(singular));
+  const oldWords = new Set(words(thingOfName(r) ?? '').map(singular));
   const typedMods = keptMods(splitName(r.look.name).mods, { ...r, rules: typed, projectile: { ...r.projectile, flight: typedFlights } })
     .filter((w) => !oldWords.has(singular(w.toLowerCase())) && !oldNames.has(w.toLowerCase()));
   const name = composeName([...typedMods, ...(says ? nowName.mods : [])], head);
