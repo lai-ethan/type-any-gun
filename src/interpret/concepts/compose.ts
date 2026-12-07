@@ -71,7 +71,8 @@ interface Base { kind: EmitterKind; rate: number; count: number; spreadDeg: numb
 /** What each delivery fires, before the payload changes it. */
 const DELIVERY_BASE: Record<Delivery, Base> = {
   launch: { kind: 'single', rate: 1.2, count: 1, spreadDeg: 0, magazine: 6, reloadS: 1.8, kick: 0.6, speed: 28, gravity: 0.7, lifeS: 3, damage: 30, size: 0.3, note: 'lobbed from a tube' },
-  shoot: { kind: 'single', rate: 4, count: 1, spreadDeg: 1, magazine: 12, reloadS: 1.2, kick: 0.3, speed: 55, gravity: 0, lifeS: 2, damage: 12, size: 0.18, note: 'fired straight' },
+  // A thing fired straight plays exactly like the plain gun (round 12: no stat a word did not ask for).
+  shoot: { kind: 'single', rate: 4, count: 1, spreadDeg: 0, magazine: 12, reloadS: 1.2, kick: 0.3, speed: 60, gravity: 0, lifeS: 2, damage: 12, size: 0.15, note: 'fired straight' },
   spray: { kind: 'spread', rate: 8, count: 6, spreadDeg: 22, magazine: 60, reloadS: 1.5, kick: 0.05, speed: 22, gravity: 0.1, lifeS: 0.35, damage: 3, size: 0.2, note: 'sprayed in a short cone' },
   cloud: { kind: 'spread', rate: 2, count: 4, spreadDeg: 30, magazine: 10, reloadS: 1.6, kick: 0.05, speed: 9, gravity: 0, lifeS: 0.6, damage: 2, size: 0.5, note: 'puffed out as a cloud' },
   stream: { kind: 'stream', rate: 14, count: 1, spreadDeg: 3, magazine: 120, reloadS: 1.6, kick: 0.02, speed: 30, gravity: 0.6, lifeS: 1, damage: 2, size: 0.12, note: 'squirted in an arcing stream' },
@@ -178,7 +179,8 @@ export function compose(input: ComposeInput): Composed {
   const massMul = [0.6, 0.8, 1, 1.25, 1.6][mass - 1]!;
   let { rate, damage, speed, gravity, lifeS, kick, count, spreadDeg, magazine } = base;
   let shotSize = base.size * sizeMul;
-  if (!melee && delivery !== 'beam') {
+  // A thing fired straight keeps the plain gun's numbers: its weight is its look, not a hidden trade.
+  if (!melee && delivery !== 'beam' && delivery !== 'shoot') {
     damage *= massMul;
     rate /= Math.sqrt(massMul);
     speed /= Math.sqrt(massMul);
