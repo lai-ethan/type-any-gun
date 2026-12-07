@@ -116,7 +116,8 @@ describe('composeRoom', () => {
   });
 
   it('spends about its threat budget', () => {
-    for (const { act, step, node, plan } of all.filter((_, i) => i % 7 === 0)) {
+    // Act I's first three steps never hold an elite (runmap's calm steps): its mini-boss alone is over that budget.
+    for (const { act, step, node, plan } of all.filter((x, i) => i % 7 === 0 && !(x.act === 1 && x.step < 3 && x.node === 'elite'))) {
       const t = roomThreat({ act, step, node });
       expect(plan.threat).toBeLessThanOrEqual(t + 1.5);
       // Never far under, unless the unit cap stopped it.

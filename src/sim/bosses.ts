@@ -45,8 +45,14 @@ export interface BossProgram {
   patterns: readonly BossPatternDef[];
 }
 
-/** Seconds between one attack's end and the next tell. */
+/** Seconds between one attack's end and the next tell (RunTune.bossRestS when set). */
 export const BOSS_REST_S = 0.7;
+/** In a boss's calm opening (RunTune.bossCalmS): its rests last this many times longer, its tells this many. */
+export const BOSS_CALM_REST = 2.5;
+export const BOSS_CALM_TELL = 1.4;
+/** The lull after an attack, and the tell's length, for this boss now (its calm opening stretches both). */
+const calmNow = (sim: Sim, b: BossBrain) => sim.time - b.bornS < worldOf(sim).tune.bossCalmS;
+const restOf = (sim: Sim, b: BossBrain) => (worldOf(sim).tune.bossRestS || BOSS_REST_S) * (calmNow(sim, b) ? BOSS_CALM_REST : 1);
 /** The phase-change burst: tell, orbs, gap (orbs left out toward the player), speed. */
 export const PHASE_BURST: BossPatternDef = { id: 'phase-burst', shape: 'ring', tellS: 1, cooldownS: 0, params: { orbs: 24, gapDeg: 60, speed: 6 } };
 /** Orbs in the slam's shock ring (gaps on aim + k·TAU/n, so a dash straight out along one is clear). */
@@ -89,6 +95,8 @@ export interface BossBrain {
   ready: Map<string, number>;
   /** Seconds to the next add call. */
   addsS: number;
+  /** Sim time the boss first stepped (its calm opening counts from here). */
+  bornS: number;
 }
 
 const TAU = Math.PI * 2;
@@ -100,7 +108,7 @@ function brainOf(w: World, t: Target): BossBrain {
   if (!b) {
     b = {
       phase: 0, cursor: 0, state: 'rest', leftS: 1, pattern: null, aim: 0, ox: 0, oz: 0, oy: 0, tx: 0, tz: 0, points: [],
-      actT: 0, emitS: 0, hit: false, ready: new Map(), addsS: 0,
+      actT: 0, emitS: 0, hit: false, ready: new Map(), addsS: 0, bornS: -Infinity,
     };
     w.bosses.set(t.id, b);
   }
@@ -128,6 +136,7 @@ const FREE: BossMove = { t: 'free' };
 export function stepBossProgram(sim: Sim, prog: BossProgram, t: Target, dt: number, events: SimEvent[]): BossMove {
   const w = worldOf(sim);
   const b = brainOf(w, t);
+  if (b.bornS === -Infinity) { b.bornS = sim.time; b.leftS = Math.max(b.leftS, restOf(sim, b)); }
   const ph = phaseFor(prog, t.hp / t.maxHp, b.phase);
   if (ph > b.phase) {
     b.phase = ph;
@@ -164,7 +173,7 @@ export function stepBossProgram(sim: Sim, prog: BossProgram, t: Target, dt: numb
   const p = b.pattern!;
   if (b.leftS <= EPS) {
     b.state = 'rest';
-    b.leftS = BOSS_REST_S;
+    b.leftS = restOf(sim, b);
     if (p !== PHASE_BURST) b.ready.set(p.id, sim.time + p.cooldownS);
     return HOLD;
   }
@@ -189,7 +198,7 @@ function startTell(sim: Sim, w: World, t: Target, b: BossBrain, p: BossPatternDe
   const pl = sim.player.pos;
   b.state = 'tell';
   b.pattern = p;
-  b.leftS = tellOf(w.tune, p.tellS);
+  b.leftS = tellOf(w.tune, p.tellS) * (calmNow(sim, b) ? BOSS_CALM_TELL : 1);
   b.ox = t.pos[0]; b.oz = t.pos[2]; b.oy = t.pos[1];
   b.aim = Math.atan2(pl[0] - b.ox, pl[2] - b.oz);
   b.tx = pl[0]; b.tz = pl[2];

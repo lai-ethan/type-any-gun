@@ -114,13 +114,17 @@ export interface RunTune {
   approachMul: number;
   /** Seconds at least between any two ranged enemy shots (shooters' orbs, bombers' shells) across the room; 0 = no gap. */
   volleyGapS: number;
+  /** A boss's lull between one attack's end and the next tell, s (bosses.ts BOSS_REST_S when 0). */
+  bossRestS: number;
+  /** A boss's first this-many seconds are calm: rests × BOSS_CALM_REST, tells × BOSS_CALM_TELL (0 = none). */
+  bossCalmS: number;
 }
 
 export const NEUTRAL_TUNE: Readonly<RunTune> = Object.freeze({
   maxPips: 5, damageMul: 1, fireRateMul: 1, reloadSpeedMul: 1, magazineMul: 1, critMul: 1, spreadMul: 1, shotSpeedMul: 1,
   effectPowerMul: 1, effectRadiusMul: 1, enemyHpMul: 1, bossHpMul: 1, enemySpeedMul: 1, enemyFireRateMul: 1, orbSpeedMul: 1,
   telegraphMul: 1, dropChanceMul: 1, summonBudget: Infinity, burstPips: 0, burstWindowS: 0,
-  attackTokens: Infinity, approachS: 0, approachMul: 1, volleyGapS: 0,
+  attackTokens: Infinity, approachS: 0, approachMul: 1, volleyGapS: 0, bossRestS: 0, bossCalmS: 0,
 });
 
 /** No wind-up is ever shorter than this, whatever the tune (the progression layer's accessibility floor). */

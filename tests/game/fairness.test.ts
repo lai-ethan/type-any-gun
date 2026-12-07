@@ -26,7 +26,7 @@ describe('act I fairness (imperfect bot)', () => {
 });
 
 describe('homing is a gentle assist (imperfect bot)', () => {
-  it('a homing pistol clears act I\'s first rooms no faster than a pistol with a second barrel', async () => {
+  it('a homing pistol clears act I\'s first rooms no faster than a plain pistol or one with a second barrel', async () => {
     const seeds = [1, 2, 3, 4, 5, 6, 7, 8];
     const secs = async (gun: string) => {
       const rooms = (await imperfectRuns(gun, seeds, 3)).flatMap((r) => r.rooms.filter((l) => l.cleared && l.kind !== 'boss'));
@@ -34,7 +34,9 @@ describe('homing is a gentle assist (imperfect bot)', () => {
     };
     const homing = await secs('homing pistol');
     const barrels = await secs('pistol with 2 barrels');
-    // Seconds a room; a few percent of noise across eight seeds.
-    expect(homing, `homing ${homing.toFixed(1)} s, two barrels ${barrels.toFixed(1)} s`).toBeGreaterThanOrEqual(barrels * 0.97);
+    const plain = await secs('pistol');
+    // Seconds a room; a few percent of noise across eight seeds. Act I's eased first rooms (slow walkers, long
+    // approach) are fought at range, where two barrels' spread costs more than it did, so the faster of the two.
+    expect(homing, `homing ${homing.toFixed(1)} s, plain ${plain.toFixed(1)} s, two barrels ${barrels.toFixed(1)} s`).toBeGreaterThanOrEqual(Math.min(barrels, plain) * 0.97);
   }, 600_000);
 });

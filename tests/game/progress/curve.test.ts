@@ -82,9 +82,10 @@ describe('boss hp', () => {
 
   it('climbs about ×1.5 from act I to II and ×1.3 from II to III (it was ×4.5 and ×2.5, then ×2.2 and ×1.8, then ×1.9 and ×1.7 before the boss damage cap)', () => {
     const [a, b, c] = ACTS.map((act) => bossHp(act));
-    expect(a).toBe(2250);
-    expect(b! / a!).toBeGreaterThan(1.4);
-    expect(b! / a!).toBeLessThan(1.6);
+    // Act I's Warden is the gentle first boss: ×0.75 hp and act I's ×0.85 enemy hp on the old 2250.
+    expect(a).toBeCloseTo(2250 * 0.75 * 0.85, 3);
+    expect(b! / a!).toBeGreaterThan(1.4 / (0.75 * 0.85));
+    expect(b! / a!).toBeLessThan(1.6 / (0.75 * 0.85));
     expect(c! / b!).toBeGreaterThan(1.2);
     expect(c! / b!).toBeLessThan(1.4);
   });
@@ -104,7 +105,7 @@ describe('boss hp', () => {
   });
 });
 
-describe('no cliff at act III, a little more bite in act I', () => {
+describe('no cliff at act III, a gentle act I', () => {
   const t = (act: 1 | 2 | 3, step: number) => roomThreat({ act, step, node: 'fight', threatMul: 1 });
   it("act III's first room eases in: under act III's own slope, and no more than 30% over act II's last", () => {
     expect(t(3, 0)).toBeLessThan(36);
@@ -112,9 +113,10 @@ describe('no cliff at act III, a little more bite in act I', () => {
     expect(t(3, 1)).toBeGreaterThan(t(3, 0));
     expect(t(3, 2)).toBe(32);
   });
-  it("act I's middle rooms (steps 2 and 3) carry a little more than the plain slope", () => {
-    expect(t(1, 2)).toBeGreaterThan(18);
-    expect(t(1, 3)).toBeGreaterThan(21);
-    expect(t(1, 3)).toBeLessThanOrEqual(t(1, 4));
+  it("act I climbs gently: rooms 1 and 2 small, then the plain slope, never a step down", () => {
+    expect(t(1, 0)).toBeLessThan(t(1, 2));
+    expect(t(1, 1)).toBeLessThanOrEqual(t(1, 2));
+    for (let s = 1; s < 4; s++) expect(t(1, s + 1)).toBeGreaterThanOrEqual(t(1, s));
+    expect(t(1, 4)).toBeLessThan(t(2, 0) * 1.2);
   });
 });

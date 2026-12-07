@@ -11,7 +11,8 @@
 //   reachable (no early choice locks the player out of healing or shopping);
 // - no edge joins two Elites within the first three steps (steps 0–2);
 // - step 0 is never an Elite, and in act 1 it is always a Fight (the tutorial
-//   teaches on a plain fight);
+//   teaches on a plain fight); act 1's first CALM_STEPS steps hold no Elite or
+//   Challenge (a new player learns on plain fights first);
 // - Challenge nodes only use objective kinds the player has unlocked;
 // - every walk through the act meets at least MIN_PATH_FIGHTS combat rooms (a hurt player could once walk
 //   act III through caches and workshops straight to its boss, as if the act were skipped).
@@ -84,6 +85,10 @@ export interface MapOptions {
 
 /** Gives up retrying after this many attempts and uses the fallback (never seen over 500 seeds × 3 acts). */
 export const MAX_ATTEMPTS = 200;
+
+/** Act 1's first this-many steps (rooms 1–3) never hold an Elite or a Challenge. */
+export const CALM_STEPS = 3;
+const calm = (act: ActNumber, s: number) => act === 1 && s < CALM_STEPS;
 
 const isCombat = (t: NodeType) => t === 'fight' || t === 'elite' || t === 'challenge';
 
@@ -177,6 +182,7 @@ export function validateActMap(map: ActMap, opts: MapOptions = {}): string[] {
       for (const id of n.next) if (byId.get(id)?.step !== s + 1) errs.push(`${n.id} → ${id} skips a step`);
       if (s > 0 && !map.steps[s - 1]!.some((p) => p.next.includes(n.id))) errs.push(`${n.id} has no way in`);
       if (n.type === 'challenge' && (!n.objective || !allowed.has(n.objective))) errs.push(`${n.id} has objective ${n.objective}`);
+      if (calm(map.act, s) && (n.type === 'elite' || n.type === 'challenge')) errs.push(`${n.id}: ${n.type} in act 1's first ${CALM_STEPS} steps`);
       if (s <= 1 && n.type === 'elite') {
         for (const id of n.next) if (byId.get(id)?.type === 'elite' && s + 1 <= 2) errs.push(`elites in a row: ${n.id} → ${id}`);
       }
@@ -204,6 +210,7 @@ function attempt(rng: Rng, act: ActNumber, biome: Biome, seed: number, objective
     for (let lane = 0; lane < count; lane++) {
       const weights = { ...STEP_WEIGHTS[s]! };
       if (s === 0 && act === 1) for (const t of Object.keys(weights) as NodeType[]) if (t !== 'fight') weights[t] = 0;
+      if (calm(act, s)) { weights.elite = 0; weights.challenge = 0; }
       const type = pickWeighted(rng, Object.keys(weights) as NodeType[], (t) => weights[t])!;
       const nodeSeed = hashSeed(seed, act, s, lane);
       const node: MapNode = {
@@ -223,6 +230,7 @@ function attempt(rng: Rng, act: ActNumber, biome: Biome, seed: number, objective
       const last = row[row.length - 1]!;
       const weights = { ...STEP_WEIGHTS[s]! };
       weights[last.type] = 0;
+      if (calm(act, s)) { weights.elite = 0; weights.challenge = 0; }
       for (const t of Object.keys(weights) as NodeType[]) if (!isCombat(t) && row.some((m) => m.type === t)) weights[t] = 0;
       last.type = pickWeighted(rng, Object.keys(weights) as NodeType[], (t) => weights[t]) ?? 'fight';
       delete last.objective;
@@ -282,7 +290,7 @@ function fallbackMap(seed: number, act: ActNumber, biome: Biome): ActMap {
   const counts = [3, 2, 3, 2, 3];
   const types: NodeType[][] = [
     // Step 3 is all combat, so with step 0 (or step 1) every walk meets MIN_PATH_FIGHTS fights.
-    act === 1 ? ['fight', 'fight', 'fight'] : ['fight', 'cache', 'fight'], ['workshop', 'fight'], shuffled(rng, ['elite', 'fight', 'cache']), ['elite', 'fight'], shuffled(rng, ['fight', 'rest', 'workshop']),
+    act === 1 ? ['fight', 'fight', 'fight'] : ['fight', 'cache', 'fight'], ['workshop', 'fight'], shuffled(rng, [act === 1 ? 'rest' : 'elite', 'fight', 'cache']), ['elite', 'fight'], shuffled(rng, ['fight', 'rest', 'workshop']),
   ];
   const steps: MapNode[][] = counts.map((c, s) => Array.from({ length: c }, (_, lane) => ({
     id: `a${act}s${s}n${lane}`, step: s, lane, type: types[s]![lane]!, next: [], seed: hashSeed(seed, act, s, lane),

@@ -134,3 +134,14 @@ describe('act map', () => {
     expect([...seen].sort()).toEqual(['glasshouse', 'yards']);
   });
 });
+
+describe('act I eases in', () => {
+  it('no elite or challenge on act I\'s first three steps, on any seed', () => {
+    for (let seed = 1; seed <= 300; seed++) {
+      const map = generateActMap(seed, 1);
+      for (let step = 0; step < 3; step++) {
+        for (const n of map.steps[step]!) expect(['elite', 'challenge'], `seed ${seed} step ${step}`).not.toContain(n.type);
+      }
+    }
+  });
+});

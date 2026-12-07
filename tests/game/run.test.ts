@@ -293,7 +293,7 @@ describe('Run: rooms from the progression', () => {
     while (r.run.fightClock() < later.atS - 2 * DT) { tick(r.run); r.run.sim.player.invulnS = 1e9; }
     expect(r.run.waveProgress().due).toBeLessThan(waves.length);
     tick(r.run, 2);
-    expect(r.run.waveProgress().due).toBeGreaterThan(waves.indexOf(later));
+    expect(r.run.waveProgress().due).toBeGreaterThan(new Set(waves.filter((w) => w.atS < later.atS).map((w) => w.atS)).size);
     // Not stepping the sim (text box open, pause) stops room time.
     const at = r.run.fightClock();
     for (let i = 0; i < 100; i++) r.run.update();

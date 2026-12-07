@@ -117,6 +117,8 @@ export interface ActSpec {
    */
   enemyHpMul: number;
   enemyFireMul: number;
+  /** Enemy move speed in this act (on top of the run's mods). */
+  enemySpeedMul: number;
   /**
    * Burst grace (sim RunTune.burstPips / burstWindowS): at most this many pips lost within
    * burstWindowS seconds; 0 = only the usual second of invulnerability after a hit.
@@ -134,36 +136,41 @@ export interface ActSpec {
   approachMul: number;
   /** Seconds at least between two ranged enemy shots in a room (sim RunTune.volleyGapS). */
   volleyGapS: number;
+  /** The boss's lull between attacks, s, and its calm opening (sim RunTune.bossRestS / bossCalmS). */
+  bossRestS: number;
+  bossCalmS: number;
 }
 
 export const ACT_SPECS: Readonly<Record<ActNumber, ActSpec>> = {
   1: {
     act: 1, name: 'Act I', roster: { chaser: 30, shooter: 20, swarm: 18, splitter: 10, charger: 8, bomber: 6, shield: 8 },
     // 12 threat ≈ 7 chasers and two shooters (the old room 1); 24 by step 4.
-    threat0: 12, threatPerStep: 3, eliteShare: 0.05, affixChance: 0, minibosses: ['shield', 'charger'], waves: 3, budget0: 100, boss: 'warden',
+    threat0: 10, threatPerStep: 1.5, eliteShare: 0, affixChance: 0, minibosses: ['shield', 'charger'], waves: 3, budget0: 100, boss: 'warden',
     // The first room is chasers and shooters; the rest a step or two after (shields need flanking: step 3).
     // Swarm from step 2 and one group a room at most: the second room is a step up, never 25 bodies at once.
-    intro: { swarm: 2, splitter: 1, charger: 1, shield: 3, bomber: 2 }, enemyHpMul: 1, enemyFireMul: 1, maxSwarm: 1,
+    intro: { swarm: 2, splitter: 1, charger: 1, shield: 3, bomber: 2 }, enemyHpMul: 0.85, enemyFireMul: 1, enemySpeedMul: 0.9, maxSwarm: 1,
     // The first wave is the smallest: a starting gun meets a few, then more.
     waveRamp: 0.6,
-    // Act I never takes most of the health bar in a couple of seconds: two pips in any 4 s at most.
-    burstPips: 2, burstWindowS: 4,
-    // Two rushers commit at a time; a new arrival walks in for its first 2.5 s (a slow gun has time to reload).
-    attackTokens: 2, approachS: 2.5, approachMul: 0.6,
+    // Act I never takes the health bar in a few seconds: one pip in any 3 s at most (5 health lasts 12 s of the worst).
+    burstPips: 1, burstWindowS: 3,
+    // One rusher commits at a time; a new arrival walks in for its first 2.5 s (a slow gun has time to reload).
+    attackTokens: 1, approachS: 2.5, approachMul: 0.6,
     // Ranged fire is spaced: at most one orb or shell a second across the room, so it can be read and dodged.
     volleyGapS: 1.0,
+    // The Warden teaches: a real lull between attacks, and its first 10 s are slow and clearly told.
+    bossRestS: 2.2, bossCalmS: 10,
   },
   2: {
     act: 2, name: 'Act II', roster: { chaser: 12, shooter: 16, shield: 14, swarm: 12, sniper: 12, bomber: 12, splitter: 12, healer: 8, charger: 8 },
     // 22 ≈ act I's last rooms in threat, but with half the bodies.
     threat0: 22, threatPerStep: 3, eliteShare: 0.12, affixChance: 0.3, minibosses: ['bomber', 'shield', 'sniper'], waves: 4, budget0: 240, boss: 'lamplighter',
-    enemyHpMul: 1.35, enemyFireMul: 1.05, burstPips: 2, burstWindowS: 5, attackTokens: 3, approachS: 1.5, approachMul: 0.8, volleyGapS: 0.5,
+    enemyHpMul: 1.35, enemyFireMul: 1.05, enemySpeedMul: 1, burstPips: 2, burstWindowS: 5, attackTokens: 3, approachS: 1.5, approachMul: 0.8, volleyGapS: 0.5, bossRestS: 1.2, bossCalmS: 10,
   },
   3: {
     act: 3, name: 'Act III', roster: { chaser: 8, shooter: 6, shield: 14, swarm: 12, sniper: 14, bomber: 12, splitter: 10, healer: 10, charger: 14 },
     // 26 at step 0, 38 by step 4: hard because of who comes, under 64 bodies.
     threat0: 26, threatPerStep: 3, eliteShare: 0.18, affixChance: 0.5, minibosses: ['charger', 'healer', 'sniper'], waves: 5, budget0: 400, boss: 'foundry-mind',
-    enemyHpMul: 1.6, enemyFireMul: 1.1, burstPips: 2, burstWindowS: 4, attackTokens: 4, approachS: 0.5, approachMul: 1, volleyGapS: 0.3,
+    enemyHpMul: 1.6, enemyFireMul: 1.1, enemySpeedMul: 1, burstPips: 2, burstWindowS: 4, attackTokens: 4, approachS: 0.5, approachMul: 1, volleyGapS: 0.3, bossRestS: 1, bossCalmS: 8,
   },
 };
 
@@ -250,6 +257,8 @@ export interface ComposeOptions {
 export const NODE_THREAT: Readonly<Record<CombatNode, number>> = { fight: 1, elite: 1.15, challenge: 0.85, boss: 0.35 };
 /** Seconds between waves. */
 export const WAVE_GAP_S = 7;
+/** The Warden's escorts are lighter still (act I's boss is the first one a player meets). */
+export const ACT1_ESCORT_MUL = 0.5;
 
 /** The threat points for a room. */
 export function roomThreat(o: ComposeOptions): number {
@@ -257,7 +266,7 @@ export function roomThreat(o: ComposeOptions): number {
   const step = Math.max(0, Math.min(STEPS_PER_ACT, Math.trunc(o.step)));
   const base = (o.act === 1 && step === 1 ? Math.min(SECOND_ROOM_THREAT, a.threat0 + a.threatPerStep) : a.threat0 + a.threatPerStep * step)
     + (STEP_THREAT[o.act]?.[step] ?? 0);
-  const t = base * NODE_THREAT[o.node] * (o.threatMul ?? 1);
+  const t = base * NODE_THREAT[o.node] * (o.node === 'boss' && o.act === 1 ? ACT1_ESCORT_MUL : 1) * (o.threatMul ?? 1);
   return isOpener(o) ? Math.min(OPENER_THREAT, t) : t;
 }
 
@@ -266,18 +275,25 @@ export function roomThreat(o: ComposeOptions): number {
  * (players there coast), acts II and III's first two rooms ease in from the act before (the old cliffs).
  */
 export const STEP_THREAT: Readonly<Partial<Record<ActNumber, Readonly<Partial<Record<number, number>>>>>> = {
-  1: { 2: 2, 3: 2 },
   2: { 0: -5, 1: -3 },
   3: { 0: -6, 1: -3 },
 };
 
 /** Act I's second step is a step up from the opener, not a wall: its base threat (15 by the act's slope) is held to this; node and run multipliers still apply. */
-export const SECOND_ROOM_THREAT = 12;
+export const SECOND_ROOM_THREAT = 9;
 
 /** The run's first room (act 1, step 0): at most this many threat points (12 → about 7 enemies). */
-export const OPENER_THREAT = 9;
+export const OPENER_THREAT = 7;
 /** The run's first room: enemy fire rate × this (its shooters teach dodging before they punish standing still). */
 export const OPENER_FIRE_MUL = 0.7;
+/**
+ * Act I's first EASE_STEPS rooms are where a new player learns: one rusher commits at a time, enemies move at
+ * EASE_SPEED_MUL and walk in slowly for their first EASE_APPROACH_S seconds.
+ */
+export const EASE_STEPS = 3;
+export const EASE_SPEED_MUL = 0.85;
+export const EASE_APPROACH_S = 4;
+export const isEased = (act: number, step: number): boolean => act === 1 && Math.trunc(step) < EASE_STEPS;
 /** The only kinds the first room sends. */
 export const OPENER_KINDS: readonly RosterKind[] = ['chaser', 'shooter'];
 /** True for the run's first room: act 1 step 0 (always a Fight, the tutorial room). */
@@ -392,6 +408,13 @@ export function composeRoom(rng: Rng, o: ComposeOptions): RoomPlan {
   };
 }
 
+/** How many waves `rows` make: entries arriving at the same second are one wave (the HUD's WAVE n/N, the map card). */
+export function waveGroups(rows: readonly { atS: number }[]): number {
+  const at: number[] = [];
+  for (const r of rows) if (!at.some((t) => Math.abs(t - r.atS) < 0.01)) at.push(r.atS);
+  return at.length;
+}
+
 /** Units arriving in each wave (rows grouped by atS), for the LIVE_CAP check. */
 export function unitsPerWave(plan: RoomPlan): number[] {
   const by = new Map<number, number>();
@@ -455,27 +478,27 @@ export interface BossSpec {
 
 export const BOSSES: readonly BossSpec[] = [
   {
-    id: 'warden', name: 'The Warden', title: 'Keeper of the Yards', act: 1, hpMul: 1, speed: 2.5, radius: 1.5, arena: 'warden-coliseum',
+    id: 'warden', name: 'The Warden', title: 'Keeper of the Yards', act: 1, hpMul: 0.75, speed: 2.5, radius: 1.5, arena: 'warden-coliseum',
     weakPoint: 'the glowing eye on its front face (crit ×1.5)',
     notes: 'The existing boss (sim/enemies.ts stepBoss), kept as act 1’s teacher. Changes: every pattern gets the tell below '
       + '(today rings fire with no wind-up), and the phase-2 swarm call respects maxAlive. Hovers, turns to face the player.',
     phases: [
       { fromHp: 1, patterns: ['warden-ring', 'warden-fan'], onEnter: 'rises from the floor; arena lights come up' },
-      { fromHp: 2 / 3, patterns: ['warden-spiral', 'warden-ring'], adds: { kind: 'swarm', count: 8, everyS: 12, maxAlive: 16 },
+      { fromHp: 2 / 3, patterns: ['warden-spiral', 'warden-ring'], adds: { kind: 'swarm', count: 8, everyS: 25, maxAlive: 8 },
         onEnter: 'BOSS_PHASE_RING burst after a 1 s pause; eye turns amber' },
       { fromHp: 1 / 3, patterns: ['warden-sweep', 'warden-gap-ring'], onEnter: 'BOSS_PHASE_RING burst; eye turns red; music up a step' },
     ],
     patterns: [
       { id: 'warden-ring', name: 'Ring', shape: 'ring', tellS: 0.8, tellVisual: 'body flares and the floor ring under it brightens', tellAudio: 'rising hum',
-        damagePips: 1, cooldownS: 2, params: { orbs: 16, speed: 9 }, counterplay: 'stand between two orbs or jump the ring at range' },
+        damagePips: 1, cooldownS: 2, params: { orbs: 12, speed: 8 }, counterplay: 'stand between two orbs or jump the ring at range' },
       { id: 'warden-fan', name: 'Aimed Fan', shape: 'fan', tellS: 0.6, tellVisual: 'eye narrows and a thin aim line points at the player', tellAudio: 'click-click',
-        damagePips: 1, cooldownS: 2, params: { orbs: 5, spreadDeg: 30, speed: 12.6 }, counterplay: 'strafe sideways at the click' },
+        damagePips: 1, cooldownS: 2, params: { orbs: 3, spreadDeg: 24, speed: 11 }, counterplay: 'strafe sideways at the click' },
       { id: 'warden-spiral', name: 'Spiral', shape: 'spiral', tellS: 1, tellVisual: 'it starts spinning; two arms of light trace the spiral’s start', tellAudio: 'turbine spin-up',
         damagePips: 1, cooldownS: 6, params: { durationS: 4, every: 0.12, step: 0.35 }, counterplay: 'circle with the spiral’s turn, keep shooting' },
       { id: 'warden-sweep', name: 'Sweep', shape: 'sweep', tellS: 0.9, tellVisual: 'a ground decal arc shows the sweep’s width', tellAudio: 'low drone',
         damagePips: 1, cooldownS: 5, params: { halfDeg: 50, periodS: 3, every: 0.08 }, counterplay: 'get outside the arc or close in under it' },
       { id: 'warden-gap-ring', name: 'Gap Ring', shape: 'ring', tellS: 0.8, tellVisual: 'ring flare with a dark gap facing the player', tellAudio: 'rising hum, higher',
-        damagePips: 1, cooldownS: 3, params: { orbs: 22, gapDeg: 40, speed: 9 }, counterplay: 'stay in the gap: it opens toward you' },
+        damagePips: 1, cooldownS: 3, params: { orbs: 18, gapDeg: 60, speed: 8 }, counterplay: 'stay in the gap: it opens toward you' },
     ],
   },
   {
