@@ -164,9 +164,6 @@ const BEAM_SPEED = 90;
 const BOMBLET = child('Bomblet', { kind: 'thrown', spreadDeg: 60 },
   { shape: 'sphere', size: 0.18, speed: 9, gravity: 1, lifeS: 2, damage: 6 }, boom(0.35, 2.5),
   { sound: 'boom', primary: '#3a3a3a', secondary: '#ff5a1a' });
-/** Burning sparks a firework bursts into. */
-const SPARK = child('Spark', { spreadDeg: 60 }, { shape: 'sphere', size: 0.08, speed: 14, lifeS: 0.6, damage: 4 },
-  [fx('burn', 'onHit', { power: 0.3 })], { primary: '#ff3df2', secondary: '#ffe14d', sound: 'chime' });
 /** Chicks that hatch from an egg and peck at the nearest enemy. */
 const CHICK = child('Chick', { spreadDeg: 40 },
   { shape: 'glyph', glyph: '🐥', size: 0.15, speed: 15, lifeS: 2, damage: 5, flight: ['homing'] }, [],
@@ -357,26 +354,25 @@ export const LEXICON: LexiconEntry[] = [
   on(['fire', 'fiery', 'flame', 'flaming', 'burn', 'burning', 'burns', 'blaze', 'blazing', 'incendiary', 'scorch', 'scorching',
     'scalding', 'searing', 'pyro', 'hot', 'red hot', 'ignite', 'ignites', 'on fire', 'sets enemies on fire', 'set on fire'], 'burn', 'onHit', {}, { look: FIRE }),
   on(['inferno', 'hellfire', 'firestorm', 'wildfire'], 'burn', 'onHit', { power: 1 }, { look: FIRE }),
-  on(['lava', 'magma', 'molten', 'volcano', 'volcanic'], 'burn', 'onHit', { power: 0.7 },
-    { look: FIRE, addRules: [fx('zone', 'onHit', { power: 0.4, radius: 2, durationS: 3 })] }),
+  // Lava's one effect is the burning pool it leaves (frame.ts names the area 'lava'; hazards.ts draws it).
+  on(['lava', 'magma', 'molten', 'volcano', 'volcanic'], 'zone', 'onHit', { power: 0.6, radius: 2.5, durationS: 3 }, { look: FIRE }),
   on(['napalm', 'fire trail', 'burning ground', 'fire on the ground', 'leaves fire', 'leave fire', 'leaves fire behind', 'floor is lava',
-    'the floor is lava'], 'zone', 'onHit', { power: 0.5, radius: 3, durationS: 4 },
-    { look: FIRE, addRules: [fx('burn', 'onHit')] }),
+    'the floor is lava'], 'zone', 'onHit', { power: 0.5, radius: 3, durationS: 4 }, { look: FIRE }),
   { phrases: ['fireball', 'fire ball'], apply: { look: FIRE, projectile: { size: 0.3, shape: 'sphere' },
-    addRules: [...boom(0.4, 2.5), fx('burn', 'onHit')] }, keepTriggers: true },
+    addRules: boom(0.4, 2.5) }, keepTriggers: true },
   // A big slow falling rock that goes off where it lands.
   payload(['meteor', 'meteorite', 'asteroid', 'comet', 'shooting star', 'falling star', 'meteor strike'], {
     projectile: { shape: 'sphere', size: 0.6, speed: 30, gravity: 0.6, lifeS: 4 },
-    addRules: [...boom(0.7, 4), fx('burn', 'onHit', { power: 0.4 })], look: { ...FIRE, ...EXPLOSIVE } }),
+    addRules: boom(0.7, 4), look: { ...FIRE, ...EXPLOSIVE } }),
   // A thrown bottle that leaves fire wherever it breaks.
   payload(['molotov', 'molotov cocktail', 'firebomb', 'fire bomb', 'incendiary grenade', 'napalm bomb', 'petrol bomb'], {
     emitter: { kind: 'thrown' }, projectile: { shape: 'sphere', size: 0.3, speed: 20, gravity: 1, lifeS: 3 },
-    addRules: [...impact('zone', { power: 0.5, radius: 3, durationS: 4 }), ...impact('burn', { power: 0.5, radius: 3 })],
+    addRules: impact('zone', { power: 0.5, radius: 3, durationS: 4 }),
     look: { ...FIRE, sound: 'thump' } }, '* Lobber'),
   on(['dragon', 'dragons breath', 'dragon breath'], 'burn', 'onHit', { power: 0.8 },
     { look: FIRE, emitter: { count: 5, spreadDeg: 20 } }),
   on(['solar', 'sun', 'sunlight', 'sunbeam', 'holy', 'divine', 'radiant', 'angelic', 'heavenly', 'smite'], 'burn', 'onHit', { power: 0.4 },
-    { look: { ...HOLY, sound: 'chime' }, addRules: [fx('mark', 'onHit')] }),
+    { look: { ...HOLY, sound: 'chime' } }),
   on(['ember', 'embers', 'cinder', 'cinders', 'smoldering', 'smouldering', 'sizzle', 'sizzling', 'toasty', 'warm'], 'burn', 'onHit',
     { power: 0.3 }, { look: FIRE }),
   on(['holy water', 'holy water pistol', 'holy water gun', 'blessed', 'sacred', 'saint', 'angel'], 'heal', 'onHit', { power: 0.3 }, { look: { ...HOLY, sound: 'chime' } }),
@@ -400,22 +396,23 @@ export const LEXICON: LexiconEntry[] = [
   on(['chain lightning', 'arc lightning', 'forked lightning', 'chains between enemies'], 'shock', 'onHit', { power: 0.8, count: 5 },
     { look: { ...LIGHTNING, sound: 'zap' } }),
   on(['emp', 'electromagnetic', 'overload'], 'shock', 'onHit', { power: 0.6, radius: 6 },
-    { look: { ...LIGHTNING, sound: 'zap' }, addRules: [fx('slowTime', 'onHit', { power: 0.3 })] }),
+    { look: { ...LIGHTNING, sound: 'zap' } }),
   on(['taser', 'stun gun', 'shock baton'], 'shock', 'onHit', { power: 0.3 },
-    { look: { ...LIGHTNING, sound: 'zap' }, addRules: [fx('freeze', 'onHit', { power: 0.3, durationS: 1 })] }),
+    { look: { ...LIGHTNING, sound: 'zap' } }),
 
   // ── Poison, acid, gas ──────────────────────────────────────────────────────
   on(['poison', 'poisonous', 'poisoned', 'poisoning', 'toxic', 'toxin', 'toxins', 'venom', 'venomous', 'snake venom', 'deadly nightshade',
     'poision', 'posion'], 'poison', 'onHit',
     { power: 0.6, durationS: 3 }, { look: POISON }),
-  on(['acid', 'acidic', 'corrosive', 'corrode', 'corrodes', 'caustic', 'melt', 'melts', 'melting', 'dissolve', 'dissolves'], 'mark',
-    'onHit', { power: 0.6 }, { look: ACID, addRules: [fx('burn', 'onHit', { power: 0.4 })] }),
+  // Acid's one effect is the pool it leaves eating at whoever stands in it (frame.ts names it 'acid'; hazards.ts draws it).
+  on(['acid', 'acidic', 'corrosive', 'corrode', 'corrodes', 'caustic', 'melt', 'melts', 'melting', 'dissolve', 'dissolves'], 'zone',
+    'onHit', { power: 0.6, radius: 2.5, durationS: 3 }, { look: ACID }),
   on(['gas', 'poison gas', 'toxic cloud', 'cloud', 'smoke', 'fumes', 'miasma', 'smog', 'spores'], 'zone', 'onHit',
     { power: 0.3, radius: 3, durationS: 4 }, { look: POISON }),
   on(['radiation', 'radioactive', 'nuclear waste', 'uranium', 'irradiated', 'chernobyl'], 'zone', 'onHit',
-    { power: 0.4, radius: 3, durationS: 5 }, { look: colours('#8cff00', '#203000'), addRules: [fx('burn', 'onHit', { power: 0.3 })] }),
-  on(['plague', 'disease', 'virus', 'infect', 'infects', 'infection', 'infectious', 'contagious', 'zombie', 'zombies'], 'shock', 'onHit',
-    { power: 0.3, count: 4 }, { look: POISON, addRules: [fx('burn', 'onHit', { power: 0.3 })] }),
+    { power: 0.4, radius: 3, durationS: 5 }, { look: colours('#8cff00', '#203000') }),
+  on(['plague', 'disease', 'virus', 'infect', 'infects', 'infection', 'infectious', 'contagious', 'zombie', 'zombies'], 'poison', 'onHit',
+    { power: 0.5, durationS: 3 }, { look: POISON }),
 
   // ── Water, wind, earth ─────────────────────────────────────────────────────
   on(['water', 'wet', 'splash', 'soak', 'soaking', 'wave', 'tidal wave', 'tsunami', 'ocean', 'aqua', 'hydro'], 'push', 'onHit',
@@ -424,14 +421,12 @@ export const LEXICON: LexiconEntry[] = [
     { look: colours('#d9fff5', '#7fd1b9') }),
   // A slow spinning funnel that drags enemies in and lifts them off their feet.
   on(['tornado', 'tornadoes', 'hurricane', 'cyclone', 'typhoon', 'twister', 'whirlwind', 'dust devil', 'waterspout'], 'pull', 'onHit',
-    { power: 0.7, radius: 5 }, { look: colours('#d9fff5', '#7fd1b9'), projectile: { size: 0.5, speed: 20, lifeS: 3, flight: ['piercing'] },
-      addRules: [fx('launchEnemy', 'onHit', { power: 0.5 })] }),
-  on(['earthquake', 'quake', 'seismic', 'tremor', 'ground pound', 'shockwave', 'shock wave'], 'explode', 'onHit', { power: 0.4, radius: 6 },
-    { addRules: [fx('push', 'onHit', { power: 0.6, radius: 6 })] }),
+    { power: 0.7, radius: 5 }, { look: colours('#d9fff5', '#7fd1b9'), projectile: { size: 0.5, speed: 20, lifeS: 3 } }),
+  on(['earthquake', 'quake', 'seismic', 'tremor', 'ground pound', 'shockwave', 'shock wave'], 'explode', 'onHit', { power: 0.4, radius: 6 }),
   on(['rock', 'stone', 'boulder', 'pebble', 'rocky', 'brick'], 'push', 'onHit', { power: 0.4, radius: 1.5 },
     { projectile: { shape: 'cube', size: 0.25, gravity: 0.3 }, look: colours('#8a7f72', '#4d453c') }),
   on(['bowling ball', 'wrecking ball', 'bowling pin'], 'push', 'onHit', { power: 0.7, radius: 2 },
-    { emitter: { kind: 'thrown' }, projectile: { shape: 'sphere', size: 0.5, gravity: 1, speed: 25, flight: ['bouncing'] }, look: { sound: 'thump' } }),
+    { emitter: { kind: 'thrown' }, projectile: { shape: 'sphere', size: 0.5, gravity: 1, speed: 25 }, look: { sound: 'thump' } }),
 
   // ── Dark and life ──────────────────────────────────────────────────────────
   on(['vampire', 'vampiric', 'lifesteal', 'life steal', 'life drain', 'drain', 'draining', 'drains', 'leech', 'leeches', 'leeching',
@@ -459,8 +454,10 @@ export const LEXICON: LexiconEntry[] = [
     { emitter: { kick: 1 } }),
   on(['pull', 'pulls', 'pulling', 'attract', 'attracts', 'magnet', 'magnetic', 'magnetism', 'hook', 'hooks', 'lasso'], 'pull', 'onHit'),
   on(['vacuum', 'suck', 'sucks', 'sucking', 'suction', 'hoover', 'implode', 'implodes', 'implosion'], 'pull', 'onHit', { power: 0.8, radius: 6 }),
+  // One effect, the pull: it lingers where it lands and keeps dragging enemies in, drawn as what it is (frame.ts
+  // names the area; effect-handlers.ts keeps a lasting pull; hazards.ts draws the black hole, wormhole or vortex).
   on(['black hole', 'blackhole', 'singularity', 'event horizon', 'gravity well', 'vortex', 'whirlpool', 'wormhole'], 'pull', 'onHit',
-    { power: 1, radius: 8, durationS: 3 }, { look: DARK, addRules: [fx('zone', 'onHit', { power: 0.5, radius: 3, durationS: 3 })] }),
+    { power: 1, radius: 8, durationS: 3 }, { look: DARK }),
   on(['push', 'pushes', 'pushing', 'knockback', 'knock back', 'knocks back', 'blast away', 'blasts away', 'repel', 'repels', 'repulse',
     'repulsor', 'shove', 'shoves', 'force push', 'sonic', 'sonic boom', 'concussive', 'concussion', 'yeet', 'yeets',
     'fling', 'flings', 'knocks enemies back', 'knock enemies back', 'knocks them back', 'knock them back',
@@ -469,7 +466,7 @@ export const LEXICON: LexiconEntry[] = [
     'floating', 'weightless', 'lift', 'lifts', 'moon', 'space', 'upside down', 'gravity flip'], 'gravityFlip', 'onHit', {},
     { look: colours('#c4b5ff', '#20104a') }),
   on(['gravity gun', 'tractor beam', 'telekinesis', 'telekinetic', 'psychic', 'the force'], 'pull', 'onHit', { power: 0.6 },
-    { emitter: { kind: 'beam', rate: 10 }, projectile: { speed: BEAM_SPEED }, addRules: [fx('push', 'onKill', { power: 0.8 })] }),
+    { emitter: { kind: 'beam', rate: 10 }, projectile: { speed: BEAM_SPEED } }),
   on(['slow motion', 'slowmo', 'slo mo', 'bullet time', 'slow time', 'slows time', 'chrono', 'chronal', 'temporal', 'matrix', 'time warp',
     'hourglass', 'clock'], 'slowTime', 'onHit', {}, { look: colours('#ffe08a', '#6b4cff') }),
   on(['shrink', 'shrinks', 'shrinking', 'shrinker', 'miniaturize', 'miniaturizes', 'honey i shrunk', 'ant man', 'tiny enemies',
@@ -486,9 +483,10 @@ export const LEXICON: LexiconEntry[] = [
   'onHit', { power: 0.3, durationS: 1 }),
   on(['sleep dart', 'tranq', 'tranq dart', 'knockout', 'knock out', 'sedative', 'lullaby', 'chloroform'], 'freeze', 'onHit',
     { power: 0.8, durationS: 4 }, { look: colours('#b9a6ff', '#ffffff') }),
-  on(['spider', 'tarantula', 'arachnid'], 'freeze', 'onHit', { power: 0.3, durationS: 1 },
+  // A spider's one effect is its web (glue holds them); a snake's is its venom.
+  on(['spider', 'tarantula', 'arachnid'], 'glue', 'onHit', { power: 0.5, durationS: 2 },
     { look: colours('#2b2b2b', '#a30000') }),
-  on(['snake', 'serpent', 'cobra', 'viper', 'python'], 'burn', 'onHit', { power: 0.4, durationS: 3 }, { look: POISON }),
+  on(['snake', 'serpent', 'cobra', 'viper', 'python'], 'poison', 'onHit', { power: 0.5, durationS: 3 }, { look: POISON }),
   on(['parasite', 'parasitic', 'mosquito', 'mosquitoes', 'tick', 'ticks', 'leechy'], 'leech', 'onHit', { power: 0.3 }, { look: BLOOD }),
   // A laser sight is a part on the gun (drawn in hand) that helps the aim: shots pull a little toward the crosshair.
   { phrases: ['laser sight', 'laser sights', 'laser pointer', 'laser sighted'], apply: { emitter: { aimAssist: 0.3 } } },
@@ -519,12 +517,15 @@ export const LEXICON: LexiconEntry[] = [
   payload(['rocket', 'torpedo', 'torpedoes'], {
     emitter: { kind: 'single' }, projectile: { shape: 'sphere', size: 0.35, speed: 45, lifeS: 3 },
     addRules: boom(0.7, 4), look: EXPLOSIVE }, '* Launcher'),
-  payload(['missile', 'cruise missile', 'guided missile', 'smart missile'], {
+  payload(['missile', 'cruise missile'], {
+    emitter: { kind: 'single' }, projectile: { shape: 'sphere', size: 0.35, speed: 45, lifeS: 3 },
+    addRules: boom(0.6, 3.5), look: EXPLOSIVE }, '* Launcher'),
+  payload(['guided missile', 'smart missile'], {
     emitter: { kind: 'single' }, projectile: { shape: 'sphere', size: 0.35, speed: 45, lifeS: 3, flight: ['homing'] },
     addRules: boom(0.6, 3.5), look: EXPLOSIVE }, '* Launcher'),
   payload(['nuke', 'nuclear bomb', 'atom bomb', 'atomic bomb', 'hydrogen bomb', 'h bomb', 'nuclear missile', 'icbm', 'tsar bomba'], {
     emitter: { kind: 'thrown' }, projectile: { shape: 'sphere', size: 0.8, speed: 18, gravity: 1, lifeS: 5, damage: 40 },
-    addRules: [...boom(1, 10), fx('zone', 'onExpire', { power: 0.4, radius: 5, durationS: 4 })],
+    addRules: boom(1, 10),
     look: { ...EXPLOSIVE, primary: '#8cff00', secondary: '#203000' } }, 'Nuke Launcher'),
   // Mines land and sit (sticky flight) until an enemy comes near or their life runs out.
   // ("mine" alone is left out: "a pistol of mine".)
@@ -543,7 +544,7 @@ export const LEXICON: LexiconEntry[] = [
     addRules: [...boom(0.5, 3.5), ...release(BOMBLET, 5)], look: { ...EXPLOSIVE, primary: '#2b2b2b', secondary: '#ff5a1a' } }, 'Cluster Bomber'),
   payload(['firework', 'pyrotechnic', 'new years', 'roman candle', 'bottle rocket', 'sparkler'], {
     projectile: { shape: 'sphere', size: 0.25, speed: 35, gravity: 0.2, lifeS: 1.5 },
-    addRules: [...boom(0.3, 2.5), ...release(SPARK, 6), fx('confetti', 'onExpire')],
+    addRules: boom(0.3, 2.5),
     look: { ...colours('#ff3df2', '#3dfffb'), sound: 'boom' } }, '* Launcher'),
   on(['split', 'splits', 'splitting', 'splitter', 'fragment', 'fragments', 'fragmenting', 'fragmentation',
     'shrapnel', 'divide', 'divides', 'multiply', 'multiplies', 'multiplying', 'shatter', 'shatters', 'shattering', 'mitosis'],
@@ -558,14 +559,13 @@ export const LEXICON: LexiconEntry[] = [
   on(['chain reaction', 'domino', 'dominoes', 'domino effect'], 'explode', 'onKill', { power: 0.5, radius: 4 }, { look: { sound: 'boom' } }),
   on(['echo', 'echoes', 'repeat', 'repeats', 'twice', 'hits twice', 'double hit'], 'split', 'onHit', { count: 2 }),
   on(['fortune', 'jackpot', 'casino', 'gamble', 'gambling', 'dice', 'random', 'chaos', 'chaotic', 'unpredictable'],
-    'ricochet', 'onHit', {}, { look: colours('#ffd700', '#2fbf4a'), addRules: [fx('split', 'onHit', { count: 2 })] }),
+    'ricochet', 'onHit', {}, { look: colours('#ffd700', '#2fbf4a') }),
   on(['music', 'musical', 'song', 'songs', 'bass', 'dubstep', 'sound', 'sound wave', 'guitar', 'speaker', 'speakers', 'boombox'],
-    'stunDance', 'onHit', { power: 0.4 }, { look: { sound: 'chime', primary: '#ff4dd2', secondary: '#4dffea' },
-      addRules: [fx('push', 'onHit', { power: 0.3, radius: 2 })] }),
+    'stunDance', 'onHit', { power: 0.4 }, { look: { sound: 'chime', primary: '#ff4dd2', secondary: '#4dffea' } }),
   on(['zone', 'area', 'aoe', 'area of effect', 'field', 'puddle', 'pool', 'on the ground', 'lingering', 'linger', 'lingers', 'aura', 'trail', 'leaves a trail',
     'carpet', 'swamp', 'quicksand', 'tar'], 'zone', 'onHit', { power: 0.4, radius: 3, durationS: 3 }),
   on(['storm cloud', 'thundercloud', 'rain cloud', 'lightning storm', 'electric field'], 'zone', 'onHit', { power: 0.4, radius: 4, durationS: 4 },
-    { look: { ...LIGHTNING, sound: 'zap' }, addRules: [fx('shock', 'onHit')] }),
+    { look: { ...LIGHTNING, sound: 'zap' } }),
 
   // ── Momentum and boosts ────────────────────────────────────────────────────
   on(['rage', 'enrage', 'enraged', 'rampage', 'berserk', 'berserker', 'fury', 'furious', 'momentum', 'escalating', 'gets stronger',
@@ -613,8 +613,7 @@ export const LEXICON: LexiconEntry[] = [
     { size: 0.08 },
     { emitter: { kind: 'spread', count: 6, spreadDeg: 30 }, look: colours('#ffd21f', '#1a1a1a'),
       addRules: [fx('poison', 'onHit', { power: 0.35, durationS: 2 })] }), noun: 'Bee Swarm', concept: 'merge' },
-  projectile(['smart bullet', 'laser guided', 'missile lock'], { flight: ['homing'], speed: 80 },
-    { addRules: [fx('mark', 'onHit', { power: 0.3 })] }),
+  projectile(['smart bullet', 'laser guided', 'missile lock'], { flight: ['homing'], speed: 80 }),
   projectile(['bounc*', 'rubber', 'rubbery', 'springy', 'boing', 'trampoline', 'superball', 'super ball', 'bouncy ball',
     'flubber', 'pogo'], { flight: ['bouncing'] }, { look: { sound: 'thump' } }),
   ORBIT,
@@ -637,18 +636,19 @@ export const LEXICON: LexiconEntry[] = [
     'rocket boost', 'afterburner', 'afterburners'], { flight: ['accelerating'] }), name: 'Accelerating' },
   projectile(['straight', 'straight line', 'direct', 'linear', 'laser straight', 'no drop', 'no bullet drop'], { flight: ['straight'], gravity: 0 }),
   // Saw blades cut through enemies, bounce off walls and leave enemies bleeding (bleeding is a burn).
-  on(['saw', 'saw blade', 'sawblade', 'buzzsaw', 'buzz saw', 'circular saw', 'blade', 'blades', 'razor', 'razors',
-    'ripper', 'shredder', 'razor disc'], 'burn', 'onHit', { power: 0.3 },
-  { projectile: { shape: 'disc', size: 0.3, flight: ['piercing', 'bouncing'] }, look: { ...STEEL, sound: 'whir' } }),
-  on(['chakram', 'glaive'], 'burn', 'onHit', { power: 0.3 }, { projectile: { shape: 'disc', size: 0.3, flight: ['piercing', 'boomerang'] },
-    look: { ...STEEL, sound: 'whir' } }),
+  // A saw's one effect is cutting through; a blade or razor leaves them bleeding (a bleed is a burn); a chakram comes back.
+  projectile(['saw', 'saw blade', 'sawblade', 'buzzsaw', 'buzz saw', 'circular saw', 'ripper', 'shredder'],
+    { shape: 'disc', size: 0.3, flight: ['piercing'] }, { look: { ...STEEL, sound: 'whir' } }),
+  on(['blade', 'blades', 'razor', 'razors', 'razor disc'], 'burn', 'onHit', { power: 0.3 },
+    { projectile: { shape: 'disc', size: 0.3 }, look: { ...STEEL, sound: 'whir' } }),
+  projectile(['chakram', 'glaive'], { shape: 'disc', size: 0.3, flight: ['boomerang'] }, { look: { ...STEEL, sound: 'whir' } }),
   // Whips: a long thin lash (a melee swing that reaches about 6 m, narrow).
   { phrases: ['whip', 'whips', 'lash', 'lashes', 'bullwhip', 'chain whip', 'flail whip'],
     apply: { emitter: { kind: 'melee', count: 1, spreadDeg: 6, rate: 2, reach: 6, kick: 0.2 },
       projectile: { shape: 'shard', size: 0.2, speed: 40, lifeS: 0.3, damage: 20, flight: ['piercing'] },
       look: { sound: 'whir', recoil: 'snap', body: 'blade', hold: 'whip' } }, name: 'Whip' },
   on(['axe', 'hatchet', 'tomahawk', 'throwing axe', 'battle axe', 'war axe'], 'burn', 'onHit', { power: 0.3 },
-    { emitter: { kind: 'thrown' }, projectile: { shape: 'disc', size: 0.3, speed: 30, gravity: 0.5, damage: 20, flight: ['piercing'] },
+    { emitter: { kind: 'thrown' }, projectile: { shape: 'disc', size: 0.3, speed: 30, gravity: 0.5, damage: 20 },
       look: { ...STEEL, sound: 'whir', recoil: 'heavy' } }),
   on(['knife', 'knives', 'dagger', 'daggers', 'shiv', 'scalpel', 'switchblade'], 'burn', 'onHit', { power: 0.4 },
     { projectile: { shape: 'shard', speed: 75 }, look: { ...STEEL, sound: 'whir' } }),
@@ -664,19 +664,21 @@ export const LEXICON: LexiconEntry[] = [
   { ...on(['helper drone', 'helper drones', 'drone buddy', 'drone companion', 'combat drone', 'support drone', 'pet drone',
     'summon a drone', 'summons a drone', 'my own drone', 'drone follows me', 'drone that follows me', 'robot buddy'],
     'summonDrone', 'onRoomStart', { durationS: 20 }, { look: { primary: '#00f0ff', secondary: '#ff00c8', sound: 'whir' } }), name: 'Drone' },
-  on(['drone', 'drones', 'uav', 'quadcopter', 'attack drone', 'nanobot', 'nanobots', 'seeker drone', 'micro drones'], 'shock', 'onHit',
-    { power: 0.3 }, { projectile: { size: 0.2, speed: 25, lifeS: 5, flight: ['homing'] },
+  // A drone shot's one effect: it hunts its target down.
+  projectile(['drone', 'drones', 'uav', 'quadcopter', 'attack drone', 'nanobot', 'nanobots', 'seeker drone', 'micro drones'],
+    { size: 0.2, speed: 25, lifeS: 5, flight: ['homing'] }, {
       look: { primary: '#00f0ff', secondary: '#ff00c8', sound: 'whir' } }),
   on(['bat', 'bats', 'vampire bat'], 'leech', 'onHit', { power: 0.3 }, { look: BLOOD }),
+  // A bird shot flies straight like a bullet (creatures.ts): homing only when typed.
   projectile(['bird', 'birds', 'crow', 'crows', 'raven', 'ravens', 'eagle', 'eagles', 'hawk', 'hawks', 'owl', 'owls', 'pigeon', 'pigeons',
-    'seagull', 'seagulls', 'falcon', 'falcons', 'parrot', 'parrots'], { flight: ['homing'] }),
+    'seagull', 'seagulls', 'falcon', 'falcons', 'parrot', 'parrots'], {}),
   on(['shark', 'sharks', 'piranha', 'piranhas', 'jaws', 'crocodile', 'crocodiles', 'alligator', 'alligators', 'wolf', 'wolves'], 'mark',
     'onHit', { power: 0.4 }, { look: BLOOD }),
   on(['skull', 'skulls', 'skeleton', 'skeletons', 'bone', 'bones', 'reaper', 'grim reaper', 'spirit', 'spirits', 'wraith', 'wraiths',
     'banshee'], 'mark', 'onHit', { power: 0.5 }, { look: DARK }),
   projectile(['star', 'stars', 'twinkle', 'stardust', 'starfall'], { flight: ['homing'] }, { look: { sound: 'chime' } }),
   on(['vine', 'vines', 'tentacle', 'tentacles', 'creeper', 'creepers', 'ivy', 'kudzu'], 'pull', 'onHit', { power: 0.5, radius: 3 },
-    { addRules: [fx('freeze', 'onHit', { power: 0.3, durationS: 1 })], look: colours('#3d8b37', '#a5d66f') }),
+    { look: colours('#3d8b37', '#a5d66f') }),
   // Eggs hatch where they break.
   payload(['egg', 'eggs', 'easter egg'], {
     emitter: { kind: 'thrown' }, projectile: { shape: 'sphere', size: 0.25, speed: 22, gravity: 0.8 },
@@ -693,7 +695,7 @@ export const LEXICON: LexiconEntry[] = [
   projectile(['spike', 'spikes', 'spiky', 'nail', 'nails', 'stake', 'stakes', 'rivet', 'rivets', 'tack', 'tacks'],
     { shape: 'shard', size: 0.06, speed: 90, flight: ['piercing'] }),
   on(['needle', 'needles', 'dart', 'darts', 'thorny', 'quill', 'quills', 'barb', 'barbs', 'barbed'], 'poison', 'onHit',
-    { power: 0.3, durationS: 2 }, { projectile: { shape: 'shard', size: 0.06, speed: 90, flight: ['piercing'] } }),
+    { power: 0.3, durationS: 2 }, { projectile: { shape: 'shard', size: 0.06, speed: 90 } }),
   projectile(['arrow', 'arrows', 'quarrel', 'crossbow bolt'], { shape: 'shard', size: 0.08, speed: 80, gravity: 0.3, flight: ['piercing'] }),
   projectile(['spear', 'spears', 'javelin', 'javelins', 'pike', 'pikes', 'pitchfork'], { shape: 'shard', size: 0.1, speed: 60, gravity: 0.3,
     flight: ['piercing'] }),
@@ -888,7 +890,7 @@ export const LEXICON: LexiconEntry[] = [
     'loot'], 'dropPickup', 'onKill', { count: 10 }),
   on(['powerups', 'power ups', 'power up drops', 'more powerups', 'more power ups', 'drops powerups', 'drop powerups', 'random powerups',
     'more drops', 'better drops', 'more loot', 'more pickups', 'luck', 'lucky', 'lucky drops', 'loot luck', 'rng', 'four leaf clover',
-    'clover', 'horseshoe', 'rabbits foot'], 'luck', 'always', {}, { addRules: [fx('dropPickup', 'onKill', { count: 4 })] }),
+    'clover', 'horseshoe', 'rabbits foot'], 'luck', 'always'),
   on(['slow enemies', 'slows enemies', 'slowing enemies', 'enemies move slower', 'enemies slower', 'slower enemies', 'enemies slow',
     'slow everyone', 'slows everyone', 'slow everything', 'slows everything', 'slow them', 'slows them', 'slows', 'slowing', 'slow down',
     'slows down', 'molasses', 'sluggish enemies', 'cripple', 'cripples', 'crippling', 'hobble', 'hobbles', 'syrup', 'honey',
@@ -981,7 +983,7 @@ export const LEXICON: LexiconEntry[] = [
     'morning star', 'maul'],
   apply: { emitter: { kind: 'melee', count: 1, spreadDeg: 40, rate: 0.9, kick: 0.9, reach: 3.4 },
     projectile: { shape: 'cube', size: 0.4, speed: 40, lifeS: 0.3, damage: 45, flight: ['piercing'] },
-    addRules: [fx('push', 'onHit', { power: 0.8, radius: 2.5 }), fx('knockDown', 'onHit', { power: 0.6, radius: 2.5 })],
+    addRules: [fx('push', 'onHit', { power: 0.8, radius: 2.5 })],
     look: { sound: 'thump', recoil: 'heavy', body: 'hammer' } }, name: 'Hammer' },
   on(['smashes the ground', 'smash the ground', 'slams the ground', 'slam the ground', 'ground smash', 'smash', 'smashes', 'smashing',
     'slam', 'slams', 'slamming', 'crush', 'crushes', 'crushing', 'stomp', 'stomps'], 'explode', 'onHit', { power: 0.4, radius: 4 },
@@ -1015,14 +1017,12 @@ export const LEXICON: LexiconEntry[] = [
   // engine adds what these things are on top of these readings (concept: 'merge').
   ...things([
   on(['chicken', 'chickens', 'hen', 'hens', 'rooster', 'roosters', 'angry chickens', 'angry birds', 'duck', 'ducks', 'goose', 'geese',
-    'turkey', 'peck', 'pecks', 'pecking'], 'push', 'onHit', { power: 0.3, radius: 1 },
-  { projectile: { flight: ['homing'] }, addRules: [fx('blind', 'onHit', { power: 0.2, durationS: 1 })] }),
-  // Cats pounce: they hunt the nearest enemy and leave it marked.
+    'turkey', 'peck', 'pecks', 'pecking'], 'push', 'onHit', { power: 0.3, radius: 1 }),
+  // Cats scratch and leave the enemy marked. A creature shot flies straight unless homing was typed (creatures.ts).
   on(['cat', 'cats', 'kitten', 'kittens', 'kitty', 'tiger', 'tigers', 'lion', 'lions', 'scratch', 'scratches', 'claw', 'claws', 'meow',
-    'pounce', 'pounces'], 'mark', 'onHit', { power: 0.4 }, { projectile: { flight: ['homing'], speed: 70 } }),
-  // Dogs bite and bark: they leave a bite mark and scare.
-  on(['dog', 'dogs', 'puppy', 'puppies', 'pupper', 'woof', 'bark', 'barks'], 'mark', 'onHit', { power: 0.3 },
-    { projectile: { flight: ['homing'] }, addRules: [fx('fear', 'onHit', { power: 0.3 })] }),
+    'pounce', 'pounces'], 'mark', 'onHit', { power: 0.4 }, { projectile: { speed: 70 } }),
+  // Dogs bite: one effect, the bite mark.
+  on(['dog', 'dogs', 'puppy', 'puppies', 'pupper', 'woof', 'bark', 'barks'], 'mark', 'onHit', { power: 0.3 }),
   on(['spaghetti', 'noodle', 'noodles', 'pasta', 'ramen', 'linguine', 'udon', 'tangle', 'tangles', 'tangled'], 'slowEnemies', 'onHit', {},
     { projectile: { flight: ['sticky'] }, look: colours('#ffd88a', '#d1452a') }),
   on(['mirror', 'mirrors', 'magic mirror', 'reflection', 'reflective', 'reflect', 'reflects', 'looking glass', 'mirrored'], 'ricochet', 'onHit',
@@ -1033,13 +1033,13 @@ export const LEXICON: LexiconEntry[] = [
   on(['rainbow', 'rainbows', 'prismatic', 'spectrum', 'refract', 'refracts'], 'split', 'onHit', { count: 3 },
     { look: { primary: '#ff4d4d', secondary: '#4dd2ff', sound: 'chime' } }),
   projectile(['banana', 'bananas', 'banana peel', 'banana peels', 'boomerang banana'], { flight: ['boomerang'] },
-    { look: colours('#ffe14d', '#8a6d00'), addRules: [fx('freeze', 'onHit', { power: 0.2, durationS: 0.5 })] }),
+    { look: colours('#ffe14d', '#8a6d00') }),
   on(['pizza', 'pizzas', 'cookie', 'cookies', 'donut', 'donuts', 'doughnut', 'burger', 'burgers', 'taco', 'tacos', 'cake', 'cakes',
     'cheese', 'sandwich', 'sandwiches', 'candy', 'snack', 'snacks', 'food', 'fruit', 'apple', 'apples', 'carrot', 'carrots', 'potato',
     'potatoes', 'hotdog', 'hot dog', 'fries', 'sushi', 'pie', 'pies', 'bread', 'bagel', 'muffin', 'cupcake', 'cupcakes'], 'heal', 'onKill',
   { power: 0.3 }),
   on(['email', 'emails', 'mail', 'letter', 'letters', 'envelope', 'envelopes', 'package', 'packages', 'parcel', 'delivery', 'spam'],
-    'mark', 'onHit', { power: 0.3 }, { projectile: { flight: ['homing'] } }),
+    'mark', 'onHit', { power: 0.3 }),
   on(['fish', 'fishes', 'trout', 'salmon', 'tuna', 'cod', 'herring', 'slap', 'slaps'], 'push', 'onHit', { power: 0.4, radius: 1.5 },
     { look: WATER }),
   on(['money', 'cash', 'dollar', 'dollars', 'bills', 'make it rain', 'bling bling', 'payday', 'rich man'], 'dropPickup', 'onKill', { count: 10 },
@@ -1055,7 +1055,7 @@ export const LEXICON: LexiconEntry[] = [
   on(['book', 'books', 'dictionary', 'encyclopedia', 'textbook', 'novel', 'tome'], 'push', 'onHit', { power: 0.4, radius: 1.5 }),
   on(['shoe', 'shoes', 'boot', 'boots', 'sock', 'socks', 'sneaker', 'sneakers', 'slipper', 'slippers', 'sandal'], 'push',
     'onHit', { power: 0.5, radius: 1.5 }),
-  on(['unicorn', 'unicorns', 'horn', 'horns', 'narwhal'], 'confetti', 'onHit', {}, { projectile: { flight: ['piercing'] },
+  on(['unicorn', 'unicorns', 'horn', 'horns', 'narwhal'], 'confetti', 'onHit', {}, {
     look: { primary: '#ffb3f0', secondary: '#b3e5ff', sound: 'chime' } }),
   on(['robot', 'robots', 'robotic', 'mech', 'mecha', 'android', 'cyborg', 'terminator'], 'shock', 'onHit', { power: 0.3 },
     { look: { primary: '#9ca3af', secondary: '#00f0ff', sound: 'zap' } }),
@@ -1063,19 +1063,19 @@ export const LEXICON: LexiconEntry[] = [
     { look: colours('#7dff6b', '#1a1a1a') }),
   on(['tooth', 'teeth', 'fang', 'fangs', 'jaw'], 'leech', 'onHit', { power: 0.3 }),
   on(['eye', 'eyes', 'eyeball', 'eyeballs', 'all seeing', 'third eye', 'gaze', 'stare'], 'mark', 'onHit', { power: 0.4 },
-    { addRules: [fx('reveal', 'onHit')] }),
+    {}),
   on(['snowflake', 'snowflakes', 'flurry of snow', 'snowstorm'], 'freeze', 'onHit', { power: 0.4 }, { look: ICE }),
   on(['dinosaur', 'dinosaurs', 'dino', 'dinos', 't rex', 'trex', 'raptor', 'raptors', 'godzilla', 'kaiju'], 'push', 'onHit',
     { power: 0.6, radius: 2 }, { projectile: { damage: 18 }, look: { sound: 'boom', recoil: 'heavy' } }),
   on(['mouse', 'mice', 'rat', 'rats', 'rodent', 'rodents', 'hamster', 'hamsters', 'squirrel', 'squirrels'], 'burn', 'onHit',
-    { power: 0.2 }, { projectile: { flight: ['homing'], speed: 70 }, emitter: { count: 3, spreadDeg: 20 } }),
+    { power: 0.2 }, { projectile: { speed: 70 }, emitter: { count: 3, spreadDeg: 20 } }),
   on(['cow', 'cows', 'moo', 'bull', 'bulls', 'ox', 'buffalo', 'rhino', 'rhinos', 'charge at', 'stampede'], 'push', 'onHit',
     { power: 0.7, radius: 2 }, { look: { sound: 'thump', recoil: 'heavy' } }),
   on(['pig', 'pigs', 'mud', 'muddy', 'hog', 'hogs', 'boar'], 'slowEnemies', 'onHit', { power: 0.4 }, { look: colours('#ffb3c6', '#7a4a1e') }),
   on(['bear', 'bears', 'grizzly', 'panda', 'pandas', 'gorilla', 'gorillas'], 'push', 'onHit', { power: 0.6, radius: 2 },
     { projectile: { damage: 18 } }),
   on(['monkey', 'monkeys', 'ape', 'apes', 'chimp', 'baboon'], 'ricochet', 'onHit', {}, { projectile: { flight: ['bouncing'] } }),
-  on(['penguin', 'penguins', 'seal', 'seals', 'walrus'], 'freeze', 'onHit', { power: 0.3 }, { projectile: { flight: ['bouncing'] }, look: ICE }),
+  on(['penguin', 'penguins', 'seal', 'seals', 'walrus'], 'freeze', 'onHit', { power: 0.3 }, { look: ICE }),
   ]),
   on(['angry', 'mad', 'grumpy', 'furious angry', 'rabid', 'feral', 'wild'], 'damageBoost', 'onKill', { power: 0.4 }),
 

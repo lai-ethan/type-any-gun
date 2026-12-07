@@ -279,7 +279,7 @@ export interface Mechanic { name: string; re: RegExp; unless?: RegExp; ok: (f: F
 export const MECHANICS: readonly Mechanic[] = [
   { name: 'explode', re: /\b(explo\w*|bombs?|grenades?|rockets?|missiles?|nukes?|dynamite|tnt|kaboom|detonat\w*|c4|mines?|landmines?|airstrike|air strike|flak|cluster|mortar|bazooka|firework\w*|meteors?|fireball\w*|artillery|orbital strike|roman candle|bouncing betty)\b/,
     unless: /\b(rocket jump|magic missile)\b/, ok: (f) => anyKind(f, 'explode') },
-  { name: 'freeze', re: /\b(freez\w*|frozen|ice|icy|icicles?|frost\w*|cryo|snowballs?|stun\w*|taser|tranquilizer|sleep)\b/,
+  { name: 'freeze', re: /\b(freez\w*|frozen|ice|icy|icicles?|frost\w*|cryo|snowballs?|stun(?!\s+guns?\b)\w*|tranquilizer|sleep)\b/,
     unless: /\b(freezes? time|time freezes)\b/, ok: (f) => anyKind(f, 'freeze') },
   { name: 'burn', re: /\b(fire|fiery|flam\w*|burn\w*|incendiar\w*|napalm|lava|magma|molten|inferno|blaze|blazing|dragon|acid\w*|bleed\w*|fireball)\b/,
     unless: /\b(rapid fire|burst fire|fires? faster)\b(?!.*\b(fire|flam|burn|acid|lava|napalm|dragon)\w*\b.*)/, ok: (f) => anyKind(f, 'burn', 'zone') },

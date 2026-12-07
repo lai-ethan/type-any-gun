@@ -195,7 +195,10 @@ function stepTarget(sim: Sim, tg: Target, events: SimEvent[]): void {
   stepMatterStatus(sim, tg, events);
 }
 
-/** Each zone damages living targets within its radius by dps × DT, then counts down; expired zones are removed. */
+/**
+ * Each zone damages living targets within its radius by dps × DT (and a lasting pull drags them toward its middle),
+ * then counts down; expired zones are removed.
+ */
 function stepZones(sim: Sim, events: SimEvent[]): void {
   const zones = sim.zones;
   if (zones.length === 0) return;
@@ -210,7 +213,15 @@ function stepZones(sim: Sim, events: SimEvent[]): void {
       const dy = tg.pos[1] - z.pos[1];
       const dz = tg.pos[2] - z.pos[2];
       const r = z.radius + tg.radius;
-      if (dx * dx + dy * dy + dz * dz <= r * r) dealDamage(sim, tg, z.dps * DT, events, false);
+      if (dx * dx + dy * dy + dz * dz > r * r) continue;
+      if (z.dps > 0) dealDamage(sim, tg, z.dps * DT, events, false);
+      const flat = Math.hypot(dx, dz);
+      // A lasting pull drags toward the middle at `pull` m/s (set each step, never past the middle).
+      if (z.pull && flat > 0.3) {
+        const step = Math.min(z.pull * DT, flat - 0.3);
+        tg.pos[0] -= (dx / flat) * step;
+        tg.pos[2] -= (dz / flat) * step;
+      }
     }
     z.secondsLeft -= DT;
     if (z.secondsLeft > EPS) zones[w++] = z;

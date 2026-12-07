@@ -7,6 +7,8 @@ import { CHARGE_AUTO_S } from './schema';
 
 const MAX = 140;
 const ELLIPSIS = '…';
+/** A boomerang's handling clause: the "boomerang shots" of a crowded gun's short fire clause already say it. */
+const BACK_AGAIN = 'throws again once it is back';
 
 /** onTimer is worded from the rule's everyS in ruleClause. */
 const WHEN: Record<Exclude<Trigger, 'onTimer'>, string> = {
@@ -256,7 +258,7 @@ function handling(r: Recipe): string[] {
   if ((e.bayonet ?? 0) > 0) out.push('stabs with a bayonet up close');
   const b = r.projectile.bounces;
   if (b !== undefined && r.projectile.flight.includes('bouncing')) out.push(b === 1 ? 'bounces once' : `bounces ${b} times`);
-  if (r.projectile.flight.includes('boomerang') && !r.projectile.flight.includes('orbiting') && e.count === 1 && e.rate < 5 && e.kind !== 'melee') out.push('throws again once it is back');
+  if (r.projectile.flight.includes('boomerang') && !r.projectile.flight.includes('orbiting') && e.count === 1 && e.rate < 5 && e.kind !== 'melee') out.push(BACK_AGAIN);
   return out;
 }
 
@@ -322,7 +324,7 @@ function shortFireClause(r: Recipe): string {
     case 'beam': return flights.length > 0 ? `${flights.join(', ')} beam` : 'beam';
     case 'thrown': return `throws ${shots || 'shots'}`;
     case 'melee': return (r.emitter.lunge ?? 0) > 0 ? 'lunges in' : 'swings up close';
-    case 'stream': return 'stream';
+    case 'stream': return flights.length > 0 ? `${flights.join(', ')} stream` : 'stream';
   }
 }
 
@@ -337,7 +339,11 @@ function compose(r: Recipe, fire: string, tail: string, terse = false): { line: 
     const next = join(body, 'fires faster and harder as you lose health');
     if (room(next)) { body = next; said++; } else cut = true;
   }
-  for (const clause of handling(r)) {
+  const said0 = handling(r).length;
+  // A terse line's "boomerang shots" already says the boomerang comes back: one clause said by the fire clause.
+  const clauses = handling(r).filter((c) => !(terse && c === BACK_AGAIN && fire.includes('boomerang')));
+  said += said0 - clauses.length;
+  for (const clause of clauses) {
     if (cut) break;
     const next = join(body, clause);
     if (room(next)) { body = next; said++; } else cut = true;

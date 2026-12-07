@@ -59,9 +59,16 @@ describe('rockets and missiles fly straight and fast and explode on any impact',
     expect(r.projectile.size).toBeGreaterThanOrEqual(0.3);
   });
 
-  it.each(['shoots missiles', 'missile launcher', 'homing missiles', 'guided missile'])('%s home in', async (p) => {
+  it.each(['missile launcher', 'homing missiles', 'guided missile'])('%s home in', async (p) => {
     const r = await matchRecipe(p);
     expect(r.projectile.flight).toContain('homing');
+    expect(explodesOnImpact(r)).toBe(true);
+  });
+
+  // Owner ruling: a typed thing brings one effect; a missile's is its blast. Homing only when asked ("guided").
+  it.each(['shoots missiles', 'missile gun'])('%s: a blast, no homing nobody asked for', async (p) => {
+    const r = await matchRecipe(p);
+    expect(r.projectile.flight).not.toContain('homing');
     expect(explodesOnImpact(r)).toBe(true);
   });
 
@@ -101,17 +108,18 @@ describe('other explosives', () => {
     expect(r.rules.find((x) => x.effect.kind === 'spawn')!.effect.count).toBeGreaterThanOrEqual(3);
   });
 
-  it.each(['shoots fireworks', 'firework launcher', 'fireworks'])('%s: bursts into sparks', async (p) => {
+  // One obvious effect per typed thing (owner ruling): a firework bursts; a molotov leaves a pool of fire.
+  it.each(['shoots fireworks', 'firework launcher', 'fireworks'])('%s: bursts', async (p) => {
     const r = await matchRecipe(p);
     expect(explodesOnImpact(r)).toBe(true);
-    expect(spawnChild(r)).toBeDefined();
+    expect([...new Set(kinds(r))]).toEqual(['explode']);
   });
 
   it.each(['molotov', 'molotov cocktail', 'shoots molotovs', 'firebomb'])('%s: a thrown bottle that leaves fire wherever it breaks', async (p) => {
     const r = await matchRecipe(p);
     expect(r.projectile.gravity).toBeGreaterThan(0);
     expect(has(r, 'onHit', 'zone') && has(r, 'onExpire', 'zone')).toBe(true);
-    expect(kinds(r)).toContain('burn');
+    expect([...new Set(kinds(r))]).toEqual(['zone']);
   });
 });
 
@@ -154,17 +162,22 @@ describe('bounce words bounce off walls', () => {
 });
 
 describe('blades, swords and other objects do what they are', () => {
-  // Chainsaws no longer bounce (the chainsaw is a swing that stays in the hand; shot ones pierce and bleed).
-  it.each(['shoots chainsaws'])('%s: pierce and bleed', async (p) => {
+  // Chainsaws no longer bounce (the chainsaw is a swing that stays in the hand); a shot one bleeds, its one effect.
+  it.each(['shoots chainsaws'])('%s: bleed, nothing else', async (p) => {
     const r = await matchRecipe(p);
-    expect(r.projectile.flight).toContain('piercing');
+    expect(r.projectile.flight).not.toContain('piercing');
     expect(has(r, 'onHit', 'burn')).toBe(true);
   });
-  it.each(['shoots saw blades', 'saw gun', 'buzzsaw launcher', 'bleeding blades'])('%s: pierce, bounce and bleed', async (p) => {
+  // One obvious effect per typed thing (owner ruling): a saw cuts through; a blade leaves them bleeding.
+  it.each(['shoots saw blades', 'saw gun', 'buzzsaw launcher'])('%s: cuts through, nothing else', async (p) => {
     const r = await matchRecipe(p);
-    expect(r.projectile.flight).toContain('piercing');
-    expect(r.projectile.flight).toContain('bouncing');
-    expect(has(r, 'onHit', 'burn')).toBe(true);
+    expect(r.projectile.flight).toEqual(['piercing']);
+    expect(r.rules).toEqual([]);
+  });
+  it('bleeding blades bleed and nothing else', async () => {
+    const r = await matchRecipe('bleeding blades');
+    expect(kinds(r)).toEqual(['burn']);
+    expect(r.projectile.flight).not.toContain('bouncing');
   });
 
   it.each(['shoots swords', 'shoots scythes'])('%s: thrown blades that cut through, not a swing', async (p) => {
@@ -193,11 +206,10 @@ describe('blades, swords and other objects do what they are', () => {
     expect(kinds(await matchRecipe(p))).toContain('summonTurret');
   });
 
-  it.each(['tornado gun', 'shoots tornadoes', 'hurricane launcher'])('%s pulls enemies in and lifts them', async (p) => {
+  // One obvious effect per typed thing (owner ruling): a tornado pulls enemies in.
+  it.each(['tornado gun', 'shoots tornadoes', 'hurricane launcher'])('%s pulls enemies in', async (p) => {
     const r = await matchRecipe(p);
-    expect(kinds(r)).toContain('pull');
-    // The funnel lifts what it catches off its feet (launchEnemy), as it moves through the room.
-    expect(kinds(r)).toContain('launchEnemy');
+    expect(kinds(r)).toEqual(['pull']);
   });
 
   it.each([
@@ -211,7 +223,7 @@ describe('blades, swords and other objects do what they are', () => {
 
   it.each([['shoots arrows', 'piercing'], ['arrow gun', 'piercing'], ['shoots nails', 'piercing'], ['nail gun', 'piercing'],
     ['shoots spears', 'piercing'], ['shoots birds', 'straight'], ['shoots stars', 'homing'], ['shuriken gun', 'piercing'],
-    ['shoots cards', 'piercing'], ['shoots darts', 'piercing']] as const)('%s → %s', async (p, flight) => {
+    ['shoots cards', 'piercing']] as const)('%s → %s', async (p, flight) => {
     expect((await matchRecipe(p)).projectile.flight).toContain(flight);
   });
 

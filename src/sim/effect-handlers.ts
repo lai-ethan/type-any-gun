@@ -114,7 +114,12 @@ export function runEffect(sim: Sim, recipe: Recipe, e: Effect, ctx: TriggerCtx, 
       if (sim.patches.length > 0) igniteAt(sim, ctx.pos, e.radius, events);
       return;
     case 'shock': emit(events, e.kind, ctx.pos, SHOCK_RANGE); shock(sim, recipe, ctx, events, e.count); return;
-    case 'pull': emit(events, e.kind, ctx.pos, e.radius); impulse(sim, ctx.pos, e.radius, -PUSH_SPEED * p); return;
+    case 'pull':
+      emit(events, e.kind, ctx.pos, e.radius);
+      impulse(sim, ctx.pos, e.radius, -PUSH_SPEED * p);
+      // A pull that is a thing (a black hole, a vortex) stays where it landed, drawn as itself, dragging enemies in.
+      if (e.thing && e.durationS > 0) lastingPull(sim, e, ctx);
+      return;
     case 'push': emit(events, e.kind, ctx.pos, e.radius); impulse(sim, ctx.pos, e.radius, PUSH_SPEED * p); return;
     case 'freeze': case 'burn': case 'shrink': case 'charm': case 'mark':
       emit(events, e.kind, ctx.pos, livingTarget(ctx) ? 0 : e.radius);
@@ -384,6 +389,13 @@ function zone(sim: Sim, e: Effect, ctx: TriggerCtx): void {
   if (e.durationS <= 0 || e.power <= 0) return;
   if (sim.zones.length >= MAX_ZONES) sim.zones.shift();
   sim.zones.push({ pos: [ctx.pos[0], ctx.pos[1], ctx.pos[2]], radius: e.radius, dps: ZONE_DPS * e.power, secondsLeft: e.durationS, ...(e.thing ? { thing: e.thing } : {}) });
+}
+
+/** A pull that lasts (Zone.pull): a harmless area where it landed that keeps dragging enemies toward its middle. */
+export const LASTING_PULL_SPEED = 6;
+function lastingPull(sim: Sim, e: Effect, ctx: TriggerCtx): void {
+  if (sim.zones.length >= MAX_ZONES) sim.zones.shift();
+  sim.zones.push({ pos: [ctx.pos[0], ctx.pos[1], ctx.pos[2]], radius: e.radius, dps: 0, secondsLeft: e.durationS, pull: LASTING_PULL_SPEED * e.power, ...(e.thing ? { thing: e.thing } : {}) });
 }
 
 /** leech: credit damage × p / 500 pips; whole pips heal, never above MAX_PIPS. */

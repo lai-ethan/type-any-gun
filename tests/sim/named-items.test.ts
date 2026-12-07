@@ -61,7 +61,8 @@ describe('named items in the sim', () => {
     expect(t.alive).toBe(false);
   });
 
-  it('a tripwire lays three posts in a line across the aim; an enemy walking in is tripped and snagged', async () => {
+  // One obvious effect per typed thing (owner ruling): a tripwire trips.
+  it('a tripwire lays three posts in a line across the aim; an enemy walking in is tripped', async () => {
     const r = await armed('tripwire');
     expect(r.emitter.trap).toBe(1);
     const s = sim(r);
@@ -79,7 +80,6 @@ describe('named items in the sim', () => {
     const kinds = new Set<string>();
     for (let i = 0; i < 300; i++) for (const e of s.step(IDLE)) if (e.t === 'effect' || e.t === 'matter') kinds.add(e.kind);
     expect(kinds.has('knockDown')).toBe(true);
-    expect(kinds.has('glue')).toBe(true);
   });
 
   it('a meteor shower is six strikes falling from above', async () => {

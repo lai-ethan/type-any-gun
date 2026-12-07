@@ -139,8 +139,9 @@ describe('specific misses', () => {
     const wire = await read('tripwire');
     expect(peel.emitter.trap).toBe(1);
     expect(wire.emitter.trap).toBe(1);
-    expect(kinds(peel)).toContain('puddle');
-    expect(kinds(wire)).not.toContain('puddle');
+    // One obvious effect each (owner ruling): both trip enemies over; they differ in what is laid.
+    expect(kinds(peel)).toEqual(['knockDown']);
+    expect(kinds(wire)).toEqual(['knockDown']);
     expect(peel.description).not.toBe(wire.description);
     // The wire is strung across: a line of posts, wider than a peel.
     expect(wire.emitter.count).toBeGreaterThan(1);

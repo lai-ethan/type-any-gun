@@ -80,7 +80,9 @@ const fitted = (r: Recipe) => { const f = fitToBudget(r, 100); return cost(f) <=
 // longer glues, a rubber duck no longer blinds); they are still drawn as themselves and fire as their delivery says.
 // untraceable 100 → 111: one intrinsic effect per typed noun (compose.ts) leaves a noun only its single most obvious
 // behaviour, so a few more ideas are traced by one fewer property.
-const CEILING = { plain: 1, untraceable: 111, model: 99, hold: 28 };
+// untraceable 111 → 119: the one-effect ruling (oneeffect.ts) leaves each typed thing a single effect, and for some
+// (an air horn scares, a fire hose trips, a molotov pools) it is not the one the payload's properties trace.
+const CEILING = { plain: 1, untraceable: 119, model: 99, hold: 28 };
 
 describe('300 ideas, end to end', () => {
   it('there are 300', () => expect(IDEAS.length).toBeGreaterThanOrEqual(300));
@@ -118,6 +120,7 @@ describe('2,000 generated prompts (delivery × noun × modifier), end to end', (
     expect(bad).toEqual([]);
     // A handful read as a plain gun on purpose ("heavy baby gun": the matcher's heavy pistol). At most 0.25%.
     // 5 → 6: one intrinsic effect per noun (a red panda or a baby has no obvious behaviour of its own left).
-    expect(plain.length, plain.join('; ')).toBeLessThanOrEqual(6);
+    // 6 → 7: a creature shot flies straight unless homing was typed, so "gun that shoots light harpy eagle" no longer homes.
+    expect(plain.length, plain.join('; ')).toBeLessThanOrEqual(7);
   }, 120_000);
 });

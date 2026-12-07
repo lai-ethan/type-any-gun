@@ -113,7 +113,7 @@ describe('matchRecipe: archetypes', () => {
 
 describe('matchRecipe: common prompts', () => {
   it.each([
-    ['fire gun', 'burn'], ['ice pistol', 'freeze'], ['lightning rifle', 'shock'], ['poison darts', 'poison'], ['acid sprayer', 'mark'],
+    ['fire gun', 'burn'], ['ice pistol', 'freeze'], ['lightning rifle', 'shock'], ['poison darts', 'poison'], ['acid sprayer', 'zone'],
     ['exploding bullets', 'explode'], ['a gun that explodes', 'explode'], ['splitting shots', 'split'], ['healing gun', 'heal'],
     ['shield gun', 'shield'], ['teleport gun', 'teleport'], ['black hole gun', 'pull'], ['vacuum cannon', 'pull'], ['push gun', 'push'],
     ['gravity gun', 'pull'], ['antigravity pistol', 'gravityFlip'], ['stun gun', 'shock'], ['shrink ray', 'shrink'],

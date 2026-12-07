@@ -138,10 +138,11 @@ describe('orbiters and areas are the things named', () => {
     expect((await chain('a boomerang that circles around me'))[0]!.recipe.look.primary).toBe('#b27640');
   });
 
+  // One obvious effect (owner ruling): a black hole is its lasting pull, and that pull's area is drawn as the black hole.
   it('a black hole says what its area is', async () => {
     for (const t of ['black hole gun', 'shots leave a black hole']) {
       const [r] = await chain(t);
-      expect(r!.recipe.rules.some((x) => x.effect.kind === 'zone' && x.effect.thing === 'black hole'), t).toBe(true);
+      expect(r!.recipe.rules.some((x) => x.effect.kind === 'pull' && x.effect.thing === 'black hole'), t).toBe(true);
     }
   });
 });

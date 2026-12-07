@@ -21,6 +21,7 @@ import { intrinsicOnly } from './tidy';
 import { EFFECT_ADJ, FLIGHT_ADJ, KIND_NOUN, singular } from './name';
 import type { MatchDetail, MatchOptions } from './matcher';
 import { companionIn } from './companion';
+import { oneThingEffect } from './oneeffect';
 
 type Read = (text: string, opts: MatchOptions) => Promise<MatchDetail>;
 
@@ -450,7 +451,7 @@ function replaceWhatIsNamed(before: Recipe, edited: Recipe, fresh: MatchDetail, 
   // "make it a X" replaces the thing fully (round-4 ruling D): the old thing's rules, companions, model and way of
   // flying go; the new thing brings its look and only its one obvious status (tidy.ts intrinsicOnly).
   if (replacesThing(before, fresh, text, stack)) {
-    const fi = intrinsicOnly(f, text);
+    const fi = oneThingEffect(intrinsicOnly(f, text), text);
     const key = (x: Rule) => `${x.trigger}:${x.effect.kind}`;
     const oldThing = new Set(before.rules.filter((x) => x.of === 'thing').map(key));
     const newThing = new Set(fi.rules.filter((x) => x.of === 'thing').map(key));

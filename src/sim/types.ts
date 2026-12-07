@@ -162,7 +162,8 @@ export interface ShotFx {
 
 /** A damaging area left by the `zone` effect (Task 8). */
 /** `thing` (optional): what the area is (Effect.thing: 'black hole', 'lava'), for the renderer. */
-export interface Zone { pos: Vec3; radius: number; dps: number; secondsLeft: number; thing?: string }
+/** `pull` (optional): m/s every living target inside is dragged toward its middle (a black hole's lasting pull). */
+export interface Zone { pos: Vec3; radius: number; dps: number; secondsLeft: number; thing?: string; pull?: number }
 
 export interface PlayerState {
   pos: Vec3; vel: Vec3; aim: Vec3; pips: number; airborne: boolean; shieldS: number; invulnS: number;

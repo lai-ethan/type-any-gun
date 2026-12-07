@@ -14,6 +14,7 @@ import { signatureIn } from './signatures';
 import { CONDITIONS, withoutRename, type MatchDetail } from './matcher';
 import { companionGun, companionIn, petBeside } from './companion';
 import { describe } from '../recipe/describe';
+import { oneThingEffect } from './oneeffect';
 
 /**
  * Kinds of effect a thing brings by itself, at most. Three, not two: the owner's poop launcher glues,
@@ -82,8 +83,10 @@ export const INTRINSIC_MAX = 1;
  * INTRINSIC_MAX of these; its other effects (a bomb's blast, a saw's bleed, a cluster's bomblets) are its nature.
  */
 const HEAVY_RE = /\b(?:heavy|anvils?|bricks?|boulders?|rocks?|stones?|hammers?|dinosaurs?|dino|t ?rex|pianos?|fridges?|refrigerators?|cars?|trucks?|wrecking|bowling balls?|safes?|cannon ?balls?|meteors?|elephants?|sumo|whales?|sinks?|gorillas?|bulls?|rams?|hippos?|rhinos?|boots?|kicks?|fists?|punch\w*|shouts?|yell\w*|roar\w*|scream\w*|sound ?waves?|knock\w*|shove\w*|push\w*|blasts?|gusts?|wind|hair ?dryers?|fans?|leaf ?blowers?)\b/i;
+/** Birds that peck: a peck shoves (their one effect). */
+const PECK_RE = /\b(?:chickens?|hens?|roosters?|geese|goose|turkeys?|peck\w*)\b/i;
 const STATUS: Readonly<Record<string, RegExp>> = {
-  push: HEAVY_RE,
+  push: new RegExp(`${HEAVY_RE.source}|${PECK_RE.source}`, 'i'),
   knockDown: HEAVY_RE,
   freeze: /\b(?:ice|icy|frost\w*|freez\w*|snow\w*|cold|fridges?|refrigerators?|frozen|glacier|yetis?|penguins?|polar|popsicles?|blizzard|winter|cryo\w*)\b/i,
   glue: /\b(?:sticky|stick\w*|glue\w*|goo\w*|slim\w*|honey|gum|tar|syrup|webs?|spider\w*|poop|poo|dung|jam|sap|mucus|snot|boogers?|spit\w*)\b/i,
@@ -92,8 +95,8 @@ const STATUS: Readonly<Record<string, RegExp>> = {
   critter: /\b(?:swarm\w*|bees|wasps|hornets|rats|mice|spiders|ants|critters?|chickens|frogs|bugs|insects|locusts|bats|snakes|piranhas)\b/i,
   heal: /\b(?:heal\w*|medic\w*|bandages?|potions?|health\w*|first aid|herbs?|life|vitamins?|doctor|nurse)\b/i,
   charm: /\b(?:love\w*|hearts?|charm\w*|cupid|flowers?|roses?|valentine|kiss\w*)\b/i,
-  mark: /\b(?:mark\w*|targets?|paint\w*|tag\w*|emails?|mail|letters?|spot\w*|dogs?|puppy|bites?|cact(?:us|i|uses)|spik\w*|thorn\w*|needles?|porcupines?|hedgehogs?|prickl\w*)\b/i,
-  fear: /\b(?:scar\w*|fear\w*|ghosts?|skulls?|horror|yell\w*|scream\w*|roar\w*|shout\w*|howl\w*|dogs?|bark\w*|clowns?|spooky|haunted)\b/i,
+  mark: /\b(?:mark\w*|targets?|paint\w*|tag\w*|emails?|mail|letters?|spot\w*|dogs?|puppy|bites?|cats?|kittens?|kitty|tigers?|lions?|scratch\w*|claws?|cact(?:us|i|uses)|spik\w*|thorn\w*|needles?|porcupines?|hedgehogs?|prickl\w*)\b/i,
+  fear: /\b(?:scar\w*|fear\w*|ghosts?|skulls?|horror|yell\w*|scream\w*|roar\w*|shout\w*|howl\w*|clowns?|spooky|haunted)\b/i,
   stunDance: /\b(?:disco|danc\w*|music\w*|boogie|groov\w*|trombones?|guitars?|songs?|sing\w*|tunes?|stun\w*)\b/i,
   reveal: /\b(?:reveal\w*|radar|sonar|x[- ]?ray|eyes?|eyeballs?|see\w*|scan\w*)\b/i,
   launchEnemy: /\b(?:aliens?|ufos?|launch\w*|tornado\w*|geysers?|abduct\w*|yeet\w*)\b/i,
@@ -268,6 +271,8 @@ export async function tidyNew(text: string, d: MatchDetail, read: Read): Promise
 
   // One intrinsic effect per typed object (the ruling above).
   if (depth === 0) r = intrinsicOnly(r, t);
+  // A text that names only a thing: one effect of it, whatever the readers stacked up (oneeffect.ts).
+  r = oneThingEffect(r, t);
 
   // A drone on its own is a drone that fights for you ("shoots drones" stays a drone shot).
   if (DRONE_RE.test(t) && !r.rules.some((x) => x.effect.kind === 'summonDrone') && r.rules.length < LIMITS.maxRules) {

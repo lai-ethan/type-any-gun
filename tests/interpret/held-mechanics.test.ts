@@ -47,10 +47,11 @@ describe('melee weapons', () => {
       expect((await read(t)).emitter.kind, t).toBe('melee');
     }
   });
-  it('a hammer is slow and heavy, knocks back and over, and does not freeze', async () => {
+  // One obvious effect per typed thing (owner ruling): a hammer knocks back.
+  it('a hammer is slow and heavy, knocks back, and does not freeze', async () => {
     const r = await read('giant hammer');
     expect(r.emitter.rate).toBeLessThan(1.2);
-    expect(kinds(r)).toEqual(expect.arrayContaining(['push', 'knockDown']));
+    expect(kinds(r)).toEqual(['push']);
     expect(kinds(r)).not.toContain('freeze');
   });
   it('a chainsaw is continuous and does not bounce; a bat is drawn as a club', async () => {
