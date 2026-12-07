@@ -863,13 +863,11 @@ export class Screens {
     for (const t of v.tiers) {
       const d = tierDetails(t.level);
       const btn = this.button(`HEAT ${t.level}`, () => h.tier(t.level), { cls: `opt scr-tier${t.on ? ' on' : ''}`, disabled: t.locked ? `WIN ON HEAT ${t.level - 1}` : null });
-      // Exactly what this tier adds, in caps, on the same line (a locked one is dimmed; the line under the list says how it opens).
+      // Exactly what this tier adds, in caps, on the same line (a locked one is dimmed; the pay line under the list says how the next opens).
       btn.appendChild(el('span', 'scr-tier-pay', HEAT_SAY[t.level] ?? ''));
       btn.title = [t.locked ? d.unlock : d.payLine, d.twist, ...d.keeps].filter(Boolean).join('\n');
       tierGrid.appendChild(btn);
     }
-    const next = v.tiers.find((t) => t.locked);
-    if (next) tiers.appendChild(el('div', 'scr-line dim scr-tier-open', `WIN ON HEAT ${next.level - 1} TO OPEN HEAT ${next.level}`));
     const on = v.tiers.find((t) => t.on);
     if (on) {
       // The picked tier, in full: its twist, what it keeps from below, what it pays.

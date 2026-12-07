@@ -420,7 +420,8 @@ export const BARREL_RADIUS = 0.55;
 export const BARREL_BLAST = 4.5;
 export const BARREL_DAMAGE = 120;
 /** Pickups: chance per normal kill, life, pickup reach; elites always drop, mini-bosses drop both kinds. */
-export const DROP_PIP_CHANCE = 0.05;
+// 3% (it was 5%): rooms send about twice the enemies they did, so a room drops about as many hearts as before.
+export const DROP_PIP_CHANCE = 0.03;
 export const DROP_OVERCHARGE_CHANCE = 0.04;
 /** Chance per normal kill of one of the timed powerups (shield ... score, nuke), picked evenly. */
 export const DROP_POWERUP_CHANCE = 0.04;
