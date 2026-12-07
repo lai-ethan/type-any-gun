@@ -1,6 +1,6 @@
 // Start bonuses: one may be picked before a run (hangar), once unlocked on the
 // track. Each is a small head start, never a gate on typing. Some grant items
-// rather than numbers (a perk, a change token); runstate.ts applies those.
+// rather than numbers (a perk, an extra pick); runstate.ts applies those.
 //
 // Pure data.
 
@@ -14,8 +14,8 @@ export interface StartBonus {
   mods: ModDelta;
   /** Draft one perk at least this rare before room 1 (runstate.startRun opens the draft). */
   freePerk?: Rarity;
-  /** Extra gun-change tokens to spend at any clear. */
-  changeTokens?: number;
+  /** Extra picks, taken at the next clear. */
+  extraPicks?: number;
 }
 
 export const START_BONUSES: readonly StartBonus[] = [
@@ -23,7 +23,7 @@ export const START_BONUSES: readonly StartBonus[] = [
   { id: 'nest-egg', name: 'Nest Egg', blurb: '+40 SCRAP', mods: { startScrap: 40 } },
   { id: 'thick-hide', name: 'Thick Hide', blurb: '+1 MAX HEALTH', mods: { maxPips: 1 } },
   { id: 'head-start', name: 'Head Start', blurb: 'PERK BEFORE ROOM 1', mods: {}, freePerk: 'common' },
-  { id: 'spare-words', name: 'Spare Words', blurb: '+1 CHANGE, ANY TIME', mods: {}, changeTokens: 1 },
+  { id: 'spare-words', name: 'Spare Words', blurb: '+1 PICK AT A CLEAR', mods: {}, extraPicks: 1 },
   { id: 'rare-find', name: 'Rare Find', blurb: 'RARE+ PERK BEFORE ROOM 1', mods: {}, freePerk: 'rare' },
 ];
 

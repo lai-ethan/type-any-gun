@@ -437,11 +437,12 @@ function diffLabel(became: string): string | null {
 const saidTo = (became: string): string | null => /→\s*([\d.]+)/.exec(became)?.[1] ?? null;
 
 /**
- * Words that were heard but built as nothing and cost nothing: "flavour only: ..." and "not built: ..." (a
- * condition or drawback the gun cannot do). Words nothing understood are not quiet: they are "not understood".
+ * Words that were heard but built as nothing and cost nothing: "flavour only: ...", "not built: ..." (a
+ * condition or drawback the gun cannot do) and "LATER · ..." (an idea the start gun's cap held back for a pick).
+ * Words nothing understood are not quiet: they are "not understood".
  */
 export function quietSaid(became: string): boolean {
-  return /^(?:flavour only|not built)\b/i.test(became) && !/not understood/i.test(became);
+  return /^(?:flavour only|not built|later\b)/i.test(became) && !/not understood/i.test(became);
 }
 
 /**

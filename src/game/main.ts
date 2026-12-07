@@ -43,7 +43,7 @@ import {
   ARENA_TUNE, bossFor, completeTutorial, legalLoadout, loadSave, memoryStore, profileOf, setPinned, toggleChip, writeSave, applyRun,
   type KeyValueStore, type LockerEntry, type SaveData, type TutorialContext, type TutorialEvent,
 } from './progress/index';
-import { COMBO_WINDOW_S, FIRST_GUN_LABEL, PAD_RADIUS, Run, comboMultiplier, type RunOptions } from './run';
+import { COMBO_WINDOW_S, FIRST_GUN_LABEL, PAD_RADIUS, Run, comboMultiplier, PICK_TAG, type RunOptions } from './run';
 import { Screens, type HangarTab, type ScreenHint } from './screens';
 import { showEvent } from './eventscreen';
 import { eventView } from './eventview';
@@ -204,6 +204,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
       onGun: (r) => { if (mode === 'run') showGun(r); },
       onRoom: (sim, layout) => { if (mode === 'run') { view.setBossLook(bossFor(run.progress.act).id); enterSim(sim, layout, true); } },
       onClearHeal: (n) => hud.arena.toast(`+${n} HEALTH`, 'pip'),
+      onOffers: () => { shownScreen = ''; },
       onDead: (state) => {
         // The card goes into the run-end screen; the cursor comes back for its buttons.
         deathCard = cardElement(state, false);
@@ -326,7 +327,6 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
       hud.cancelAsk();
       heldAsk = null;
     }
-    if (run.state.phase === 'cleared' && text.trim() !== '') learn('changeTyped');
     return said(run.answer(text));
   }
 
@@ -639,7 +639,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     else if (run.screen()) want = run.screen()!;
     // The intro's held gun box (heldAsk) does not block the pause: Escape in the first seconds pauses too.
     else if (!hud.asking && !debugPlay && (!locked() || !focused) && !dead()) want = 'pause';
-    const key = `${want}|${want === 'hangar' ? hangarTab + (hangarError ?? '') : ''}|${run.state.phase}`;
+    const key = `${want}|${want === 'hangar' ? hangarTab + (hangarError ?? '') : ''}|${run.state.phase}|${want === 'pick' ? run.offers()?.length ?? -1 : ''}`;
     if (key !== shownScreen || (want !== 'pause' && want !== 'hangar' && want !== 'end' && shownProgress !== run.progress)) {
       shownScreen = key;
       shownProgress = run.progress;
@@ -649,7 +649,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     if (want !== '' && locked()) document.exitPointerLock();
     // The objective line, the tutorial line.
     const o = run.state.objective;
-    const inRoom = !atHangar && !screens.open && (run.state.phase === 'fighting' || run.state.phase === 'cleared');
+    const inRoom = !atHangar && !screens.open && run.state.phase === 'fighting';
     // A won challenge says what it paid (objectiveLine, from run.objectiveReward).
     const otext = inRoom && o ? run.objectiveText() : null;
     screens.objective(otext, o?.status ?? 'active');
@@ -672,10 +672,21 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
       case '': screens.hide(); return;
       case 'hangar': drawHangar(); return;
       case 'end': if (endView) screens.runEnd(endView, deathCard, { again: () => startRun(false), hangar: toHangar }); return;
+      case 'pick': {
+        const cost = run.pickRerollCost();
+        screens.pick({
+          where: whereLine(p), reroll: cost === null ? null : cost === 0 ? `Reroll (${p.rerolls})` : `Reroll · ${cost} scrap`,
+          cards: run.offers()?.map((c) => ({ ...c, cat: PICK_TAG[c.cat] })) ?? null,
+        }, {
+          pick: (i) => { try { run.pick(i); learn('picked'); } catch (err) { screens.toast(String((err as Error).message), 2); } after(); },
+          reroll: () => { try { run.rerollPick(); } catch (err) { screens.toast(String((err as Error).message), 2); } after(); },
+        }, hint('pick'));
+        return;
+      }
       case 'draft': {
         const v = draftView(p);
         if (v) screens.draft(v, {
-          pick: (id) => { run.pickPerk(id); learn('perkTaken'); after(); },
+          pick: (id) => { run.pickPerk(id); after(); },
           reroll: () => { run.reroll(); after(); },
           skip: () => { run.skipPerk(); after(); },
         }, run.state.phase === 'building', hint('draft'), hud.lastBudget);
@@ -798,7 +809,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     let ctx: TutorialContext = 'other';
     if (screens.open) ctx = 'other'; // the screens show their own tips
     else if (heldAsk !== null) ctx = 'intro';
-    else if (hud.asking) ctx = st.phase === 'typing' ? 'typingGun' : st.phase === 'cleared' ? 'typingChange' : 'other';
+    else if (hud.asking) ctx = st.phase === 'typing' ? 'typingGun' : 'other';
     else if (st.phase === 'fighting') ctx = fightS <= FIGHT_HINT_S ? 'fighting' : 'other';
     // A boss banner holds the centre: the hint waits under it (hud.centreBusy).
     screens.tutorial(hud.arena.centreBusy() ? null : tutorialLine(save, ctx));
@@ -1029,6 +1040,8 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
         score: run.state.score, combo: run.state.combo, bestCombo: run.state.bestCombo, modifiers: [...run.state.modifiers],
         act: run.depth().act, step: run.depth().step, node: run.progress.node?.type ?? (run.progress.phase === 'boss' ? 'boss' : null),
         scrap: run.progress.scrap, perks: { ...run.progress.perks }, level: profileOf(save).level, screen: screens.shown,
+        offers: run.offers()?.map((c) => ({ title: c.title, tag: PICK_TAG[c.cat], rows: c.rows.map((r) => r.text) })) ?? null,
+        held: run.heldBack.map((h) => h.say),
       };
     },
     debug: {
@@ -1122,6 +1135,12 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
       grant(g) {
         if (g.xp !== undefined || g.level !== undefined || g.chip !== undefined) { save = grantSave(save, g); persist(); }
         if (g.scrap !== undefined || g.perk !== undefined) run.debugGrant(g);
+        shownScreen = '';
+      },
+      async pick(i) {
+        await run.offersReady();
+        run.pick(i);
+        learn('picked');
         shownScreen = '';
       },
       node(type, step = 2, objective) {

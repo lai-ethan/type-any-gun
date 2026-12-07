@@ -8,7 +8,6 @@ import { composeBudget, rowNames, withoutReplaced, type Budget } from '../../src
 import { GunHistory, nextLedger, wasUndo } from '../../src/game/gunbudget';
 import { interpret } from '../../src/interpret/index';
 import { UNDO_DEPTH } from '../../src/recipe/schema';
-import type { FireInput, SimEvent } from '../../src/sim/types';
 import { fakeHud, makeSim } from './fakes';
 
 const row = (words: string, cost: number, base = false) => ({ words, became: words, cost, share: 0, kind: 'effect' as const, ...(base ? { base: true } : {}) });
@@ -83,37 +82,16 @@ describe('Range: replace then undo', () => {
   }, 60_000);
 });
 
-describe('Run: undo', () => {
-  it('restores the exact armed gun, its ledger and tuning', async () => {
+describe('Run: a shape-shift drops what it replaced', () => {
+  it('"make it a sniper" on a homing revolver: the revolver row goes, the budget grows', async () => {
     const hud = fakeHud();
     const run = new Run({ hud, interpretDeps: {}, makeSim, interpret, calibrate, ask() {} });
     await run.start(3, 0);
     await run.answer('homing revolver');
-    // Clear the room so changes are asked for.
-    const IDLE: FireInput = { held: false, pressed: false, reload: false };
-    for (let i = 0; i < 60 * 120 && run.state.phase === 'fighting'; i++) {
-      run.sim.player.invulnS = 1e9;
-      run.update();
-      const ev: SimEvent[] = [];
-      run.sim.killEnemies(ev);
-      run.onSimEvents(ev);
-      run.update();
-      if (run.state.phase !== 'fighting') break;
-      run.onSimEvents(run.sim.step(IDLE));
-      run.update();
-    }
-    expect(run.state.phase).toBe('cleared');
-    run.state.changesLeft = 3;
-    const armed = run.sim.recipe;
     const total = run.budgetTotal();
-    const panel = hud.budget!;
-    const res = await run.answer('make it a sniper');
+    const res = await run.applyEdit('make it a sniper');
     expect(run.budgetTotal()).toBeGreaterThan(total);
     expect(res.replaced ?? []).toContain('revolver');
     expect(hud.budget!.items.some((x) => /revolver/i.test(x.words))).toBe(false);
-    await run.answer('undo');
-    expect(run.sim.recipe).toEqual(armed);
-    expect(run.budgetTotal()).toBe(total);
-    expect(hud.budget!.items).toEqual(panel.items);
   }, 90_000);
 });

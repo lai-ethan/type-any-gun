@@ -57,12 +57,11 @@ w.__range = async (): Promise<string> => {
   await wait(400);
   return a;
 };
-/** From the hangar: a pistol, the first room cleared, no change, the first perk: the act map. Returns the screen shown. */
+/** From the hangar: a pistol, the first room cleared, the first PICK A CHANGE card: the act map. Returns the screen shown. */
 w.__toMap = async (): Promise<string> => {
   const t = w.__tag!;
   await t.typeGun('pistol').catch(() => null);
-  for (let i = 0; i < 40 && t.debug.run().phase !== 'cleared'; i++) { t.debug.killAll(); t.debug.frames(60); await wait(20); }
-  await t.typeGun('').catch(() => null);
+  for (let i = 0; i < 40 && t.debug.run().phase !== 'between'; i++) { t.debug.killAll(); t.debug.frames(60); await wait(20); }
   for (let i = 0; i < 30 && !document.querySelector('.scr-panel'); i++) { t.debug.frames(60); await wait(20); }
   document.querySelector<HTMLElement>('.scr-card')?.click();
   for (let i = 0; i < 20 && !document.querySelector('.scr-p-map'); i++) { t.debug.frames(30); await wait(20); }

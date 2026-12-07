@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { HOOK_ACTIONS, type HookEvent } from '../../../src/game/progress/mods';
-import { PERKS, PERK_BY_ID, RARITIES, type PerkCategory } from '../../../src/game/progress/perks';
+import { CARD_PERKS, PERKS, PERK_BY_ID, RARITIES, type PerkCategory } from '../../../src/game/progress/perks';
 import { CHIPS } from '../../../src/game/progress/chips';
 import { EFFECT_KINDS, EMITTER_KINDS, FLIGHT_KINDS, TRIGGER_KINDS } from '../../../src/recipe/schema';
 
@@ -12,7 +12,8 @@ describe('perk catalogue', () => {
     expect(PERKS.length).toBeGreaterThanOrEqual(40);
     expect(new Set(PERKS.map((p) => p.id)).size).toBe(PERKS.length);
     expect(new Set(PERKS.map((p) => p.name)).size).toBe(PERKS.length);
-    expect(PERK_BY_ID.size).toBe(PERKS.length);
+    // The card-only perks (a PICK A CHANGE card grants them) are looked up too.
+    expect(PERK_BY_ID.size).toBe(PERKS.length + CARD_PERKS.length);
   });
 
   it('covers every category (at least five each) and every rarity', () => {

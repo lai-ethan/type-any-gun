@@ -81,7 +81,7 @@ export const BASE_PRICES = {
   maxPip: 75,
   /** Reroll the shelf. */
   reroll: 12,
-  /** A change token: type one more gun change at the next clear (the hook, so priced like a good perk). */
+  /** EXTRA PICK: one more PICK A CHANGE, now (the hook, so priced like a good perk). */
   change: 45,
   perk: { common: 40, rare: 60, epic: 90, legendary: 150 } as Readonly<Record<Rarity, number>>,
 } as const;
@@ -111,6 +111,8 @@ export interface Workshop {
   healsLeft: number;
   maxPipLeft: number;
   rerolls: number;
+  /** EXTRA PICKs bought here (each draws its own cards). */
+  picks?: number;
 }
 
 /** A workshop's stock: the shelf is a draft with +1 luck (shops lean rarer than room drafts). */

@@ -39,7 +39,7 @@ function clearRoom(run: Run, last: (run: Run) => void): { clearedOnKill: boolean
     if (run.state.phase !== 'fighting') return { clearedOnKill: true };
     tick(run);
   }
-  expect(run.state.phase).toBe('cleared');
+  expect(run.state.phase).toBe('between');
   return { clearedOnKill: false };
 }
 
@@ -54,7 +54,7 @@ describe('clearing a room', () => {
       r.sim.orbs.push({ id: r.sim.nextOrbId++, pos: [0, 10, -25], vel: [0, 0, 0.1], radius: ORB_RADIUS, age: 0 });
     });
     expect(clearedOnKill).toBe(false);
-    expect(run.state.phase).toBe('cleared');
+    expect(run.state.phase).toBe('between');
     // The mini-boss always drops a pip (others may have too).
     expect(run.sim.player.pips).toBeGreaterThanOrEqual(3);
     expect(worldOf(run.sim).drops).toHaveLength(0);
@@ -83,12 +83,12 @@ describe('clearing a room', () => {
     }
     expect(armed).toBe(true);
     expect(blastPhase).toBe('fighting');
-    expect(run2.state.phase).toBe('cleared');
+    expect(run2.state.phase).toBe('between');
   });
 });
 
 describe('no harm outside a fight', () => {
-  it('the room is harmless while typing, building and cleared, and not while fighting', async () => {
+  it('the room is harmless while typing, building and between rooms, and not while fighting', async () => {
     const run = newRun();
     await run.start(3, 0);
     expect(run.state.phase).toBe('typing');
@@ -100,14 +100,10 @@ describe('no harm outside a fight', () => {
     expect(run.state.phase).toBe('fighting');
     expect(worldOf(run.sim).mods.harmless).toBe(false);
     clearRoom(run, () => {});
-    expect(worldOf(run.sim).mods.harmless).toBe(true);
-    const next = run.answer('');
-    expect(worldOf(run.sim).mods.harmless).toBe(true);
-    await next;
-    // The perk draft and the map between rooms: still harmless.
+    // PICK A CHANGE and the map between rooms: still harmless.
     expect(run.state.phase).toBe('between');
     expect(worldOf(run.sim).mods.harmless).toBe(true);
-    toNextRoom(run);
+    await toNextRoom(run);
     expect(run.state.room).toBe(2);
     expect(run.state.phase).toBe('fighting');
     expect(worldOf(run.sim).mods.harmless).toBe(false);

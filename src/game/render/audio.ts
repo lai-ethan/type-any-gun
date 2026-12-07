@@ -77,7 +77,7 @@ const BARREL_RADIUS = 4;
 /** What the game tells the sound once per frame. */
 export interface AudioFrame {
   sim: Sim;
-  /** Run phase ('typing', 'building', 'fighting', 'cleared', 'dead', 'paused') or range phase. */
+  /** Run phase ('typing', 'building', 'fighting', 'between', 'dead', 'paused') or range phase. */
   phase: string;
   /** Run room (0 in the range). */
   room: number;
@@ -676,12 +676,13 @@ export class Audio {
     const now = f.phase;
     if (now !== prev) {
       this.phase = now;
-      if (now === 'cleared') {
+      // A room cleared: the fight gives way to the PICK A CHANGE screen.
+      if (now === 'between' && prev === 'fighting') {
         this.stingAtBeat(uiSound('clear', rand), 'clear');
         this.conductor.rest(2); // two bars of nothing, then a quiet pad
       } else if (now === 'dead') {
         this.play(uiSound('death', rand), { key: 'death' });
-      } else if (now === 'fighting' && (prev === 'building' || prev === 'cleared' || prev === 'typing')) {
+      } else if (now === 'fighting' && (prev === 'building' || prev === 'typing')) {
         this.play(gunBuiltSound(this.voiceOf(f.sim.recipe).power), { key: 'ready' });
       } else if (now === 'playing' && prev === 'building') {
         this.play(gunBuiltSound(this.voiceOf(f.sim.recipe).power), { key: 'ready' });
@@ -1037,7 +1038,7 @@ export class Audio {
     switch (f.phase) {
       case 'fighting': mode = boss ? 'boss' : 'combat'; break;
       case 'dead': mode = 'silent'; break;
-      case 'typing': case 'building': case 'cleared': case 'paused': mode = 'hush'; break;
+      case 'typing': case 'building': case 'paused': mode = 'hush'; break;
       default: mode = 'calm';
     }
     this.killTimes = this.killTimes.filter((k) => now - k < 4);

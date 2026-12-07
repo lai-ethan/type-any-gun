@@ -15,10 +15,8 @@ async function edited(gun: string, edits: string[]): Promise<{ before: Recipe; a
   const before = run.sim.recipe;
   const after: Recipe[] = [];
   for (const e of edits) {
-    // As at a room's clear: one change to type.
-    (run.state as { phase: string }).phase = 'cleared';
-    run.state.changesLeft = 1;
-    await run.answer(e);
+    // Through the path a PICK A CHANGE card takes.
+    await run.applyEdit(e);
     after.push(run.sim.recipe);
   }
   return { before, after };

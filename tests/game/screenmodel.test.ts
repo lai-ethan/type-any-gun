@@ -3,7 +3,7 @@ import {
   cacheView, challengesView, restView, dailyView, depthText, draftView, hangarView, mapView, perksLine, runEndView, statsLines, tutorialLine, workshopView,
 } from '../../src/game/screenmodel';
 import {
-  CHIPS, STEPS_PER_ACT, applyRun, chooseNode, clearRoom, emptySummary, freshSave, mapChoices, startRun, xpForLevel, type RunProgress,
+  CHIPS, STEPS_PER_ACT, applyRun, chooseNode, clearRoom, emptySummary, freshSave, leaveCache, mapChoices, pickTaken, startRun, xpForLevel, type RunProgress,
 } from '../../src/game/progress/index';
 
 const SAVE = freshSave();
@@ -25,7 +25,7 @@ describe('screen models', () => {
     const first = mapChoices(p)[0]!;
     p = chooseNode(p, first.id);
     p = clearRoom(p, { clean: true });
-    if (p.phase === 'draft') p = { ...p, phase: 'map', draft: null };
+    if (p.phase === 'pick') p = pickTaken(p);
     const v1 = mapView(p);
     expect(v1.steps[0]!.find((n) => n.id === first.id)!.state).toBe('done');
     const choices = v1.steps[1]!.filter((n) => n.state === 'choice').map((n) => n.id).sort();
@@ -54,8 +54,8 @@ describe('screen models', () => {
 
   it('the draft: one card per offer with rarity colour, rerolls and the skip scrap', () => {
     let p: RunProgress = startRun({ seed: 3 });
-    p = chooseNode(p, mapChoices(p)[0]!.id);
-    p = clearRoom(p, { clean: true });
+    // A perk draft opens from a cache (or an event, a start bonus), never after a fight.
+    p = leaveCache({ ...p, phase: 'cache', cache: { scrap: 0, perkFloor: 'common' } });
     const v = draftView(p)!;
     expect(v.cards).toHaveLength(p.draft!.offers.length);
     expect(v.cards[0]!.color).toMatch(/^#/);

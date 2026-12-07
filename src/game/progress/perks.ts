@@ -1,4 +1,5 @@
-// Perks: what the player drafts (pick 1 of 3) after each cleared room. Every
+// Perks: run bonuses bought at a workshop, found in caches and events, given by a start bonus, or granted by a
+// PICK A CHANGE card (game/picks.ts; there is no free perk draft after a room any more). Every
 // perk is data: a ModDelta, optional hooks (an action on a named event) and
 // optional synergies (a delta while the typed gun has a tag). Rarity sets the
 // draft weight; `pool` says which unlock makes it draftable; `requires` gates it
@@ -22,7 +23,8 @@ export type Rarity = 'common' | 'rare' | 'epic' | 'legendary';
 export const RARITIES: readonly Rarity[] = ['common', 'rare', 'epic', 'legendary'];
 export type PerkCategory = 'movement' | 'survival' | 'handling' | 'economy' | 'synergy';
 /** Perk pools: base is always draftable; the others open on the unlock track (xp.ts). */
-export type PerkPool = 'base' | 'kinetic' | 'arsenal' | 'salvage';
+/** 'card': only a PICK A CHANGE card grants it (game/picks.ts); never on a shelf or in a draft. */
+export type PerkPool = 'base' | 'kinetic' | 'arsenal' | 'salvage' | 'card';
 
 export interface Perk {
   id: string;
@@ -120,12 +122,10 @@ export const PERKS: readonly Perk[] = [
     mods: {}, hooks: [{ on: 'eliteKill', do: 'scrap', amount: 6, stackAmount: true }] }),
   P({ id: 'combo-dividend', name: 'Combo Dividend', blurb: 'EVERY 10 COMBO · +4 SCRAP', rarity: 'rare', category: 'economy', pool: 'base', maxStacks: 2,
     mods: {}, hooks: [{ on: 'comboTier', do: 'scrap', amount: 4, stackAmount: true }] }),
-  P({ id: 'loaded-dice', name: 'Loaded Dice', blurb: '+2 REROLLS', rarity: 'rare', category: 'economy', pool: 'base', maxStacks: 1,
+  P({ id: 'loaded-dice', name: 'Loaded Dice', blurb: '+2 FREE REROLLS', rarity: 'rare', category: 'economy', pool: 'base', maxStacks: 1,
     mods: { draftRerolls: 2 } }),
-  P({ id: 'fourth-option', name: 'Fourth Option', blurb: '4 PERKS PER PICK', rarity: 'epic', category: 'economy', pool: 'salvage', maxStacks: 1,
+  P({ id: 'fourth-option', name: 'Fourth Option', blurb: '4 CARDS PER PICK', rarity: 'epic', category: 'economy', pool: 'salvage', maxStacks: 1,
     mods: { draftChoices: 1 } }),
-  P({ id: 'second-draft', name: 'Second Draft', blurb: '+1 CHANGE AFTER EACH FIGHT', rarity: 'epic', category: 'economy', pool: 'salvage', maxStacks: 1,
-    defining: true, mods: { extraChanges: 1 } }),
 
   // ---------------------------------------------------------------- synergy with typed mechanics
   P({ id: 'kindling', name: 'Kindling', blurb: '+30% BURN', rarity: 'common', category: 'synergy', pool: 'base', maxStacks: 2,
@@ -164,7 +164,13 @@ export const PERKS: readonly Perk[] = [
     defining: true, minAct: 2, mods: {}, hooks: [{ on: 'fire', do: 'echoShot', amount: 1, every: 5 }] }),
 ];
 
-export const PERK_BY_ID: ReadonlyMap<string, Perk> = new Map(PERKS.map((p) => [p.id, p]));
+/** Perks only a PICK A CHANGE card grants (pool 'card'). */
+export const CARD_PERKS: readonly Perk[] = [
+  P({ id: 'glass-rounds', name: 'Glass Rounds', blurb: '+60% DAMAGE · −1 MAX HEALTH', rarity: 'epic', category: 'handling', pool: 'card', maxStacks: 1,
+    mods: { damageMul: 1.6, maxPips: -1 } }),
+];
+
+export const PERK_BY_ID: ReadonlyMap<string, Perk> = new Map([...PERKS, ...CARD_PERKS].map((p) => [p.id, p]));
 
 /** Pools open at the start (the rest are on the unlock track). */
 export const BASE_POOLS: readonly PerkPool[] = ['base'];

@@ -14,10 +14,9 @@ async function fresh(gun: string): Promise<Run> {
   await run.answer(gun);
   return run;
 }
+/** A change read onto the gun through the path PICK A CHANGE cards take (Run.applyEdit). */
 async function edit(run: Run, text: string): Promise<Recipe> {
-  (run.state as { phase: string }).phase = 'cleared';
-  run.state.changesLeft = 1;
-  await run.answer(text);
+  await run.applyEdit(text);
   return run.sim.recipe;
 }
 const power = (r: Recipe) => {

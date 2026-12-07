@@ -11,13 +11,13 @@
 // (its walking route avoids them too). It holds the
 // trigger (a charge gun is released when full), reloads when the gun is empty
 // and not already reloading, dashes whenever an enemy is within DASH_NEAR m,
-// and answers each cleared room with the next change from its list (blank once
-// the list runs out). It pushes the stick to MOVE_SCALE, never jumps, crouches
+// and takes a PICK A CHANGE card after each cleared room (a seeded random one, or the
+// first with picks 'first'). It pushes the stick to MOVE_SCALE, never jumps, crouches
 // or slides. Deterministic for a seed: no clock, no Math.random. Each run stops
 // at a sim-time cap so a test can never hang.
 
 import { PAD_RADIUS, Run } from '../../src/game/run';
-import { changesAllowed, eventBlocked, mapChoices, openEvent, priceOf, cannotBuy, PERK_BY_ID, type NodeType } from '../../src/game/progress/index';
+import { eventBlocked, mapChoices, openEvent, priceOf, cannotBuy, PERK_BY_ID, type NodeType } from '../../src/game/progress/index';
 import { motionOf, refillDash, resetMotion, setBody, stepPlayer, syncToSim, PLAYER, type BodyMods, type MoveInput } from '../../src/game/player';
 import { ARENA_BOUNDS } from '../../src/game/rooms';
 import { DT, EYE_HEIGHT, MELEE_REACH_M } from '../../src/sim/sim';
@@ -27,8 +27,6 @@ import { fakeHud, makeSim } from '../game/fakes';
 import { kindOf } from '../../src/sim/enemies';
 import { worldOf, type Hazard } from '../../src/sim/world';
 
-/** The changes the bot types after each cleared room, in order; blank after these. */
-export const BOT_CHANGES: readonly string[] = ['it also bounces', 'bigger bullets', 'it also burns'];
 /** Dash when an enemy is this close (xz, metres). */
 export const DASH_NEAR = 3;
 /** Distance the bot likes to keep from the nearest enemy (xz, metres). */
@@ -105,7 +103,8 @@ export interface BotResult {
 export interface BotOptions {
   /** Sim seconds across the whole run at most (default 20 minutes). */
   maxSimS?: number;
-  changes?: readonly string[];
+  /** Which PICK A CHANGE card it takes: a seeded random one (default), or always the first. */
+  picks?: 'random' | 'first';
   /** A human-like aim (lag, wobble, reaction time): see Skill. Absent: the perfect aimer. */
   skill?: Skill;
   /** Stop (alive) once this many combat rooms have been cleared. */
@@ -161,7 +160,7 @@ const living = (targets: readonly Target[]) => targets.filter((t) => t.alive && 
 /** Plays one run of `gun` from `seed`. Never throws: a thrown step ends the run and is returned in `error`. */
 export async function playRun(gun: string, seed: number, opts: BotOptions = {}): Promise<BotResult> {
   const maxSteps = Math.round((opts.maxSimS ?? 20 * 60) / DT);
-  const changes = opts.changes ?? BOT_CHANGES;
+  const pickRng = mulberry(seed * 104729 + 31);
   const run = new Run({ hud: fakeHud(), interpretDeps: {}, makeSim });
   const me: PlayerState = { pos: [0, 0, 0], vel: [0, 0, 0], aim: [0, 0, -1], pips: PLAYER.pips, airborne: false, shieldS: 0, invulnS: 0 };
   const res: BotResult = {
@@ -170,9 +169,6 @@ export async function playRun(gun: string, seed: number, opts: BotOptions = {}):
     maxLiveShots: 0, maxOrbs: 0, promptsKeepFirst: true, error: null, kills: 0, hurts: [],
   };
   let steps = 0;
-  let changeIndex = 0;
-  let typedAt = '';
-  const clearKey = (r: Run): string => `${r.progress.act}:${r.state.room}`;
   let fireWasDown = false;
   let yaw = 0;
   let pitch = 0;
@@ -209,27 +205,29 @@ export async function playRun(gun: string, seed: number, opts: BotOptions = {}):
       const st = run.state;
       if (st.prompts[0] !== gun) res.promptsKeepFirst = false;
       if (st.phase === 'dead') { res.died = true; break; }
-      if (st.phase === 'won') { res.won = true; break; }
+      if (st.phase === 'won') {
+        // Act III's boss fell: the room was cleared (the run goes straight to Victory).
+        if (!log.cleared) { log.cleared = true; res.roomCleared = st.room; res.bosses.push(st.act); }
+        res.won = true;
+        break;
+      }
       const gained = run.progress.scrap - scrapSeen;
       if (gained > 0) res.scrapByAct[run.progress.act - 1]! += gained;
       scrapSeen = run.progress.scrap;
-      if (st.phase === 'cleared') {
-        if (!log.cleared) {
+      if (st.phase === 'between') {
+        // The fight just ended (a clear opens PICK A CHANGE).
+        if (!log.cleared && st.room === log.room) {
           log.cleared = true;
           res.roomCleared = st.room;
           if (st.kind === 'boss') res.bosses.push(st.act);
         }
         if (opts.stopAfterRooms !== undefined && res.rooms.filter((l) => l.cleared).length >= opts.stopAfterRooms) break;
-        // The change list in order (one per clear); any further change this clear is left blank.
-        // (A change that changed nothing costs no slot, so "first answer of this clear" is tracked by the clear itself.)
-        const first = typedAt !== clearKey(run);
-        typedAt = clearKey(run);
-        await run.answer(first && run.state.changesLeft === changesAllowedAtClear(run) ? changes[changeIndex++] ?? '' : '');
-        continue;
-      }
-      if (st.phase === 'between') {
-        if (!log.cleared && st.kind === 'boss') { log.cleared = true; res.roomCleared = st.room; res.bosses.push(st.act); }
-        if (opts.stopAfterRooms !== undefined && res.rooms.filter((l) => l.cleared).length >= opts.stopAfterRooms) break;
+        if (run.progress.phase === 'pick') {
+          const cards = await run.offersReady();
+          if (!cards || cards.length === 0) throw new Error('a pick with no cards');
+          run.pick(opts.picks === 'first' ? 0 : Math.floor(pickRng() * cards.length));
+          continue;
+        }
         const bought = betweenRooms(run);
         if (bought) res.buysByAct[run.progress.act - 1]! += bought;
         scrapSeen = run.progress.scrap;
@@ -723,11 +721,6 @@ function decide(targets: readonly Target[], me: PlayerState, sim: Run['sim'], so
 export function describeResult(r: BotResult): string {
   const rooms = r.rooms.map((l) => `${l.act}.${l.step}${l.kind[0]}${l.mods ? `[${l.mods}]` : ''}:${l.cleared ? '' : 'x'}-${l.pipsLost}p/${l.seconds.toFixed(0)}s`).join(' ');
   return `${r.gun} | seed ${r.seed} | ${r.won ? 'WON' : `act ${r.act} step ${r.step}`} | rooms ${r.roomCleared} | ${r.died ? 'died' : r.won ? 'won' : 'alive'} | kills ${r.kills} | scrap ${r.scrapByAct.join('/')} buys ${r.buysByAct.join('/')} | units ${r.maxRoomUnits} alive ${r.maxAlive} | maxLive ${r.maxLiveShots} | maxOrbs ${r.maxOrbs} | ${r.simSeconds.toFixed(0)} s | ${rooms}${r.error ? ` | ERROR ${String(r.error)}` : ''}`;
-}
-
-/** Changes the run allows at a clear (the first answer of a clear types from the list). */
-function changesAllowedAtClear(run: Run): number {
-  return changesAllowed(run.progress);
 }
 
 /** Map preference by a fixed rule: fights before the rest of the map; when hurt, a rest or a safe node first. */

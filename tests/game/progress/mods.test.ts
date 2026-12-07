@@ -4,7 +4,7 @@ import {
   neutralMods, tellSeconds, type GunTags, type ModDelta,
 } from '../../../src/game/progress/mods';
 import { CHIPS } from '../../../src/game/progress/chips';
-import { PERKS, PERK_BY_ID } from '../../../src/game/progress/perks';
+import { CARD_PERKS, PERKS, PERK_BY_ID } from '../../../src/game/progress/perks';
 import { MAX_TIER, TIERS, clampTier, maxSelectableTier, tierMods, twistsUpTo } from '../../../src/game/progress/difficulty';
 import { START_BONUSES } from '../../../src/game/progress/starts';
 import { DAILY_TWISTS } from '../../../src/game/progress/daily';
@@ -133,7 +133,7 @@ describe('RunMods fold', () => {
         expect(m[f], `${p.id} ${f}`).toBeLessThanOrEqual(CLAMPS[f][1] + 1e-9);
       }
     }
-    expect(PERK_BY_ID.size).toBe(PERKS.length);
+    expect(PERK_BY_ID.size).toBe(PERKS.length + CARD_PERKS.length);
   });
 });
 

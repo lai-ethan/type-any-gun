@@ -30,9 +30,9 @@ export const DAILY_TWISTS: readonly { id: string; name: string; blurb: string; m
   { id: 'rich', name: 'Payday', blurb: 'Scrap +50%, prices +25%', mods: { scrapMul: 1.5, priceMul: 1.25 } },
   { id: 'glass', name: 'Glass Cannon', blurb: '+30% all gun stats, −2 max health', mods: { budgetMul: 1.3, maxPips: -2 } },
   { id: 'fast', name: 'Overclocked', blurb: 'You and enemies move 15% faster', mods: { speedMul: 1.15, enemySpeedMul: 1.15 } },
-  { id: 'chooser', name: 'Spoiled for Choice', blurb: 'Drafts show 4 perks; no rest heals', mods: { draftChoices: 1, restHeal: -2 } },
+  { id: 'chooser', name: 'Spoiled for Choice', blurb: 'Picks show 4 cards; no rest heals', mods: { draftChoices: 1, restHeal: -2 } },
   { id: 'elites', name: 'Elite Day', blurb: 'More elites, +50% scrap', mods: { eliteChanceAdd: 0.15, scrapMul: 1.5 } },
-  { id: 'wordy', name: 'Wordy', blurb: '2 changes after every fight', mods: { extraChanges: 1 } },
+  { id: 'wordy', name: 'Wordy', blurb: '2 picks after every fight', mods: { picksPerClear: 1 } },
 ];
 
 export interface DailySpec { date: string; seed: number; twist: (typeof DAILY_TWISTS)[number] }

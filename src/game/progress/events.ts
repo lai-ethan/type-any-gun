@@ -26,7 +26,7 @@ export interface EventGain {
   /** Heal to full. */
   healFull?: boolean;
   maxPip?: number;
-  changeTokens?: number;
+  extraPicks?: number;
   rerolls?: number;
   /** Stake this share of the scrap held: win it again with `chance`, else lose it. */
   gamble?: { share: number; chance: number };
@@ -55,10 +55,10 @@ export const EVENTS: readonly GameEvent[] = [
     options: [{ label: '−35 scrap · +2 health', cost: { scrap: 35 }, gain: { heal: 2 } }, LEAVE] },
   { id: 'rig', title: 'Overclock Rig', text: 'Sturdier body, shakier hands',
     options: [{ label: '+1 max health · Jitters 3 rooms', cost: { curse: { id: 'jitters', rooms: 3 } }, gain: { maxPip: 1 } }, LEAVE] },
-  { id: 'broker', title: 'The Word Broker', text: 'Sells gun changes',
+  { id: 'broker', title: 'The Word Broker', text: 'Sells extra picks',
     options: [
-      { label: '−1 health · +1 change', cost: { pips: 1 }, gain: { changeTokens: 1 } },
-      { label: '−50 scrap · +1 change', cost: { scrap: 50 }, gain: { changeTokens: 1 } },
+      { label: '−1 health · +1 pick', cost: { pips: 1 }, gain: { extraPicks: 1 } },
+      { label: '−50 scrap · +1 pick', cost: { scrap: 50 }, gain: { extraPicks: 1 } },
       LEAVE,
     ] },
   { id: 'armory', title: 'Abandoned Armory', text: 'Taking anything will be noticed',

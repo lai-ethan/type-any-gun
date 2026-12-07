@@ -132,7 +132,7 @@
  *                spreadMul, shotSpeedMul, effectPowerMul, effectRadiusMul —
  *                applied at fire time, AFTER calibration, never written back
  *                into the recipe (the card shows the typed gun).
- *    run.ts:     budgetMul (via setup.budget), extraChanges (changesAllowed),
+ *    run.ts:     budgetMul (via setup.budget), picksPerClear (clearRoom),
  *                maxPips/startShield (room start), scoreMul (score += … ×).
  *    economy:    scrapMul, startScrap, priceMul, healOnClear, healOnBoss,
  *                restHeal (all already applied inside runstate/economy).
@@ -165,27 +165,28 @@
  * 10. After a combat room clears (run.ts clear())
  *    progress = clearRoom(progress, { clean: no pip lost, objectiveWon });
  *    tally 'nodeDone', 'roomClear' {seconds}, 'objective' {won} if any.
- *    Order of screens (the build latency hides behind the draft):
- *      a) gun box, as today, asked changesAllowed(progress) times (blank =
- *         keep); then spendChanges(progress, typed). tally 'prompt' each.
- *         Tutorial 'changeTyped'.
- *      b) draft screen while the change builds (step 11).
- *      c) map (step 4), or after a boss the next act's map (the run's banner:
- *         "Act II — The Works"), or after act III's boss: the win screen.
+ *    Then PICK A CHANGE (progress phase 'pick', runstate.ts clearRoom): no
+ *    typing after the start gun. The run draws picksCards(progress) cards
+ *    (game/picks.ts offerPlan, from the seed, act, step, source and draws),
+ *    each worked out on a copy of the gun through the edit path, and the
+ *    player takes one (run.pick → pickTaken). picksPerClear picks (plus any
+ *    extraPicks), then the map, or after a boss the next act's map; act III's
+ *    boss goes straight to the win screen. tally 'prompt' each. Tutorial
+ *    'picked'.
  *    Cleared rooms heal patches (healOnClear, a whole pip at base) inside
  *    clearRoom: the HUD toasts "+1 HEALTH"; a fraction left over shows as a partial pip.
  *
- * 11. Draft screen (NEW): progress.draft.offers as 3 (or 4) cards: name,
- *    rarity colour, blurb, category icon, "BUILD" ribbon for perk.defining,
- *    stack count "2/3" if owned; synergy cards name the typed tag they feed.
+ * 11. Perk drafts (a cache's, an event's, a start bonus's): progress.draft.offers
+ *    as 3 (or 4) cards: name, rarity colour, blurb, stack count "2/3" if owned.
  *    Buttons: pick → pickPerk; Reroll (if progress.rerolls > 0) → rerollOffer;
- *    Skip (+12 scrap) → skipDraft. tally 'perk'. Tutorial 'perkTaken'.
- *    Elite drafts and boss drafts say "Rare+" / "Epic+" in the header.
+ *    Skip → skipDraft. tally 'perk'. A rarity floor is said in the header only
+ *    when an offer meets it.
  *
  * 12. Non-combat nodes (NEW screens; the arena stays loaded and harmless)
  *    - Workshop: progress.workshop.shelf (3 perk cards with prices from
  *      prices.perk[rarity]), Repair 1 pip (healsLeft of 2), +1 max pip (once),
- *      Extra gun change (a token), Reroll shelf (price rises ×1.5). Each is
+ *      EXTRA PICK (opens a PICK A CHANGE now; its cards can be rerolled for the
+ *      workshop's reroll price), Reroll shelf (price rises ×1.5). Each is
  *      buy(progress, …) with cannotBuy's reason shown on disabled buttons.
  *      Leave → leaveWorkshop. Tutorial 'workshopUsed'. tally 'scrap' on spend.
  *    - Rest: two big buttons: "Patch up (+restHeal pips)" / "Reinforce (+1 max
@@ -209,7 +210,7 @@
  *    Each time the context changes: currentPrompt(new Set(save.tutorial),
  *    context). Context: 'intro' (first run, before the gun box: hold the box
  *    until the player has moved 3 m; after 6 s open it anyway and report
- *    'moved'), 'typingGun', 'fighting', 'typingChange', 'draft', 'map',
+ *    'moved'), 'typingGun', 'fighting', 'pick', 'map',
  *    'workshop', 'hangar'. Report events with completeTutorial and save.
  *
  * 15. Tests to move over: tests/game/fullrun.test.ts plays rooms 1–8; after

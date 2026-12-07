@@ -1,22 +1,22 @@
 // Onboarding as progression: the first run teaches one thing at a time through
 // short contextual prompts. A step shows only when every earlier step is done
-// AND its context is current (no "pick a perk" prompt during a fight). A step
+// AND its context is current (no "pick a change" prompt during a fight). A step
 // is done when its event happens, even out of order (a player who changes
 // their gun before being told to has learned it). Done steps live in the save.
 //
 // Pure.
 
-export type TutorialStep = 'move' | 'typeGun' | 'clear' | 'change' | 'perk' | 'map' | 'workshop' | 'hangar';
+export type TutorialStep = 'move' | 'typeGun' | 'clear' | 'pick' | 'map' | 'workshop' | 'hangar';
 
 /**
  * What the game is showing (the integration passes the current one). 'intro': the first run's opening
  * seconds in room 1 before the gun box opens (the integration holds the box until the player has moved
  * a few metres or 6 s pass).
  */
-export type TutorialContext = 'intro' | 'fighting' | 'typingGun' | 'typingChange' | 'draft' | 'map' | 'workshop' | 'hangar' | 'other';
+export type TutorialContext = 'intro' | 'fighting' | 'typingGun' | 'pick' | 'map' | 'workshop' | 'hangar' | 'other';
 
 /** What the player did (the integration reports these). */
-export type TutorialEvent = 'moved' | 'gunBuilt' | 'roomCleared' | 'changeTyped' | 'perkTaken' | 'nodeChosen' | 'workshopUsed' | 'chipEquipped';
+export type TutorialEvent = 'moved' | 'gunBuilt' | 'roomCleared' | 'picked' | 'nodeChosen' | 'workshopUsed' | 'chipEquipped';
 
 export interface TutorialSpec {
   step: TutorialStep;
@@ -24,7 +24,7 @@ export interface TutorialSpec {
   text: string;
   context: TutorialContext;
   doneOn: TutorialEvent;
-  /** Optional steps never block later ones (the first-run six are required). */
+  /** Optional steps never block later ones (the first-run five are required). */
   optional?: boolean;
 }
 
@@ -33,8 +33,7 @@ export const TUTORIAL: readonly TutorialSpec[] = [
   { step: 'move', text: 'WASD MOVE · MOUSE AIM · SPACE JUMP', context: 'intro', doneOn: 'moved' },
   { step: 'typeGun', text: 'TYPE ANY GUN · ENTER', context: 'typingGun', doneOn: 'gunBuilt' },
   { step: 'clear', text: 'CLEAR THE ROOM', context: 'fighting', doneOn: 'roomCleared' },
-  { step: 'change', text: 'TYPE A CHANGE · EMPTY KEEPS GUN', context: 'typingChange', doneOn: 'changeTyped' },
-  { step: 'perk', text: 'PICK A PERK · LASTS THIS RUN', context: 'draft', doneOn: 'perkTaken' },
+  { step: 'pick', text: 'PICK A CHANGE · 1 2 3', context: 'pick', doneOn: 'picked' },
   { step: 'map', text: 'PICK A GLOWING ROOM', context: 'map', doneOn: 'nodeChosen' },
   { step: 'workshop', text: 'SPEND SCRAP', context: 'workshop', doneOn: 'workshopUsed', optional: true },
   { step: 'hangar', text: 'EQUIP A CHIP', context: 'hangar', doneOn: 'chipEquipped', optional: true },

@@ -27,10 +27,10 @@ export const NODE_TYPES: readonly NodeType[] = ['fight', 'elite', 'cache', 'work
 
 /** Map labels and one-line explanations (the map screen's legend). */
 export const NODE_INFO: Readonly<Record<NodeType, { label: string; blurb: string }>> = {
-  fight: { label: 'Fight', blurb: 'A room of enemies. Pick a perk after.' },
-  elite: { label: 'Elite', blurb: 'A harder room with a mini-boss. Better perks and more scrap.' },
+  fight: { label: 'Fight', blurb: 'A room of enemies. Pick a change after.' },
+  elite: { label: 'Elite', blurb: 'A harder room with a mini-boss. A wild change and more scrap.' },
   cache: { label: 'Cache', blurb: 'Free scrap, sometimes a perk. No fight.' },
-  workshop: { label: 'Workshop', blurb: 'A shop: spend scrap on health, perks or an extra gun change.' },
+  workshop: { label: 'Workshop', blurb: 'A shop: spend scrap on health, perks or an extra pick.' },
   rest: { label: 'Rest', blurb: 'Heal 2 health, or +1 max health.' },
   challenge: { label: 'Challenge', blurb: 'A room with an objective. Complete it for a bonus.' },
   event: { label: 'Event', blurb: 'A stranger with an offer: trade health, scrap or a curse for a prize, or walk away.' },

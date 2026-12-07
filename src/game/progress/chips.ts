@@ -42,10 +42,10 @@ export const CHIPS: readonly Chip[] = [
     hooks: [{ on: 'dash', do: 'ammoRefill', amount: 0.5, cooldownS: 4 }] }),
   C({ id: 'twin-thrust', name: 'Twin Thrust', blurb: '+1 DASH CHARGE', cost: 3, mods: { dashCharges: 1 } }),
   C({ id: 'glass-lens', name: 'Glass Lens', blurb: '+30% DAMAGE · −2 MAX HEALTH', cost: 3, mods: { damageMul: 1.3, maxPips: -2 } }),
-  C({ id: 'drafter', name: 'Drafter', blurb: '4 PERKS PER PICK', cost: 3, mods: { draftChoices: 1 } }),
+  C({ id: 'drafter', name: 'Drafter', blurb: '4 CARDS PER PICK', cost: 3, mods: { draftChoices: 1 } }),
   C({ id: 'rewind', name: 'Rewind', blurb: 'SURVIVE AT 1 HEALTH · 1/RUN', cost: 3, mods: {},
     hooks: [{ on: 'lethal', do: 'revive', amount: 1, perRun: 1 }] }),
-  C({ id: 'editor', name: 'Editor', blurb: '+1 CHANGE AFTER EACH FIGHT', cost: 4, mods: { extraChanges: 1 } }),
+  C({ id: 'editor', name: 'Editor', blurb: '+1 PICK AFTER EACH FIGHT', cost: 4, mods: { picksPerClear: 1 } }),
   C({ id: 'overclock-core', name: 'Overclock Core', blurb: '+20% ALL GUN STATS · +5% FIRE RATE', cost: 4, mods: { budgetMul: 1.2, fireRateMul: 1.05 } }),
 ];
 

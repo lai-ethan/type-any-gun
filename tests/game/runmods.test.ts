@@ -9,7 +9,7 @@ import { Run, tuneFor, type BodyMods } from '../../src/game/run';
 import { NEUTRAL_BODY, PLAYER, motionOf, refillDash, resetMotion, setBody, stepPlayer, syncToSim, type MoveInput } from '../../src/game/player';
 import { ARENA_BOUNDS } from '../../src/game/rooms';
 import {
-  BASE_MODS, MOD_FIELDS, applyRun, buy, changesAllowed, freshSave, emptySummary, workshopPrices, foldMods, healAfterClear, modsForGun, restAt, roomSetup,
+  BASE_MODS, MOD_FIELDS, applyRun, buy, freshSave, emptySummary, workshopPrices, foldMods, healAfterClear, modsForGun, restAt, roomSetup,
   startRun, type Hook, type ModField, type RunProgress,
 } from '../../src/game/progress/index';
 import { STARTER, normalize, type Recipe } from '../../src/recipe/schema';
@@ -110,7 +110,7 @@ function newRun(): Run {
 async function fighting(opts: Parameters<Run['start']>[2] = {}): Promise<Run> {
   const run = newRun();
   await run.start(3, 0, opts);
-  if (run.state.phase === 'between') toNextRoom(run);
+  if (run.state.phase === 'between') await toNextRoom(run);
   await run.answer('a pistol');
   return run;
 }
@@ -290,11 +290,10 @@ describe('RunMods: the gun at fire time (sim RunTune), never in the recipe', () 
     await run.answer('a pistol');
     expect(budgets.at(-1)).toBeCloseTo(plain * 1.08, 6);
   });
-  field('extraChanges', 'more gun changes after each clear', async () => {
+  field('picksPerClear', 'more PICK A CHANGE screens after each clear', async () => {
     const run = await fighting({ chips: ['editor'] });
     clear(run);
-    expect(run.state.changesLeft).toBe(2);
-    expect(changesAllowed(run.progress)).toBe(2);
+    expect(run.progress.pick!.left).toBe(2);
   });
 
   it('the Run writes every gun and enemy field into the sim\'s tune (tuneFor)', () => {
@@ -390,11 +389,10 @@ describe('RunMods: economy and run flow', () => {
     };
     expect(drops(3)).toBeGreaterThan(drops(1));
   });
-  field('draftChoices', 'drafts offer more perks', async () => {
+  field('draftChoices', 'picks offer more cards', async () => {
     const run = await fighting({ chips: ['drafter'] });
     clear(run);
-    while (run.state.phase === 'cleared') await run.answer('');
-    expect(run.progress.draft!.offers).toHaveLength(4);
+    expect(await run.offersReady()).toHaveLength(4);
   });
   field('draftRerolls', 'free rerolls from the start', () => {
     const p = startRun({ seed: 3, tier: 0 });

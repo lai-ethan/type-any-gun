@@ -1,6 +1,6 @@
 // The screens over the arena, plain DOM in the HUD's style (styles in index.html,
-// `.scr-*`): the hangar between runs, and between rooms the act map, the perk draft
-// (shown while a change builds), the workshop, the rest and the cache; the pause
+// `.scr-*`): the hangar between runs, and between rooms PICK A CHANGE, the act map, a perk
+// draft (a cache's, an event's), the workshop, the rest and the cache; the pause
 // panel with the volume sliders; the run-end sequence and the victory screen. Plus
 // three small HUD lines: the challenge objective, the tutorial prompt and a toast.
 //
@@ -377,8 +377,8 @@ export class Screens {
   }
 
   /**
-   * The perk draft. `readback` (the gun's budget panel, hud.lastBudget) shows what the game read from the words
-   * typed, what each idea cost and what an edit changed, next to the cards: null while a change still builds.
+   * A perk draft (a cache's, an event's, a start bonus's). `readback` (the gun's budget panel, hud.lastBudget)
+   * shows what the game read from the words typed and what each idea cost, next to the cards.
    */
   draft(v: DraftView, h: { pick(id: string): void; reroll(): void; skip(): void }, building: boolean, hint: ScreenHint | null, readback: BudgetPanel | null = null): void {
     const panel = this.open_('draft', true);
@@ -402,6 +402,39 @@ export class Screens {
     more.appendChild(this.button(v.rerolls > 0 ? `Reroll (${v.rerolls})` : 'No rerolls', h.reroll, { key: 'r', disabled: v.rerolls > 0 ? null : 'None left' }));
     panel.appendChild(more);
     this.footer(panel, `1–${v.cards.length} · pick`, { label: `Skip · +${v.skipScrap} scrap`, f: h.skip }, null);
+  }
+
+  /**
+   * PICK A CHANGE: three (or four) cards, each a caps title, a small tag (EFFECT, WILD, YOURS…) and before → after
+   * rows. Number keys or a click take one; R rerolls when `reroll` is offered. `cards` null: still being drawn.
+   */
+  pick(v: { where: string; cards: readonly { cat: string; title: string; rows: readonly { text: string; better: boolean }[]; trade: boolean }[] | null; reroll: string | null },
+    h: { pick(i: number): void; reroll(): void }, hint: ScreenHint | null): void {
+    const panel = this.open_('pick', true);
+    this.head(panel, 'PICK A CHANGE', undefined, v.where);
+    this.hintBox(panel, hint);
+    const cards = v.cards;
+    const row = el('div', `scr-cards${cards && cards.length === 3 ? ' scr-cards-3' : ''}`);
+    if (!cards) row.appendChild(el('div', 'scr-sub', '…'));
+    else cards.forEach((c, i) => {
+      const b = el('button', `scr-card scr-pick${c.trade ? ' trade' : ''}`);
+      b.type = 'button';
+      b.appendChild(el('span', 'scr-key', `${i + 1}`));
+      b.appendChild(el('div', 'scr-card-rarity', c.cat));
+      b.appendChild(el('div', 'scr-card-name', c.title));
+      for (const r of c.rows) b.appendChild(el('div', `scr-pick-row ${r.better ? 'up' : 'down'}`, r.text));
+      const go = () => { this.sound.perk(); h.pick(i); };
+      b.addEventListener('click', (e) => { e.stopPropagation(); go(); });
+      this.keys[`${i + 1}`] = go;
+      row.appendChild(b);
+    });
+    panel.appendChild(row);
+    if (v.reroll !== null) {
+      const more = el('div', 'scr-row');
+      more.appendChild(this.button(v.reroll, h.reroll, { key: 'r' }));
+      panel.appendChild(more);
+    }
+    this.footer(panel, cards ? `1–${cards.length} · pick` : '', null, null);
   }
 
   workshop(v: WorkshopView, h: { buy(i: ShopItem): void; leave(): void }, hint: ScreenHint | null): void {
@@ -715,7 +748,7 @@ export class Screens {
   private hero(h: HangarHandlers): void {
     const panel = this.open_('hero');
     panel.appendChild(el('div', 'scr-title scr-hero-title', 'Type Any Gun'));
-    panel.appendChild(el('div', 'scr-hero-line', 'Type any gun · fight with it · change it after each fight'));
+    panel.appendChild(el('div', 'scr-hero-line', 'Type any gun · fight with it · pick a change after each fight'));
     const eg = el('div', 'scr-hero-eg');
     for (const t of ['“a shotgun that fires bees”', '“bouncy freezing minigun”', '“sniper that swaps places with what it hits”']) eg.appendChild(el('span', '', t));
     panel.appendChild(eg);

@@ -63,8 +63,8 @@ export interface ModNumbers {
   effectPowerMul: number;
   /** sim effects: multiplies every typed effect's `radius`. */
   effectRadiusMul: number;
-  /** run.ts: gun changes the player may type after each cleared room. Base 1. */
-  extraChanges: number;
+  /** run.ts: PICK A CHANGE screens after each cleared combat room. Base 1. */
+  picksPerClear: number;
 
   // ---- economy and run flow (economy.ts, draft.ts, run.ts) ----
   /** economy: multiplies every scrap income. */
@@ -209,7 +209,7 @@ export interface RunMods extends ModNumbers {
 export const BASE_MODS: Readonly<ModNumbers> = Object.freeze({
   maxPips: 5, startShield: 0, speedMul: 1, jumpMul: 1, airJumps: 0, dashCharges: 1, dashCooldownMul: 1, dashGraceMul: 1,
   budgetMul: 1, damageMul: 1, fireRateMul: 1, reloadSpeedMul: 1, magazineMul: 1, critMul: 1, spreadMul: 1, shotSpeedMul: 1,
-  effectPowerMul: 1, effectRadiusMul: 1, extraChanges: 1,
+  effectPowerMul: 1, effectRadiusMul: 1, picksPerClear: 1,
   scrapMul: 1, startScrap: 0, xpMul: 1, scoreMul: 1, priceMul: 1,
   // A pip back per cleared combat room: a room's damage is forgiven by the next clear, so health measures the room, not the run.
   healOnClear: 1,
@@ -249,7 +249,7 @@ export const CLAMPS: Record<ModField, readonly [number, number]> = {
   shotSpeedMul: [0.5, 2],
   effectPowerMul: [0.5, 3],
   effectRadiusMul: [0.5, 2],
-  extraChanges: [0, 3],     // typing is the hook; three changes a room is already a lot of typing
+  picksPerClear: [1, 3],     // one pick a room is the loop; three is already a lot
   scrapMul: [0, 3],
   startScrap: [0, 300],
   xpMul: [0.5, 3],

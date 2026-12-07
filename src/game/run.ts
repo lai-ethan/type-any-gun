@@ -1,15 +1,14 @@
 // The run: three acts, each a branching map of five steps and a boss (the
-// progression layer, src/game/progress). Type a gun, clear a room, type one
-// change, take a perk, pick the next node on the map. Pure game logic: no
+// progression layer, src/game/progress). Type a gun once (capped: startcap.ts), clear a
+// room, PICK A CHANGE (one of three cards, picks.ts), pick the next node on the map. Pure game logic: no
 // three.js, no DOM, no clock. The caller (main.ts) steps `run.sim`, hands each
 // step's events to `onSimEvents`, calls `update` after every step, draws
 // whatever `sim` and `layout` are now, and shows the screen for `progress.phase`
 // while the run is between rooms.
 //
-// Phases: typing (asking for the first gun) → building → fighting → cleared
-// (asking for the change(s) after a clear) → building (the perk draft shows
-// meanwhile) → between (draft, map, workshop, rest, cache: `progress.phase` says
-// which) → fighting in the next combat room … → dead, or won after act III's boss.
+// Phases: typing (asking for the first gun) → building → fighting → between (pick, map,
+// workshop, rest, cache, event, a perk draft: `progress.phase` says which) → fighting in the
+// next combat room … → dead, or won after act III's boss.
 // `progress` (RunProgress) is replaced by the return value of every progression
 // call; `summary` (RunSummary) is tallied as things happen, for the career.
 //
@@ -38,15 +37,21 @@ import { NEUTRAL_TUNE, PICKUP_KINDS, addDrop, worldOf, type DropKind, type RunTu
 import { armFor, type Calibrator } from './arm';
 import { BUDGET_TOTAL, type Budget } from '../balance/ledger';
 import { BURST_S, burstDamage, sustainedDps } from '../balance/budget';
-import { GunHistory, applyPins, ledgerAt, nextLedger, pinsAfter, tuningMul, typedChargeS, wasUndo, type Pins } from './gunbudget';
+import { applyPins, ledgerAt, nextLedger, pinsAfter, tuningMul, typedChargeS, type Pins } from './gunbudget';
+import { capStartGun, type HeldIdea } from '../interpret/startcap';
+import type { ReadSpan } from '../interpret/readback';
+import { offerPlan, type PickCandidate, type PickCategory, type PickOption } from './picks';
+import { changeRows, lostFlights, withDps } from './gundiff';
+import { statDiff } from '../balance/ledger';
 import { budgetPanel } from './hudmodel';
 import type { Hud } from './hud';
 import type { BodyMods } from './player';
 export type { BodyMods } from './player';
 import {
-  ACT_SPECS, BIOME_BY_ID, MAX_ROOM_UNITS, OBJECTIVES, STEPS_PER_ACT, bossFor, changesAllowed, chooseNode as chooseNodeP, clearRoom, comboScrap,
+  ACT_SPECS, BIOME_BY_ID, MAX_ROOM_UNITS, OBJECTIVES, STEPS_PER_ACT, bossFor, chooseNode as chooseNodeP, clearRoom, comboScrap,
   die as dieP, earn, emptySummary, endsRoomOnWin, enterBoss as enterBossP, killScrap, leaveCache as leaveCacheP, leaveWorkshop as leaveWorkshopP,
-  mapChoices, modsForGun, objectiveLine, pickPerk as pickPerkP, rerollOffer, restAt, roomSetup, setGun, setPips, skipDraft, spendChanges, startObjective,
+  mapChoices, modsForGun, objectiveLine, pickPerk as pickPerkP, rerollOffer, restAt, roomSetup, setGun, setPips, skipDraft, startObjective,
+  pickCards, pickRerollPrice, pickTaken, rerollPick as rerollPickP, PERK_BY_ID,
   startRun, stepObjective, tally, buy as buyP, bossNext, composeRoom, subRng, generateActMap, nodeById, applyDelta, clampMods, grantPerk,
   type ActNumber, type GunTags, type ObjectiveEvent, type ObjectiveKind, type ObjectiveState, type RestChoice, type RoomSetup, type RunMods, type RunProgress,
   type RunStart, type RunSummary, type TallyEvent, type WorkshopBuy, type NodeType, type ModDelta,
@@ -59,7 +64,7 @@ import {
 import type { Hazard, Telegraph } from '../sim/world';
 import { HookRunner } from './hooks';
 
-export type Phase = 'typing' | 'building' | 'fighting' | 'cleared' | 'between' | 'dead' | 'won';
+export type Phase = 'typing' | 'building' | 'fighting' | 'between' | 'dead' | 'won';
 /** What kind of room the run is in (or was last in). */
 export type RoomKind = 'fight' | 'elite' | 'challenge' | 'boss';
 
@@ -77,8 +82,26 @@ export interface RunState {
   modifiers: RoomModifier[];
   boss: { hp: number; maxHp: number; phase: number; name: string; title: string } | null;
   objective: ObjectiveState | null;
-  /** Gun changes still to type at this clear. */
-  changesLeft: number;
+}
+
+/** A PICK A CHANGE card as the screen shows it: a caps title and before → after rows. */
+export interface PickCard {
+  id: string;
+  cat: PickCategory;
+  title: string;
+  rows: { text: string; better: boolean }[];
+  /** The card states a trade (it may lower what it names). */
+  trade: boolean;
+}
+
+/** A card with the change it makes, worked out on a copy of the gun (taking it commits exactly this). */
+interface PlannedCard extends PickCard {
+  /** The typed gun after it, its readback, and the gun armed at this room's budget. */
+  result: InterpretResult; typed: Recipe; armed: Recipe; before: Recipe;
+  pins: Pins; boost: EditBoost; edits: number;
+  perk?: string;
+  /** The held-back idea it takes (its index in heldBack). */
+  held?: number;
 }
 
 /** An edit keeps at least this share of the gun's damage per trigger pull (same emitter, no faster fire asked). */
@@ -256,6 +279,8 @@ export interface RunListener extends GunListener {
   onWon?(state: RunState): void;
   /** A cleared room gave back `pips` health (the clear heal). */
   onClearHeal?(pips: number): void;
+  /** The open pick's cards are drawn (Run.offers). */
+  onOffers?(): void;
 }
 
 export interface RunDeps {
@@ -280,7 +305,6 @@ const ROMAN = ['', 'I', 'II', 'III'] as const;
 export const actName = (act: number) => `Act ${ROMAN[act] ?? act}`;
 /** "Act II · room 3" (rooms counted from 1; the boss is "boss"). */
 export const depthLabel = (act: number, step: number) => (step >= STEPS_PER_ACT ? `${actName(act)} · boss` : `${actName(act)} · room ${step + 1}`);
-export const clearedLabel = (left = 1) => (left > 1 ? `CHANGE YOUR GUN · ${left} LEFT` : 'CHANGE YOUR GUN');
 export const deathNotice = (act: number, step: number) => `DEAD · ${depthLabel(act, step).toUpperCase()} · ENTER`;
 
 /** The corner lines: the original prompt in quotes, then each change; prompts still building end in an ellipsis. */
@@ -410,9 +434,34 @@ export function lavaEdge(w: number): Telegraph[] {
   return [line([x0, y, z0], [x0, y, z1]), line([x1, y, z0], [x1, y, z1]), line([x0, y, z0], [x1, y, z0]), line([x0, y, z1], [x1, y, z1])];
 }
 
-/** The gun before an edit, as the run held it: what "undo" restores. */
-interface RunGunState {
-  typed: Recipe; armed: Recipe; roomBudget: number; ledger: Budget | null; pins: Pins; boost: EditBoost; edits: number;
+/** A pick's category as the card's small tag ("YOURS" for an idea typed at the start). */
+export const PICK_TAG: Readonly<Record<PickCategory, string>> = { held: 'YOURS', effect: 'EFFECT', flight: 'FLIGHT', more: 'MORE', shape: 'SHAPE', wild: 'WILD' };
+
+/** The most candidates of one category tried before the next category is asked. */
+const TRIES_PER_CATEGORY = 6;
+
+const plainResult = (recipe: Recipe, readback?: ReadSpan[]): InterpretResult =>
+  ({ recipe, via: 'matcher', ms: 0, coverage: 1, modelMs: null, unreadWords: [], readNotes: [], ...(readback ? { readback } : {}) });
+
+const sameGun = (a: Recipe, b: Recipe) => JSON.stringify(normalize(a)) === JSON.stringify(normalize(b));
+
+/** A card perk's rows: what its numbers do to the gun and the body ("HEALTH 5 → 4"), else its blurb's fragments. */
+function perkRows(id: string, armed: Recipe, maxPips: number, mods: RunMods): { text: string; better: boolean }[] {
+  const perk = PERK_BY_ID.get(id);
+  if (!perk) return [];
+  const m = perk.mods;
+  const rows: { text: string; better: boolean }[] = [];
+  const n = (x: number) => String(Math.round(x));
+  if (m.damageMul !== undefined && m.damageMul !== 1) {
+    const d = armed.projectile.damage * mods.damageMul;
+    rows.push({ text: `DAMAGE ${n(d)} → ${n(d * m.damageMul)}`, better: m.damageMul > 1 });
+  }
+  if (m.fireRateMul !== undefined && m.fireRateMul !== 1) rows.push({ text: `FIRE RATE ${armed.emitter.rate.toFixed(1)} → ${(armed.emitter.rate * m.fireRateMul).toFixed(1)}/s`, better: m.fireRateMul > 1 });
+  if (m.maxPips) rows.push({ text: `HEALTH ${maxPips} → ${maxPips + m.maxPips}`, better: m.maxPips > 0 });
+  if (m.dashCharges) rows.push({ text: `DASHES ${mods.dashCharges} → ${mods.dashCharges + m.dashCharges}`, better: true });
+  if (m.airJumps) rows.push({ text: `AIR JUMPS ${mods.airJumps} → ${mods.airJumps + m.airJumps}`, better: true });
+  if (rows.length > 0) return rows;
+  return perk.blurb.split(' · ').map((t) => ({ text: t, better: true }));
 }
 
 export class Run {
@@ -442,8 +491,12 @@ export class Run {
   private pins: Pins = {};
   /** The shot's damage × this over calibration, so an edit never makes the gun weaker (EDIT_DAMAGE_FLOOR); 1 until one needed it. */
   private boost: EditBoost = NO_BOOST;
-  /** The gun as it was armed and priced before each edit, so "undo" puts back exactly that (newest last). */
-  private readonly history = new GunHistory<RunGunState>();
+  /** Ideas typed at the start that the start cap held back (startcap.ts), in typed order: offered as picks later. */
+  heldBack: HeldIdea[] = [];
+  /** The open pick's cards (null while they are drawn, or with no pick open), and what they were drawn for. */
+  private cards: PlannedCard[] | null = null;
+  private cardsKey = '';
+  private cardsJob: Promise<void> = Promise.resolve();
   /** The typed gun as interpreted, before calibration: each room arms it at its own budget. */
   private typed: Recipe = normalize(STARTER);
 
@@ -478,10 +531,6 @@ export class Run {
   private generation = 0;
   /** What the enemies counter shows; undefined forces the next update. */
   private shownEnemies: number | null | undefined = undefined;
-  /** What the build in progress answers. */
-  private buildingFrom: 'typing' | 'cleared' = 'typing';
-  /** Changes typed (non-blank) at this clear so far. */
-  private typedThisClear = 0;
   /** The objective's pad (holdPad) and carrier target id (carrier). */
   pad: Vec3 | null = null;
   carrier = -1;
@@ -512,7 +561,9 @@ export class Run {
     this.edits = 0;
     this.pins = {};
     this.boost = NO_BOOST;
-    this.history.clear();
+    this.heldBack = [];
+    this.cards = null;
+    this.cardsKey = '';
     if (this.active) this.deps.hud.setBudget(null);
     this.begin(seed, opts);
     if (this.progress.phase === 'room') this.enterCombat(true);
@@ -559,13 +610,13 @@ export class Run {
   /** The question the run is waiting on (the text box label), or null when it is not asking. */
   prompt(): string | null {
     const { phase } = this.state;
-    return phase === 'typing' ? FIRST_GUN_LABEL : phase === 'cleared' ? clearedLabel(this.state.changesLeft) : null;
+    return phase === 'typing' ? FIRST_GUN_LABEL : null;
   }
 
   /** The screen the run is showing between rooms (progress.phase), or null in a room. */
   screen(): RunProgress['phase'] | null {
     const ph = this.state.phase;
-    if (ph === 'between' || (ph === 'building' && this.buildingFrom === 'cleared')) {
+    if (ph === 'between') {
       const p = this.progress.phase;
       return p === 'room' || p === 'boss' ? null : p;
     }
@@ -573,69 +624,38 @@ export class Run {
   }
 
   /**
-   * The player's answer to the current question: the first gun (typing) or a change
-   * (cleared; blank keeps the gun as it is). Rejects when the run is not asking. A blank
-   * first gun builds nothing and asks again.
+   * The player's answer to the current question: the first gun of the run (the only typing in a run; changes
+   * come from PICK A CHANGE cards). Rejects when the run is not asking. A blank first gun builds nothing and
+   * asks again. The gun is capped (startcap.ts): one powerful idea; the rest are said "LATER" and kept in
+   * heldBack for the picks.
    */
   async answer(text: string): Promise<InterpretResult> {
     const from = this.state.phase;
-    if (from !== 'typing' && from !== 'cleared') throw new Error(`the run is not asking for a gun (phase ${from})`);
+    if (from !== 'typing') throw new Error(`the run is not asking for a gun (phase ${from})`);
     const t = text.trim();
-    const current = this.typed;
-    if (from === 'typing' && t === '') {
+    if (t === '') {
       this.ask(FIRST_GUN_LABEL);
-      return { recipe: this.state.recipe, via: 'matcher', ms: 0, coverage: 1, modelMs: null, unreadWords: [], readNotes: [] };
+      return plainResult(this.state.recipe);
     }
     const gen = this.generation;
-    this.buildingFrom = from;
     this.setPhase('building');
-    this.pending = t === '' ? null : t;
+    this.pending = t;
     this.showPrompts();
     this.showBanner();
     this.deps.on?.onBuild?.(t);
 
     let result: InterpretResult;
     let recipe: Recipe;
-    const edit = from !== 'typing';
-    const before = this.gunTyped ? this.sim.recipe : null;
-    const edits = t === '' ? this.edits : edit ? this.edits + 1 : 0;
-    let pins: Pins = this.pins;
-    let boost: EditBoost = t === '' || edit ? this.boost : NO_BOOST;
-    let undo: RunGunState | undefined;
+    let pins: Pins;
+    let held: HeldIdea[];
     try {
-      result = t === '' ? { recipe: current, via: 'matcher', ms: 0, coverage: 1, modelMs: null, unreadWords: [], readNotes: [] }
-        : await (this.deps.interpret ?? interpretText)(t, from === 'typing' ? undefined : current, this.deps.interpretDeps);
-      if (t !== '') {
-        const oldPins = edit ? this.pins : {};
-        const first = this.armAt(result.recipe, edits, oldPins);
-        const charge = typedChargeS(t);
-        const asked = [...(result.asked ?? []), ...(charge !== undefined ? [{ stat: 'charge' as const, factor: 1, set: charge }] : [])];
-        pins = pinsAfter(oldPins, edit ? before : null, first, asked);
-      }
-      // "undo": the gun exactly as it was armed and priced before the last change, not a re-reading of it.
-      undo = t !== '' && edit && wasUndo(result) ? this.history.peek() : undefined;
-      if (undo) {
-        pins = undo.pins;
-        boost = undo.boost;
-        recipe = undo.roomBudget === this.roomBudget() ? undo.armed : this.armAt(undo.typed, undo.edits, undo.pins, undo.boost);
-      } else recipe = this.armAt(result.recipe, edits, pins, boost);
-      // An edit never makes the gun feel weaker: when what it added was paid for out of the shot's damage,
-      // the shot gets its punch back (editBoost; the run's boosts all told stop at EDIT_BOOST_MAX).
-      if (!undo && t !== '' && edit && before) {
-        const more = editBoost(before, recipe);
-        const eff = effectBoost(before, recipe);
-        if (more > 1 || Object.keys(eff).length > 0) {
-          const effects = { ...boost.effects };
-          for (const k of Object.keys(eff) as EffectKind[]) effects[k] = Math.min(EDIT_BOOST_MAX, (effects[k] ?? 1) * eff[k]!);
-          boost = { ...boost, damage: Math.min(EDIT_BOOST_MAX, boost.damage * more), effects };
-          recipe = this.armAt(result.recipe, edits, pins, boost);
-        }
-        // The hard floor: unless a trade was asked for, the edit never lowers the gun's dps, burst or any effect it kept.
-        if (!TRADE_ASKED.test(t)) {
-          const typedNow = result.recipe;
-          ({ boost, recipe } = floorBoost(before, boost, (b) => this.armAt(typedNow, edits, pins, b)));
-        }
-      }
+      const read = (x: string) => (this.deps.interpret ?? interpretText)(x, undefined, this.deps.interpretDeps);
+      ({ result, held } = await capStartGun(t, await read(t), read));
+      const first = this.armAt(result.recipe, 0, {}, NO_BOOST);
+      const charge = typedChargeS(t);
+      const asked = [...(result.asked ?? []), ...(charge !== undefined ? [{ stat: 'charge' as const, factor: 1, set: charge }] : [])];
+      pins = pinsAfter({}, null, first, asked);
+      recipe = this.armAt(result.recipe, 0, pins, NO_BOOST);
     } catch (err) {
       if (gen === this.generation && this.state.phase === 'building') {
         this.pending = null;
@@ -650,63 +670,213 @@ export class Run {
     if (gen !== this.generation || this.state.phase !== 'building') return { ...result, recipe };
 
     this.pending = null;
-    if (t !== '' && undo) {
-      this.history.pop();
-      this.edits = undo.edits;
-      this.pins = undo.pins;
-      this.boost = undo.boost;
-      this.ledger = undo.ledger;
-      this.shown = { result, text: t, before, after: recipe, tuning: 0 };
-      this.state.prompts.push(t);
-      this.typed = undo.typed;
-      this.tally({ t: 'prompt', text: t, act: this.progress.act, first: false });
-    } else if (t !== '') {
-      if (!edit) this.history.clear();
-      else if (this.gunTyped) {
-        this.history.push({ typed: this.typed, armed: this.sim.recipe, roomBudget: this.roomBudget(), ledger: this.ledger, pins: this.pins, boost: this.boost, edits: this.edits });
-      }
-      this.edits = edits;
-      this.pins = pins;
-      this.boost = boost;
-      this.ledger = nextLedger(this.ledger, result.budget, edit && this.ledger !== null, BUDGET_TOTAL * tuningMul(edits), result.replaced ?? []);
-      this.shown = { result, text: t, before: edit ? before : null, after: recipe, tuning: edit ? tuningMul(edits) - tuningMul(edits - 1) : 0 };
-      this.state.prompts.push(t);
-      this.typed = result.recipe;
-      this.tally({ t: 'prompt', text: t, act: this.progress.act, first: from === 'typing' });
-    }
+    this.edits = 0;
+    this.pins = pins;
+    this.boost = NO_BOOST;
+    this.heldBack = held;
+    this.ledger = nextLedger(null, result.budget, false, BUDGET_TOTAL * tuningMul(0), result.replaced ?? []);
+    this.shown = { result, text: t, before: null, after: recipe, tuning: 0 };
+    this.state.prompts.push(t);
+    this.typed = result.recipe;
+    this.tally({ t: 'prompt', text: t, act: this.progress.act, first: true });
     this.gunTyped = true;
     this.sim.setRecipe(recipe);
     this.state.recipe = this.sim.recipe;
     this.progress = setGun(this.progress, gunTags(this.typed));
     this.refreshMods();
     this.deps.on?.onGun?.(this.sim.recipe);
-    if (from === 'typing') {
-      this.startFight();
+    this.startFight();
+    this.showHud();
+    this.showBudget('fresh');
+    return { ...result, recipe: this.sim.recipe };
+  }
+
+  // ------------------------------------------------------------ PICK A CHANGE
+
+  /** The open pick's cards; null while they are being drawn or when no pick is open. */
+  offers(): PickCard[] | null {
+    if (this.progress.phase !== 'pick' || !this.cards) return null;
+    return this.cards.map(({ id, cat, title, rows, trade }) => ({ id, cat, title, rows, trade }));
+  }
+
+  /** Resolves once the open pick's cards are drawn (at once when they are, or no pick is open). */
+  async offersReady(): Promise<PickCard[] | null> {
+    for (let i = 0; i < 4 && this.progress.phase === 'pick' && !this.cards; i++) await this.cardsJob;
+    return this.offers();
+  }
+
+  /** What a reroll of the open pick costs (0 free, scrap at a workshop's EXTRA PICK), or null when it cannot. */
+  pickRerollCost(): number | null {
+    return pickRerollPrice(this.progress);
+  }
+
+  /** Takes card `i` of the open pick: the gun changes exactly as the card said (or the perk is granted). */
+  pick(i: number): void {
+    if (this.state.phase !== 'between' || this.progress.phase !== 'pick') throw new Error('no pick open');
+    const card = this.cards?.[i];
+    if (!card) throw new Error(this.cards ? `no card ${i}` : 'the cards are still being drawn');
+    this.cards = null;
+    this.commitCard(card);
+    this.progressStep(() => pickTaken(this.progress));
+  }
+
+  /**
+   * For checks (tests, the bot harness): reads `text` as a change onto the gun through exactly the path a card
+   * takes (the floor holds unless the words ask for a trade, TRADE_ASKED) and holds the result. Returns the
+   * reading; a change that changes nothing (`noChange`) leaves the gun as it is.
+   */
+  async applyEdit(text: string): Promise<InterpretResult> {
+    const card = await this.planChange({ id: 'typed', title: text, rule: text, cat: 'more', edit: text }, TRADE_ASKED.test(text));
+    if (!card) {
+      const res = await (this.deps.interpret ?? interpretText)(text, this.typed, this.deps.interpretDeps);
+      return { ...res, recipe: this.sim.recipe, noChange: res.noChange || 'no change' };
+    }
+    this.commitCard(card);
+    this.showHud();
+    return { ...card.result, recipe: this.sim.recipe };
+  }
+
+  /**
+   * For checks: option `o` worked out on a copy of the gun in hand exactly as a card would be (nothing is
+   * changed): its rows and the guns before and after, or null when it would change nothing.
+   */
+  async tryOption(o: PickOption): Promise<{ title: string; rows: PickCard['rows']; before: Recipe; after: Recipe; perk?: string } | null> {
+    const c = await this.planChange(o, o.trade === true);
+    return c ? { title: c.title, rows: c.rows, before: c.before, after: c.armed, ...(c.perk ? { perk: c.perk } : {}) } : null;
+  }
+
+  /** A planned card made real: the gun (or the perk), the ledger, the panel, the prompts. */
+  private commitCard(card: PlannedCard): void {
+    if (card.perk) {
+      this.progress = grantPerk(this.progress, card.perk);
+      this.hooks.reset(this.progress.mods.hooks, true);
+      this.syncHealth();
+      this.tally({ t: 'perk', id: card.perk });
     } else {
-      // A change slot is spent by a change only: an undo gives back the change it undid, an edit that
-      // changed nothing ("no change: already homing") costs nothing.
-      const refund = t !== '' && undo !== undefined && this.typedThisClear > 0;
-      const free = t !== '' && (undo !== undefined || wasUndo(result) || (typeof result.noChange === 'string' && result.noChange !== ''));
-      if (t !== '' && !free) this.typedThisClear++;
-      if (refund) this.typedThisClear = Math.max(0, this.typedThisClear - 1);
-      this.state.changesLeft = t === '' ? 0 : refund ? this.state.changesLeft + 1 : free ? this.state.changesLeft : Math.max(0, this.state.changesLeft - 1);
-      if (this.state.changesLeft > 0) {
-        this.setPhase('cleared');
-        this.ask(this.prompt()!);
-      } else {
-        this.progress = spendChanges(this.progress, this.typedThisClear);
-        this.typedThisClear = 0;
-        this.afterProgress();
+      this.edits = card.edits;
+      this.pins = card.pins;
+      this.boost = card.boost;
+      this.ledger = nextLedger(this.ledger, card.result.budget, this.ledger !== null, BUDGET_TOTAL * tuningMul(card.edits), card.result.replaced ?? []);
+      this.shown = { result: card.result, text: card.title, before: card.before, after: card.armed, tuning: tuningMul(card.edits) - tuningMul(card.edits - 1) };
+      this.typed = card.typed;
+      this.sim.setRecipe(card.armed);
+      this.state.recipe = this.sim.recipe;
+      this.progress = setGun(this.progress, gunTags(this.typed));
+    }
+    if (card.held !== undefined) this.heldBack = this.heldBack.filter((_, k) => k !== card.held);
+    this.state.prompts.push(card.title);
+    this.tally({ t: 'prompt', text: card.title, act: this.progress.act, first: false });
+    this.refreshMods();
+    if (!card.perk) {
+      this.deps.on?.onGun?.(this.sim.recipe);
+      this.showBudget('fresh');
+    }
+  }
+
+  /** Rerolls the open pick's cards (a free reroll, or scrap at a workshop's EXTRA PICK). */
+  rerollPick(): void {
+    const before = this.progress.scrap;
+    this.progressStep(() => rerollPickP(this.progress));
+    if (this.progress.scrap < before) this.tally({ t: 'scrap', delta: this.progress.scrap - before, held: this.progress.scrap });
+  }
+
+  /** Draws the open pick's cards (async: each is worked out on a copy of the gun) unless they are drawn already. */
+  private drawCards(): void {
+    const p = this.progress;
+    const k = p.pick;
+    if (p.phase !== 'pick' || !k) return;
+    const key = `${this.generation}:${p.act}:${k.step}:${k.source}:${k.draws}:${this.state.room}:${this.state.prompts.length}`;
+    if (key === this.cardsKey) return;
+    this.cardsKey = key;
+    this.cards = null;
+    const job = this.planCards().then((cards) => {
+      if (this.cardsKey === key) { this.cards = cards; this.deps.on?.onOffers?.(); }
+    });
+    this.cardsJob = job.catch(() => { if (this.cardsKey === key) this.cards = []; });
+  }
+
+  /** The cards for the open pick: per category in offerPlan's order, the first candidate that changes this gun. */
+  private async planCards(): Promise<PlannedCard[]> {
+    const p = this.progress;
+    const k = p.pick!;
+    const plan = offerPlan({
+      seed: p.seed, act: p.act, step: k.step, source: k.source, draws: k.draws, gun: this.typed, perks: p.perks, held: this.heldBack,
+    });
+    const want = pickCards(p);
+    const out: PlannedCard[] = [];
+    for (const cat of plan.order) {
+      if (out.length >= want) break;
+      let tries = 0;
+      for (const c of plan.candidates[cat]) {
+        if (tries++ >= TRIES_PER_CATEGORY) break;
+        const card = await this.planCard(c);
+        if (card) { out.push(card); break; }
       }
     }
-    this.showHud();
-    if (t !== '') this.showBudget('fresh');
-    return { ...result, recipe: this.sim.recipe };
+    return out;
+  }
+
+  /** One candidate worked out on a copy of the gun, or null when it would change nothing. */
+  private async planCard(c: PickCandidate): Promise<PlannedCard | null> {
+    if (c.cat === 'held') {
+      const h = c.held;
+      const tries: { edit?: string; gun?: (r: Recipe) => Recipe }[] = [];
+      if (h.count !== undefined) tries.push({ gun: (r) => ({ ...r, emitter: { ...r.emitter, count: Math.max(r.emitter.count, h.count!) } }) });
+      else if (h.extra !== undefined) tries.push({ gun: (r) => ({ ...r, emitter: { ...r.emitter, [h.extra!]: h.extra === 'hands' ? 2 : 1 } }) });
+      else tries.push({ edit: h.text }, { edit: `it also ${h.text}` });
+      for (const t of tries) {
+        const card = await this.planChange({ id: `held-${c.index}`, title: h.say, rule: h.text, cat: 'held', ...t }, false);
+        if (card) return { ...card, held: c.index };
+      }
+      return null;
+    }
+    return this.planChange(c.option, c.option.trade === true);
+  }
+
+  /** The gun after option `o` (read as an edit, or changed directly), armed through the edit path; null for no change. */
+  private async planChange(o: PickOption, trade: boolean): Promise<PlannedCard | null> {
+    const before = this.sim.recipe;
+    const base = { id: o.id, cat: o.cat, title: o.title, trade };
+    if (o.perk) {
+      return { ...base, rows: perkRows(o.perk, before, this.progress.health.maxPips, this.mods), result: plainResult(this.typed), typed: this.typed, armed: before, before,
+        pins: this.pins, boost: this.boost, edits: this.edits, perk: o.perk };
+    }
+    let result: InterpretResult;
+    if (o.edit !== undefined) {
+      result = await (this.deps.interpret ?? interpretText)(o.edit, this.typed, this.deps.interpretDeps);
+      if (typeof result.noChange === 'string' && result.noChange !== '') return null;
+    } else if (o.gun) {
+      const typed = normalize(o.gun(this.typed));
+      result = plainResult(typed, [{ text: o.title, start: 0, end: o.title.length, status: 'applied', became: o.title }]);
+    } else return null;
+    if (sameGun(result.recipe, this.typed)) return null;
+    const edits = this.edits + 1;
+    const first = this.armAt(result.recipe, edits, this.pins);
+    const pins = pinsAfter(this.pins, before, first, result.asked ?? []);
+    let boost = this.boost;
+    let armed = this.armAt(result.recipe, edits, pins, boost);
+    // A change never makes the gun feel weaker: what it added is not paid for out of the shot's punch or the
+    // effects it had (editBoost, effectBoost), and the hard floor keeps dps, burst and every kept effect.
+    const more = editBoost(before, armed);
+    const eff = effectBoost(before, armed);
+    if (more > 1 || Object.keys(eff).length > 0) {
+      const effects = { ...boost.effects };
+      for (const k of Object.keys(eff) as EffectKind[]) effects[k] = Math.min(EDIT_BOOST_MAX, (effects[k] ?? 1) * eff[k]!);
+      boost = { ...boost, damage: Math.min(EDIT_BOOST_MAX, boost.damage * more), effects };
+      armed = this.armAt(result.recipe, edits, pins, boost);
+    }
+    if (!trade) {
+      const typedNow = result.recipe;
+      ({ boost, recipe: armed } = floorBoost(before, boost, (b) => this.armAt(typedNow, edits, pins, b)));
+    }
+    const diff = withDps(normalize(before), normalize(armed), [...statDiff(before, armed), ...lostFlights(normalize(before), normalize(armed))]);
+    const rows = changeRows(diff, 4);
+    return { ...base, rows: rows.length > 0 ? rows : [{ text: `+ ${o.title}`, better: true }], result, typed: result.recipe, armed, before, pins, boost, edits };
   }
 
   // ------------------------------------------------------------ between rooms (the screens call these)
 
-  /** Takes perk `id` from the open draft. */
+  /** Takes perk `id` from the open draft (a cache's, an event's or a start bonus's). */
   pickPerk(id: string): void { this.progressStep(() => pickPerkP(this.progress, id), { t: 'perk', id }); }
   /** Rerolls the open draft (a free reroll). */
   reroll(): void { this.progressStep(() => rerollOffer(this.progress)); }
@@ -736,7 +906,7 @@ export class Run {
   chooseEvent(i: number): void { this.progressStep(() => chooseEventP(this.progress, i)); }
 
   private progressStep(f: () => RunProgress, ev?: TallyEvent): void {
-    if (this.state.phase !== 'between' && !(this.state.phase === 'building' && this.buildingFrom === 'cleared')) {
+    if (this.state.phase !== 'between') {
       throw new Error(`not between rooms (phase ${this.state.phase})`);
     }
     const before = this.progress;
@@ -759,6 +929,7 @@ export class Run {
     if (ph === 'room' || ph === 'boss') { this.enterCombat(true); return; }
     if (ph === 'won') { this.win(); return; }
     this.setPhase('between');
+    if (ph === 'pick') this.drawCards();
   }
 
   // ------------------------------------------------------------ in a room
@@ -1056,7 +1227,7 @@ export class Run {
   private fresh(seed: number, startedAt: number): RunState {
     return {
       phase: 'typing', room: 0, act: 1, step: 0, kind: 'fight', prompts: [], recipe: normalize(STARTER), kills: 0, startedAt, fightS: 0, seed,
-      score: 0, combo: 0, comboS: 0, bestCombo: 0, modifiers: [], boss: null, objective: null, changesLeft: 0,
+      score: 0, combo: 0, comboS: 0, bestCombo: 0, modifiers: [], boss: null, objective: null,
     };
   }
 
@@ -1164,7 +1335,7 @@ export class Run {
       path.push(node.id);
       if (i < STEPS_PER_ACT - 1) node = nodeById(map, node.next[0]!)!;
     }
-    let p: RunProgress = { ...base, act, map, path, phase: 'map', node: null, draft: null, workshop: null, cache: null };
+    let p: RunProgress = { ...base, act, map, path, phase: 'map', node: null, draft: null, pick: null, workshop: null, cache: null };
     if (type === 'boss') {
       p = enterBossP(p);
     } else {
@@ -1457,7 +1628,6 @@ export class Run {
   }
 
   private clear(): void {
-    const kind = this.state.kind;
     // Leftover orbs and shells go, drops still on the floor are taken (the next room is a new sim).
     this.state.score += PICKUP_POINTS * endFight(this.sim);
     clearCompanions(this.sim);
@@ -1487,22 +1657,10 @@ export class Run {
     this.tally({ t: 'nodeDone', act: this.state.act });
     this.tally({ t: 'roomClear', seconds: this.fightSeconds() || this.state.fightS });
     this.hooks.fire('roomClear', this.sim, []);
-    // Act III's boss ends the run: no change to type and no draft for a run that is over.
-    if (kind === 'boss' && this.progress.act === 3 && this.progress.phase === 'draft') {
-      this.progress = skipDraft(this.progress);
-      if (this.progress.phase === 'won') { this.showLabel(); this.win(); return; }
-    }
-    this.state.changesLeft = changesAllowed(this.progress);
-    this.typedThisClear = 0;
+    // A PICK A CHANGE opens (act III's boss: the run is won, clearRoom says so).
     this.showLabel();
-    if (this.state.changesLeft > 0) {
-      this.setPhase('cleared');
-      this.showBanner();
-      this.ask(this.prompt()!);
-    } else {
-      this.afterProgress();
-      this.showHud();
-    }
+    this.afterProgress();
+    this.showHud();
   }
 
   /**
@@ -1569,8 +1727,6 @@ export class Run {
     const { phase, act, step } = this.state;
     if (phase === 'dead') return deathNotice(act, step);
     if (phase === 'won') return 'VICTORY';
-    // The room-cleared prompt stays out of the way: the text box asks, the banner is one short line.
-    if (phase === 'cleared' || (phase === 'building' && this.buildingFrom === 'cleared')) return 'ROOM CLEAR';
     return null;
   }
 
@@ -1598,7 +1754,7 @@ export class Run {
   private showEnemies(): void {
     if (!this.active) return;
     const phase = this.state.phase;
-    const n = phase === 'fighting' || phase === 'cleared' ? this.enemiesLeft() : null;
+    const n = phase === 'fighting' ? this.enemiesLeft() : null;
     if (n === this.shownEnemies) return;
     this.shownEnemies = n;
     this.deps.hud.setEnemies(n);

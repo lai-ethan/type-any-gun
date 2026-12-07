@@ -73,10 +73,11 @@ export function makeSim(layout: Layout, seed: number): Sim {
  * picks a map node (the first of `prefer` on offer, else the first choice; the boss
  * when it is next) until the run is in a room again.
  */
-export function toNextRoom(run: Run, prefer: readonly string[] = ['fight', 'elite', 'challenge']): void {
+export async function toNextRoom(run: Run, prefer: readonly string[] = ['fight', 'elite', 'challenge']): Promise<void> {
   for (let i = 0; i < 20 && run.state.phase === 'between'; i++) {
     const p = run.progress;
     switch (p.phase) {
+      case 'pick': await run.offersReady(); run.pick(0); break;
       case 'draft': run.pickPerk(p.draft!.offers[0]!); break;
       case 'workshop': run.leaveWorkshop(); break;
       case 'rest': run.rest('heal'); break;

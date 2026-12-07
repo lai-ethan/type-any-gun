@@ -120,7 +120,7 @@ describe('the rest and the workshop', () => {
     expect(hurt.primary).toBe('heal');
   });
 
-  it('the workshop lists what you can buy first, says it spends scrap, and names the extra gun change', () => {
+  it('the workshop lists what you can buy first, says it spends scrap, and names the extra pick', () => {
     const v = workshopView(shopRun(60))!;
     expect(v.sub).toMatch(/scrap/i);
     const perks = v.items.filter((i) => i.buy.t === 'perk');
@@ -129,7 +129,7 @@ describe('the rest and the workshop', () => {
       const firstClosed = group.findIndex((i) => i.why !== null);
       if (firstClosed >= 0) expect(group.slice(firstClosed).every((i) => i.why !== null)).toBe(true);
     }
-    expect(v.items.find((i) => i.key === 'change')!.label).toBe('Gun change');
+    expect(v.items.find((i) => i.key === 'change')!.label).toBe('EXTRA PICK');
   });
 });
 
@@ -164,8 +164,8 @@ describe('one word for each thing', () => {
     for (const t of TUTORIAL) expect(t.text.length, t.step).toBeLessThanOrEqual(60);
   });
 
-  it('How to play says what a perk, scrap, health and a gun change are', () => {
+  it('How to play says what a perk, scrap, health and a pick are', () => {
     const terms = HOW_TO_PLAY.map((h) => h.term);
-    for (const t of ['PERK', 'SCRAP', 'HEALTH', 'CHANGE', 'GUN']) expect(terms).toContain(t);
+    for (const t of ['PERK', 'SCRAP', 'HEALTH', 'PICK', 'GUN']) expect(terms).toContain(t);
   });
 });

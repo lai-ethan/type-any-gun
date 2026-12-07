@@ -4,7 +4,7 @@ import { LOCKER_SIZE, MAX_PINNED, gunKey, recordGun, setPinned, type GunResult, 
 
 describe('tutorial', () => {
   it('teaches in the planned order', () => {
-    expect(TUTORIAL.filter((s) => !s.optional).map((s) => s.step)).toEqual(['move', 'typeGun', 'clear', 'change', 'perk', 'map']);
+    expect(TUTORIAL.filter((s) => !s.optional).map((s) => s.step)).toEqual(['move', 'typeGun', 'clear', 'pick', 'map']);
     for (const s of TUTORIAL) expect(s.text.length).toBeLessThanOrEqual(60);
   });
 
@@ -12,10 +12,10 @@ describe('tutorial', () => {
     let done = new Set<string>();
     expect(currentPrompt(done, 'intro')!.step).toBe('move');
     expect(currentPrompt(done, 'typingGun')).toBeNull();
-    expect(currentPrompt(done, 'draft')).toBeNull();
+    expect(currentPrompt(done, 'pick')).toBeNull();
     const flow: [TutorialEvent, Parameters<typeof currentPrompt>[1], string | null][] = [
-      ['moved', 'typingGun', 'typeGun'], ['gunBuilt', 'fighting', 'clear'], ['roomCleared', 'typingChange', 'change'],
-      ['changeTyped', 'draft', 'perk'], ['perkTaken', 'map', 'map'], ['nodeChosen', 'map', null],
+      ['moved', 'typingGun', 'typeGun'], ['gunBuilt', 'fighting', 'clear'], ['roomCleared', 'pick', 'pick'],
+      ['picked', 'map', 'map'], ['nodeChosen', 'map', null],
     ];
     for (const [ev, ctx, want] of flow) {
       done = completeTutorial(done, ev);
@@ -27,10 +27,10 @@ describe('tutorial', () => {
   });
 
   it('out-of-order actions count; finishing is not required for optional steps', () => {
-    const done = completeTutorial(new Set(['move', 'typeGun', 'clear']), 'perkTaken');
-    expect(done.has('perk')).toBe(true);
-    expect(currentPrompt(done, 'typingChange')!.step).toBe('change');
-    expect(currentPrompt(done, 'draft')).toBeNull();
+    const done = completeTutorial(new Set(['move', 'typeGun']), 'picked');
+    expect(done.has('pick')).toBe(true);
+    expect(currentPrompt(done, 'fighting')!.step).toBe('clear');
+    expect(currentPrompt(done, 'map')).toBeNull();
     expect(tutorialFinished(done)).toBe(false);
   });
 });

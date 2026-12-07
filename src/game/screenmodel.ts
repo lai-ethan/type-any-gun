@@ -1,5 +1,5 @@
 // What the between-run and between-room screens show, as plain data (screens.ts
-// draws it): the hangar, the act map, the perk draft, the workshop, the rest, the
+// draws it): the hangar, PICK A CHANGE's tags, the act map, a perk draft, the workshop, the rest, the
 // cache, the pause panel's perk line and the run-end sequence. Pure: everything
 // comes from the save, the run's progress and the career's report.
 
@@ -41,13 +41,13 @@ export function whereLine(p: Pick<RunProgress, 'act' | 'phase' | 'node' | 'path'
  */
 export const HOW_TO_PLAY: readonly { term: string; text: string }[] = [
   { term: 'RUN', text: '3 acts · 5 rooms + a boss each · 0 health ends it' },
-  { term: 'GUN', text: 'Type any gun · Enter builds it' },
-  { term: 'CHANGE', text: '1 free change after each fight · empty keeps the gun' },
-  { term: 'PERK', text: 'Bonus for this run · pick 1 of 3 after a fight' },
+  { term: 'GUN', text: 'Type any gun once · one big idea now · the rest LATER' },
+  { term: 'PICK', text: 'Pick 1 of 3 changes after each fight' },
+  { term: 'PERK', text: 'Bonus for this run · caches, events, the Workshop' },
   { term: 'HEALTH', text: 'Bars bottom left · heal at rests, the Workshop, pickups' },
   { term: 'SCRAP', text: 'Money · earn in fights · spend at the Workshop' },
   { term: 'MAP', text: 'Pick a glowing room' },
-  { term: 'UPGRADE ROOM', text: 'Big words fill the gun · when low, a change weakens a stat' },
+  { term: 'UPGRADE ROOM', text: 'Big words fill the gun · a pick never weakens it' },
 ];
 
 /** The controls, as shown in the first fight and on the pause screen. */
@@ -61,11 +61,12 @@ export const FIGHT_CONTROLS: readonly [string, string][] = [
   ['Click', 'shoot'], ['R', 'reload'], ['Right click', 'zoom'], ['Shift', 'dash'], ['C', 'crouch'], ['Esc', 'pause'],
 ];
 
-export type HintKey = 'map' | 'draft' | 'workshop' | 'event' | 'cache' | 'rest' | 'hangar';
+export type HintKey = 'map' | 'pick' | 'draft' | 'workshop' | 'event' | 'cache' | 'rest' | 'hangar';
 /** One line of "what this is", shown the first time each screen appears (dismissible, remembered in the save). */
 export const SCREEN_HINTS: Readonly<Record<HintKey, string>> = {
   map: 'Pick the next room · boss after room 5',
-  draft: 'Free after every fight',
+  pick: 'After every fight · 1 of 3',
+  draft: 'Bonus for this run',
   workshop: 'Buy any, or none',
   event: 'Take one, or walk away free',
   cache: 'Free scrap, maybe a perk',
@@ -259,8 +260,11 @@ export interface DraftView {
 export const DRAFT_SUB = 'Bonus for this run';
 export function draftView(p: RunProgress): DraftView | null {
   if (!p.draft) return null;
-  // The floor holds for the first offer only (draft.ts), so the header says "one".
-  const floor = p.draftFloor === 'rare' ? ' · 1 rare+' : p.draftFloor === 'epic' ? ' · 1 epic+' : p.draftFloor === 'legendary' ? ' · 1 legendary' : '';
+  // The floor holds for the first offer only (draft.ts), so the header says "one", and only when an offer
+  // really is that rare (a locked pool may have none left).
+  const rank = { common: 0, rare: 1, epic: 2, legendary: 3 } as const;
+  const met = p.draftFloor !== null && p.draft.offers.some((id) => rank[PERK_BY_ID.get(id)?.rarity ?? 'common'] >= rank[p.draftFloor!]);
+  const floor = !met ? '' : p.draftFloor === 'rare' ? ' · 1 rare+' : p.draftFloor === 'epic' ? ' · 1 epic+' : p.draftFloor === 'legendary' ? ' · 1 legendary' : '';
   return {
     header: `Pick a perk${floor}`, cards: p.draft.offers.map((id) => perkCard(id, p.perks)), rerolls: p.rerolls,
     skipScrap: Math.round(EMPTY_DRAFT_SCRAP / 2), sub: DRAFT_SUB, where: whereLine(p),
@@ -277,8 +281,8 @@ export interface WorkshopView {
   where: string;
 }
 export const WORKSHOP_SUB = 'Spend scrap';
-/** The Workshop's extra change, said where it is sold: what it buys and when it is typed. */
-export const CHANGE_BLURB = '+1 CHANGE AFTER NEXT FIGHT';
+/** The Workshop's extra pick, said where it is sold. */
+export const CHANGE_BLURB = 'PICK 1 OF 3 NOW';
 export function workshopView(p: RunProgress): WorkshopView | null {
   const w = p.workshop;
   if (!w) return null;
@@ -292,7 +296,7 @@ export function workshopView(p: RunProgress): WorkshopView | null {
   const services: ShopItem[] = [
     item('heal', { t: 'heal' }, 'Heal', `+1 HEALTH · ${w.healsLeft} LEFT`),
     item('maxPip', { t: 'maxPip' }, 'Max health', '+1 MAX HEALTH'),
-    item('change', { t: 'change' }, 'Gun change', CHANGE_BLURB),
+    item('change', { t: 'change' }, 'EXTRA PICK', CHANGE_BLURB),
     item('reroll', { t: 'reroll' }, 'New perks', 'SWAP THE PERKS ON SALE'),
   ];
   // What can be bought now comes first (each group keeps its order).

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  bossNext, buy, changesAllowed, chooseEvent, chooseNode, openEvent, clearRoom, die, earn, enterBoss, leaveCache, leaveWorkshop, mapChoices, pickPerk, rerollOffer, restAt,
-  roomSetup, setGun, setPips, skipDraft, spendChanges, startRun, type RunProgress,
+  bossNext, buy, chooseEvent, pickTaken, rerollPick, pickRerollPrice, chooseNode, openEvent, clearRoom, die, earn, enterBoss, leaveCache, leaveWorkshop, mapChoices, pickPerk, rerollOffer, restAt,
+  roomSetup, setGun, setPips, skipDraft, startRun, type RunProgress,
 } from '../../../src/game/progress/runstate';
 import { STEPS_PER_ACT, actBudget, scalingRoom } from '../../../src/game/progress/acts';
 import { makeRng } from '../../../src/game/progress/rng';
@@ -35,6 +35,7 @@ function play(seed: number, choiceSeed: number, opts: Parameters<typeof startRun
         p = clearRoom(p, { clean: false, objectiveWon: s.objective !== null });
         break;
       }
+      case 'pick': log.push(`card ${p.pick!.source} ${p.pick!.draws}`); p = pickTaken(p); break;
       case 'draft': log.push(`offer ${p.draft!.offers.join(',')}`); p = pickPerk(p, p.draft!.offers[0]!); break;
       case 'cache': log.push(`cache ${p.cache!.scrap}`); p = leaveCache(p); break;
       case 'event': log.push(`event ${p.event}`); p = chooseEvent(p, openEvent(p)!.options.length - 1); break;
@@ -80,13 +81,14 @@ describe('run progress', () => {
     expect(roomSetup(chooseNode(strong, mapChoices(strong)[0]!.id)).budget).toBeCloseTo(actBudget(1, 0) * 1.08, 9);
   });
 
-  it('clearing pays scrap and opens a draft; elite drafts start rare', () => {
+  it('clearing pays scrap and opens PICK A CHANGE (no perk draft); an elite clear is an elite pick', () => {
     let p = startRun({ seed: 11 });
     p = chooseNode(p, mapChoices(p)[0]!.id);
     p = clearRoom(p, { clean: true });
     expect(p.scrap).toBeGreaterThan(0);
-    expect(p.phase).toBe('draft');
-    expect(p.draft!.offers.length).toBe(3);
+    expect(p.phase).toBe('pick');
+    expect(p.draft).toBeNull();
+    expect(p.pick).toEqual({ source: 'room', step: 0, draws: 0, left: 1 });
     // Find an elite somewhere in some seed and check the floor.
     for (let s = 0; s < 200; s++) {
       let q = startRun({ seed: s });
@@ -99,11 +101,11 @@ describe('run progress', () => {
         path.push(pick.type);
         if (pick.type === 'elite') {
           q = clearRoom(q, { clean: true });
-          expect(['rare', 'epic', 'legendary']).toContain(PERK_BY_ID.get(q.draft!.offers[0]!)!.rarity);
+          expect(q.pick!.source).toBe('elite');
           return;
         }
         q = clearRoom(q, { clean: true });
-        q = pickPerk(q, q.draft!.offers[0]!);
+        q = pickTaken(q);
       }
     }
     throw new Error('no elite found in 200 seeds');
@@ -113,7 +115,7 @@ describe('run progress', () => {
     let p = startRun({ seed: 3 });
     p = chooseNode(p, mapChoices(p)[0]!.id);
     p = clearRoom(p, { clean: true });
-    const forced = { ...p, draft: { offers: ['spare-plating', 'tailwind', 'haggler'], pity: 0 } };
+    const forced: RunProgress = { ...p, phase: 'draft', pick: null, draft: { offers: ['spare-plating', 'tailwind', 'haggler'], pity: 0 } };
     const q = pickPerk(forced, 'spare-plating');
     expect(q.mods.maxPips).toBe(6);
     expect(q.health.maxPips).toBe(6);
@@ -122,10 +124,22 @@ describe('run progress', () => {
     expect(() => pickPerk(forced, 'bulwark')).toThrow();
   });
 
-  it('rerolls spend free rerolls and change the offer; skip pays a little', () => {
+  it('a pick reroll spends a free reroll (or scrap at a workshop\'s EXTRA PICK) and draws again', () => {
     let p = startRun({ seed: 3, startBonus: null });
     p = chooseNode(p, mapChoices(p)[0]!.id);
     p = clearRoom(p, { clean: true });
+    expect(pickRerollPrice(p)).toBeNull();
+    expect(() => rerollPick(p)).toThrow(/no rerolls/);
+    const r = rerollPick({ ...p, rerolls: 1 });
+    expect(r.rerolls).toBe(0);
+    expect(r.pick!.draws).toBe(1);
+  });
+
+  it('draft rerolls spend free rerolls and change the offer; skip pays a little', () => {
+    let p = startRun({ seed: 3, startBonus: null });
+    p = chooseNode(p, mapChoices(p)[0]!.id);
+    p = clearRoom(p, { clean: true });
+    p = { ...p, phase: 'draft', pick: null, draft: { offers: ['spare-plating', 'tailwind', 'haggler'], pity: 0 } };
     expect(() => rerollOffer(p)).toThrow(/no rerolls/);
     const rich = { ...p, rerolls: 1 };
     const r = rerollOffer(rich);
@@ -136,23 +150,27 @@ describe('run progress', () => {
     expect(skipped.phase).toBe('map');
   });
 
-  it('start bonuses: scrap, a free draft, change tokens', () => {
+  it('start bonuses: scrap, a free draft, an extra pick', () => {
     expect(startRun({ seed: 1, startBonus: 'nest-egg' }).scrap).toBe(40);
     const d = startRun({ seed: 1, startBonus: 'rare-find' });
     expect(d.phase).toBe('draft');
     expect(PERK_BY_ID.get(d.draft!.offers[0]!)!.rarity).not.toBe('common');
     expect(pickPerk(d, d.draft!.offers[0]!).phase).toBe('map');
-    const w = startRun({ seed: 1, startBonus: 'spare-words' });
-    expect(changesAllowed(w)).toBe(2);
-    expect(spendChanges(w, 1).changeTokens).toBe(1);
-    expect(spendChanges(w, 2).changeTokens).toBe(0);
+    let w = startRun({ seed: 1, startBonus: 'spare-words' });
+    expect(w.extraPicks).toBe(1);
+    w = clearRoom(chooseNode(w, mapChoices(w)[0]!.id), { clean: true });
+    expect(w.pick!.left).toBe(2);
+    expect(w.extraPicks).toBe(0);
+    w = pickTaken(w);
+    expect(w.phase).toBe('pick');
+    expect(pickTaken(w).phase).toBe('map');
   });
 
   it('workshop buys cost scrap and do what they say', () => {
     for (let s = 0; s < 300; s++) {
       let p = startRun({ seed: s });
       const ws = mapChoices(p).find((n) => n.type === 'workshop');
-      if (!ws) { p = chooseNode(p, mapChoices(p)[0]!.id); p = clearRoom(p, { clean: true }); p = pickPerk(p, p.draft!.offers[0]!); }
+      if (!ws) { p = chooseNode(p, mapChoices(p)[0]!.id); p = clearRoom(p, { clean: true }); p = pickTaken(p); }
       const w2 = mapChoices(p).find((n) => n.type === 'workshop');
       if (!w2) continue;
       p = { ...chooseNode(p, w2.id), scrap: 500, health: { pips: 3, maxPips: 5, patches: 0 } };
@@ -160,7 +178,14 @@ describe('run progress', () => {
       const healed = buy(p, { t: 'heal' });
       expect(healed.health.pips).toBe(4);
       expect(healed.scrap).toBe(500 - prices.heal);
-      expect(buy(p, { t: 'change' }).changeTokens).toBe(1);
+      // EXTRA PICK: a pick now, then back to the workshop; its cards reroll for the workshop's price.
+      const extra = buy(p, { t: 'change' });
+      expect(extra.phase).toBe('pick');
+      expect(extra.pick!.source).toBe('workshop');
+      expect(extra.scrap).toBe(500 - prices.change);
+      expect(pickRerollPrice({ ...extra, rerolls: 0 })).toBe(prices.reroll);
+      expect(rerollPick({ ...extra, rerolls: 0 }).scrap).toBe(500 - prices.change - prices.reroll);
+      expect(pickTaken(extra).phase).toBe('workshop');
       expect(buy(p, { t: 'maxPip' }).health).toEqual({ pips: 4, maxPips: 6, patches: 0 });
       const id = p.workshop!.shelf[0]!;
       const bought = buy(p, { t: 'perk', id, rarity: PERK_BY_ID.get(id)!.rarity });
@@ -205,7 +230,7 @@ describe('run progress', () => {
     for (let s = 0; s < 100 && !seen; s++) {
       let p = setGun(startRun({ seed: s }), gun);
       p = chooseNode(p, mapChoices(p)[0]!.id);
-      p = clearRoom(p, { clean: true });
+      p = leaveCache({ ...p, phase: 'cache', cache: { scrap: 0, perkFloor: 'common' } });
       if (p.draft!.offers.some((id) => PERK_BY_ID.get(id)!.requiresGun)) seen = true;
     }
     expect(seen).toBe(true);
@@ -227,8 +252,8 @@ describe('max pips from a Rest survive a later perk', () => {
     expect(p.health.maxPips).toBe(6);
     p = rs.chooseNode(p, rs.mapChoices(p)[0]!.id);
     p = rs.clearRoom(p, { clean: true });
-    expect(p.phase).toBe('draft');
-    p = rs.pickPerk(p, p.draft!.offers[0]!);
+    expect(p.phase).toBe('pick');
+    p = rs.grantPerk(rs.pickTaken(p), 'tailwind');
     expect(p.health.maxPips).toBeGreaterThanOrEqual(6);
   });
 });

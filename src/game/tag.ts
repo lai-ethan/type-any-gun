@@ -46,7 +46,10 @@ export interface DebugInput {
 export interface Tag {
   /** The active sim: the run's current room, or the range. */
   readonly sim: Sim;
-  /** Answers whatever is being asked: the run's first gun or change (a dead run restarts first), or a range prompt. */
+  /**
+   * Answers whatever is being asked: the run's start gun (a dead run restarts first; the only typing in a run:
+   * after each clear the run offers PICK A CHANGE, see state().offers and debug.pick), or a range prompt.
+   */
   typeGun(text: string): Promise<InterpretResult>;
   /**
    * room 0 and mode 'range' in the range; enemies = left in the run's room (alive + still to arrive).
@@ -57,8 +60,14 @@ export interface Tag {
     score: number; combo: number; bestCombo: number; modifiers: string[];
     /** The progression: act 1–3, step 0–4 (5 = the boss), the node being played (null on a screen), scrap, perks (id → stacks), pilot level. */
     act: number; step: number; node: string | null; scrap: number; perks: Record<string, number>; level: number;
-    /** The screen up ('hangar', 'map', 'draft', 'workshop', 'rest', 'cache', 'pause', 'end', or ''). */
+    /** The screen up ('hangar', 'pick', 'map', 'draft', 'workshop', 'rest', 'cache', 'event', 'pause', 'end', or ''). */
     screen: string;
+    /**
+     * The open PICK A CHANGE's cards (title, small tag, before → after rows), null while they are drawn or when
+     * no pick is open. `held`: ideas typed at the start and held back (said "LATER · …"), in typed order.
+     */
+    offers: { title: string; tag: string; rows: string[] }[] | null;
+    held: string[];
   };
   /** For automated checks; no effect unless called. */
   debug: {
@@ -112,6 +121,8 @@ export interface Tag {
     };
     /** Gives XP / a pilot level / a chip (to the save, written) and scrap / a perk (to the run in progress). */
     grant(g: Grant): void;
+    /** Takes card `i` (0-based) of the open PICK A CHANGE; resolves once its cards are drawn and it is taken. */
+    pick(i: number): Promise<void>;
     /** Jumps the run to a node of `type` in the current act (a combat room starts; a cache, workshop or rest opens its screen); a challenge takes `objective`. */
     node(type: NodeType, step?: number, objective?: string): void;
     /** Starts act `act`'s boss now (keeps the gun and pips). */

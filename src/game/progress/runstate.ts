@@ -8,9 +8,9 @@
 // offers whatever the player picks.
 //
 // Flow inside an act:
-//   map → (fight | elite | challenge) room → [run.ts: type change(s)] → draft → map
-//   map → cache (scrap, maybe a draft) → map;  map → workshop → map;  map → rest → map
-//   after step 4: boss room → [change] → draft (epic floor) → next act's map (or won after act 3)
+//   map → (fight | elite | challenge) room → pick (PICK A CHANGE, run.ts and picks.ts) → map
+//   map → cache (scrap, maybe a perk draft) → map;  map → workshop (EXTRA PICK opens a pick) → map;  map → rest → map
+//   after step 4: boss room → pick → next act's map (or won straight away after act 3's boss)
 //
 // Pure.
 
@@ -30,7 +30,21 @@ import { dailySpec } from './daily';
 import { CURSES, addCurse, tickCurses, type ActiveCurse } from './curses';
 import { EVENT_BY_ID, eventScrap, optionBlocked, rollEvent, type GameEvent } from './events';
 
-export type ProgressPhase = 'map' | 'room' | 'boss' | 'draft' | 'cache' | 'workshop' | 'rest' | 'event' | 'won' | 'dead';
+export type ProgressPhase = 'map' | 'room' | 'boss' | 'pick' | 'draft' | 'cache' | 'workshop' | 'rest' | 'event' | 'won' | 'dead';
+
+/** Where an open PICK A CHANGE came from: a cleared room (its kind), or an EXTRA PICK bought at a workshop. */
+export type PickSource = 'room' | 'elite' | 'boss' | 'workshop';
+
+/** An open PICK A CHANGE (run.ts draws its cards from the seed, the act, `step`, `source` and `draws`). */
+export interface OpenPick {
+  source: PickSource;
+  /** The map step it belongs to (STEPS_PER_ACT at the boss). */
+  step: number;
+  /** Offers drawn for it so far (a reroll draws again); also counts the picks taken at this clear. */
+  draws: number;
+  /** Picks still to take here, this one included. */
+  left: number;
+}
 
 export interface RunProgress {
   seed: number;
@@ -56,8 +70,10 @@ export interface RunProgress {
   pity: number;
   /** Free rerolls left (RunMods.draftRerolls at the start; perks add more). */
   rerolls: number;
-  /** Extra gun changes bought or granted, to spend at any clear. */
-  changeTokens: number;
+  /** Extra picks granted (a start bonus, an event), taken at the next clear. */
+  extraPicks: number;
+  /** The open PICK A CHANGE, while phase is 'pick'. */
+  pick: OpenPick | null;
   draft: Draft | null;
   /** Draws so far for the current draft (rerolls). */
   draftDraws: number;
@@ -122,7 +138,7 @@ export function startRun(s: RunStart): RunProgress {
     ...base, tier: s.tier ?? 0, daily: s.daily ?? null, act: 1, map: mapFor(base, 1), path: [], phase: 'map', node: null,
     chips, startBonus: s.startBonus ?? null, overclocked: !!s.overclocked, twist, perks: {}, mods,
     health: { pips: mods.maxPips, maxPips: mods.maxPips, patches: 0 }, scrap: Math.round(mods.startScrap), pity: 0,
-    rerolls: Math.round(mods.draftRerolls), changeTokens: bonus?.changeTokens ?? 0, draft: null, draftDraws: 0, draftFloor: null,
+    rerolls: Math.round(mods.draftRerolls), extraPicks: bonus?.extraPicks ?? 0, pick: null, draft: null, draftDraws: 0, draftFloor: null,
     workshop: null, workshops: 0, cache: null, gun: undefined, pools: [...(s.pools ?? ['base'])],
     event: null, eventsSeen: [], eventResult: null, curses: [],
   };
@@ -213,7 +229,7 @@ export function setPips(p: RunProgress, pips: number): RunProgress {
 
 export interface ClearResult { clean: boolean; objectiveWon?: boolean }
 
-/** The room (or boss) is cleared: pay out, heal, open the draft. */
+/** The room (or boss) is cleared: pay out, heal, open a PICK A CHANGE (act III's boss: the run is won). */
 export function clearRoom(p: RunProgress, r: ClearResult): RunProgress {
   if (p.phase !== 'room' && p.phase !== 'boss') throw new Error(`no room to clear (${p.phase})`);
   const boss = p.phase === 'boss';
@@ -225,7 +241,44 @@ export function clearRoom(p: RunProgress, r: ClearResult): RunProgress {
   const curses = tickCurses(p.curses);
   const cleared: RunProgress = { ...p, scrap, health, curses };
   const q: RunProgress = p.curses.length === 0 ? cleared : refold(cleared, p.perks);
-  return openDraft(q, boss ? 'epic' : node === 'elite' ? 'rare' : null, boss ? 'boss' : 'room');
+  if (boss && p.act === 3) return { ...q, phase: 'won', node: null };
+  const left = Math.max(1, Math.round(p.mods.picksPerClear)) + p.extraPicks;
+  const source: PickSource = boss ? 'boss' : node === 'elite' ? 'elite' : 'room';
+  return { ...q, extraPicks: 0, phase: 'pick', pick: { source, step: boss ? STEPS_PER_ACT : p.node!.step, draws: 0, left } };
+}
+
+/** Cards a pick shows: 3 (4 with a chip or perk that adds a choice). */
+export const pickCards = (p: RunProgress): number => Math.max(3, Math.min(4, Math.round(p.mods.draftChoices)));
+
+/**
+ * Rerolls the open pick's cards: a free reroll when one is left, else (at a workshop's EXTRA PICK) for the
+ * workshop's reroll price. Throws when it cannot.
+ */
+export function rerollPick(p: RunProgress): RunProgress {
+  if (p.phase !== 'pick' || !p.pick) throw new Error('no pick open');
+  const next = { ...p.pick, draws: p.pick.draws + 1 };
+  if (p.rerolls > 0) return { ...p, pick: next, rerolls: p.rerolls - 1 };
+  const cost = pickRerollPrice(p);
+  if (cost === null) throw new Error('no rerolls left');
+  if (p.scrap < cost) throw new Error('not enough scrap');
+  return { ...p, pick: next, scrap: p.scrap - cost, workshop: { ...p.workshop!, rerolls: p.workshop!.rerolls + 1 } };
+}
+
+/** What a reroll of the open pick costs in scrap: 0 with a free reroll, the workshop's price at an EXTRA PICK, else null (none). */
+export function pickRerollPrice(p: RunProgress): number | null {
+  if (p.phase !== 'pick' || !p.pick) return null;
+  if (p.rerolls > 0) return 0;
+  if (p.pick.source === 'workshop' && p.workshop) return priceOf(p.workshop, { t: 'reroll' });
+  return null;
+}
+
+/** A card was taken (run.ts applied it): the next pick of this clear, or on (the map, the workshop, the next act). */
+export function pickTaken(p: RunProgress): RunProgress {
+  if (p.phase !== 'pick' || !p.pick) throw new Error('no pick open');
+  const k = p.pick;
+  if (k.left > 1) return { ...p, pick: { ...k, left: k.left - 1, draws: k.draws + 1 } };
+  if (k.source === 'workshop') return { ...p, phase: 'workshop', pick: null };
+  return afterDraft({ ...p, pick: null });
 }
 
 function openDraft(p: RunProgress, floor: Rarity | null, tag: string): RunProgress {
@@ -310,7 +363,11 @@ export function buy(p: RunProgress, b: WorkshopBuy): RunProgress {
   switch (b.t) {
     case 'heal': return { ...q, health: { ...q.health, pips: Math.min(q.health.maxPips, q.health.pips + 1) }, workshop: { ...w, healsLeft: w.healsLeft - 1 } };
     case 'maxPip': return { ...q, health: rest(q.health, 'fortify', q.mods), workshop: { ...w, maxPipLeft: w.maxPipLeft - 1 } };
-    case 'change': return { ...q, changeTokens: q.changeTokens + 1 };
+    // EXTRA PICK: a PICK A CHANGE now; back to the workshop after it.
+    case 'change': {
+      const n = w.picks ?? 0;
+      return { ...q, phase: 'pick', workshop: { ...w, picks: n + 1 }, pick: { source: 'workshop', step: p.node?.step ?? 0, draws: 50 * n, left: 1 } };
+    }
     case 'reroll': {
       const rng = subRng(p.seed, 'workshop-reroll', p.act, p.node?.step ?? 0, w.rerolls);
       const shelf = openWorkshop(rng, p.act, { ...draftCtx(p), avoid: w.shelf }, p.mods.priceMul).shelf;
@@ -328,16 +385,6 @@ export function leaveWorkshop(p: RunProgress): RunProgress {
   return { ...p, phase: 'map', node: null, workshop: null };
 }
 
-/** Gun changes the player may type at this clear: RunMods.extraChanges plus any tokens. */
-export function changesAllowed(p: RunProgress): number {
-  return Math.max(0, Math.round(p.mods.extraChanges)) + p.changeTokens;
-}
-
-/** Spends `n` changes at a clear: tokens go only past the per-room allowance. */
-export function spendChanges(p: RunProgress, n: number): RunProgress {
-  const over = Math.max(0, n - Math.round(p.mods.extraChanges));
-  return { ...p, changeTokens: Math.max(0, p.changeTokens - over) };
-}
 
 /** The open event (events.ts), or null. */
 export function openEvent(p: RunProgress): GameEvent | null {
@@ -354,7 +401,7 @@ export function eventBlocked(p: RunProgress, i: number): string | null {
 
 /**
  * Takes option `i` of the open event: pays its cost (pips, scrap, a curse), then its gain
- * (scrap, heal, max pip, a change token, rerolls, a bet decided by the seed, or a perk draft).
+ * (scrap, heal, max pip, an extra pick, rerolls, a bet decided by the seed, or a perk draft).
  * Back to the map, or into the draft. Throws when the option is blocked.
  */
 export function chooseEvent(p: RunProgress, i: number): RunProgress {
@@ -382,14 +429,14 @@ export function chooseEvent(p: RunProgress, i: number): RunProgress {
   if (g.heal) { health = { ...health, pips: Math.min(health.maxPips, health.pips + g.heal) }; said.push(`+${g.heal} health`); }
   if (g.healFull) { health = { ...health, pips: health.maxPips }; said.push('healed to full'); }
   if (g.maxPip) { for (let k = 0; k < g.maxPip; k++) health = rest(health, 'fortify', p.mods); said.push(`+${g.maxPip} max health`); }
-  if (g.changeTokens) said.push(`+${g.changeTokens} gun change`);
+  if (g.extraPicks) said.push(`+${g.extraPicks} pick`);
   if (g.rerolls) said.push(`+${g.rerolls} rerolls`);
   if (g.draft) said.push(g.draft === 'common' ? 'a perk' : `a ${g.draft}+ perk`);
   const result = i === ev.options.length - 1 && !o.cost.pips && !o.cost.scrap && !o.cost.curse && Object.keys(g).length === 0
     ? 'You walk away' : said.join(', ');
   let q: RunProgress = {
     ...p, health, scrap: Math.max(0, scrap), curses, event: null, eventResult: `${ev.title}: ${result}`,
-    changeTokens: p.changeTokens + (g.changeTokens ?? 0), rerolls: p.rerolls + (g.rerolls ?? 0),
+    extraPicks: p.extraPicks + (g.extraPicks ?? 0), rerolls: p.rerolls + (g.rerolls ?? 0),
   };
   if (curses !== p.curses) q = refold(q, q.perks);
   if (g.draft) return openDraft(q, g.draft === 'common' ? null : g.draft, `event-${ev.id}`);

@@ -1,5 +1,5 @@
-// The perk draft: after a cleared room the player is shown `choices` perks
-// (3 by default) and takes one. Seeded: the same rng and context give the same
+// The perk draft: a cache, an event or a start bonus shows `choices` perks
+// (3 by default) and the player takes one (the workshop's shelf is drawn the same way). Seeded: the same rng and context give the same
 // offers. Rules:
 // - only eligible perks: pool unlocked, under its stack cap, its requirements
 //   met (other perks, the gun's tags, the act), not excluded by an owned perk;
@@ -8,7 +8,8 @@
 //   then a perk of that rarity by its weight;
 // - pity: after PITY_AFTER drafts in a row with nothing epic or better, the next
 //   draft's first slot is epic or better (when one is eligible);
-// - an Elite or Boss reward sets a rarity floor for the first slot;
+// - a reward with a rarity floor (a cache, an event) sets it for the first slot; when nothing that rare is
+//   eligible, the rarest that is;
 // - a reroll draws a fresh offer that avoids the current one when it can.
 //
 // Pure: the rng is injected.
@@ -98,8 +99,8 @@ export function draftPerks(rng: Rng, ctx: DraftContext): Draft {
     let minRank = 0;
     if (slot === 0 && ctx.floor) minRank = RANK[ctx.floor];
     if (slot === 0 && pity >= PITY_AFTER) minRank = Math.max(minRank, RANK.epic);
-    // The floor applies only if something that rare is left.
-    if (!left.some((p) => RANK[p.rarity] >= minRank)) minRank = 0;
+    // Nothing that rare is left: the rarest that is (never a plain draw instead of a promised floor).
+    if (!left.some((p) => RANK[p.rarity] >= minRank)) minRank = Math.max(...left.map((p) => RANK[p.rarity]));
     const present = RARITIES.filter((r) => RANK[r] >= minRank && left.some((p) => p.rarity === r));
     const rarity = pickWeighted(rng, present, (r) => weights[r]) ?? present[0]!;
     const perk = pickWeighted(rng, left.filter((p) => p.rarity === rarity), (p) => p.weight ?? 1)!;

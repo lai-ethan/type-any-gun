@@ -25,8 +25,8 @@ async function inRun(steps: readonly string[]) {
   const run = new Run({ hud: fakeHud(), interpretDeps: {}, makeSim, interpret: s.fn });
   await run.start(1, 0);
   for (const [i, t] of steps.entries()) {
-    if (i > 0) { (run.state as { phase: string }).phase = 'cleared'; run.state.changesLeft = 1; }
-    await run.answer(t);
+    if (i > 0) await run.applyEdit(t);
+    else await run.answer(t);
   }
   return { run, calls: s.calls };
 }
@@ -42,8 +42,9 @@ const shape = (r: Recipe) => ({ name: r.look.name, cls: r.cls, frame: r.look.fra
   thing: r.projectile.thing, object: r.look.object, rules: r.rules.map((x) => `${x.trigger}:${x.effect.kind}`).sort(), emitter: r.emitter,
   damage: r.projectile.damage, speed: r.projectile.speed, colours: [r.look.primary, r.look.secondary] });
 
+// One powerful idea each: the run caps its start gun (startcap.ts), the range does not.
 const PAIRS = [
-  ['homing revolver', 'make it a sniper'], ['bee shotgun', 'make it a sniper'], ['homing poison smg', 'make it a shotgun'],
+  ['homing revolver', 'make it a sniper'], ['bee shotgun', 'make it a sniper'], ['poison smg', 'make it a shotgun'],
   ['boomerang gun', 'make it a frisbee'], ['explosive pistol', 'add homing'], ['flamethrower', 'make it a shotgun'],
   ['snake gun', 'double the damage'], ['bee revolver', 'make it a snake'], ['rapid fire pistol', 'make it a frisbee'],
   ['minigun', 'fire three at once'], ['sniper rifle', 'add homing'], ['homing bee gun', 'make it a duck'],

@@ -1,12 +1,12 @@
 // The Run on the progression layer: a room is set up by runstate (roomSetup: the
 // node's layout, the plan's wave rows, the gun's budget, the room's scaling and
-// objective), cleared into runstate (clearRoom: scrap, healing, the draft), and the
-// screens between rooms (draft, map, workshop, rest, cache) go through the Run so
+// objective), cleared into runstate (clearRoom: scrap, healing, PICK A CHANGE), and the
+// screens between rooms (pick, map, workshop, rest, cache) go through the Run so
 // the sim, the tally and the hooks follow.
 
 import { describe, expect, it } from 'vitest';
 import {
-  Run, clearedLabel, clipPrompts, compactPrompts, gunDescription, promptLines, tuneFor, type Interpreter, type Phase,
+  Run, clipPrompts, compactPrompts, gunDescription, promptLines, tuneFor, type Interpreter, type Phase,
 } from '../../src/game/run';
 import { MIN_SPAWN_DIST, LAYOUTS, layoutNamed, type Layout } from '../../src/game/rooms';
 import { ACT_HP_TRIM, EARLY_GAP_S, SPAWN_TELL_S } from '../../src/game/run';
@@ -17,6 +17,7 @@ import { companionsOf, summon } from '../../src/sim/companions';
 import { worldOf } from '../../src/sim/world';
 import { dealDamage } from '../../src/sim/effect-handlers';
 import { calibrate } from '../../src/balance/range';
+import { TUNING_MAX } from '../../src/game/gunbudget';
 import { interpret } from '../../src/interpret/index';
 import { STARTER, normalize } from '../../src/recipe/schema';
 import { DT, type Sim } from '../../src/sim/sim';
@@ -87,11 +88,9 @@ function clearRoom(run: Run): void {
   expect(run.state.phase).not.toBe('fighting');
 }
 
-/** Answers the clear (one change `text`, then blanks) and walks the screens to the next room. */
-async function next(run: Run, text: string): Promise<void> {
-  if (run.state.phase === 'cleared') await run.answer(text);
-  while (run.state.phase === 'cleared') await run.answer('');
-  toNextRoom(run);
+/** Takes the first card of each pick and walks the screens to the next room. */
+async function next(run: Run): Promise<void> {
+  await toNextRoom(run);
 }
 
 /** From a fresh start, answers the first gun and clears rooms until combat room `room` is being fought. */
@@ -100,13 +99,13 @@ async function reach(r: Rig, room: number): Promise<void> {
   await r.run.answer('a pistol');
   while (r.run.state.room < room) {
     clearRoom(r.run);
-    await next(r.run, `change ${r.run.state.room}`);
+    await next(r.run);
   }
   expect(r.run.state.phase).toBe('fighting');
 }
 
 describe('Run: one room and the screens after it', () => {
-  it('typing → building → fighting → cleared → change builds while the draft shows → map → next room', async () => {
+  it('typing → building → fighting → PICK A CHANGE → map → next room', async () => {
     const r = rig();
     const { run, hud } = r;
     await run.start(SEED, 1000);
@@ -132,34 +131,29 @@ describe('Run: one room and the screens after it', () => {
     expect(hud.enemies).toBe(run.enemiesLeft());
 
     clearRoom(run);
-    expect(run.state.phase).toBe('cleared');
+    expect(run.state.phase).toBe('between');
     expect(run.state.kills).toBeGreaterThan(0);
     expect(run.state.score).toBeGreaterThan(0);
     expect(run.progress.scrap).toBeGreaterThan(0);
-    expect(hud.enemies).toBe(0);
-    // The banner is one short line; the question is in the text box.
-    expect(hud.banner).toBe('ROOM CLEAR');
-    expect(r.asks.at(-1)).toBe(clearedLabel(run.state.changesLeft));
-    expect(run.prompt()).toBe(clearedLabel(run.state.changesLeft));
-    // The progression has already moved on to the draft: it shows while the change builds.
-    expect(run.progress.phase).toBe('draft');
-    expect(run.screen()).toBeNull();
+    expect(hud.enemies).toBeNull();
+    // No typing after the start gun: the clear opens PICK A CHANGE.
+    expect(run.prompt()).toBeNull();
+    expect(r.asks).toEqual(['TYPE ANY GUN']);
+    expect(run.progress.phase).toBe('pick');
+    expect(run.screen()).toBe('pick');
 
     const firstSim = run.sim;
-    const change = run.answer('faster');
-    expect(run.state.phase).toBe('building');
-    expect(run.screen()).toBe('draft');
-    expect(() => run.chooseNode('x')).toThrow(/building/);
-    run.pickPerk(run.progress.draft!.offers[0]!);
-    expect(run.screen()).toBe('map');
-    await change;
-    while (run.state.phase === 'cleared') await run.answer('');
+    const cards = await run.offersReady();
+    expect(cards).toHaveLength(3);
+    expect(new Set(cards!.map((c) => c.cat)).size).toBe(3);
+    for (const c of cards!) expect(c.rows.length).toBeGreaterThan(0);
+    run.pick(0);
     expect(run.state.phase).toBe('between');
     expect(run.screen()).toBe('map');
     expect(run.sim).toBe(firstSim);
-    expect(Object.keys(run.progress.perks)).toHaveLength(1);
+    expect(run.state.prompts).toEqual(['a pistol', cards![0]!.title]);
 
-    toNextRoom(run, ['fight']);
+    await toNextRoom(run, ['fight']);
     expect(run.state).toMatchObject({ phase: 'fighting', room: 2, act: 1, step: 1 });
     expect(run.sim).not.toBe(firstSim);
     expect(run.layout).toBe(nodeLayout(run));
@@ -167,7 +161,6 @@ describe('Run: one room and the screens after it', () => {
     expect(run.sim.cfg.solids).toBe(run.layout.solids);
     expect(run.sim.player.pos).toEqual(run.layout.playerStart);
     expect(run.sim.liveShots).toBe(0);
-    expect(run.sim.recipe.look.name).toBe('faster');
     expect(hud.room).toBe(`ACT I · 2/5 · ${run.progress.scrap} scrap`);
     expect(hud.banner).toBeNull();
     expect(r.rooms).toEqual([1, 2]);
@@ -182,7 +175,6 @@ describe('Run: one room and the screens after it', () => {
     await p;
     await expect(run.answer('change')).rejects.toThrow(/fighting/);
     clearRoom(run);
-    while (run.state.phase === 'cleared') await run.answer('');
     await expect(run.answer('x')).rejects.toThrow(/between/);
     expect(() => run.pickPerk('nope')).toThrow();
   });
@@ -204,7 +196,7 @@ describe('Run: one room and the screens after it', () => {
     expect(r.run.screen()).toBe('draft');
     expect(r.asks).toEqual([]);
     r.run.pickPerk(r.run.progress.draft!.offers[0]!);
-    toNextRoom(r.run);
+    await toNextRoom(r.run);
     expect(r.run.state.phase).toBe('typing');
     expect(r.run.state.room).toBe(1);
     expect(r.asks.at(-1)).toBe('TYPE ANY GUN');
@@ -212,33 +204,28 @@ describe('Run: one room and the screens after it', () => {
 });
 
 describe('Run: prompts and building', () => {
-  it('the prompts list grows by one per change and never loses the first prompt; the HUD corner stays one line', async () => {
+  it('the prompts list grows by one per pick and never loses the first prompt; the HUD corner stays one line', async () => {
     const r = rig();
     await reach(r, 1);
     expect(r.run.state.prompts).toEqual(['a pistol']);
     expect(r.hud.lines).toEqual(['“a pistol”']);
     clearRoom(r.run);
-    const p = r.run.answer('bouncy');
-    expect(r.hud.lines).toEqual(['“a pistol”', '+ bouncy…']);
-    expect(r.hud.description).toMatch(/^BUILDING /);
-    await p;
-    expect(r.run.state.prompts).toEqual(['a pistol', 'bouncy']);
+    const a = (await r.run.offersReady())![0]!.title;
+    await next(r.run);
+    expect(r.run.state.prompts).toEqual(['a pistol', a]);
     expect(r.hud.lines).toEqual(['“a pistol” +1 change']);
-    await next(r.run, '');
     clearRoom(r.run);
-    await next(r.run, 'explodes');
-    expect(r.run.state.prompts).toEqual(['a pistol', 'bouncy', 'explodes']);
+    const b = (await r.run.offersReady())![0]!.title;
+    await next(r.run);
+    expect(r.run.state.prompts).toEqual(['a pistol', a, b]);
     expect(r.hud.lines).toEqual(['“a pistol” +2 changes']);
   });
 
-  it('the first prompt makes a new gun, each change is read against the current gun', async () => {
+  it('the first prompt makes a new gun; each card is read against the current gun', async () => {
     const r = rig();
     await reach(r, 3);
-    expect(r.interp.calls).toEqual([
-      { text: 'a pistol', previous: undefined },
-      { text: 'change 1', previous: 'a pistol' },
-      { text: 'change 2', previous: 'change 1' },
-    ]);
+    expect(r.interp.calls[0]).toEqual({ text: 'a pistol', previous: undefined });
+    expect(r.interp.calls.slice(1).every((c) => c.previous !== undefined)).toBe(true);
   });
 
   it('arms the gun in each room at that room\'s budget (roomSetup), which grows through the act', async () => {
@@ -248,45 +235,44 @@ describe('Run: prompts and building', () => {
     const seen: number[] = [];
     for (let i = 0; i < 4; i++) {
       const b = roomSetup(r.run.progress).budget;
-      expect(r.budgets.at(-1)).toBe(b);
+      // At the room's budget × the run's tuning (each change taken grows it a little).
+      expect(r.budgets.at(-1)! / b).toBeGreaterThanOrEqual(1 - 1e-9);
+      expect(r.budgets.at(-1)! / b).toBeLessThanOrEqual(1 + TUNING_MAX + 1e-9);
       seen.push(b);
       clearRoom(r.run);
-      await next(r.run, '');
+      await next(r.run);
     }
     expect(seen[3]!).toBeGreaterThan(seen[0]!);
   });
 
-  it('a blank change keeps the rule set, re-calibrated to the next room', async () => {
+  it('the rule set is kept through a pick, re-calibrated to the next room', async () => {
     const r = rig({ realInterpret: true, realCalibrate: true });
     await r.run.start(SEED, 0);
     await r.run.answer('pistol that explodes on hit');
     const before = r.run.state.recipe;
     expect(before.rules.length).toBeGreaterThan(0);
     clearRoom(r.run);
-    await next(r.run, '');
+    await next(r.run);
     const after = r.run.state.recipe;
     expect(r.run.state.room).toBe(2);
-    expect(after.rules.map((x) => [x.trigger, x.effect.kind])).toEqual(before.rules.map((x) => [x.trigger, x.effect.kind]));
-    expect(after.emitter.kind).toBe(before.emitter.kind);
-    expect(r.run.state.prompts).toEqual(['pistol that explodes on hit']);
-    expect(r.budgets.at(-1)).toBe(roomSetup(r.run.progress).budget);
+    for (const x of before.rules) expect(after.rules.some((y) => y.trigger === x.trigger && y.effect.kind === x.effect.kind)).toBe(true);
+    expect(r.budgets.at(-1)! / roomSetup(r.run.progress).budget).toBeGreaterThanOrEqual(1 - 1e-9);
   }, 30_000);
 
-  it('a clear allows changesAllowed changes; a blank one ends the asking', async () => {
+  it('a clear gives picksPerClear picks plus any extra picks, one screen after another', async () => {
     const r = rig();
     await reach(r, 1);
-    r.run.progress = { ...r.run.progress, changeTokens: 1 };
+    r.run.progress = { ...r.run.progress, extraPicks: 1 };
     clearRoom(r.run);
-    expect(r.run.state.changesLeft).toBe(2);
-    expect(r.asks.at(-1)).toBe(clearedLabel(2));
-    await r.run.answer('one');
-    expect(r.run.state.phase).toBe('cleared');
-    expect(r.asks.at(-1)).toBe(clearedLabel(1));
-    await r.run.answer('');
-    expect(r.run.state.phase).toBe('between');
-    expect(r.run.state.prompts).toEqual(['a pistol', 'one']);
-    // One change typed: the free one; the token is kept for a later clear.
-    expect(r.run.progress.changeTokens).toBe(1);
+    expect(r.run.progress.pick).toMatchObject({ left: 2 });
+    await r.run.offersReady();
+    r.run.pick(1);
+    expect(r.run.progress.phase).toBe('pick');
+    await r.run.offersReady();
+    r.run.pick(0);
+    expect(r.run.progress.phase).toBe('map');
+    expect(r.run.state.prompts).toHaveLength(3);
+    expect(r.run.progress.extraPicks).toBe(0);
   });
 });
 
@@ -413,7 +399,7 @@ describe('Run: rooms from the progression', () => {
     await r.run.answer('a pistol');
     expect(buffsOf(r.run.sim).armor).toBe(1);
     clearRoom(r.run);
-    await next(r.run, '');
+    await next(r.run);
     expect(buffsOf(r.run.sim).armor).toBe(1);
   });
 
@@ -439,7 +425,7 @@ describe('Run: rooms from the progression', () => {
     clearRoom(r.run);
     expect(r.run.sim.player.pips).toBe(4);
     expect(r.run.progress.health.pips).toBe(4);
-    await next(r.run, '');
+    await next(r.run);
     expect(r.run.state.act).toBe(2);
     expect(r.run.state.step).toBe(0);
   }, 30_000);
@@ -472,7 +458,7 @@ describe('Run: pips and death', () => {
     expect(h.patches).toBeCloseTo(0, 6);
     // The HUD hears of it (main.ts toasts "+1 HEALTH").
     expect(heals.at(-1)).toBe(1);
-    await next(r.run, 'x');
+    await next(r.run);
     expect(r.run.state.room).toBe(2);
     expect(r.run.sim.player.pips).toBe(3);
   });
@@ -511,8 +497,7 @@ describe('Run: pips and death', () => {
 
   it('a gun that finishes building after the player died is dropped', async () => {
     const r = rig();
-    await reach(r, 1);
-    clearRoom(r.run);
+    await r.run.start(SEED, 0);
     const p = r.run.answer('late');
     const ev: SimEvent[] = [];
     r.run.sim.player.invulnS = 0;
@@ -520,7 +505,7 @@ describe('Run: pips and death', () => {
     r.run.onSimEvents(ev);
     await p;
     expect(r.run.state.phase).toBe('dead');
-    expect(r.run.state.prompts).toEqual(['a pistol']);
+    expect(r.run.state.prompts).toEqual([]);
   });
 
   it('restarting after death resets the run', async () => {
@@ -581,15 +566,17 @@ describe('Run: while the range has the HUD (inactive)', () => {
     expect(r.hud).toMatchObject({ room: 'ACT I · 1/5 · 0 scrap', lines: [], banner: null, enemies: null });
   });
 
-  it('reactivating asks the question still owed: the change after a cleared room', async () => {
+  it('reactivating after a clear asks nothing: the pick is a screen', async () => {
     const r = rig();
     await reach(r, 1);
     clearRoom(r.run);
+    const asked = r.asks.length;
     r.run.setActive(false);
     Object.assign(r.hud, RANGE_HUD);
     r.run.setActive(true);
-    expect(r.asks.at(-1)).toBe(clearedLabel(r.run.state.changesLeft));
-    expect(r.hud.banner).toBe('ROOM CLEAR');
+    // Nothing is typed after a clear: the pick is a screen, and nothing is asked.
+    expect(r.asks).toHaveLength(asked);
+    expect(r.run.screen()).toBe('pick');
   });
 });
 
@@ -608,10 +595,10 @@ describe('Run: fight time (the death card)', () => {
       tick(r.run);
       steps++;
     }
-    expect(r.run.state.phase).toBe('cleared');
+    expect(r.run.state.phase).toBe('between');
     expect(r.run.state.fightS).toBeCloseTo(steps * DT, 6);
     tick(r.run, 300);
-    await next(r.run, 'x');
+    await next(r.run);
     r.run.sim.player.invulnS = 0;
     tick(r.run, 60);
     const ev: SimEvent[] = [];
@@ -660,7 +647,7 @@ describe('Run: what carries from room to room', () => {
     const perks = perksOf(r.run.sim);
     perks.ramp = 1.3;
     clearRoom(r.run);
-    await next(r.run, 'x');
+    await next(r.run);
     expect(r.run.state.room).toBe(2);
     expect(perksOf(r.run.sim)).toMatchObject({ ramp: 1.3 });
     await r.run.start(SEED + 1, 0);
@@ -674,7 +661,7 @@ describe('Run: what carries from room to room', () => {
     worldOf(r.run.sim).drops.push({ id: 99, kind: 'overcharge', pos: [5, 0.5, 5], ageS: 0 });
     clearRoom(r.run);
     expect(perksOf(r.run.sim).banked).toContain('overcharge');
-    await next(r.run, 'x');
+    await next(r.run);
     expect(r.run.state.phase).toBe('fighting');
     expect(perksOf(r.run.sim).banked).toEqual([]);
     const start = r.run.sim.player.pos;
