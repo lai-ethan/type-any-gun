@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { DECLINE_SCREENS, STACK_DEFAULT, STACK_MAX, historyBlock, offerPlan, type PickScreen } from '../../src/game/picks';
-import { Run, keptName } from '../../src/game/run';
+import { NAME_MODIFIERS, Run, keptName } from '../../src/game/run';
 import { MAX_CHARS, MAX_WORDS } from '../../src/interpret/name';
 import { sustainedDps } from '../../src/balance/budget';
 import { gunLayout } from '../../src/game/render/gunparts';
@@ -112,7 +112,7 @@ describe('twelve picks in a run', () => {
         if (card.cat !== 'shape') {
           const aw = after.look.name.toLowerCase().split(' ');
           for (const w of before.look.name.toLowerCase().split(' ')) {
-            if (!aw.includes(w) && aw.length < MAX_WORDS && [...aw, w].join(' ').length <= MAX_CHARS) bad.push(`screen ${s}: ${card.title} renamed ${before.look.name} → ${after.look.name}`);
+            if (!aw.includes(w) && aw.length < Math.min(MAX_WORDS, 1 + NAME_MODIFIERS) && [...aw, w].join(' ').length <= MAX_CHARS) bad.push(`screen ${s}: ${card.title} renamed ${before.look.name} → ${after.look.name}`);
           }
         }
         if (!card.trade && sustainedDps(after) < sustainedDps(before) * 0.98) {
@@ -137,5 +137,9 @@ describe('the gun\'s name after a card', () => {
     expect(keptName('Pistol', 'Homing Pistol', false)).toBe('Homing Pistol');
     // Past the cap the oldest kept word goes; the card's word and the noun stay.
     expect(keptName('Bouncing Freezing Minigun', 'Boomerang Bouncing Minigun', false)).toBe('Boomerang Bouncing Minigun');
+    // The noun and at most two words in front: the newest stay.
+    expect(keptName('Shocking Magnetic Gun', 'Ostrich Gun', false)).toBe('Ostrich Shocking Gun');
+    expect(keptName('Twin Pistol', 'Triple Pistol', false)).toBe('Triple Pistol');
+    expect(keptName('Homing Twin Pistol', 'Triple Homing Pistol', false)).toBe('Triple Homing Pistol');
   });
 });

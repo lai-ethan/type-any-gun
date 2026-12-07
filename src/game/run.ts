@@ -43,7 +43,7 @@ import type { ReadSpan } from '../interpret/readback';
 import { MAX_CHARS, MAX_WORDS } from '../interpret/name';
 import { gunFamily } from './render/gunfamily';
 import './render/gunframes';
-import { heldId, offerPlan, type PickCandidate, type PickCategory, type PickOption, type PickScreen } from './picks';
+import { carryTyped, heldId, offerPlan, shapeLoses, type PickCandidate, type PickCategory, type PickOption, type PickScreen } from './picks';
 import { heldSay, sayOf } from './picksay';
 import { changeRows, lostFlights, withDps } from './gundiff';
 import { statDiff } from '../balance/ledger';
@@ -492,11 +492,14 @@ const NOUN_HEAD = new Set(['grenade', 'rocket', 'assault', 'sniper', 'nail', 'wa
  * MAX_CHARS), the oldest kept words go first; the card's own words and the noun stay.
  */
 export function keptName(before: string, after: string, shape: boolean): string {
-  const bw = before.split(/\s+/).filter(Boolean), aw = after.split(/\s+/).filter(Boolean);
   const low = (w: string) => w.toLowerCase();
+  const aw = after.split(/\s+/).filter(Boolean);
+  // A barrel word replaces the one before it ("Twin Pistol" + a barrel is "Triple Pistol", not "Triple Twin Pistol").
+  const newBarrel = aw.some((w) => BARREL_WORDS.test(w)) && !before.split(/\s+/).some((w) => aw.map(low).includes(low(w)) && BARREL_WORDS.test(w));
+  const bw = before.split(/\s+/).filter((w) => w && !(newBarrel && BARREL_WORDS.test(w)));
   const inB = new Set(bw.map(low)), inA = new Set(aw.map(low));
   const added = aw.filter((w) => !inB.has(low(w)));
-  if (added.length === 0 && bw.every((w) => inA.has(low(w)))) return after;
+  if (added.length === 0 && bw.every((w) => inA.has(low(w)))) return capName(aw, nounLen(aw), []);
   let ws: string[];
   let noun: number;
   if (shape) {
@@ -511,13 +514,25 @@ export function keptName(before: string, after: string, shape: boolean): string 
     ws = [...added, ...bw];
     noun = bw.length >= 2 && NOUN_HEAD.has(low(bw[bw.length - 2]!)) ? 2 : 1;
   }
-  const fits = (x: string[]) => x.length <= MAX_WORDS && x.join(' ').length <= MAX_CHARS;
-  while (!fits(ws)) {
-    // The kept word nearest the noun is the oldest: it goes first.
+  return capName(ws, noun, added);
+}
+
+const BARREL_WORDS = /^(?:twin|triple|quad|double)$/i;
+/** A name's noun length: two words for "Grenade Launcher", else one. */
+const nounLen = (ws: readonly string[]) => (ws.length >= 2 && NOUN_HEAD.has(ws[ws.length - 2]!.toLowerCase()) ? 2 : 1);
+/** At most this many words in front of the gun's noun ("Shocking Magnetic Gun"): the readback keeps the full list. */
+export const NAME_MODIFIERS = 2;
+/**
+ * `ws` cut to the noun and NAME_MODIFIERS words in front (and MAX_WORDS, MAX_CHARS): the oldest kept word (the one
+ * nearest the noun that is not `fresh`) goes first, then the oldest of the rest; the noun stays.
+ */
+function capName(words: readonly string[], noun: number, fresh: readonly string[]): string {
+  const ws = [...words];
+  const fits = (x: string[]) => x.length <= Math.min(MAX_WORDS, noun + NAME_MODIFIERS) && x.join(' ').length <= MAX_CHARS;
+  while (!fits(ws) && ws.length > noun) {
     let k = -1;
-    for (let i = ws.length - noun - 1; i >= 0; i--) if (!added.includes(ws[i]!)) { k = i; break; }
-    if (k < 0) return after;
-    ws.splice(k, 1);
+    for (let i = ws.length - noun - 1; i >= 0; i--) if (!fresh.includes(ws[i]!)) { k = i; break; }
+    ws.splice(k < 0 ? ws.length - noun - 1 : k, 1);
   }
   return ws.join(' ');
 }
@@ -969,9 +984,15 @@ export class Run {
       const typed = normalize(o.gun(this.typed));
       result = plainResult(typed, [{ text: o.title, start: 0, end: o.title.length, status: 'applied', became: o.title }]);
     } else return null;
+    // A shape card changes the frame and keeps what was typed and picked (or is not offered).
+    if (o.cat === 'shape' && o.edit !== undefined) {
+      const carried = carryTyped(this.typed, result.recipe);
+      if (!carried) return null;
+      result = { ...result, recipe: normalize(carried) };
+    }
     if (sameGun(result.recipe, this.typed)) return null;
     // A card's name keeps what was picked before (keptName); a typed edit (applyEdit) reads as the range reads it.
-    const named = o.id === 'typed' ? result.recipe.look.name : keptName(this.typed.look.name, result.recipe.look.name, o.cat === 'shape');
+    const named = o.id === 'typed' ? result.recipe.look.name : o.id === 'shape-creature' ? capName(result.recipe.look.name.split(' '), 1, []) : keptName(this.typed.look.name, result.recipe.look.name, o.cat === 'shape');
     // A kept word that names a thing ("Bowling") would draw that thing: a shape card draws its own shape.
     const drawsAs = (name: string) => gunFamily({ ...result.recipe.look, name }, result.recipe.emitter, result.recipe);
     if (named !== result.recipe.look.name && (o.cat !== 'shape' || drawsAs(named) === drawsAs(result.recipe.look.name))) result = { ...result, recipe: normalize({ ...result.recipe, look: { ...result.recipe.look, name: named } }) };
@@ -1008,6 +1029,8 @@ export class Run {
       const growth = o.cat === 'more' || o.cat === 'held' ? 1 + (tuningMul(edits) / tuningMul(edits - 1) - 1) * 0.8 : 1;
       ({ boost, recipe: armed } = floorBoost(before, boost, (b) => this.armAt(typedNow, edits, pins, b), growth));
     }
+    // A shape that would keep everything but still hit softer (the floor at its cap) is not offered.
+    if (o.cat === 'shape' && o.edit !== undefined && (shapeLoses(this.typed, armed) !== '' || (!trade && sustainedDps(armed) < sustainedDps(before) * 0.99))) return null;
     let diff = withDps(normalize(before), normalize(armed), [...statDiff(before, armed), ...lostFlights(normalize(before), normalize(armed))]);
     // The rows say what the card is about (and the damage it gained), never a stat that only moved with the budget.
     if (!trade && o.cat !== 'shape' && o.cat !== 'held') {

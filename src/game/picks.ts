@@ -5,11 +5,13 @@
 //
 // Categories (at most one of each per offer):
 //   held    an idea the player typed at the start that the start cap held back (startcap.ts): when any remain,
-//           one card is always one of them, oldest first;
+//           one card is always one of them, taking turns (heldTurns: each comes up within two screens, one
+//           passed over comes back, never on two screens running);
 //   effect  one status or effect added (burn, freeze, poison, shock, explode, slow, pull, push, mark, lifesteal…);
 //   flight  how the shots fly (gentle homing, bounce, pierce, split, boomerang, orbit, from the sky…);
 //   more    a number up (+1 barrel, magazine, fire rate, reload, range, bigger shots, damage);
-//   shape   "make it a X": a different weapon or thing related to the current one (what was earned stays);
+//   shape   "make it a X": a different weapon (any of 19; related ones more often), keeping every shot, effect,
+//           flight and creature typed or picked (carryTyped), or not offered; a shape shown rests SHAPE_REST screens;
 //   wild    a one-line rule with a catch or a twist (crouch shield, kills explode, glass rounds, the old perks).
 // Every act mixes all five (seeded per screen); shape and wild grow in acts II–III, an elite or boss clear always
 // offers a wild card, and every second screen has a shape or a wild card. Across screens (the run's pick history):
@@ -56,6 +58,8 @@ export interface PickOption {
   minAct?: number;
   /** Relative weight inside its category (default 1). */
   weight?: number;
+  /** Or a weight from the gun (a shape related to it comes up more often). */
+  weightFor?: (r: Recipe) => number;
 }
 
 // ------------------------------------------------------------------ helpers
@@ -123,11 +127,80 @@ export function addBarrel(r: Recipe): Recipe {
   };
 }
 
-/** A shape-shift: "make it a X", offered from the guns it is related to. */
-const shape = (to: string, from: (r: Recipe) => boolean, rule_: string, o: Partial<PickOption> = {}): PickOption => ({
+/** Emitter extras a shape card carries over (what was typed or picked onto the gun, not what a frame is). */
+const CARRY_EXTRAS = ['desperation', 'aimAssist', 'hands', 'critBonus', 'rear', 'ring', 'guard', 'bayonet', 'zoom'] as const;
+
+/**
+ * A shape card's gun: the new frame (`after`, read from "make it a X") with what the player typed and picked
+ * kept from `before`: the shot count (a 5-barrel shotgun made a musket is a 5-barrel volley musket) and its
+ * spread, effects, flights, the creature it fires and the typed extras. Returns null when the new frame cannot
+ * carry one of them (a flight on a swing, a beam): such a shape is not offered.
+ */
+export function carryTyped(before: Recipe, after: Recipe): Recipe | null {
+  const flying = (r: Recipe) => !['melee', 'beam', 'stream'].includes(r.emitter.kind) && !r.emitter.trap;
+  const emitter = { ...after.emitter };
+  const projectile = { ...after.projectile };
+  const look = { ...after.look };
+  const swings = before.emitter.kind === 'melee' && after.emitter.kind === 'melee';
+  if (before.emitter.count > emitter.count) {
+    if (!flying(after) && !swings) return null;
+    emitter.count = before.emitter.count;
+    emitter.spreadDeg = Math.max(emitter.spreadDeg, Math.min(before.emitter.spreadDeg, 25), Math.min(12, 2 + emitter.count));
+    look.barrels = Math.max(look.barrels ?? 1, before.look.barrels ?? Math.min(8, emitter.count), 2);
+  }
+  const flights = before.projectile.flight.filter((f) => f !== 'straight' && !projectile.flight.includes(f));
+  if (flights.length > 0) {
+    if (!flying(after)) return null;
+    projectile.flight = [...projectile.flight.filter((f) => f !== 'straight'), ...flights];
+  }
+  if (before.projectile.thing && projectile.thing !== before.projectile.thing) {
+    if (!flying(after) && after.emitter.kind !== 'stream') return null;
+    projectile.thing = before.projectile.thing;
+  }
+  const has = new Set(after.rules.map((x) => `${x.trigger}:${x.effect.kind}`));
+  const kinds = new Set(after.rules.map((x) => x.effect.kind));
+  const keep = before.rules.filter((x) => x.of !== 'arch' && !has.has(`${x.trigger}:${x.effect.kind}`) && !(x.trigger === 'onHit' && kinds.has(x.effect.kind)));
+  const rules = [...after.rules, ...keep];
+  if (rules.length > LIMITS.maxRules) {
+    // The new frame's own parts make room first (they come back with the frame's look, not its numbers).
+    const own = rules.filter((x) => x.of === 'arch');
+    const cut = rules.length - LIMITS.maxRules;
+    if (own.length < cut) return null;
+    const drop = new Set(own.slice(0, cut));
+    rules.splice(0, rules.length, ...rules.filter((x) => !drop.has(x)));
+  }
+  for (const k of CARRY_EXTRAS) {
+    const v = before.emitter[k];
+    if (v === undefined) continue;
+    const now = emitter[k];
+    if (now === undefined || v > now) (emitter as Record<string, unknown>)[k] = v;
+  }
+  if (before.look.attach?.length) look.attach = [...new Set([...(look.attach ?? []), ...before.look.attach])];
+  return { ...after, emitter, projectile, look, rules };
+}
+
+/** What a shape card must keep of `typed` in `after` (count, flights, effects, creature): '' when it all survived, else what went. */
+export function shapeLoses(typed: Recipe, after: Recipe): string {
+  if (after.emitter.count < typed.emitter.count) return `shots ${typed.emitter.count} → ${after.emitter.count}`;
+  for (const f of typed.projectile.flight) if (f !== 'straight' && !after.projectile.flight.includes(f)) return `flight ${f}`;
+  const kinds = new Set(after.rules.map((x) => x.effect.kind));
+  for (const x of typed.rules) if (x.of !== 'arch' && !kinds.has(x.effect.kind)) return `effect ${x.effect.kind}`;
+  if (typed.projectile.thing && after.projectile.thing !== typed.projectile.thing) return `thing ${typed.projectile.thing}`;
+  return '';
+}
+
+/**
+ * A shape-shift: "make it a X". Every shooting gun can take any shooting shape (what was typed and picked rides
+ * along, carryTyped); the shapes related to the gun (`near`) come up more often. Never the shape it already is.
+ */
+const shape = (to: string, near: (r: Recipe) => boolean, rule_: string, o: Partial<PickOption> = {}): PickOption => ({
   id: `shape-${to.replace(/\s+/g, '-')}`, title: `MAKE IT A ${to.toUpperCase()}`, rule: rule_, say: rule_.toUpperCase(), cat: 'shape', edit: `make it a ${to}`,
-  fits: (r) => from(r) && !new RegExp(`\\b${to}\\b`, 'i').test(r.look.name), ...o,
+  fits: (r) => r.emitter.kind !== 'melee' && !new RegExp(`\\b${to}\\b`, 'i').test(r.look.name),
+  weightFor: (r) => (near(r) ? 2 : 0.7), ...o,
 });
+/** A swing's shape: offered to melee weapons only. */
+const swingShape = (to: string, re: RegExp, rule_: string): PickOption =>
+  shape(to, () => true, rule_, { fits: (r) => r.emitter.kind === 'melee' && !re.test(r.look.name), weightFor: () => 1 });
 
 const wild = (id: string, title: string, rule_: string, say: Say, o: Partial<PickOption>): PickOption => ({ id, title, rule: rule_, say, cat: 'wild', ...o });
 /** A wild card that is an old perk: offered while the run can still take a stack of it. */
@@ -213,13 +286,12 @@ export const PICK_POOL: readonly PickOption[] = [
   shape('grenade launcher', (r) => isFrame(r, 'launcher', 'shotgun', 'pump', 'cannon'), 'Lobbed bursting shells'),
   shape('mortar', (r) => isFrame(r, 'launcher', 'cannon'), 'Shells from high above'),
   shape('longbow', (r) => isFrame(r, 'bow', 'crossbow', 'sniper'), 'A long drawn arrow'),
-  shape('spear', (r) => r.emitter.kind === 'melee' && !/spear/i.test(r.look.name), 'A longer reach'),
-  shape('war hammer', (r) => r.emitter.kind === 'melee' && !/hammer/i.test(r.look.name), 'A slow crushing swing'),
+  shape('shotgun', (r) => isFrame(r, 'pistol', 'revolver', 'smg', 'blunderbuss'), 'A close blast of pellets'),
+  shape('sniper rifle', (r) => isFrame(r, 'rifle', 'bolt', 'bow', 'crossbow'), 'One far precise round'),
+  shape('rocket launcher', (r) => isFrame(r, 'launcher', 'cannon', 'mortar'), 'A rocket that bursts'),
   shape('flamethrower', (r) => isFrame(r, 'flamer', 'minigun') || r.emitter.kind === 'stream' || r.emitter.kind === 'beam', 'A gout of fire', { minAct: 2 }),
-  // An act's own fallback when nothing above is related: one per act.
-  shape('crossbow', (r) => !isFrame(r, 'pistol', 'revolver', 'bow', 'wand', 'crossbow') && r.emitter.kind !== 'melee', 'A heavy bolt that hits hard', { id: 'shape-act-crossbow', weight: 0.4 }),
-  shape('harpoon gun', (r) => r.emitter.kind !== 'melee' && !isFrame(r, 'sniper', 'bolt', 'rifle', 'bow', 'crossbow', 'harpoon'), 'A harpoon that drags enemies in', { id: 'shape-act-harpoon', minAct: 2, weight: 0.4 }),
-  shape('railgun', (r) => r.emitter.kind !== 'melee' && !isFrame(r, 'sniper', 'bolt', 'rifle', 'railgun'), 'A charged slug through everything', { id: 'shape-act-railgun', minAct: 3, weight: 0.4 }),
+  swingShape('spear', /spear/i, 'A longer reach'),
+  swingShape('war hammer', /hammer/i, 'A slow crushing swing'),
   { id: 'shape-creature', title: 'BIGGER CREATURE', rule: 'The creature it fires grows up (a cat becomes a lion)', say: (c) => `${(c.before.projectile.thing ?? 'IT').toUpperCase()} GROWS INTO ${(c.after.projectile.thing ?? 'MORE').toUpperCase()}`, cat: 'shape', gun: creatureUp,
     fits: (r) => r.projectile.thing !== undefined && CREATURE_UP[r.projectile.thing] !== undefined, weight: 3 },
 
@@ -310,6 +382,8 @@ export interface PickScreen { offered: readonly string[]; taken: string | null }
 
 /** A card shown and passed over is not offered again for this many screens (a held-back idea always comes back). */
 export const DECLINE_SCREENS = 3;
+/** A shape card shown is not shown again for this many screens (the shapes take turns). */
+export const SHAPE_REST = 5;
 /** How many times a stat card may be taken in a run (one not listed: STACK_DEFAULT). */
 export const STACK_MAX: Readonly<Record<string, number>> = { mag: 2, reload: 2, range: 2, big: 2, spread: 2, barrel: 3, rate: 3, damage: 3, crit: 2, 'shape-creature': 2 };
 export const STACK_DEFAULT = 2;
@@ -320,6 +394,10 @@ export const heldId = (h: HeldIdea): string => `held:${h.text}`;
 export function historyBlock(id: string, history: readonly PickScreen[]): string {
   if (id.startsWith('held:')) return '';
   const n = history.length;
+  if (id.startsWith('shape-') && id !== 'shape-creature') {
+    if (history.some((h) => h.taken === id)) return 'taken';
+    for (let k = Math.max(0, n - SHAPE_REST); k < n; k++) if (history[k]!.offered.includes(id)) return 'shown';
+  }
   for (let k = Math.max(0, n - DECLINE_SCREENS); k < n; k++) {
     const h = history[k]!;
     if (h.offered.includes(id) && h.taken !== id) return 'declined';
@@ -385,15 +463,29 @@ export function offerPlan(ctx: OfferContext): OfferPlan {
     rest.splice(rest.indexOf(c), 1);
   }
   const candidates = { held: [], effect: [], flight: [], more: [], shape: [], wild: [] } as Record<PickCategory, PickCandidate[]>;
-  candidates.held = ctx.held.map((held, index) => ({ cat: 'held' as const, held, index }));
+  candidates.held = heldTurns(ctx.held, history).map((index) => ({ cat: 'held' as const, held: ctx.held[index]!, index }));
   // A held-back idea comes as its own YOURS card: the pool does not offer it again.
   const heldUnits = new Set(ctx.held.flatMap((h) => h.units));
   for (const cat of ['effect', 'flight', 'more', 'shape', 'wild'] as const) {
     const opts = PICK_POOL.filter((o) => o.cat === cat && offerable(o, ctx.gun, act, ctx.perks) && !(o.units ?? []).some((u) => heldUnits.has(u))
       && historyBlock(o.id, history) === '');
     // A weighted shuffle: each option keyed by u^(1/w).
-    const keyed = opts.map((o) => ({ o, k: Math.pow(rng.next(), 1 / Math.max(0.05, o.weight ?? 1)) })).sort((a, b) => b.k - a.k);
+    const keyed = opts.map((o) => ({ o, k: Math.pow(rng.next(), 1 / Math.max(0.05, o.weightFor?.(ctx.gun) ?? o.weight ?? 1)) })).sort((a, b) => b.k - a.k);
     candidates[cat] = keyed.map(({ o }) => ({ cat, option: o }));
   }
-  return { order, candidates, heldCards: Math.min(ctx.held.length, ctx.held.length >= 2 ? 2 : 1), oddOne };
+  return { order, candidates, heldCards: Math.min(candidates.held.length, 2), oddOne };
+}
+
+/**
+ * The held-back ideas this screen offers, in turn: never shown first (typed order), then the one shown longest
+ * ago. One shown on the screen before rests a screen (unless every idea was), so with three held ideas each is
+ * offered within the first two screens, and one passed over always comes back.
+ */
+export function heldTurns(held: readonly HeldIdea[], history: readonly PickScreen[]): number[] {
+  const n = history.length;
+  const lastShown = (h: HeldIdea) => { for (let k = n - 1; k >= 0; k--) if (history[k]!.offered.includes(heldId(h))) return k; return -1; };
+  const idx = held.map((_, i) => i);
+  const rested = idx.filter((i) => lastShown(held[i]!) !== n - 1 || n === 0);
+  const pool = rested.length > 0 ? rested : idx;
+  return pool.sort((a, b) => lastShown(held[a]!) - lastShown(held[b]!) || a - b);
 }

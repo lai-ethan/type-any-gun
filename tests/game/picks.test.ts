@@ -62,7 +62,8 @@ describe('the pick pool', () => {
         fits.set(o.id, (fits.get(o.id) ?? 0) + 1);
         let r: Awaited<ReturnType<Run['tryOption']>>;
         try { r = await run.tryOption(o); } catch (err) { bad.push(`${g} · ${o.id}: threw ${String(err)}`); continue; }
-        if (!r) { bad.push(`${g} · ${o.id}: no change`); continue; }
+        // A shape that cannot keep what was typed (or would hit softer) is left out on purpose.
+        if (!r) { if (o.cat !== 'shape') bad.push(`${g} · ${o.id}: no change`); continue; }
         // The card says what it does: one short caps line, not the title again (the stat rows may be none).
         if (r.say.trim() === '' || r.say === o.title || r.say.length > SAY_MAX || r.say !== r.say.toUpperCase()) bad.push(`${g} · ${o.id}: says "${r.say}"`);
         const raw = typeof o.say === 'string' ? o.say : o.say({ before: r.before, after: r.after });

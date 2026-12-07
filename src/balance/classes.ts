@@ -92,7 +92,11 @@ export function boundsFor(typed: Recipe): Partial<Record<'magazine' | 'reloadS' 
     if (out.magazine && e.magazine < out.magazine[0]) out.magazine = [e.magazine, out.magazine[1]];
     if (out.reloadS && e.reloadS > out.reloadS[1]) out.reloadS = [out.reloadS[0], e.reloadS];
     // So does a barrel added on top (+1 BARREL on a revolver fires two).
-    if (out.count && (typed.look.barrels ?? 1) > 1 && e.count > out.count[1]) out.count = [out.count[0], e.count];
+    if (out.count && (typed.look.barrels ?? 1) > 1 && e.count > out.count[1]) {
+      out.count = [out.count[0], e.count];
+      // A volley of several barrels fans out enough that each shot reads (a 5-barrel musket, a triple revolver).
+      if (out.spreadDeg && e.count >= 3) out.spreadDeg = [Math.max(out.spreadDeg[0], Math.min(6, e.spreadDeg)), Math.max(out.spreadDeg[1], Math.min(6, e.spreadDeg))];
+    }
   }
   if (e.kind === 'charge') out.chargeS = [LIMITS.chargeS[0], Math.max(CHARGE_AUTO_S, e.chargeS)];
   return out;
