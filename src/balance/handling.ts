@@ -92,5 +92,12 @@ export function gunThreat(r: Recipe): number {
   // A charged shot commits before it flies (a miss costs a whole draw): its pulls count for less.
   const tempo = e.kind === 'melee' ? e.rate * 0.9 : e.kind === 'stream' ? TEMPO_REF * 0.6 : e.kind === 'beam' ? TEMPO_REF
     : pullRate(e) * (isWide(r) ? 2 : 1) * (e.kind === 'charge' ? CHARGE_TEMPO : 1);
-  return Math.max(GUN_THREAT_MIN, Math.min(1, Math.sqrt(tempo / TEMPO_REF)));
+  // A spray of light rounds (three hits or more for an act I chaser) needs the aim held on a moving body: a little lighter.
+  const spray = e.kind !== 'melee' && r.projectile.damage * Math.max(1, Math.min(2, e.count)) * SPRAY_HITS <= ACT1_CHASER_HP ? SPRAY_THREAT : 1;
+  return Math.max(GUN_THREAT_MIN, Math.min(1, Math.sqrt(tempo / TEMPO_REF)) * spray);
 }
+/** An act I chaser's hp (sim chaser 40 × act I's 0.85), and the hits at or past which a gun is a spray. */
+export const ACT1_CHASER_HP = 34;
+export const SPRAY_HITS = 3;
+/** A spray gun's share of act I's threat. */
+export const SPRAY_THREAT = 0.85;

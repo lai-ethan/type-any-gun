@@ -164,14 +164,14 @@ export const ACT_SPECS: Readonly<Record<ActNumber, ActSpec>> = {
     act: 2, name: 'Act II', roster: { chaser: 14, shooter: 16, shield: 10, swarm: 12, sniper: 10, bomber: 10, splitter: 12, healer: 8, charger: 8 },
     // 22 ≈ act I's last rooms in threat, but with half the bodies.
     // Ranged fire is the act's teacher, so it is spaced (0.8 s between shots across a room) and a little slower.
-    threat0: 19, threatPerStep: 3, eliteShare: 0.12, affixChance: 0.3, minibosses: ['bomber', 'shield', 'sniper'], waves: 4, budget0: 240, boss: 'lamplighter',
+    threat0: 19, threatPerStep: 3.5, eliteShare: 0.12, affixChance: 0.3, minibosses: ['bomber', 'shield', 'sniper'], waves: 4, budget0: 240, boss: 'lamplighter',
     enemyHpMul: 1.35, enemyFireMul: 0.8, enemySpeedMul: 1, burstPips: 2, burstWindowS: 5, attackTokens: 2, approachS: 1.5, approachMul: 0.8, volleyGapS: 1.0, bossRestS: 0.8, bossCalmS: 8,
   },
   3: {
     act: 3, name: 'Act III', roster: { chaser: 8, shooter: 6, shield: 14, swarm: 12, sniper: 14, bomber: 12, splitter: 10, healer: 10, charger: 14 },
     // 26 at step 0, 38 by step 4: hard because of who comes, under 64 bodies.
     threat0: 26, threatPerStep: 3.5, eliteShare: 0.18, affixChance: 0.5, minibosses: ['charger', 'healer', 'sniper'], waves: 5, budget0: 400, boss: 'foundry-mind',
-    enemyHpMul: 1.6, enemyFireMul: 1.05, enemySpeedMul: 1, burstPips: 2, burstWindowS: 4, attackTokens: 3, approachS: 0.8, approachMul: 0.9, volleyGapS: 0.6, bossRestS: 0.9, bossCalmS: 8,
+    enemyHpMul: 1.75, enemyFireMul: 1.05, enemySpeedMul: 1, burstPips: 2, burstWindowS: 4, attackTokens: 3, approachS: 0.8, approachMul: 0.9, volleyGapS: 0.6, bossRestS: 0.9, bossCalmS: 8,
   },
 };
 
@@ -294,8 +294,8 @@ export const STEP_THREAT: Readonly<Partial<Record<ActNumber, Readonly<Partial<Re
 /** Act I's second step is a step up from the opener, not a wall: its base threat (15 by the act's slope) is held to this; node and run multipliers still apply. */
 export const SECOND_ROOM_THREAT = 8;
 
-/** The run's first room (act 1, step 0): at most this many threat points (12 → about 7 enemies). */
-export const OPENER_THREAT = 7;
+/** The run's first room (act 1, step 0): at most this many threat points (about 5 enemies). */
+export const OPENER_THREAT = 6;
 /** The run's first room: enemy fire rate × this (its shooters teach dodging before they punish standing still). */
 export const OPENER_FIRE_MUL = 0.7;
 /**
@@ -517,7 +517,7 @@ export const BOSSES: readonly BossSpec[] = [
   {
     // hpMul 0.8: 1500 × 0.8 × 2.1 (room 12) × 1.7 (act II enemy hp) = 4284, ×1.9 the Warden (it was 0.79 at ×2: 4977, a
     // 29 s fight at perfect aim with a pistol at the act's budget, ~45 s for a player; now ~25 s / ~38 s).
-    id: 'lamplighter', name: 'The Lamplighter', title: 'Tender of the Works', act: 2, hpMul: 0.95, speed: 4, radius: 1.3, arena: 'lamplighter-bastion',
+    id: 'lamplighter', name: 'The Lamplighter', title: 'Tender of the Works', act: 2, hpMul: 1.05, speed: 4, radius: 1.3, arena: 'lamplighter-bastion',
     weakPoint: 'the lantern it carries (crit ×1.5; hitting it during Lantern Toss staggers it for 1.5 s)',
     notes: 'A walking boss that controls space with fire. It moves between the arena’s quadrants, leaves burning trails, '
       + 'and lobs mortars whose landing circles are drawn first. Burning ground uses the existing hazard tiles (lava kind, '

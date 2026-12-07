@@ -68,7 +68,7 @@ describe('the second step is a step up, not a wall', () => {
     expect(t(1, 1)).toBeGreaterThan(t(1, 0));
     expect(t(1, 1)).toBeLessThan(t(1, 2));
     expect(t(1, 1, 'challenge')).toBeLessThanOrEqual(SECOND_ROOM_THREAT);
-    expect(t(2, 1)).toBe(19);
+    expect(t(2, 1)).toBe(19.5);
     expect(t(2, 0)).toBeLessThan(t(2, 1));
     expect(t(2, 1)).toBeLessThan(t(2, 2));
   });
@@ -85,8 +85,9 @@ describe('boss hp', () => {
     // Act I's Warden is the gentle first boss: ×0.62 hp (a novice's fight about 35 s) and act I's ×0.85 enemy hp on the old 2250.
     expect(a).toBeCloseTo(2250 * 0.62 * 0.85, 3);
     expect(b! / a!).toBeGreaterThan(1.4 / (0.62 * 0.85));
-    // Acts II and III's bosses demand more than the Warden: about ×2.1 from I to II.
-    expect(b! / a!).toBeLessThan(1.8 / (0.62 * 0.85));
+    // Acts II and III's bosses demand more than the gentle Warden: about ×3.8 from I to II (the cap keeps a stacked
+    // gun at 25 s or more, a decent player's fight is 25-45 s).
+    expect(b! / a!).toBeLessThan(4);
     expect(c! / b!).toBeGreaterThan(1.2);
     expect(c! / b!).toBeLessThan(1.4);
   });
