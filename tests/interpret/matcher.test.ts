@@ -80,7 +80,9 @@ describe('matchRecipe: brief examples', () => {
     const without = await matchRecipe('a zorbly pistol');
     expect(kinds(without)).not.toContain('freeze');
     const r = await matchRecipe('a zorbly pistol', { embed });
-    expect(r.rules).toContainEqual(expect.objectContaining({ trigger: 'onHit', effect: expect.objectContaining({ kind: 'freeze' }) }));
+    // Round 12 (the owner's effect allowlist, allow.ts): a word that is no effect word never adds an effect, whatever
+    // the embedder reads it as; it is asked, and the gun keeps its look only.
+    expect(kinds(r)).not.toContain('freeze');
     expect(calls.some((c) => c.includes('zorbly'))).toBe(true);
     expect(calls.some((c) => c.includes('pistol'))).toBe(false); // known words never go to the embedder
   });
@@ -118,7 +120,7 @@ describe('matchRecipe: common prompts', () => {
     ['exploding bullets', 'explode'], ['a gun that explodes', 'explode'], ['splitting shots', 'split'], ['healing gun', 'heal'],
     ['shield gun', 'shield'], ['teleport gun', 'blink'], ['black hole gun', 'pull'], ['vacuum cannon', 'pull'], ['push gun', 'push'],
     ['gravity gun', 'pull'], ['antigravity pistol', 'gravityFlip'], ['stun gun', 'shock'], ['shrink ray', 'shrink'],
-    ['confusing pistol', 'charm'], ['charm gun', 'charm'], ['marking rifle', 'mark'], ['vampire gun', 'leech'], ['party gun', 'confetti'],
+    ['confusing pistol', 'charm'], ['charm gun', 'charm'], ['marking rifle', 'mark'], ['vampire gun', 'leech'], ['confetti gun', 'confetti'],
     ['rocket jump gun', 'recoilJump'], ['slow motion gun', 'slowTime'], ['ricochet pistol', 'ricochet'], ['growing bullets', 'grow'],
     ['toxic gas grenade', 'zone'],
   ])('%s → %s', async (text, kind) => {
@@ -343,8 +345,9 @@ describe('matchRecipe: review round 1 regressions', () => {
     };
     const first = await matchRecipe('a zorbly pistol', { embed: flaky });
     expect(kinds(first)).not.toContain('freeze');
-    const second = await matchRecipe('a zorbly pistol', { embed: flaky });
-    expect(kinds(second)).toContain('freeze');
+    await matchRecipe('a zorbly pistol', { embed: flaky });
+    // Asked again on the next prompt (round 12: what it reads still adds no effect to a word outside the allowlist).
+    expect(calls).toBeGreaterThan(1);
   });
 });
 

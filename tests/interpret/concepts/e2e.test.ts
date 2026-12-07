@@ -86,7 +86,11 @@ const fitted = (r: Recipe) => { const f = fitToBudget(r, 100); return cost(f) <=
 // flight unasked (a candy ball no longer pierces, an eagle no longer bounces) and no second effect beside a typed one.
 // untraceable 135 → 140: a material is a look (round 10): gold pays no score, a brittle taco or egg no longer shatters.
 // plain 1 → 5: a made-up word ("squibbler", "glurp gun") only tints a plain gun now (the owner: it never adds an effect).
-const CEILING = { plain: 5, untraceable: 140, model: 99, hold: 28 };
+// plain 5 → 16 (round 12, the owner's effect allowlist, allow.ts): a thing with no effect any player expects is its
+// look only (a plasma ball no longer burns, a stomp no longer explodes, popcorn no longer splits, a rooster no longer shoves).
+// untraceable 140 → 165 (round 12): the payload properties no longer bring their guessed statuses (a rubber duck,
+// a teddy bear, ketchup, bug spray), so fewer ideas are explained by a payload behaviour; they are drawn as themselves.
+const CEILING = { plain: 16, untraceable: 165, model: 99, hold: 28 };
 
 describe('300 ideas, end to end', () => {
   it('there are 300', () => expect(IDEAS.length).toBeGreaterThanOrEqual(300));
@@ -130,6 +134,8 @@ describe('2,000 generated prompts (delivery × noun × modifier), end to end', (
     // 10 → 20: a thing brings no effect that is not obvious (the owner): a baby, a geiger counter or a walkie talkie
     // no longer marks, charms or bonks, so more of these are a plain gun in the thing's look.
     // 20 → 26: a word no gun idea reads (an adjective the lexicon lacks) no longer has an effect guessed for it (the owner).
-    expect(plain.length, plain.join("; ")).toBeLessThanOrEqual(26);
+    // 26 → 80 (round 12, the owner's effect allowlist, allow.ts): an adjective or a noun with no effect any player
+    // expects ("feral", "jealous", an alligator, a geiger counter) is a look only, never a guessed status.
+    expect(plain.length, plain.join("; ")).toBeLessThanOrEqual(80);
   }, 120_000);
 });

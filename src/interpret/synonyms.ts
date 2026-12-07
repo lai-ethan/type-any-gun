@@ -3,22 +3,22 @@
 // alone would not reach. A word appears once; tests check every target is a lexicon phrase.
 
 export const SYNONYM_TABLE = `
-fire: flamey flamin firey fyre fiery pyromaniac arson arsonist kindle kindling torch torches smolder bonfire campfire wildfirey spicy hot sauce chili jalapeno habanero pepper peppers sriracha
+fire: flamey flamin firey fyre fiery pyromaniac arson arsonist kindle kindling torch torches smolder bonfire campfire wildfirey spicy hot chili jalapeno habanero sriracha
 inferno: hellish infernal hellscape
 lava: lavafall
-ice: frigid freezy frosty frostbitten wintry wintery icey iceball hail freezer fridge popsicle sleet glaze glazed
+ice: frigid freezy frosty frostbitten wintry wintery icey iceball hail freezer sleet
 freeze: froze freezed freezen stopped halt halts halted
 lightning: thundery stormcaller zeus thor lightening lighting electro electrical electrifying electrocuting shocker zapper zappy sparks
 poison: poisonus venomous noxious toxicity tox poisened nightshade hemlock arsenic cyanide
 acid: acidy corroding sulfuric
-gas: gassy vapor vapour mist misty fog foggy haze hazy steam steamy
+gas: gassy vapor vapour
 water: watery wetness drench drenching drown drowning flood flooding rainwater squirt squirts squirtgun waterpistol
-wind: windy breeze breezy airblast gale gales
+wind: airblast
 rock: rocks stones boulders pebbles gravel concrete cement
 vampire: vamp vampy dracula drinker bloodthirsty lifedrain lifesteals
 dark: grim gloom gloomy shady ominous dread dreadful nightmare nightmarish
-heal: healy healthy wholesome mending mend mends patch patches firstaid
-shield: shielded bubbleshield deflector bulwark aegis buckler fortify fortified safe safety
+heal: healy mending mend mends firstaid
+shield: shielded bubbleshield deflector bulwark aegis buckler fortify fortified
 invincible: godmode immunity immune indestructible unbreakable
 teleport: teleporty blinkstrike displacement displace
 pull: magnetize magnetized tractor reel reels draws gravitate
@@ -28,7 +28,7 @@ slowmo: slowtime bullettime timewarp
 shrink: shrinkray tinify minimize minimise
 grow: growth enlarging supersize supersized
 stun: stunner zonked bonked dizzy dizzying stagger staggers staggering
-charm: charmer cupid crush lovestruck valentine smitten
+charm: charmer cupid
 mark: branded brand spotlighted highlight highlights highlighted
 explod*: explosive explosives exploding explosion explosions boomy bombastic blowup blowy kablooey kaboomy grenadey splode splody asplode
 nuclear: thermonuclear fission fusion
@@ -38,7 +38,7 @@ missile: missiles
 mines: mine landmines
 cluster: clustered
 firework: fireworks pyrotechnics
-split: fork forks forking branch branches branching
+split: fork forks forking branching
 chain: chained
 ricochet*: ricochets bank banks banking caroms carom
 clone: copy copies copying copycat replicate replicates replication
@@ -47,9 +47,9 @@ random: randomized randomised wildcard surprising
 music: musician melody melodic tune tunes rhythm beat beats edm
 zone: puddles pools
 rage: angery raging wrath wrathful vengeance vengeful revenge
-frenzy: frenzied hyperactive sugar energized energised energizer redbull
+frenzy: frenzied
 party: partying fiesta carnival festival
-homing: homes heatseeker seekers lockon locks targeted autoaimed followy smartbullet smartbullets
+homing: homes heatseeker seekers lockon targeted autoaimed followy smartbullet smartbullets
 bounc*: bouncing bouncey bouncies bounces boingy elastic
 orbit: orbiter orbiters
 boomerang: boomerangs comeback
@@ -102,25 +102,25 @@ steady: steadier smoother
 recoil: recoily kicky
 cursed: hazardous selfharm
 sprint: run running runner runs sprinter zoomer speedster gofast
-jump: jumper jumpy hopping hops leaping bunnyhop bunny
+jump: jumper hopping hops leaping bunnyhop
 floaty: moonjump moongravity
-glide: soar soars soaring
+glide: 
 jetpack: rocketpack jetboots hoverboots
 vitality: maxhealth healthier
 revive: rez rezz secondlife extralife
 invisible: invis stealthed camouflaged hidden hide hides hiding
 thorns: prickly spiny
-armor: tank tankiness hardened
-lucky: luckier luckiest fortunate
+armor: tankiness hardened
+lucky: luckier luckiest
 blink: blinking flicker flickers
 slows: slowed slowness slowdown sluggishify
 dance: dancer dancey
-polymorph: froggify froggy sheepify transmogrify
+polymorph: froggify sheepify transmogrify
 fear: fearful fearsome frightening frighten frightens spooked terrifying
 reveal: revealing wallhacking xrays seethrough
 uppercut: juggling airjuggle
 bounty: paycheck
-pet: doggy
+pet: 
 turret: turreted autoturret sentrygun
 decoy: decoying
 chicken: chick chicks cluck clucks clucking

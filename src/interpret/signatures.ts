@@ -116,7 +116,7 @@ export const SIGNATURES: readonly Signature[] = [
     emitter: { kind: 'single', rate: 0.8, count: 1, spreadDeg: 0, magazine: 4, reloadS: 2 }, projectile: { flight: ['sliding'], size: 0.6, speed: 18, gravity: 0, lifeS: 1.8, damage: 22 },
     rules: () => [fx('knockDown', 'onHit', { power: 0.7, radius: 4 })],
     model: { shape: 'slab', material: 'stone', surface: 'rough', colours: ['#806040', '#403020'] }, hold: 'hammer', trail: 'dust', impact: 'crunch' },
-  { phrases: ['thunderstorm', 'thunder storm', 'lightning storm', 'storm cloud', 'thundercloud', 'thunder cloud', 'weather', 'weather machine', 'storm', 'storms'], name: 'Thunderstorm', what: 'lightning striking an area from the sky',
+  { phrases: ['thunderstorm', 'thunder storm', 'lightning storm', 'storm cloud', 'thundercloud', 'thunder cloud', 'weather machine', 'storm', 'storms'], name: 'Thunderstorm', what: 'lightning striking an area from the sky',
     emitter: { kind: 'spread', rate: 1, count: 4, spreadDeg: 25, magazine: 6, reloadS: 1.8 }, projectile: { ...WEATHER, size: 0.2, damage: 10 },
     rules: () => [fx('shock', 'onHit', { power: 0.5, count: 3 })],
     model: { shape: 'cloud', material: 'energy', colours: ['#404060', '#ffff60'] }, hold: 'wand', trail: 'spark', impact: 'zap' },

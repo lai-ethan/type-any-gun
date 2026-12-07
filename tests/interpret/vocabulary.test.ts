@@ -47,7 +47,6 @@ const READS: readonly [string, Trigger, EffectKind][] = [
   ['bullets get stronger each room', 'onRoomStart', 'rampDamage'],
   ['infinite ammo', 'always', 'ammoRefill'],
   ['turns enemies into frogs', 'onHit', 'polymorph'],
-  ['sheep gun', 'onHit', 'polymorph'],
   ['music notes', 'onHit', 'stunDance'],
   ['makes enemies run away', 'onHit', 'fear'],
   ['blink when i dash', 'onDash', 'blink'],
@@ -212,11 +211,14 @@ describe('review findings, each as its own prompt', () => {
     const r = await matchRecipe(text);
     expect(r.projectile.flight).toContain(flight);
     // Owner ruling: a creature shot that does not land and stay flies straight (creatures.ts); a cat is its look.
-    if (text !== 'a cat') expect(r.rules.length).toBeGreaterThan(0);
+    // Round 12: an emotion ("angry") is a look only, so angry chickens are chickens.
+    if (text !== 'a cat' && text !== 'angry chickens') expect(r.rules.length).toBeGreaterThan(0);
+    if (text === 'angry chickens') expect(r.rules).toEqual([]);
   });
 
-  it('concept nouns: rainbow splits, the banana that yells scares, spaghetti slows', async () => {
-    expect(kinds(await matchRecipe('rainbow'))).toContain('split');
+  it('concept nouns: a rainbow is its look (round 12: no effect nobody expects), the banana that yells scares, spaghetti slows', async () => {
+    expect(kinds(await matchRecipe('rainbow'))).toEqual([]);
+    expect(kinds(await matchRecipe('sheep gun'))).not.toContain('polymorph');
     expect(kinds(await matchRecipe('banana that yells'))).toContain('fear');
     expect(kinds(await matchRecipe('spaghetti'))).toContain('slowEnemies');
   });

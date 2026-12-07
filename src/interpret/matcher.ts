@@ -19,7 +19,7 @@ import {
 } from './lexicon';
 import { SYNONYMS, buildIndex, correctTypo, editDistance, guessFor, readWord, stems } from './ladder';
 import { CLASS_BOUNDS } from '../balance/classes';
-import { EFFECT_ADJ, NAMER_WORDS, shortName, singular, type NameParts } from './name';
+import { EFFECT_ADJ, FLIGHT_ADJ, NAMER_WORDS, shortName, singular, type NameParts } from './name';
 import { applyStats, readStats, type StatChange } from './stats';
 import { mechanicsOf, meleeBody, onlyFiller as onlyMechanicFiller, plainEffects } from './mechanics';
 import { readIntent, shortTypo, type IntentNote } from './intent';
@@ -878,17 +878,41 @@ async function matchNamed(text0: string, opts: MatchOptions = {}): Promise<Match
   if (typeof text0 !== 'string') return d;
   // Everything the gun does traces to a typed word (trace.ts): what nothing typed asked for is taken out.
   // A typo asks as the word it stands for ("homign" → homing, "lazer" → laser): the reader's own corrections.
+  // Only a typo or a word of the slang table asks as the word it stands for: a word read as another it only
+  // resembles ("spidery" → spider, "bandaged" → bandage) asks nothing of its own (the owner's allowlist, allow.ts).
   const fixes = (d.readNotes ?? []).flatMap((n) => {
     const m = /^'?([^']+?)'? → ([a-z][a-z ]*)$/.exec(n) ?? /^(.+?): read as "(.+)" \(a typo\)$/.exec(n);
-    return m && !/\(guess\)|a theme/.test(n) ? [m[2]!] : [];
+    if (!m || /\(guess\)|a theme/.test(n)) return [];
+    const from = m[1]!.toLowerCase(), to = m[2]!.toLowerCase();
+    // A word made from a thing ("spidery", "windy", "miner", "bandaged") is a describing word, no typo of it.
+    const derived = /(?:y|ey|ish|ier|er|ers|ed|d)$/.test(from) && !to.endsWith(from.slice(-2)) && !to.endsWith(from.slice(-1));
+    // A word of the curated slang table ("spicy" → fire, "noxious" → poison) asks what it stands for.
+    const slang = SYNONYMS.get(from)?.replace(/\*$/, '') === to;
+    return slang || / \(a typo\)$/.test(n) || (!derived && editDistance(from, to, 2) <= Math.max(1, Math.floor(to.length / 4))) ? [m[2]!] : [];
   });
   const traced = traceToWords(d.recipe, fixes.length ? `${text0} ${fixes.join(' ')}` : text0, opts.previous ? normalize(opts.previous) : undefined);
   if (traced === d.recipe) return d;
-  const recipe = normalize(traced);
+  const recipe = normalize({ ...traced, look: { ...traced.look, name: nameWithoutTaken(d.recipe, traced, text0) } });
   if (d.recipe.undo) recipe.undo = d.recipe.undo;
   if (d.recipe.guess) recipe.guess = d.recipe.guess;
   recipe.description = describe(recipe);
   return { ...d, recipe };
+}
+
+/**
+ * The name without the words of what the trace took out ("Bouncing Ducky Gun" when nothing bounces): an effect's
+ * or a flight's name word goes when the effect went, unless the player typed that word.
+ */
+function nameWithoutTaken(before: Recipe, after: Recipe, text: string): string {
+  const kinds = new Set(after.rules.map((x) => x.effect.kind as string));
+  const flights = new Set<string>(after.projectile.flight);
+  const gone = new Set<string>();
+  for (const x of before.rules) if (!kinds.has(x.effect.kind)) gone.add(EFFECT_ADJ[x.effect.kind].toLowerCase());
+  for (const f of before.projectile.flight) if (!flights.has(f)) gone.add(FLIGHT_ADJ[f].toLowerCase());
+  const typed = new Set(text.toLowerCase().split(/[^a-z0-9]+/));
+  const ws = after.look.name.split(/\s+/);
+  const kept = ws.filter((w) => !gone.has(w.toLowerCase()) || typed.has(w.toLowerCase()));
+  return kept.length === 0 ? 'Gun' : kept.length === 1 && /^(?:gun|launcher|blaster|shooter)$/i.test(kept[0]!) ? 'Gun' : kept.join(' ');
 }
 
 /** "make it a sword", "turn it into a banana", "change it to a minigun", "it's a crossbow now": the thing named. */

@@ -148,8 +148,8 @@ describe('mines sit and wait', () => {
 });
 
 describe('bounce words bounce off walls', () => {
-  it.each(['ricochet', 'ricochet gun', 'ricochet pistol', 'bullets ricochet off walls', 'a gun that ricochets', 'pinball gun',
-    'shoots coins'])('%s: bounces off walls and ricochets to enemies', async (p) => {
+  // Coins are money's look (owner, round 12: a thing brings an effect only when any player expects it).
+  it.each(['ricochet', 'ricochet gun', 'ricochet pistol', 'bullets ricochet off walls', 'a gun that ricochets', 'pinball gun'])('%s: bounces off walls and ricochets to enemies', async (p) => {
     const r = await matchRecipe(p);
     expect(r.projectile.flight).toContain('bouncing');
     expect(has(r, 'onHit', 'ricochet')).toBe(true);
@@ -162,11 +162,12 @@ describe('bounce words bounce off walls', () => {
 });
 
 describe('blades, swords and other objects do what they are', () => {
-  // Chainsaws no longer bounce (the chainsaw is a swing that stays in the hand); a shot one bleeds, its one effect.
-  it.each(['shoots chainsaws'])('%s: bleed, nothing else', async (p) => {
+  // Chainsaws no longer bounce (the chainsaw is a swing that stays in the hand). Owner, round 12: a shot one has no
+  // effect of its own nobody typed (a blade is no bleed unless "bleeds" is typed).
+  it.each(['shoots chainsaws'])('%s: the chainsaw, nothing else', async (p) => {
     const r = await matchRecipe(p);
     expect(r.projectile.flight).not.toContain('piercing');
-    expect(has(r, 'onHit', 'burn')).toBe(true);
+    expect(r.rules).toEqual([]);
   });
   // One obvious effect per typed thing (owner ruling): a saw cuts through; a blade leaves them bleeding.
   it.each(['shoots saw blades', 'saw gun', 'buzzsaw launcher'])('%s: cuts through, nothing else', async (p) => {
@@ -213,16 +214,21 @@ describe('blades, swords and other objects do what they are', () => {
   });
 
   it.each([
-    ['shoots knives', 'burn'], ['axe gun', 'burn'], ['a gun that bleeds', 'burn'], ['a gun that cuts', 'burn'],
-    ['shoots bubbles', 'gravityFlip'], ['shoots bats', 'leech'], ['shoots skulls', 'mark'], ['shoots rocks', 'push'],
-    ['shoots hammers', 'push'], ['shoots crystals', 'split'], ['shoots vines', 'pull'], ['shoots eggs', 'spawn'],
-    ['shoots sharks', 'mark'], ['a gun that blinds', 'blind'], ['shoots bowling balls', 'push'],
+    ['a gun that bleeds', 'burn'], ['a gun that cuts', 'burn'], ['shoots rocks', 'push'],
+    ['shoots hammers', 'push'], ['shoots eggs', 'spawn'], ['a gun that blinds', 'blind'], ['shoots bowling balls', 'push'],
   ] as const)('%s → %s', async (p, kind) => {
     expect(kinds(await matchRecipe(p))).toContain(kind);
   });
 
+  // Owner, round 12: things with no effect any player would expect bring none (a knife is no bleed, a bat no
+  // lifesteal, a skull no mark, a crystal no split, a vine no pull, a shark no mark, a bubble no float).
+  it.each(['shoots knives', 'axe gun', 'shoots bubbles', 'shoots bats', 'shoots skulls', 'shoots crystals', 'shoots vines', 'shoots sharks'])(
+    '%s: the thing, with no effect nobody typed', async (p) => {
+      expect(kinds(await matchRecipe(p))).toEqual([]);
+    });
+
   it.each([['shoots arrows', 'piercing'], ['arrow gun', 'piercing'], ['shoots nails', 'piercing'], ['nail gun', 'piercing'],
-    ['shoots spears', 'piercing'], ['shoots birds', 'straight'], ['shoots stars', 'homing'], ['shuriken gun', 'piercing'],
+    ['shoots spears', 'piercing'], ['shoots birds', 'straight'], ['shoots stars', 'straight'], ['shuriken gun', 'piercing'],
     ['shoots cards', 'piercing']] as const)('%s → %s', async (p, flight) => {
     expect((await matchRecipe(p)).projectile.flight).toContain(flight);
   });
@@ -253,8 +259,10 @@ const SWEEP = [
 ];
 
 describe('no weapon-like prompt from the sweep is dead', () => {
+  // Owner, round 12: a thing with no obvious effect is still built: it fires the thing typed (its look), no more.
   it.each(SWEEP)('%s', async (p) => {
-    expect(dead(await matchRecipe(p))).toBe(false);
+    const r = await matchRecipe(p);
+    expect(dead(r) && r.projectile.thing === undefined && r.projectile.model === undefined && r.projectile.glyph === undefined).toBe(false);
   });
 });
 

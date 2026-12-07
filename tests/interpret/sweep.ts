@@ -29,7 +29,7 @@ export const WEAPON_NOUNS: readonly string[] = [
   'cannon', 'hand cannon', 'flak cannon', 'flamethrower', 'water gun', 'slingshot', 'wand', 'nail gun', 'harpoon gun', 'blowgun',
 ];
 
-const ELEMENTS = ['freezing', 'explosive', 'burning', 'electric', 'poison', 'acid', 'vampire', 'holy', 'lava', 'shrinking'];
+const ELEMENTS = ['freezing', 'explosive', 'burning', 'electric', 'poison', 'acid', 'vampire', 'healing', 'lava', 'shrinking'];
 const BEHAVIOURS = ['homing', 'bouncing', 'piercing', 'splitting', 'boomerang', 'sticky', 'orbiting', 'ricochet', 'magnetic', 'gravity'];
 const MODES = ['charged', 'burst fire', 'rapid fire', 'akimbo', 'double', 'hold to charge', 'wind up', 'full auto'];
 const SUFFIXES = [
@@ -78,7 +78,7 @@ export const FREE_FORM: readonly string[] = [
   'lightning rifle', 'acid spitter', 'toxic gas grenade', 'napalm launcher', 'mine layer', 'proximity mines', 'c4 launcher',
   'a gun that heals me', 'shield gun', 'teleport gun', 'swap gun', 'grappling hook', 'harpoon that pulls enemies',
   'knockback cannon', 'leaf blower', 'tornado launcher', 'earthquake hammer', 'a gun that makes enemies float', 'slow motion rifle',
-  'bullet time pistol', 'mind control ray', 'love gun', 'confetti cannon', 'party popper', 'a gun that shoots cats',
+  'bullet time pistol', 'mind control ray', 'confetti cannon', 'party popper', 'a gun that shoots cats',
   'a gun that shoots fish', 'pizza launcher', 'banana gun', 'money gun', 'snowball launcher', 'icicle rifle', 'saw blade launcher',
   'chakram', 'throwing knives', 'shuriken', 'katana', 'sword that shoots beams', 'magic missile wand', 'fireball staff',
   'meteor staff', 'necromancer staff', 'holy water pistol', 'blood magic shotgun', 'cursed revolver', 'golden gun', 'nerf gun',
@@ -192,7 +192,7 @@ export const SLANG: readonly (readonly [string, string])[] = [
   ['kablooey', 'explosive'], ['asplode', 'explosive'], ['magnetize', 'magnetic'], ['tractor', 'magnetic'], ['comeback', 'boomerang'],
   ['forking', 'splitting'], ['branching', 'splitting'], ['copycat', 'splitting'], ['ricochets', 'ricochet'], ['banking', 'ricochet'],
   ['bonk', 'knockback'], ['punt', 'knockback'], ['boop', 'knockback'], ['zerog', 'gravity'], ['floatier', 'gravity'],
-  ['lovestruck', 'charming'], ['cupid', 'charming'], ['highlight', 'marking'], ['branded', 'marking'], ['shrinkray', 'shrinking'],
+  ['cupid', 'charming'], ['highlight', 'marking'], ['branded', 'marking'], ['shrinkray', 'shrinking'],
   ['minimize', 'shrinking'], ['dizzy', 'stunning'], ['stagger', 'stunning'], ['zonked', 'stunning'], ['healy', 'healing'], ['mending', 'healing'],
   ['aegis', 'shield'], ['bulwark', 'shield'], ['fortified', 'shield'], ['rapidfire', 'rapid fire'], ['fullauto', 'full auto'],
   ['spammy', 'rapid fire'], ['ratatat', 'rapid fire'], ['chonky', 'huge'], ['ginormous', 'huge'], ['whopping', 'huge'], ['gargantuan', 'huge'],
@@ -200,9 +200,9 @@ export const SLANG: readonly (readonly [string, string])[] = [
   ['goated', 'strong'], ['swole', 'strong'], ['busted', 'godly'], ['almighty', 'godly'], ['flimsy', 'weak'], ['lame', 'weak'],
   ['lazor', 'laser beam'], ['lasor', 'laser beam'], ['laserbeam', 'laser beam'], ['chuck', 'throwing'], ['hurled', 'throwing'],
   ['scattered', 'spray'], ['shotgunny', 'spray'], ['duo', 'double'], ['trio', 'triple'], ['tripleshot', 'triple'],
-  ['run', 'speed boost'], ['speedster', 'speed boost'], ['bunnyhop', 'jump'], ['soaring', 'glide'], ['rocketpack', 'jetpack'],
+  ['run', 'speed boost'], ['speedster', 'speed boost'], ['bunnyhop', 'jump'], ['rocketpack', 'jetpack'],
   ['invis', 'invisible'], ['camouflaged', 'invisible'], ['tankiness', 'armor'], ['prickly', 'thorns'], ['rez', 'revive'],
-  ['fortunate', 'lucky'], ['frightening', 'scary'], ['spooked', 'fear'], ['dancer', 'dance'], ['froggify', 'polymorph'],
+  ['frightening', 'scary'], ['spooked', 'fear'], ['dancer', 'dance'], ['froggify', 'polymorph'],
   ['autoturret', 'turret'], ['sentrygun', 'turret'], ['droid', 'drone'], ['birb', 'bird'], ['megalodon', 'shark'],
   ['syringe', 'needle'], ['bolts', 'arrows'], ['blocky', 'cube'], ['discus', 'disc'], ['swordsman', 'sword'], ['boxer', 'fist'],
   ['whack', 'smash'], ['sawing', 'chainsaw'], ['clucking', 'chicken'], ['feline', 'cat'], ['canine', 'dog'], ['macaroni', 'spaghetti'],
@@ -318,7 +318,7 @@ export const MECHANICS: readonly Mechanic[] = [
   { name: 'slow time', re: /\b(time stop|stop time|slows? time|bullet time|slow motion|freezes? time|time freezes)\b/, ok: (f) => anyKind(f, 'slowTime', 'freezeTime') },
   { name: 'shrink', re: /\bshrink\w*\b/, ok: (f) => anyKind(f, 'shrink') },
   { name: 'grow', re: /\b(grow\w*|gets bigger|bigger the longer)\b/, ok: (f) => anyKind(f, 'grow', 'spawn') },
-  { name: 'charm', re: /\b(charm\w*|mind control|love gun|hypno\w*)\b/, ok: (f) => anyKind(f, 'charm') },
+  { name: 'charm', re: /\b(charm\w*|mind control|hypno\w*)\b/, ok: (f) => anyKind(f, 'charm') },
   { name: 'mark', re: /\b(marks?|marking)\b/, ok: (f) => anyKind(f, 'mark') },
   { name: 'zone', re: /\b(cloud|gas|puddle|floor is lava|on the ground|aura|lingering)\b/, ok: (f) => anyKind(f, 'zone') },
   { name: 'airstrike', re: /\b(airstrike|air strike|orbital (?:strike|laser)|artillery strike|from the sky|call down|rain of)\b/, ok: (f) => anyFlight(f, 'airdrop') },
