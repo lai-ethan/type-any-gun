@@ -887,7 +887,7 @@ function betweenRooms(run: Run, prefer?: readonly NodeType[], preferAll?: readon
       if ((w0.picks ?? 0) < 2 && can({ t: 'change' })) { run.buy({ t: 'change' }); return buys + 1; }
       if ((w0.tunes ?? 0) < 2 && can({ t: 'tune' })) { run.buy({ t: 'tune' }); return buys + 1; }
       const q = run.progress;
-      const shelf = q.workshop!.shelf.map((id) => ({ id, rarity: PERK_BY_ID.get(id)!.rarity }))
+      const shelf = q.workshop!.shelf.filter((id) => !(q.workshop!.sold ?? []).includes(id)).map((id) => ({ id, rarity: PERK_BY_ID.get(id)!.rarity }))
         .map((x) => ({ ...x, price: priceOf(q.workshop!, { t: 'perk', id: x.id, rarity: x.rarity }) }))
         .sort((a, b) => a.price - b.price);
       const cheap = shelf[0];

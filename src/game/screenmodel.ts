@@ -315,9 +315,9 @@ export function workshopView(p: RunProgress): WorkshopView | null {
     item('tune', { t: 'tune' }, 'TUNE-UP', tuneBlurb(tuneTarget(p.gun?.effects))),
     item('reroll', { t: 'reroll' }, 'New perks', 'SWAP THE PERKS ON SALE'),
   ];
-  // What can be bought now comes first (each group keeps its order).
-  const order = (xs: ShopItem[]) => [...xs.filter((x) => x.why === null), ...xs.filter((x) => x.why !== null)];
-  return { scrap: p.scrap, items: [...order(perks), ...order(services)], pips: p.health.pips, maxPips: p.health.maxPips, sub: WORKSHOP_SUB, where: whereLine(p) };
+  // A fixed order for the whole visit: an item bought or out of reach stays in its place as a disabled row, so
+  // its key never moves (TUNE-UP is the same key before and after a buy).
+  return { scrap: p.scrap, items: [...perks, ...services], pips: p.health.pips, maxPips: p.health.maxPips, sub: WORKSHOP_SUB, where: whereLine(p) };
 }
 
 export interface RestView {

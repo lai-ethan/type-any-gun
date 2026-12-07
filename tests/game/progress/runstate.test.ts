@@ -205,7 +205,9 @@ describe('run progress', () => {
       const id = p.workshop!.shelf[0]!;
       const bought = buy(p, { t: 'perk', id, rarity: PERK_BY_ID.get(id)!.rarity });
       expect(bought.perks[id]).toBe(1);
-      expect(bought.workshop!.shelf).not.toContain(id);
+      expect(bought.workshop!.shelf).toContain(id);
+      expect(bought.workshop!.sold).toContain(id);
+      expect(() => buy({ ...bought, scrap: 999 }, { t: 'perk', id, rarity: PERK_BY_ID.get(id)!.rarity })).toThrow(/sold/);
       const rerolled = buy(p, { t: 'reroll' });
       expect(rerolled.workshop!.shelf).not.toEqual(p.workshop!.shelf);
       expect(() => buy({ ...p, scrap: 0 }, { t: 'heal' })).toThrow(/scrap/);

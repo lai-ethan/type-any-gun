@@ -119,8 +119,10 @@ export function workshopPrices(act: ActNumber, priceMul = 1): Prices {
 export interface Workshop {
   act: ActNumber;
   prices: Prices;
-  /** Perk ids for sale (taken ones are removed). */
+  /** Perk ids for sale; one bought stays in its place as SOLD (sold), so the keys never move during a visit. */
   shelf: string[];
+  /** Perks bought from this shelf. */
+  sold?: string[];
   healsLeft: number;
   maxPipLeft: number;
   rerolls: number;
@@ -158,6 +160,7 @@ export function cannotBuy(w: Workshop, b: WorkshopBuy, scrap: number, pips: numb
   if (b.t === 'heal' && pips >= maxPips) return 'full health';
   if (b.t === 'maxPip' && w.maxPipLeft <= 0) return 'sold out';
   if (b.t === 'perk' && !w.shelf.includes(b.id)) return 'not on the shelf';
+  if (b.t === 'perk' && (w.sold ?? []).includes(b.id)) return 'sold';
   return null;
 }
 

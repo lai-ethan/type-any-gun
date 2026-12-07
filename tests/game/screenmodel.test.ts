@@ -3,7 +3,7 @@ import {
   cacheView, challengesView, restView, dailyView, depthText, draftView, hangarView, mapView, perksLine, runEndView, statsLines, tutorialLine, workshopView,
 } from '../../src/game/screenmodel';
 import {
-  CHIPS, STEPS_PER_ACT, applyRun, chooseNode, clearRoom, emptySummary, freshSave, leaveCache, mapChoices, pickTaken, startRun, xpForLevel, type RunProgress,
+  CHIPS, STEPS_PER_ACT, applyRun, buy, chooseNode, clearRoom, emptySummary, freshSave, leaveCache, mapChoices, pickTaken, startRun, xpForLevel, type RunProgress,
 } from '../../src/game/progress/index';
 
 const SAVE = freshSave();
@@ -74,6 +74,24 @@ describe('screen models', () => {
     // Full health: repair is closed, and broke: perks are too.
     expect(v.items.find((i) => i.key === 'heal')!.why).toBeTruthy();
     expect(v.items.filter((i) => i.buy.t === 'perk').every((i) => i.why !== null && i.price > 0)).toBe(true);
+  });
+
+  it('the workshop keeps every item in its place for the visit: a buy leaves a disabled row, no key moves', () => {
+    let p: RunProgress = startRun({ seed: 3 });
+    p = { ...p, phase: 'map' };
+    const node = { ...p.map.steps[0]![0]!, type: 'workshop' as const };
+    p = { ...p, map: { ...p.map, steps: p.map.steps.map((r, i) => (i === 0 ? [node, ...r.slice(1)] : r)) } };
+    p = { ...chooseNode(p, node.id), scrap: 400, health: { pips: 3, maxPips: 5, patches: 0 } };
+    const keys = (q: RunProgress) => workshopView(q)!.items.map((i) => i.key);
+    const before = keys(p);
+    const perk = workshopView(p)!.items.find((i) => i.buy.t === 'perk')!;
+    let q = buy(p, perk.buy);
+    q = buy(q, { t: 'heal' });
+    q = buy(q, { t: 'tune' });
+    expect(keys(q)).toEqual(before);
+    const v = workshopView(q)!;
+    expect(v.items.find((i) => i.key === perk.key)!.why).toBe('sold');
+    expect(v.items.findIndex((i) => i.key === 'tune')).toBe(before.indexOf('tune'));
   });
 
   it('the rest shows the heal, pips and the scrap in hand', () => {

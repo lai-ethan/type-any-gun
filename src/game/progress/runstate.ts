@@ -382,11 +382,11 @@ export function buy(p: RunProgress, b: WorkshopBuy): RunProgress {
     case 'reroll': {
       const rng = subRng(p.seed, 'workshop-reroll', p.act, p.node?.step ?? 0, w.rerolls);
       const shelf = openWorkshop(rng, p.act, { ...draftCtx(p), avoid: w.shelf }, p.mods.priceMul).shelf;
-      return { ...q, workshop: { ...w, shelf, rerolls: w.rerolls + 1 } };
+      return { ...q, workshop: { ...w, shelf, sold: [], rerolls: w.rerolls + 1 } };
     }
     case 'perk': {
       const perks = { ...q.perks, [b.id]: (q.perks[b.id] ?? 0) + 1 };
-      return { ...refold(q, perks), workshop: { ...w, shelf: w.shelf.filter((x) => x !== b.id) } };
+      return { ...refold(q, perks), workshop: { ...w, sold: [...(w.sold ?? []), b.id] } };
     }
   }
 }
