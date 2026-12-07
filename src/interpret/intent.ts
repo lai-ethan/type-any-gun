@@ -104,13 +104,42 @@ const SHOULDER_RE = /\b(an?\s+|the\s+|my\s+)?([a-z]+)\s+(?:that\s+)?(?:sits|sitt
 /** Words of mood: how the gun feels, never what it does (an effect word is not a mood: "scary" scares). */
 export const MOOD_RE = /\b(?:angry|angrier|mad|grumpy|furious|sad|sadder|gloomy|moody|lonely|melancholy|melancholic|depressed|depressing|upset|annoyed|irritated|livid|fuming|seething|angy|cranky|grouchy|sulky|bored|boring|blue\s+(?=mood)|miserable|cheerful|joyful|jolly|merry|chill|calm|serene|peaceful|nostalgic|wistful|anxious|nervous|emo)\b/gi;
 
+/** Words that say the prompt is a mood, not a weapon. */
+const VIBE_RE = /\b(?:vibes?|vibey|aesthetic|atmosphere|ambien(?:ce|t)|feels?\s+like|feeling\s+of|energy\s+of|mood\s+of)\b/i;
+/** A weapon named outright: the prompt is then read as typed. */
+const VIBE_WEAPON = /\b(?:pistol|revolver|rifle|shotgun|smg|sniper|minigun|cannon|launcher|bazooka|crossbow|bow|sword|axe|hammer|blaster|flamethrower|railgun|laser)s?\b/i;
+/** Mood words to the modest thing a gun of them fires (the first that matches wins). */
+const VIBE_THEMES: readonly [RegExp, string][] = [
+  [/^(?:rain\w*|drizzl\w*|wet|showers?|puddles?|stormy|storms?|umbrellas?)$/, 'raindrop'],
+  [/^(?:snow\w*|winter\w*|frost\w*|icy|cold|chilly|december|christmas)$/, 'snowflake'],
+  [/^(?:autumn\w*|fall|leaves|leafy|cozy|cosy|october|november|harvest)$/, 'leaf'],
+  [/^(?:sunn?y|sun|sunshine|summer\w*|beach\w*|morning|dawn|sunrise|bright)$/, 'sunbeam'],
+  [/^(?:spooky|halloween|haunted|ghostly|ghosts?|creepy|eerie)$/, 'ghost'],
+  [/^(?:fog\w*|mist\w*|haz[ey]|cloudy|grey|gray|overcast)$/, 'fog'],
+  [/^(?:night\w*|midnight|dark\w*|evening|dusk|twilight|shadowy)$/, 'shadow'],
+  [/^(?:star\w*|space|cosmic|galax\w*|celestial)$/, 'star'],
+];
+const VIBE_STOP = new Set(['a', 'an', 'the', 'of', 'on', 'in', 'at', 'with', 'and', 'like', 'some', 'my', 'that', 'is', 'its', 'it', 'gun', 'weapon']);
+
+/** The theme of a mood prompt ("vibes of a sad rainy monday" → raindrops), or undefined. */
+function vibeOf(text: string): { word: string; thing: string } | undefined {
+  if (!VIBE_RE.test(text) || VIBE_WEAPON.test(text)) return undefined;
+  const ws = text.toLowerCase().replace(/[^\p{L}\p{N}' ]+/gu, ' ').split(/\s+/).filter(Boolean);
+  for (const [re, thing] of VIBE_THEMES) {
+    const w = ws.find((x) => re.test(x));
+    if (w) return { word: w, thing };
+  }
+  return undefined;
+}
+
 /** A pet word right before a creature and a launcher noun ("pet goldfish launcher", "pet cat cannon"). */
 const PET_LAUNCHER = /\b(pets?|tame|tamed)\s+((?:[a-z]+\s+){0,2}?(?:launcher|gun|cannon|blaster|shooter|thrower|bazooka|catapult|slingshot|rifle|pistol|shotgun|minigun|crossbow|sling|mortar)s?)\b/gi;
 /** Words that ask for a creature that fights beside the player. */
 const PET_ASKED = /\b(?:follows?\s+me|by\s+my\s+side|helps?\s+me|fights?\s+for\s+me|guards?\s+me|protects?\s+me|fetch\w*|with\s+(?:an?\s+|my\s+)?(?:pet|companion|sidekick|familiar))\b/i;
 
 const NUMBER_WORD: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, another: 1, an: 1 };
-const BARRELS_RE = /\b(\d|one|two|three|four|five|six|seven|eight|another)\s+(?:more\s+|extra\s+|additional\s+)?barrels?\b/gi;
+const DOUBLE_OTHER = /\b(?:double|twin)[\s-]+barrel(?:l?ed)?[\s-]+(revolvers?|pistols?|rifles?|smgs?|snipers?|sniper\s+rifles?|minigun|cannons?|launchers?|rocket\s+launchers?|crossbows?|blasters?|guns?|uzis?|carbines?)\b/gi;
+const BARRELS_RE =/\b(\d|one|two|three|four|five|six|seven|eight|another)\s+(?:more\s+|extra\s+|additional\s+)?barrels?\b/gi;
 
 /** "kicks like a mule" kept the gun gun-shaped: "kick" here is the gun's kick, not a melee kick. */
 
@@ -124,6 +153,18 @@ export function readIntent(text0: string, known: (w: string) => boolean = () => 
   const notes: IntentNote[] = [];
   let t = flatten(text0).replace(/[’`]/g, '\'');
   const wordsOf = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}' ]+/gu, ' ').trim().split(/\s+/).filter(Boolean);
+
+  // "vibes of a sad rainy monday": a mood prompt is a modest guess themed on its words (rain: a gun of raindrops),
+  // one effect at most; every other word is flavour.
+  const vibe = vibeOf(t);
+  if (vibe) {
+    for (const w of wordsOf(t)) {
+      if (VIBE_STOP.has(w)) continue;
+      notes.push(w === vibe.word ? { words: [w], note: `read as ${vibe.thing} (a guess from the mood)`, kind: 'read' }
+        : { words: [w], note: `flavour only: "${w}"`, kind: 'flavour' });
+    }
+    return { text: `${vibe.thing} gun`, notes };
+  }
 
   // Short typos, word by word.
   t = t.replace(/[\p{L}]+/gu, (w) => {
@@ -199,6 +240,14 @@ export function readIntent(text0: string, known: (w: string) => boolean = () => 
     notes.push({ words: wordsOf(m).filter((w) => !['that', 'which', 'it'].includes(w)), note: 'read as silenced', kind: 'read' });
     return ' silent ';
   });
+
+  // "double barrel pistol": a pistol with two barrels (a "double barrel" alone, or a shotgun, is the double shotgun).
+  t = t.replace(DOUBLE_OTHER, (m, noun: string) => {
+    notes.push({ words: wordsOf(m).filter((w) => w !== noun.toLowerCase()), note: 'read as 2 barrels', kind: 'read' });
+    return `2 barrel ${noun}`;
+  });
+  // "5 barreled sniper", "4-barrel shotgun": the same count.
+  t = t.replace(/\b(\d|one|two|three|four|five|six|seven|eight)[\s-]+barrel(?:l?ed|s)?\b/gi, (_m, n: string) => `${n} barrel`);
 
   // A count of barrels is one idea ("3 more barrels": one row, one price), not a number and a noun.
   for (const m of t.matchAll(BARRELS_RE)) {

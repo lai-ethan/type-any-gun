@@ -842,6 +842,18 @@ async function swapTo(text0: string, opts: MatchOptions): Promise<MatchDetail | 
   return { ...fresh, recipe, coverage: 1, readNotes: [`replaced: ${lostName.join(' ').toLowerCase() || prev.look.name.toLowerCase()}`, ...fresh.readNotes].slice(0, MAX_NOTES) };
 }
 
+export const LASER_SHOTS = /\b(?:laser|lazer|lasor|lazor)s?[\s-]+(?:bullets?|rounds?|shots?|bolts?|ammo|beams?|blasts?|shells?|pellets?|slugs?)\b/i;
+/**
+ * "a revolver with laser bullets": on a gun that is not a laser, the shots look like laser bolts (thin, glowing,
+ * sparking). Look only: how the gun fires stays its own.
+ */
+function laserLook(text: string, r: Recipe): Recipe {
+  if (!LASER_SHOTS.test(text) || r.emitter.kind === 'beam' || r.emitter.kind === 'melee') return r;
+  const p = r.projectile;
+  return { ...r, projectile: { ...p, shape: 'shard', glyph: '', model: undefined, size: Math.min(p.size, 0.1) },
+    look: { ...r.look, glow: 1, trail: 'spark', impact: r.look.impact ?? 'zap' } };
+}
+
 /** "no change" is said only of an edit that left the gun as it was (a later pass may have changed it: "3 barrels"). */
 function realChange(d: MatchDetail, opts: MatchOptions): MatchDetail {
   if (!d.noChange || !opts.previous || /nothing to undo/.test(d.noChange)) return d;
@@ -885,7 +897,13 @@ async function matchTraced(text0: string, opts: MatchOptions = {}): Promise<Matc
   // What the gun looks like in the hand (frame.ts): the weapon class, its barrels, attachments, colours.
   // A creature shot chases only when it lands and stays (creatures.ts).
   // A gun of a thing wears the thing's colours unless a colour was typed (oneeffect.ts thingColours).
-  const framed = creatureFlight(text0, opts.previous, withFrame(text0, intent.text, opts.previous, d.recipe));
+  // A typo the reader corrected ("revlover → revolver") draws as the word it stands for.
+  let seen = intent.text;
+  for (const n of d.readNotes ?? []) {
+    const m = /^([a-z][a-z-]*) → ([a-z]+)$/.exec(n);
+    if (m && !/\(guess\)|a theme/.test(n)) seen = seen.replace(new RegExp(`\\b${m[1]}\\b`, 'gi'), m[2]!);
+  }
+  const framed = laserLook(seen, creatureFlight(text0, opts.previous, withFrame(text0, seen, opts.previous, d.recipe)));
   // An undo brings the gun back exactly, colours and all.
   const recipe = /^\s*(?:undo|revert|go\s+back|change\s+it\s+back|put\s+it\s+back|take\s+(?:that|it)\s+back|back\s+to\s+|ctrl\s*z)/i.test(text0)
     ? framed : thingColours(framed, opts.previous ? normalize(opts.previous) : undefined);

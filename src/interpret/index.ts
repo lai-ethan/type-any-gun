@@ -8,7 +8,7 @@ import { describe } from '../recipe/describe';
 import { lostIdeas, nameWithout } from './replaced';
 import { creatureSaid } from './creatures';
 import type { Budget } from '../balance/ledger';
-import { knowsWord, matchDetailed, type Embedder, type MatchDetail } from './matcher';
+import { LASER_SHOTS, knowsWord, matchDetailed, type Embedder, type MatchDetail } from './matcher';
 import { readBack, type ReadSpan } from './readback';
 import { EFFECT_FLIGHTS, unitSaid, unitsOf, wordsOf } from './trace';
 import type { StatKey } from './stats';
@@ -223,6 +223,31 @@ function sayUnits(o: Outcome, previous: Recipe | undefined): Outcome {
   return changed ? { ...o, readback } : o;
 }
 
+/** "laser bullets" on a gun that is no laser: the row says it is the look of the shots, nothing more. */
+function sayLaser(o: Outcome, text: string): Outcome {
+  if (!o.readback || !LASER_SHOTS.test(text) || o.recipe.emitter.kind === 'beam' || o.recipe.projectile.shape !== 'shard') return o;
+  const readback = o.readback.map((x) => (/^(?:laser|lazer|lasor|lazor)s?$/i.test(x.text.trim())
+    ? { ...x, status: 'applied' as const, became: 'LASER-BOLT LOOK · LOOK ONLY' } : x));
+  return { ...o, readback };
+}
+
+/**
+ * A mood prompt ("vibes of a sad rainy monday") is a guess themed on one word: that word's row says the guess
+ * ("RAINDROP SHOTS · GUESS FROM THE MOOD"), every other word is flavour.
+ */
+function sayVibe(o: Outcome): Outcome {
+  const note = o.readNotes.map((n) => /^([^:]+): read as (.+) \(a guess from the mood\)$/.exec(n)).find((m) => m !== null);
+  if (!note || !o.readback) return o;
+  const [, word, thing] = note;
+  const readback = o.readback.map((x) => {
+    const w = x.text.toLowerCase().trim();
+    if (w === word) return { ...x, status: 'guess' as const, became: `${thing!.toUpperCase()} SHOTS · GUESS FROM THE MOOD (guess)` };
+    if (x.status === 'filler' || /^FLAVOUR ONLY/.test(x.became)) return x;
+    return { ...x, status: 'merged' as const, became: `FLAVOUR ONLY · "${w.toUpperCase()}"` };
+  });
+  return { ...o, readback };
+}
+
 /** Every effect unit and every flight that is not straight of `r` (what a row must name). */
 export function toName(r: Recipe): string[] {
   const out = unitsOf(r);
@@ -267,7 +292,10 @@ export async function interpret(text: string, previous: Recipe | undefined, deps
     const t = cut(typeof text === 'string' ? text.trim() : '', MAX_TEXT);
     if (t !== '') result = await withReadback(result, t, isObj(previous) ? finish(previous) : undefined, d);
     if (t !== '' && isObj(previous)) result = sayReplaced(result, t, finish(previous));
-    if (t !== '') result = sayUnits(sayObject(sayCreature(result), isObj(previous) ? finish(previous) : undefined), isObj(previous) ? finish(previous) : undefined);
+    if (t !== '') {
+      const before = isObj(previous) ? finish(previous) : undefined;
+      result = sayLaser(sayUnits(sayVibe(sayObject(sayCreature(result), before)), before), t);
+    }
     delete result.detail;
   } catch {
     result = { recipe: finish(isObj(previous) ? previous : STARTER), via: 'matcher', coverage: 0, modelMs: null, unreadWords: [], readNotes: [] };
