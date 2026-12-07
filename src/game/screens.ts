@@ -65,7 +65,7 @@ export function mapLinks(v: Pick<MapView, 'steps' | 'boss'>): MapLink[] {
 
 /** A challenge card's objective from its risk line ("Challenge: Intercept the carrier · +9 scrap if done" → "Intercept the carrier"). */
 export function challengeBrief(blurb: string): string {
-  return blurb.replace(/^Challenge:\s*/, '').split(' · ')[0]!.trim();
+  return blurb.replace(/^Challenge:\s*/, '').replace(/\s*·\s*\+\d+ scrap.*$/i, '').trim();
 }
 
 /** Draws `links` into `svg` between the map's node buttons (by data-node), in the grid's own coordinates. */

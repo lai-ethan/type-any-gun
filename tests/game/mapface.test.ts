@@ -62,6 +62,7 @@ describe('map card face', () => {
   });
   it('a challenge card keeps its objective', () => {
     expect(challengeBrief('Challenge: Intercept the carrier · +9 scrap if done')).toBe('Intercept the carrier');
+    expect(challengeBrief('Challenge: KILL THE CARRIER · 25 S · +12 scrap if won')).toBe('KILL THE CARRIER · 25 S');
   });
 });
 

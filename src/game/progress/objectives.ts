@@ -58,7 +58,7 @@ export interface ObjectiveSpec {
 
 export const OBJECTIVES: Readonly<Record<ObjectiveKind, ObjectiveSpec>> = {
   survive: {
-    kind: 'survive', name: 'Hold Out', brief: (g) => `SURVIVE ${g} S`,
+    kind: 'survive', name: 'Hold Out', brief: (g) => `SURVIVE · ${g} S`,
     // Act I's is 25 s (a first challenge is a taste, not a whole life); +5 s an act after.
     goal: (act) => 20 + 5 * Math.max(1, Math.min(3, act)), endsRoom: true, spawnMode: 'endless',
     notes: 'Waves repeat (composeRoom, re-rolled each loop, at most ENDLESS_LOOPS times) until the timer ends; then every enemy left dies with no score. '
@@ -70,14 +70,14 @@ export const OBJECTIVES: Readonly<Record<ObjectiveKind, ObjectiveSpec>> = {
     notes: 'A shield absorb is not a hit. Fails on the first pip lost; the room continues as a normal fight.',
   },
   carrier: {
-    kind: 'carrier', name: 'Intercept', brief: (g) => `KILL THE CARRIER IN ${g} S`,
+    kind: 'carrier', name: 'Intercept', brief: (g) => `KILL THE CARRIER · ${g} S`,
     // 25 s in act 1: long enough to find it, short enough to force a chase.
     goal: (act) => 30 - 2.5 * act, endsRoom: true, spawnMode: 'carrier',
     notes: 'One carrier (a hasted elite shooter body, no weapon, marked with a beacon) spawns far from the player and runs between '
       + 'spawn points; it escapes when the timer runs out (send carrierEscaped). Killing it wins and ends the room.',
   },
   holdPad: {
-    kind: 'holdPad', name: 'Uplink', brief: (g) => `STAND ON THE PAD ${g} S`,
+    kind: 'holdPad', name: 'Uplink', brief: (g) => `STAND ON THE PAD · ${g} S`,
     goal: (act) => (act <= 1 ? 15 : act === 2 ? 18 : 20), endsRoom: true, spawnMode: 'endless',
     notes: 'A 3 m pad in the open. Progress fills while on it and drains at half speed off it. Enemies favour the pad. '
       + 'The waves stop after ENDLESS_LOOPS repeats: once everything sent is dead the room ends, the bonus lost.',
@@ -164,11 +164,15 @@ export function stepAll(s: ObjectiveState, events: readonly ObjectiveEvent[]): O
   return events.reduce(stepObjective, s);
 }
 
+/** What a missed goal says before "· NO BONUS". */
+const FAIL_LINE: Partial<Record<ObjectiveKind, string>> = { carrier: 'CARRIER ESCAPED', noHit: 'HIT TAKEN', holdPad: 'PAD LOST', speedrun: 'TOO SLOW' };
+
 /** The HUD line: what to do and how far along (or the result; a win names its `reward` in scrap when given). */
 export function objectiveLine(s: ObjectiveState, reward?: number | null): string {
   const spec = OBJECTIVES[s.kind];
   if (s.status === 'won') return `${spec.name.toUpperCase()} DONE${typeof reward === 'number' && reward > 0 ? ` · +${reward} SCRAP` : ''}`;
-  if (s.status === 'failed') return `${spec.name.toUpperCase()} FAILED`;
+  // A miss loses only the bonus: the line says so (the room goes on to its clear).
+  if (s.status === 'failed') return `${FAIL_LINE[s.kind] ?? `${spec.name.toUpperCase()} MISSED`} · NO BONUS`;
   const left = Math.max(0, Math.ceil(s.goal - s.progress));
   switch (s.kind) {
     case 'survive': return `SURVIVE · ${left} S LEFT`;

@@ -34,9 +34,9 @@ describe('objectives', () => {
     expect(endsRoomOnWin(pad)).toBe(false);
   });
 
-  it('map cards and banners say the goal in caps: STAND ON THE PAD 15 S, SURVIVE 25 S, TAKE NO HITS FOR BONUS', () => {
-    expect(OBJECTIVES.holdPad.brief(OBJECTIVES.holdPad.goal(1))).toBe('STAND ON THE PAD 15 S');
-    expect(OBJECTIVES.survive.brief(OBJECTIVES.survive.goal(1))).toBe('SURVIVE 25 S');
+  it('map cards and banners say the goal in caps: STAND ON THE PAD · 15 S, SURVIVE · 25 S, TAKE NO HITS FOR BONUS', () => {
+    expect(OBJECTIVES.holdPad.brief(OBJECTIVES.holdPad.goal(1))).toBe('STAND ON THE PAD · 15 S');
+    expect(OBJECTIVES.survive.brief(OBJECTIVES.survive.goal(1))).toBe('SURVIVE · 25 S');
     expect(OBJECTIVES.noHit.brief(1)).toBe('TAKE NO HITS FOR BONUS');
     for (const k of [...BASE_OBJECTIVES, ...UNLOCKABLE_OBJECTIVES]) for (const a of [1, 2, 3]) {
       const b = OBJECTIVES[k].brief(OBJECTIVES[k].goal(a));
@@ -95,13 +95,15 @@ describe('objectives', () => {
   });
 
   it('the HUD line says the result', () => {
-    expect(objectiveLine(stepObjective(startObjective('noHit', 1), { t: 'hurt' }))).toBe('UNTOUCHED FAILED');
+    expect(objectiveLine(stepObjective(startObjective('noHit', 1), { t: 'hurt' }))).toBe('HIT TAKEN · NO BONUS');
+    expect(objectiveLine(stepObjective(startObjective('carrier', 1), { t: 'carrierEscaped' }))).toBe('CARRIER ESCAPED · NO BONUS');
+    expect(OBJECTIVES.carrier.brief(25)).toBe('KILL THE CARRIER · 25 S');
     expect(objectiveLine(stepAll(startObjective('combo', 1), [{ t: 'combo', n: 99 }]))).toBe('CHAIN DONE');
   });
 
   it('the win line names the reward when it is known', () => {
     const won = stepAll(startObjective('combo', 1), [{ t: 'combo', n: 99 }]);
     expect(objectiveLine(won, 24)).toBe('CHAIN DONE · +24 SCRAP');
-    expect(objectiveLine(stepObjective(startObjective('noHit', 1), { t: 'hurt' }), 24)).toBe('UNTOUCHED FAILED');
+    expect(objectiveLine(stepObjective(startObjective('noHit', 1), { t: 'hurt' }), 24)).toBe('HIT TAKEN · NO BONUS');
   });
 });
