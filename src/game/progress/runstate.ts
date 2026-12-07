@@ -407,7 +407,7 @@ export function eventBlocked(p: RunProgress, i: number): string | null {
   const ev = openEvent(p);
   const o = ev?.options[i];
   if (!o) return 'No such option';
-  return optionBlocked(o, p.act, { pips: p.health.pips, scrap: p.scrap });
+  return optionBlocked(o, p.act, { pips: p.health.pips, scrap: p.scrap, maxPips: p.health.maxPips });
 }
 
 /**
@@ -427,6 +427,7 @@ export function chooseEvent(p: RunProgress, i: number): RunProgress {
   let scrap = p.scrap;
   let curses = p.curses;
   if (o.cost.pips) { health = { ...health, pips: Math.max(1, health.pips - o.cost.pips) }; said.push(`−${o.cost.pips} health`); }
+  if (o.cost.maxPip) { health = setMaxPips(health, health.maxPips - o.cost.maxPip); said.push(`−${o.cost.maxPip} max health`); }
   if (o.cost.scrap) { const c = eventScrap(o.cost.scrap, p.act); scrap -= c; said.push(`−${c} scrap`); }
   if (o.cost.curse) { curses = addCurse(curses, o.cost.curse.id, o.cost.curse.rooms); said.push(`cursed: ${CURSES[o.cost.curse.id].name}`); }
   const g = o.gain;
@@ -446,7 +447,7 @@ export function chooseEvent(p: RunProgress, i: number): RunProgress {
   if (g.extraPicks) said.push(`+${g.extraPicks} pick`);
   if (g.rerolls) said.push(`+${g.rerolls} rerolls`);
   if (g.draft) said.push(g.draft === 'common' ? 'a perk' : `a ${g.draft}+ perk`);
-  const result = i === ev.options.length - 1 && !o.cost.pips && !o.cost.scrap && !o.cost.curse && Object.keys(g).length === 0
+  const result = i === ev.options.length - 1 && !o.cost.pips && !o.cost.maxPip && !o.cost.scrap && !o.cost.curse && Object.keys(g).length === 0
     ? 'You walk away' : said.join(', ');
   let q: RunProgress = {
     ...p, health, scrap: Math.max(0, scrap), curses, event: null, eventResult: `${ev.title}: ${result}`,

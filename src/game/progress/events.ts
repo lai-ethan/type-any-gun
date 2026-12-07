@@ -13,6 +13,8 @@ import { hashSeed, makeRng } from './rng';
 /** What an option costs. Scrap amounts are act-1 numbers (× the act's income factor). */
 export interface EventCost {
   pips?: number;
+  /** Max health taken for the rest of the run (said "−1 MAX HEALTH · FOREVER"). */
+  maxPip?: number;
   scrap?: number;
   curse?: { id: CurseId; rooms: number };
 }
@@ -75,7 +77,7 @@ export const EVENTS: readonly GameEvent[] = [
       LEAVE,
     ] },
   { id: 'pact', title: 'The Black Pact', text: 'Steep terms',
-    options: [{ label: 'Legendary perk · −1 health · Debt Collector 4 rooms', cost: { pips: 1, curse: { id: 'debt', rooms: 4 } }, gain: { draft: 'legendary' } }, LEAVE] },
+    options: [{ label: 'Legendary perk · −1 max health forever', cost: { maxPip: 1 }, gain: { draft: 'legendary' } }, LEAVE] },
   { id: 'tinkerer', title: 'Wandering Tinkerer', text: 'Luck or parts',
     options: [
       { label: '+2 rerolls', cost: {}, gain: { rerolls: 2 } },
@@ -112,8 +114,9 @@ export function gambleStake(g: NonNullable<EventGain['gamble']>, act: ActNumber,
 }
 
 /** Why option `o` cannot be taken now, or null. A pip cost may never take the last pip. */
-export function optionBlocked(o: EventOption, act: ActNumber, held: { pips: number; scrap: number }): string | null {
+export function optionBlocked(o: EventOption, act: ActNumber, held: { pips: number; scrap: number; maxPips?: number }): string | null {
   if (o.cost.pips && held.pips <= o.cost.pips) return 'Need health';
+  if (o.cost.maxPip && (held.maxPips ?? Infinity) <= o.cost.maxPip + 1) return 'Need max health';
   if (o.cost.scrap && held.scrap < eventScrap(o.cost.scrap, act)) return 'Need scrap';
   const g = o.gain.gamble;
   if (g && (g.flat ? held.scrap < gambleStake(g, act, held.scrap) : held.scrap < eventScrap(GAMBLE_MIN_HELD, act))) return 'Need scrap';
@@ -152,6 +155,7 @@ export function optionTerms(o: EventOption, act: ActNumber, scrapHeld = 0): Opti
   if (g.extraPicks) gets.push(`+${g.extraPicks} PICK${g.extraPicks === 1 ? '' : 'S'}`);
   if (g.rerolls) gets.push(`+${g.rerolls} REROLL${g.rerolls === 1 ? '' : 'S'}`);
   if (c.pips) costs.push(`−${c.pips} HEALTH`);
+  if (c.maxPip) costs.push(`−${c.maxPip} MAX HEALTH · FOREVER`);
   if (c.scrap) costs.push(`−${eventScrap(c.scrap, act)} SCRAP`);
   if (c.curse) {
     const k = CURSES[c.curse.id];
