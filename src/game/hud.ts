@@ -180,6 +180,8 @@ export interface GameHud extends Hud {
   bossDefeated(): void;
   /** The budget panel last set (null when none): the perk draft shows it as the gun's readback. */
   readonly lastBudget: BudgetPanel | null;
+  /** The build panel as the player sees it: 'open' (the full readback), 'folded' (the one-line bar), 'none'. */
+  readonly budgetShown: 'open' | 'folded' | 'none';
 }
 
 const MAX_PIPS = 5;
@@ -277,6 +279,9 @@ export function budgetNodes(p: BudgetPanel, maxRows = 6, changesFirst = false): 
   if (!changesFirst) parts.push(...change);
   return parts;
 }
+
+/** How often the open build panel counts down its time on screen (ms). */
+const BUDGET_STEP_MS = 100;
 
 export function createHud(root: HTMLElement): GameHud {
   root.classList.add('hud');
@@ -849,6 +854,7 @@ export function createHud(root: HTMLElement): GameHud {
   let lastBudget: BudgetPanel | null = null;
   const hud: GameHud = {
     get lastBudget() { return lastBudget; },
+    get budgetShown() { return budgetEl.hidden || !lastBudget ? 'none' : budgetEl.classList.contains('open') ? 'open' : 'folded'; },
     bossDefeated() {
       // The banner holds the centre: combo callouts under it wait their turn (dropped while it shows).
       calloutShown = { text: 'BOSS DEFEATED', base: 'BOSS DEFEATED', count: 1, prio: calloutPriority('BOSS DEFEATED', 3), at: hudClock + 1.7 };
@@ -949,7 +955,19 @@ export function createHud(root: HTMLElement): GameHud {
       if (mode === 'fresh') {
         clearTimeout(budgetTimer);
         budgetFresh = true;
-        budgetTimer = setTimeout(() => { budgetFresh = false; syncBudget(); }, BUDGET_OPEN_S * 1000);
+        // Open for BUDGET_OPEN_S of time the page could show it: a long stall right after a build (a new gun's
+        // models compiling) counts as one short step, so the panel is never gone before anyone saw it.
+        let left = BUDGET_OPEN_S * 1000;
+        let last = performance.now();
+        const step = () => {
+          const now = performance.now();
+          left -= Math.min(BUDGET_STEP_MS * 1.5, now - last);
+          last = now;
+          if (left > 0) { budgetTimer = setTimeout(step, BUDGET_STEP_MS); return; }
+          budgetFresh = false;
+          syncBudget();
+        };
+        budgetTimer = setTimeout(step, BUDGET_STEP_MS);
       }
       syncBudget();
     },

@@ -179,12 +179,14 @@
     .hud-chip { margin-left: 8px; font-size: 11px; font-weight: bold; padding: 1px 6px; border-radius: 3px; }
     .hud-chip-shield { background: #2a8cff; }
     .hud-chip-boost { background: #e0a000; color: #1a1000; text-shadow: none; }
-    .hud-corner { position: absolute; left: 16px; bottom: calc(16px + 32px * var(--k)); max-width: calc(42vw / var(--k)); }
+    /* Never under the centred key-hint bar (about 400px wide): the corner stops short of it on small screens. */
+    .hud-corner { position: absolute; left: 16px; bottom: calc(16px + 32px * var(--k)); max-width: calc(min(42vw, 50vw - 220px) / var(--k)); }
     /* The run and range send at most six lines (clipPrompts); the height cap keeps long wrapped prompts low too. */
     .hud-prompts { max-height: calc(30vh / var(--k)); overflow: hidden; }
-    .hud-prompts div:first-child { font-size: 17px; }
+    /* A long typed gun is two lines at most, then an ellipsis (the panel's sentence below says it all). */
+    .hud-prompts div:first-child { font-size: 17px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
     .hud-prompts div + div { color: #9fe3a8; }
-    .hud-description { margin-top: 6px; opacity: 0.8; font-size: 13px; }
+    .hud-description { margin-top: 6px; opacity: 0.8; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .hud-corner.quiet .hud-prompts, .hud-corner.quiet .hud-gunnote, .hud-corner.quiet .hud-budget { display: none; }
     .hud-tl.quiet .hud-model { display: none; }
     .hud-corner.quiet .hud-description { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -192,7 +194,7 @@
     .hud-gunnote.same { color: #ffb86a; }
     /* The budget panel: the typed sentence underlined by what each span became, the power bar, its items and an edit's diff.
        Folded to the one-line bar in a fight; open for a few seconds after a build or edit, and while paused or typing. */
-    .hud-budget { margin-top: 5px; width: min(360px, calc(52vw / var(--k))); font-size: 11px; line-height: 1.35; }
+    .hud-budget { margin-top: 5px; width: min(360px, calc(52vw / var(--k)), calc((50vw - 220px) / var(--k))); font-size: 11px; line-height: 1.35; }
     .hud-budget:not(.open) { width: min(240px, calc(36vw / var(--k))); }
     .hud-budget-head { display: flex; align-items: center; gap: 6px; }
     .hud-budget-title { font-weight: bold; letter-spacing: 0.12em; font-size: 9px; opacity: 0.7; }

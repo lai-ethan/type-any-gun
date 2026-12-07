@@ -69,6 +69,8 @@ export interface Tag {
      */
     offers: { title: string; tag: string; say: string; cost?: string; rows: string[] }[] | null;
     held: string[];
+    /** The build panel (what each typed word became): 'open' after a build until it folds, 'folded', or 'none'. */
+    panel: 'open' | 'folded' | 'none';
   };
   /** For automated checks; no effect unless called. */
   debug: {

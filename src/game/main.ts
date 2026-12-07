@@ -1054,6 +1054,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
         scrap: run.progress.scrap, perks: { ...run.progress.perks }, level: profileOf(save).level, screen: screens.shown,
         offers: run.offers()?.map((c) => ({ title: c.title, tag: PICK_TAG[c.cat], say: c.say, ...(c.cost ? { cost: c.cost } : {}), rows: c.rows.map((r) => r.text) })) ?? null,
         held: run.heldBack.map((h) => h.say),
+        panel: hud.budgetShown,
       };
     },
     debug: {
