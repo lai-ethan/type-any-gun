@@ -23,15 +23,18 @@ import { NAMER_WORDS, shortName, singular, type NameParts } from './name';
 import { applyStats, readStats, type StatChange } from './stats';
 import { mechanicsOf, meleeBody, onlyFiller as onlyMechanicFiller, plainEffects } from './mechanics';
 import { readIntent, type IntentNote } from './intent';
-import { creatureFlight } from './creatures';
-import { withFrame } from './frame';
+import { creatureFlight, letLoose, withCritter } from './creatures';
+import { shapedAs, withFrame } from './frame';
+import { describe } from '../recipe/describe';
 
 export { LEXICON, NAMER_WORDS };
 
 export type Embedder = (texts: string[]) => Promise<number[][]>;
 /** `guess: false` leaves words nothing read unguessed (the model's tags read them instead; see interpret). */
 /** `plainEdit`: read an edit as parts only, without the edit layer (edits.ts); the edit layer itself sets it. */
-export interface MatchOptions { previous?: Recipe; embed?: Embedder; guess?: boolean; plainEdit?: boolean }
+export interface MatchOptions { previous?: Recipe; embed?: Embedder; guess?: boolean; plainEdit?: boolean;
+  /** Creatures let loose were read already (matchDetailed letLoose): read the rest as it is. */
+  loose?: boolean }
 
 /** The gun's damage, fire rate, shot size and speed: the numbers the tagger's knobs scale. */
 export interface KnobStats { damage: number; rate: number; size: number; speed: number }
@@ -761,6 +764,20 @@ let editLayer: Promise<typeof import('./edits')> | undefined;
 export async function matchDetailed(text0: string, opts: MatchOptions = {}): Promise<MatchDetail> {
   if (typeof text0 !== 'string') return matchPlain(text0, opts);
   await loadRealWords();
+  // "a gun shaped like a duck", "duck-shaped shotgun": the gun IS the duck and fires as the rest of the words say.
+  const shaped = shapedAs(text0);
+  if (shaped) return shapedGun(shaped, opts);
+  // "releases cats", "chickens that attack": the creatures land and stay, and chase.
+  const loose = opts.loose ? undefined : letLoose(text0);
+  if (loose !== undefined) {
+    const d = await matchDetailed(loose, { ...opts, loose: true });
+    const recipe = withCritter(d.recipe);
+    // Only a creature is let loose ("enemies drop hearts" is a pickup): anything else reads as typed.
+    if (recipe !== d.recipe) {
+      recipe.description = describe(recipe);
+      return { ...d, recipe };
+    }
+  }
   // What the player meant (intent.ts): typos, sounds, similes, idioms and conditions said plainly first.
   const intent = readIntent(text0, (w) => knownWord(w) || realWord(w));
   const d = await matchPlain(intent.text, opts);
@@ -775,6 +792,26 @@ export async function matchDetailed(text0: string, opts: MatchOptions = {}): Pro
     noChange = `no change: already ${what && what.length <= 40 ? what : `the ${opts.previous.look.name}`}`;
   }
   return { ...d, recipe, ...(noChange ? { noChange } : {}), ...(notes.length ? { readNotes: [...notes, ...d.readNotes], intent: intent.notes } : {}) };
+}
+
+/** Words that say only "a gun" or "change it": a shaped gun of only these fires as a plain gun (or as it did). */
+const SHAPE_FILLER = /^(?:(?:a|an|the|some|gun|guns|weapon|make|turn|it|into|now|its|is|that|which|please)\s*)*$/;
+
+/** A gun drawn as a thing (Look.object) that fires as `rest` says: normal shots unless the rest names others. */
+async function shapedGun(s: { thing: string; object: string; rest: string }, opts: MatchOptions): Promise<MatchDetail> {
+  const prev = opts.previous ? normalize(opts.previous) : undefined;
+  const plain = SHAPE_FILLER.test(s.rest);
+  const d: MatchDetail = plain && prev
+    ? { recipe: { ...prev, undo: prev }, archetypeFound: false, coverage: 1, unreadWords: [], readNotes: [], readParts: true }
+    : await matchDetailed(plain ? 'pistol' : s.rest, opts);
+  const cap = (w: string) => w.charAt(0).toUpperCase() + w.slice(1);
+  const thing = s.thing.split(' ').map(cap).join(' ');
+  const base = plain && !prev ? 'Gun' : d.recipe.look.name.replace(/^.*-Shaped\s+/, '');
+  const name = `${thing}-Shaped ${base}`.length <= 28 ? `${thing}-Shaped ${base}` : `${thing}-Shaped Gun`;
+  const recipe = normalize({ ...d.recipe, look: { ...d.recipe.look, object: s.object, name } });
+  if (prev) recipe.undo = prev;
+  recipe.description = describe(recipe);
+  return { ...d, recipe, defaultName: name, readNotes: [`${s.thing}: the gun is shaped like it`, ...d.readNotes] };
 }
 
 /** Two recipes that play and look the same (name, description and history aside). */

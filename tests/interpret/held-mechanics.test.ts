@@ -29,7 +29,7 @@ describe('shields', () => {
     expect(r.emitter.guard).toBe(1);
     expect(r.projectile.damage).toBe(p.projectile.damage);
     const rb = (await interpret('add a shield', p, {})).readback ?? [];
-    expect(JSON.stringify(rb)).toMatch(/hold aim \(right mouse\) or crouch/);
+    expect(JSON.stringify(rb)).toMatch(/HELD SHIELD · RIGHT MOUSE OR CROUCH/);
   });
   it('a shield on a trigger stays the shield effect', async () => {
     expect(kinds(await read('pistol that shields me when I reload'))).toContain('shield');

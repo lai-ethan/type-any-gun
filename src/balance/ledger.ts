@@ -208,7 +208,7 @@ export function withoutReplaced(b: Budget, replaced: readonly string[]): Budget 
   // plain base, not the old weapon's name.
   const oldBase = b.items.find((it) => it.base);
   if (items.length > 0 && oldBase && !items.some((it) => it.base)) {
-    items.unshift({ ...oldBase, words: 'the gun before', became: 'what your gun kept from before this change' });
+    items.unshift({ ...oldBase, words: 'the gun before', became: 'KEPT FROM BEFORE' });
   }
   return { total: b.total, spent: Math.min(b.total, items.reduce((a, it) => a + it.cost, 0)), items };
 }

@@ -9,6 +9,7 @@
 // Pure and deterministic.
 
 import { AREA_KINDS, normalize, type Attach, type Frame, type Look, type Recipe } from '../recipe/schema';
+import { thingOnly } from './oneeffect';
 
 /** Weapon nouns and the frame each is drawn as, most specific first (a match hides its words from later ones). */
 const FRAMES: readonly (readonly [RegExp, Frame])[] = [
@@ -63,7 +64,6 @@ const NEG = String.raw`(?:remove|removes|no|without|take\s+off|lose|ditch|drop|g
  * models): the noun right before a gun word, or the whole gun when no weapon is named.
  */
 const OBJECT_NOUNS: readonly (readonly [RegExp, string])[] = [
-  [/\b(?:rubber\s+)?duck(?:y|ie|s)?\b|\bduckling\b/, 'duck'],
   [/\bvacuum(?:\s+cleaner)?s?\b|\bhoovers?\b|\bleaf\s+blowers?\b|\bdust\s*busters?\b/, 'vacuum'],
   [/\bmirrors?\b|\blooking\s+glass\b/, 'mirror'],
   [/\bumbrellas?\b|\bparasols?\b/, 'umbrella'],
@@ -73,10 +73,6 @@ const OBJECT_NOUNS: readonly (readonly [RegExp, string])[] = [
   [/\btrumpets?\b|\btubas?\b|\bsaxophones?\b|\bhorns?\b(?=\s+(?:gun|cannon|blaster))/, 'trumpet'],
   [/\btoasters?\b/, 'toaster'],
 ];
-/** Shot-model nouns (the renderer has a model for each) a gun may be shaped as when named right before a gun word. */
-const MODEL_NOUNS = new Set(('chicken banana cat dog frog sheep fish bee skull pizza donut egg mushroom carrot bone bottle boot book ghost '
-  + 'anvil sock stapler cactus trombone piano bagel hotdog wasp').split(' '));
-const GUN_WORD = String.raw`(?:gun|guns|cannon|cannons|blaster|blasters|pistol|pistols|rifle|rifles|shooter|shooters|launcher|launchers|bazooka|thrower)`;
 
 /** Typed colours as the hand shows them (the last one typed wins; secondary is a darker shade). */
 const COLOUR_HEX: readonly (readonly [RegExp, string, string])[] = [
@@ -136,14 +132,53 @@ export function objectOf(text: string, thing: string | undefined): string | unde
     const m = re.exec(t);
     if (m && m.index < cut) return id;
   }
-  const words = [thing, ...(thing ? [] : [])].filter((w): w is string => !!w);
-  for (const w of words) {
-    const head = w.split(' ').pop()!;
-    if (!MODEL_NOUNS.has(head.replace(/s$/, ''))) continue;
-    const m = new RegExp(String.raw`\b${head}s?\s+${GUN_WORD}\b`).exec(t);
-    if (m && m.index < cut) return head.replace(/s$/, '');
-  }
+  // "chicken gun", "duck cannon": the gun SHOOTS the thing (a thing riding on it nods to it); only a gun said to
+  // be shaped like one is the thing (shapedAs).
+  void thing;
   return undefined;
+}
+
+const SHAPED_AFTER = /\b(?:shaped|built|made|carved)\s+like\s+(?:an?\s+|the\s+|some\s+)?([a-z]+(?:\s+[a-z]+){0,2})|\bin\s+the\s+shape\s+of\s+(?:an?\s+|the\s+)?([a-z]+(?:\s+[a-z]+){0,2})/;
+const SHAPED_BEFORE = /\b((?:[a-z]+\s+){0,2}[a-z]+)[\s-]+shaped\b/;
+
+/**
+ * A gun said to BE a thing ("gun shaped like a duck", "a duck-shaped shotgun"): the thing (the gun is drawn as
+ * it, Look.object) and the rest of the words, which say how it fires. Undefined when no shape is said.
+ */
+export function shapedAs(text: string): { thing: string; object: string; rest: string; span: [number, number] } | undefined {
+  const t = text.toLowerCase();
+  const known = (p: string) => thingOnly(`${p} gun`) === p;
+  let thing: string | undefined;
+  let span: [number, number] | undefined;
+  const after = SHAPED_AFTER.exec(t);
+  if (after) {
+    const ws = (after[1] ?? after[2])!.split(' ');
+    for (let n = ws.length; n >= 1 && !thing; n--) {
+      const p = ws.slice(0, n).join(' ');
+      if (known(p) || known(p.replace(/s$/, ''))) {
+        thing = p;
+        const at = after.index + after[0].indexOf(p, after[0].length - (after[1] ?? after[2])!.length);
+        span = [after.index, at + p.length];
+      }
+    }
+  } else {
+    const before = SHAPED_BEFORE.exec(t);
+    if (before) {
+      const ws = before[1]!.split(' ');
+      for (let n = ws.length; n >= 1 && !thing; n--) {
+        const p = ws.slice(-n).join(' ');
+        if (known(p) || known(p.replace(/s$/, ''))) {
+          thing = p;
+          span = [before.index + before[0].indexOf(p), before.index + before[0].length];
+        }
+      }
+    }
+  }
+  if (!thing || !span) return undefined;
+  const one = thing.replace(/s$/, '');
+  const object = OBJECT_NOUNS.find(([re]) => re.test(thing!))?.[1] ?? (/\bduck/.test(thing) ? 'duck' : one.split(' ').at(-1)!);
+  const rest = `${t.slice(0, span[0])} ${t.slice(span[1])}`.replace(/\s+/g, ' ').trim();
+  return { thing: one, object, rest, span };
 }
 
 /** How many barrels the words ask for, from `have` (the gun's barrels before): undefined when they do not say. */
@@ -190,9 +225,8 @@ export function withFrame(typed: string, read: string, previous: Recipe | undefi
     // "make it a sniper": a weapon named replaces the thing the gun was.
     if (prev && !obj) object = undefined;
   } else if (prev && thingChanged && /\b(?:make|turn|now|instead|into|replace|swap|change)\b/.test(t) && obj === undefined) {
-    // "make it a banana": the gun is the thing now, not the weapon it was.
-    const head = recipe.projectile.thing?.split(' ').pop();
-    if (head && MODEL_NOUNS.has(head.replace(/s$/, ''))) { frame = undefined; object = head.replace(/s$/, ''); barrels = undefined; }
+    // "make it a banana": the gun now shoots bananas; the thing the old gun was goes with the old thing.
+    object = undefined;
   }
   if (obj) object = obj;
 

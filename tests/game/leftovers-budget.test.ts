@@ -49,7 +49,7 @@ describe('the panel is true: numbers from the equipped gun before and after', ()
     await r.type('triple the damage');
     const said = hud.budget!.sentence.find((s) => s.text === 'triple the damage')!;
     if (Math.abs(r.sim.recipe.projectile.damage - d1) < 0.05 * d1) {
-      expect(said.became).toMatch(/capped/);
+      expect(said.became).toMatch(/capped/i);
       expect(hud.budget!.items.find((i) => i.words.startsWith('triple the damage'))?.cost ?? '0').toBe('0');
     }
   }, 60_000);

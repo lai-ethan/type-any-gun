@@ -18,9 +18,12 @@ const LEAD = /^(?:(?:make|turn|have)\s+(?:it|them|the\s+gun)\s+(?:into\s+)?|(?:n
 /** "shoots molotovs", "a gun that fires bees": what follows is the thing. */
 const SHOOTS = /^(?:(?:an?\s+)?(?:guns?|weapons?|launchers?|cannons?|blasters?)\s+(?:that\s+|which\s+)?)?(?:shoots?|fires?|throws?|launch(?:es)?|lobs?|spits?)\s+/;
 const SIG_PHRASES: ReadonlySet<string> = new Set(SIGNATURES.flatMap((s) => s.phrases));
+/** Describing words among a shape's phrases ("cubic", "pixelated", "retro"): not things. */
+const ADJECTIVE = /(?:ic|ed|al|ish|ous|y|ar|tro|bit)$/;
 /** The lexicon's things (a named payload, a thing the concept engine also reads): "molotov", "firework". */
-const LEX_THINGS: ReadonlySet<string> = new Set(LEXICON.filter((e) => e.noun !== undefined || e.concept !== undefined
-  || (e.keepTriggers === true && e.apply.projectile !== undefined)).flatMap((e) => e.phrases.filter((p) => !p.includes('*'))));
+const LEX_THINGS: ReadonlySet<string> = new Set([...LEXICON.filter((e) => e.noun !== undefined || e.concept !== undefined
+  || (e.keepTriggers === true && e.apply.projectile !== undefined) || (e.apply.projectile?.shape !== undefined && e.apply.projectile.shape !== 'sphere'))
+  .flatMap((e) => e.phrases.filter((p) => !p.includes('*') && !ADJECTIVE.test(p))), ...['taser', 'stun gun', 'shock baton']]);
 /** Words that ask for a flight outright ("guided missile", "bouncy ball", "boomerang"): an asked flight is no extra. */
 const ASKED: Readonly<Record<string, RegExp>> = {
   homing: HOMING_WORDS, bouncing: /\b(?:bounc\w*|boing\w*|ricochet\w*)\b/i, piercing: /\b(?:pierc\w*|penetrat\w*|through)\b/i,
@@ -39,7 +42,9 @@ export function thingOnly(text: string): string | undefined {
   if (ws.length === 0 || ws.length > 3 || ws.some((w) => HEADS.test(w))) return undefined;
   const phrase = ws.join(' ');
   // A word that is also a doing ("yell", "saw") said alone is the doing, not a thing; with a gun word it is the thing.
-  const headed = ws.length < t.split(' ').filter((w) => w !== '' && !/^(?:a|an|the|some)$/.test(w)).length;
+  const all = t.split(' ').filter((w) => w !== '');
+  // "make it a boomerang", "boomerang gun": an article or a gun word makes the word a thing, not a doing.
+  const headed = ws.length < all.filter((w) => !/^(?:a|an|the|some)$/.test(w)).length || all.some((w) => /^(?:a|an)$/.test(w));
   try { if (!headed && lookup(phrase, 'v')) return undefined; } catch { /* no knowledge: read on */ }
   const one = phrase.replace(/(?:(?<=[sxz]|ch|sh)es|s)$/, '');
   if ([phrase, one].some((p) => SIG_PHRASES.has(p) || LEX_THINGS.has(p) || GLYPHS[p] !== undefined)) return phrase;

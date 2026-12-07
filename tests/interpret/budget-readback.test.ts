@@ -31,7 +31,7 @@ describe('readback: every span of the prompt is accounted for', () => {
     const r = await read('faster reload and bounce off walls', pistol);
     const reload = r.readback!.find((s) => s.text === 'faster reload')!;
     expect(reload.status).toBe('applied');
-    expect(reload.became).toMatch(/reload 1\.2 s → 0\.75 s/);
+    expect(reload.became).toMatch(/reload 1\.2 s → 0\.75 s/i);
     expect(r.readback!.some((s) => /walls|bounce/.test(s.text) && s.status === 'applied')).toBe(true);
     expect(r.readback!.find((s) => s.text === 'and')!.status).toBe('filler');
   });
@@ -40,14 +40,14 @@ describe('readback: every span of the prompt is accounted for', () => {
     const r = await read('shotgun that is very glorptastic');
     const s = r.readback!.find((x) => /glorptastic/.test(x.text))!;
     expect(['guess', 'unknown']).toContain(s.status);
-    expect(s.became).toMatch(/guess|not built/);
+    expect(s.became).toMatch(/guess|not built/i);
   });
 
   it('a sound is said as flavour only and costs nothing', async () => {
     const r = await read('shotgun that sings opera');
     const s = r.readback!.find((x) => /sings/.test(x.text))!;
     expect(s.status).toBe('merged');
-    expect(s.became).toMatch(/flavour only/);
+    expect(s.became).toMatch(/flavour only/i);
     expect(r.budget!.items.some((i) => /sings|opera/.test(i.words) && i.cost !== 0)).toBe(false);
   });
 

@@ -27,7 +27,9 @@ describe('the gun in hand is what was typed', () => {
   it('attachments are on the look; object-guns are the object; typed colours are the colours', async () => {
     const [a] = await chain('bolt-action rifle with a scope, a bayonet and a drum mag');
     expect(a!.recipe.look.attach).toEqual(expect.arrayContaining(['scope', 'bayonet', 'drum']));
-    expect((await chain('duck cannon'))[0]!.recipe.look.object).toBe('duck');
+    // A "duck cannon" shoots ducks from a cannon; a duck-shaped cannon is the duck.
+    expect((await chain('duck cannon'))[0]!.recipe.look.object).toBeUndefined();
+    expect((await chain('duck-shaped cannon'))[0]!.recipe.look.object).toBe('duck');
     const [p] = await chain('purple pistol');
     expect(p!.recipe.look.paint).toBe(1);
     expect(p!.recipe.look.primary).toBe('#8b3dff');
@@ -50,9 +52,9 @@ describe('ideas are kept, or said plainly', () => {
     const [bees] = await chain('shotgnu taht fires beez');
     expect(bees!.recipe.look.frame).toBe('pump');
     expect(bees!.recipe.projectile.glyph).toBe('🐝');
-    expect(said((await chain('pistol that hums a lullaby'))[0]!)).toMatch(/flavour only/);
-    expect(said((await chain('shotgun that kicks like a mule'))[0]!)).toMatch(/flavour only/);
-    expect(said((await chain('rifle that jams if it overheats'))[0]!)).toMatch(/not built/);
+    expect(said((await chain('pistol that hums a lullaby'))[0]!)).toMatch(/flavour only/i);
+    expect(said((await chain('shotgun that kicks like a mule'))[0]!)).toMatch(/flavour only/i);
+    expect(said((await chain('rifle that jams if it overheats'))[0]!)).toMatch(/not built/i);
     expect((await chain('pistol that becomes a sniper when I aim'))[0]!.recipe.look.attach).toContain('scope');
   });
 
@@ -60,7 +62,7 @@ describe('ideas are kept, or said plainly', () => {
     expect((await chain('gun that whispers'))[0]!.recipe.look.silent).toBe(1);
     const [duck] = await chain('gun that sounds like a duck');
     expect(duck!.recipe.rules).toEqual([]);
-    expect(said(duck!)).toMatch(/sounds: merged: flavour only/);
+    expect(said(duck!)).toMatch(/sounds: merged: flavour only/i);
     const [plain, fast] = [(await chain('gun'))[0]!, (await chain('shoots as fast as a hummingbird'))[0]!];
     expect(fast.recipe.emitter.rate).toBeGreaterThan(plain.recipe.emitter.rate);
     const [six] = await chain('six barrel pistol');
@@ -96,7 +98,7 @@ describe('ideas are kept, or said plainly', () => {
     expect(kinds(o!.recipe)).toContain('summonPet');
     const [t] = await chain('gun that pulls then flings');
     expect(kinds(t!.recipe).indexOf('pull')).toBeLessThan(kinds(t!.recipe).indexOf('push'));
-    expect(said(t!)).toMatch(/then: merged: orders them/);
+    expect(said(t!)).toMatch(/then: merged: orders them/i);
   });
 });
 
@@ -104,7 +106,7 @@ describe('edits say what they replaced; undo is exact', () => {
   it('make it a sniper replaces the revolver and its bees, and says so; undo brings it all back', async () => {
     const [a, b, c] = await chain('revolver that fires homing poison bees', 'make it a sniper', 'undo');
     expect(b!.replaced).toEqual(expect.arrayContaining(['revolver', 'bees', 'homing', 'poison']));
-    expect(said(b!)).toMatch(/replaced: revolver/);
+    expect(said(b!)).toMatch(/replaced revolver/i);
     expect(c!.recipe.look.name).toBe(a!.recipe.look.name);
     expect(c!.recipe.rules).toEqual(a!.recipe.rules);
   });

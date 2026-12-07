@@ -383,7 +383,9 @@ export interface BudgetPanel {
   /** One bar segment per line item, in order; `w` is its share of the bar (0-1, summing to 1). */
   segments: { kind: BudgetKind; w: number; words: string; refund: boolean }[];
   /** "big magazine  +18" rows; a guessed word says what it was guessed as. */
-  items: { words: string; cost: string; /** |cost| as a share of the whole budget, 0-1. */ share: number; kind: BudgetKind; became: string; base: boolean; guess?: boolean }[];
+  items: { words: string; cost: string; /** |cost| as a share of the whole budget, 0-1. */ share: number; kind: BudgetKind; became: string; base: boolean; guess?: boolean;
+    /** What the words became in one to three caps words ("DUCK SHOT", "HOMING"), for the row's last column. */
+    said: string }[];
   /** The typed sentence in pieces: spans with their status, and the text between them (status null). */
   sentence: {
     text: string; status: ReadStatus | null; became: string; /** What these words cost ("+78"), when a line item is theirs. */ cost?: string;
@@ -399,6 +401,21 @@ export interface BudgetPanel {
   /** How much more the words can take before they weaken the gun (gundiff.roomLeft), never a number. */
   room: RoomLeft;
 }
+
+/**
+ * The first thing a row's words became, in one to three caps words ("CAT SHOT · LANDS · CHASES" → "CAT SHOT",
+ * "BASE GUN · SHOTGUN" → "SHOTGUN", "RELOAD 1.2 S → 0.8 S" → "RELOAD 0.8 S").
+ */
+export function terseResult(became: string): string {
+  const frags = became.replace(/ \(guess\)$/i, '').split(' · ').map((f) => f.trim()).filter(Boolean);
+  const f = (frags[0] === 'BASE GUN' && frags.length > 1 ? frags[1]! : frags[0] ?? '').toUpperCase();
+  const stat = /^(.*?)\s+\S+(?:\s+[A-Z%/]+)?\s+→\s+(.+)$/.exec(f);
+  const out = stat ? `${stat[1]} ${stat[2]}` : f;
+  return out.split(/\s+/).filter(Boolean).slice(0, 3).join(' ');
+}
+
+/** A stat span whose ask the fitted gun does not show. */
+const NO_CHANGE = 'NO CHANGE AS FITTED · CAPPED';
 
 const signed = (n: number): string => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '0');
 
@@ -451,15 +468,15 @@ export function budgetPanel(result: { readback?: readonly ReadSpan[]; budget?: B
     if (line) {
       const asked = saidTo(s.became);
       const clipped = asked !== null && Math.abs(Number(asked) - Number(line.to.replace(/[^\d.]/g, ''))) > 0.1 * Math.max(1, Number(asked));
-      return `${head} ${line.from} → ${line.to}${clipped ? ` (asked ${asked}: capped)` : ''}`;
+      return `${head} ${line.from} → ${line.to}`.toUpperCase() + (clipped ? ` · ASKED ${asked} · CAPPED` : '');
     }
-    if (/already at its limit/.test(s.became)) return s.became;
-    return `${head}: no change on the gun as fitted (capped)`;
+    if (/already at its limit/i.test(s.became)) return s.became;
+    return `${head.toUpperCase()} · ${NO_CHANGE}`;
   };
   const spans = result.readback.map((s) => ({ ...s, became: truth(s) }));
   const diff = statLines.map((d) => ({ ...d, arrow: d.dir === 'up' ? '▲' as const : '▼' as const }));
   // A word whose ask the fitted gun does not show (a capped stat) gets nothing: its points stay with the base gun.
-  const capped = new Set(spans.filter((x) => /no change on the gun as fitted/.test(x.became)).map((x) => x.text));
+  const capped = new Set(spans.filter((x) => x.became.endsWith(NO_CHANGE)).map((x) => x.text));
   const freed = items.filter((it) => !it.base && capped.has(it.words)).reduce((a, it) => a + it.cost, 0);
   const costOf = (it: BudgetItem): number => (it.base ? it.cost + freed : capped.has(it.words) ? 0 : it.cost);
   // Each typed idea carries what it cost, right in the sentence ("bees +78"): the row of the same words.
@@ -482,9 +499,10 @@ export function budgetPanel(result: { readback?: readonly ReadSpan[]; budget?: B
     const became = sp && !it.base ? sp.became : it.became;
     const c = costOf(it);
     return {
-      words: it.base ? `${it.words} (base)` : guess ? `${it.words} → ${became.replace(/ \(guess\)$/, '')} (guess)` : capped.has(it.words) ? `${it.words} (capped)` : it.words,
+      words: it.base ? `${it.words} (base)` : guess ? `${it.words} → ${became.replace(/ \(guess\)$/i, '')} (guess)` : capped.has(it.words) ? `${it.words} (capped)` : it.words,
       cost: signed(c), share: b.total > 0 ? Math.min(1, Math.abs(c) / b.total) : 0,
       kind: it.base ? 'damage' as BudgetKind : it.kind, became, base: it.base === true, ...(guess ? { guess: true } : {}),
+      said: terseResult(became),
     };
   });
   return {
@@ -506,10 +524,10 @@ export function budgetPanel(result: { readback?: readonly ReadSpan[]; budget?: B
 export function limitTrade(spans: readonly ReadSpan[], items: readonly BudgetItem[]): string {
   const groups: { k: string; heads: string[] }[] = [];
   for (const s of spans) {
-    if (!/already at its limit/.test(s.became)) continue;
+    if (!/already at its limit/i.test(s.became)) continue;
     const head = s.became.replace(/\s*[\d.].*$/, '').trim() || s.text;
     const key = diffLabel(s.became);
-    const stem = key === 'mag' ? /\b(?:mag|magazine|ammo)/ : key ? new RegExp(`\\b${key}`) : null;
+    const stem = key === 'mag' ? /\b(?:mag|magazine|ammo)/i : key ? new RegExp(`\\b${key}`, 'i') : null;
     const by = items.filter((it) => !it.base && it.cost > 0 && it.words !== s.text && stem !== null && (stem.test(it.became) || stem.test(it.words)))
       .sort((x, y) => y.cost - x.cost)[0];
     const k = by ? `DROP '${by.words.toUpperCase()}' FOR MORE` : 'NO MORE ROOM';

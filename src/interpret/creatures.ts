@@ -33,7 +33,29 @@ export function shotCreature(r: Recipe): string | undefined {
 
 /** The shot leaves a creature in the world where it lands or hits (a critter, a pet): it lands and stays. */
 export function landsAndStays(r: Recipe): boolean {
-  return r.rules.some((x) => (x.trigger === 'onExpire' || x.trigger === 'onHit') && (x.effect.kind === 'critter' || x.effect.kind === 'summonPet'));
+  return r.rules.some((x) => ((x.trigger === 'onExpire' || x.trigger === 'onHit') && x.effect.kind === 'critter') || x.effect.kind === 'summonPet');
+}
+
+/** "releases cats", "drops chickens", "spawns spiders": the creatures are let loose, not fired like bullets. */
+const RELEASE = /\b(?:releas(?:e|es|ing)|drops?|dropping|spawn(?:s|ing)?|unleash(?:es|ing)?|(?:sets?|lets?)\s+(?:loose|out))\b/i;
+/** "cats that run around", "chickens that attack": the creature stays and fights (its words are no part of their own). */
+const STAYS = /\s*\b(?:that|which|who)\s+(?:run|runs|roam|roams|scurry|scurries|attack|attacks|bite|bites|fight|fights)(?:\s+(?:around|about|them|enemies|everyone|everything))?\b|\s*\b(?:running|roaming|scurrying)\s+(?:around|about)\b/i;
+
+/**
+ * Words that let creatures loose to stay and chase ("releases cats", "cats that run around"): the text to read
+ * for the creature itself ("shoots cats"), or undefined when they do not say so.
+ */
+export function letLoose(text: string): string | undefined {
+  if (typeof text !== 'string' || (!RELEASE.test(text) && !STAYS.test(text))) return undefined;
+  const rest = text.replace(STAYS, '').replace(/\bdrop(?:s|ping)?\b/i, 'releases').replace(/\s+/g, ' ').trim();
+  return rest === '' ? undefined : rest;
+}
+
+/** A creature shot let loose: it leaves the creature where it lands, which stays in the room and chases. */
+export function withCritter(r: Recipe): Recipe {
+  const c = shotCreature(r);
+  if (!c || landsAndStays(r) || !(ANIMALS.has(c) || ANIMALS.has(c.replace(/s$/, '')) || (knowledgeLoaded() && lookup(c, 'n')?.entry.chain.includes('animal')))) return r;
+  return normalize({ ...r, rules: [...r.rules, { trigger: 'onExpire', effect: { kind: 'critter', power: 0.5, radius: 1, durationS: 4, count: 1 }, everyS: 0 }] });
 }
 
 /**
@@ -52,6 +74,6 @@ export function creatureFlight(text: string, previous: Recipe | undefined, recip
 export function creatureSaid(r: Recipe): { creature: string; said: string } | undefined {
   const creature = shotCreature(r);
   if (!creature) return undefined;
-  if (landsAndStays(r)) return { creature, said: 'lands and chases' };
-  return { creature, said: r.projectile.flight.includes('homing') ? 'homes in on them' : 'flies straight like a bullet' };
+  if (landsAndStays(r)) return { creature, said: 'LANDS · CHASES' };
+  return { creature, said: r.projectile.flight.includes('homing') ? 'HOMING' : 'STRAIGHT' };
 }

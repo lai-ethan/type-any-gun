@@ -247,7 +247,7 @@ describe('the wide sweep: what was found dropped, each as its own prompt', () =>
     const r = await read('a toaster that shoots flaming bagels');
     expect(r.projectile.thing).toBe('bagel');
     expect(r.look.name).toMatch(/Toaster/);
-    expect(await said('a toaster that shoots flaming bagels')).toMatch(/toaster: the gun itself/);
+    expect(await said('a toaster that shoots flaming bagels')).toMatch(/toaster: TOASTER-SHAPED GUN/);
   });
   it('"umbrella that shoots rain": rain from an umbrella, named for both', async () => {
     const r = await read('umbrella that shoots rain');
@@ -295,7 +295,7 @@ describe('the wide sweep: what was found dropped, each as its own prompt', () =>
   it('"call it Big Bertha" reads back as the name, not as words', async () => {
     const base = await read('shotgun');
     const out = await full('call it Big Bertha', base);
-    expect(out.readback?.map((s) => `${s.text}: ${s.became}`)).toEqual(['call it Big Bertha: its name ("Big Bertha")']);
+    expect(out.readback?.map((s) => `${s.text}: ${s.became}`)).toEqual(['call it Big Bertha: NAME · Big Bertha']);
   });
   it('a companion is named only while something summons it', async () => {
     const r = normalize({ ...(await read('pet dog')), rules: [] });

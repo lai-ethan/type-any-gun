@@ -1,7 +1,7 @@
 // The gun card's budget panel model (hudmodel.budgetPanel) and the example prompt chips.
 import { describe, expect, it } from 'vitest';
 import { arm } from '../../src/game/arm';
-import { CALLOUT_HOLD_S, PROMPT_EXAMPLES, RING_MAX_PX, budgetPanel, calloutAction, calloutPriority, coneRadiusPx, pickExamples, type ShownCallout } from '../../src/game/hudmodel';
+import { CALLOUT_HOLD_S, PROMPT_EXAMPLES, RING_MAX_PX, budgetPanel, terseResult, calloutAction, calloutPriority, coneRadiusPx, pickExamples, type ShownCallout } from '../../src/game/hudmodel';
 import { interpret } from '../../src/interpret/index';
 
 describe('budget panel', () => {
@@ -89,5 +89,27 @@ describe('the boss goes by the run\'s boss name', () => {
     expect(killLine('boss', undefined, 'The Lamplighter').text).toBe('LAMPLIGHTER');
     expect(killLine('boss').text).toBe('WARDEN');
     expect(toastFor({ t: 'phase', value: 2 } as never, 'The Foundry Mind')!.text).toBe('FOUNDRY MIND · PHASE 2');
+  });
+});
+
+describe('budget panel rows say what the words became, tersely', () => {
+  it('one to three caps words from the row\'s readback', () => {
+    expect(terseResult('CAT SHOT · LANDS · CHASES · MARK')).toBe('CAT SHOT');
+    expect(terseResult('BASE GUN · SHOTGUN')).toBe('SHOTGUN');
+    expect(terseResult('HOMING')).toBe('HOMING');
+    expect(terseResult('RELOAD 1.2 S → 0.75 S')).toBe('RELOAD 0.75 S');
+    expect(terseResult('DUCK-SHAPED GUN (guess)')).toBe('DUCK-SHAPED GUN');
+  });
+
+  it('every row of a typed gun has one, and none is a sentence', async () => {
+    const t = 'homing duck cannon';
+    const r = await interpret(t, undefined, {});
+    const p = budgetPanel(r, t, null, arm(r.recipe))!;
+    for (const it of p.items) {
+      expect(it.said.split(' ').length).toBeLessThanOrEqual(3);
+      expect(it.said).toBe(it.said.toUpperCase());
+      expect(it.said).not.toMatch(/[.;]/);
+    }
+    expect(p.items.map((x) => x.said)).toEqual(expect.arrayContaining(['HOMING']));
   });
 });

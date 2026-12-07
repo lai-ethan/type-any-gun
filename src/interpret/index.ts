@@ -101,8 +101,8 @@ async function withReadback(o: Outcome, text: string, previous: Recipe | undefin
     if (previous && /^\s*(?:undo|revert|go\s+back|change\s+it\s+back|put\s+it\s+back|take\s+(?:that|it)\s+back|ctrl\s*z)\b/i.test(text)) {
       const back = previous.undo !== undefined;
       return { ...o, readback: [{ text, start: 0, end: text.length, status: back ? 'applied' : 'unknown',
-        became: back ? `back to "${o.recipe.look.name}" exactly as it was before the last change` : 'nothing to undo yet', kind: 'look' }],
-      budget: { total: 100, spent: 100, items: [{ words: o.recipe.look.name, became: 'your gun as it was before the last change', cost: 100, share: 1, kind: 'damage', base: true }] } };
+        became: back ? `UNDONE · BACK TO ${o.recipe.look.name.toUpperCase()}` : 'NOTHING TO UNDO', kind: 'look' }],
+      budget: { total: 100, spent: 100, items: [{ words: o.recipe.look.name, became: 'GUN BEFORE LAST CHANGE', cost: 100, share: 1, kind: 'damage', base: true }] } };
     }
     const d = o.detail ?? await matchDetailed(text, { previous, embed: deps.embed });
     const full = { ...d, recipe: o.recipe };
@@ -152,30 +152,33 @@ function sayReplaced(o: Outcome, text: string, previous: Recipe): Outcome {
   const said = `${removing ? 'removed' : 'replaced'}: ${lost.join(', ')}`;
   const readback = o.readback ? o.readback.map((x) => ({ ...x })) : undefined;
   const row = readback?.find((x) => x.status === 'applied' || x.status === 'guess');
-  if (row) row.became = `${row.became} (${said})`;
+  if (row) row.became = `${row.became} · ${said.replace(/:\s*/, ' ').toUpperCase()}`;
   // The name loses the words of what went ("Poison Sniper" → "Sniper"), unless the player named it.
   const name = nameWithout(o.recipe.look.name, lost.filter((x) => !new RegExp(`\\b${x.split(' ')[0]}`, 'i').test(text) || removing));
   const recipe = name === o.recipe.look.name ? o.recipe : { ...o.recipe, look: { ...o.recipe.look, name } };
   return { ...o, recipe, readback, replaced: lost, readNotes: [said, ...o.readNotes] };
 }
 
-/** A creature shot's row says which it is: it lands and chases, or it flies straight like a bullet (creatures.ts). */
+/** A creature shot's row says which it is: "CAT SHOT · LANDS · CHASES", "DUCK SHOT · STRAIGHT" or "· HOMING" (creatures.ts). */
 function sayCreature(o: Outcome): Outcome {
   const c = creatureSaid(o.recipe);
   if (!c || !o.readback) return o;
   const stem = c.creature.slice(0, Math.min(4, c.creature.length));
   let done = false;
+  const head = `${c.creature.toUpperCase()} SHOT · ${c.said}`;
   const readback = o.readback.map((x) => {
-    if (done || (x.status !== 'applied' && x.status !== 'guess') || !x.text.toLowerCase().split(/\s+/).some((w) => w.startsWith(stem))) return x;
+    if (done || (x.status !== 'applied' && x.status !== 'guess') || !x.text.toLowerCase().split(/[\s-]+/).some((w) => w.startsWith(stem))) return x;
     done = true;
-    return { ...x, became: `${x.became.replace(/^homing shots, /, '')} (${c.said})` };
+    const guess = / \(guess\)$/.test(x.became);
+    const rest = x.became.replace(/ \(guess\)$/, '').split(' · ').filter((p) => p !== '' && !/ SHOT$/.test(p) && !['HOMING', 'STRAIGHT', 'LANDS', 'CHASES'].includes(p));
+    return { ...x, became: `${[head, ...rest].join(' · ')}${guess ? ' (guess)' : ''}` };
   });
   return done ? { ...o, readback } : o;
 }
 
 /**
- * A gun that IS a thing (look.object: "duck cannon" is a duck-shaped cannon that fires ducks) says so on the
- * row of the thing's words, so the readback matches what is drawn in hand as well as what it fires.
+ * A gun that IS a thing (look.object: a hair dryer, a "duck-shaped gun") says so on the row of the thing's
+ * words ("· HAIR DRYER-SHAPED GUN"), so the readback matches what is drawn in hand as well as what it fires.
  */
 function sayObject(o: Outcome, previous: Recipe | undefined): Outcome {
   const obj = o.recipe.look.object;
@@ -186,8 +189,10 @@ function sayObject(o: Outcome, previous: Recipe | undefined): Outcome {
     if (done || (x.status !== 'applied' && x.status !== 'guess')) return x;
     if (!x.text.toLowerCase().split(/\s+/).some((w) => heads.some((h) => w.startsWith(h)))) return x;
     done = true;
-    if (/the gun itself/.test(x.became)) return x;
-    return { ...x, became: `${x.became}; the gun itself is shaped like ${/^[aeiou]/.test(obj) ? 'an' : 'a'} ${obj}` };
+    if (/SHAPED GUN/.test(x.became)) return x;
+    // A tool that is the gun (a hair dryer) shoots what it makes, not itself.
+    const own = `${obj.toUpperCase()} SHOT`;
+    return { ...x, became: [...x.became.split(' · ').filter((p) => p !== own), `${obj.toUpperCase()}-SHAPED GUN`].join(' · ') };
   });
   return done ? { ...o, readback } : o;
 }

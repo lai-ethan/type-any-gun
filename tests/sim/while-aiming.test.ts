@@ -41,7 +41,7 @@ describe('whileAiming', () => {
       expect(r.rules.some((x) => x.trigger === 'whileAiming' && x.effect.kind === kind), text).toBe(true);
     }
     const said = await interpret('heals me while aiming', undefined, {});
-    expect(said.readback!.some((x) => /while aiming/.test(x.became))).toBe(true);
+    expect(said.readback!.some((x) => /while aiming/i.test(x.became))).toBe(true);
   }, 30_000);
 
   it('"becomes a sniper when I aim" stays a scope', async () => {

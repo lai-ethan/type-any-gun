@@ -16,7 +16,7 @@ describe('creature shots: lands and chases, or flies straight', () => {
       expect(res.recipe.projectile.flight).not.toContain('homing');
       expect(landsAndStays(res.recipe)).toBe(false);
       const w = t.match(/cat|chicken|dog|bird/)![0];
-      expect(rowOf(res, w).became).toMatch(/flies straight like a bullet/);
+      expect(rowOf(res, w).became).toMatch(new RegExp(`^${w.toUpperCase()}S? SHOT · STRAIGHT`));
     }, 30_000);
 
   it.each(['homing cat bullets', 'launches cats that chase enemies', 'chicken gun with seeking shots'])('%s: homing was typed, so it homes', async (t) => {
@@ -30,7 +30,7 @@ describe('creature shots: lands and chases, or flies straight', () => {
       rules: [{ trigger: 'onExpire', effect: { kind: 'critter', power: 0.5, radius: 1, durationS: 4, count: 1 }, everyS: 0 }] });
     expect(shotCreature(r)).toBe('cat');
     expect(creatureFlight('cat launcher', undefined, r).projectile.flight).toContain('homing');
-    expect(creatureSaid(r)!.said).toBe('lands and chases');
+    expect(creatureSaid(r)!.said).toBe('LANDS · CHASES');
   });
 
   it('an edit to a gun that already homed keeps its homing', async () => {

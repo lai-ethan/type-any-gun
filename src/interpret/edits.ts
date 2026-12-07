@@ -17,11 +17,11 @@ import { describe } from '../recipe/describe';
 import { encodeModel, parseModel } from '../recipe/model';
 import { LIMITS, normalize, type EffectKind, type Emitter, type Flight, type Recipe, type Rule } from '../recipe/schema';
 import { ARCHETYPES, fx } from './lexicon';
-import { intrinsicOnly } from './tidy';
+import { intrinsicOnly, tidyNew } from './tidy';
 import { EFFECT_ADJ, FLIGHT_ADJ, KIND_NOUN, singular } from './name';
 import type { MatchDetail, MatchOptions } from './matcher';
 import { companionIn } from './companion';
-import { oneThingEffect } from './oneeffect';
+import { oneThingEffect, thingOnly } from './oneeffect';
 
 type Read = (text: string, opts: MatchOptions) => Promise<MatchDetail>;
 
@@ -337,8 +337,18 @@ export async function readEdit(text: string, opts: MatchOptions, read: Read): Pr
 
   const restText = rest.join(', ');
   let out: MatchDetail;
+  // "make it a frisbee" on a boomerang gun: the old thing goes whole (its rules, flights, model and name words).
+  const newThing = IS_RE.test(restText.trim()) ? thingOnly(restText) : undefined;
+  const oldThing = newThing !== undefined ? oldThingOf(prev) : undefined;
+  let swapped = false;
   if (restText.trim() === '' || !/[\p{L}\p{N}]/u.test(restText)) {
     out = { recipe: r, archetypeFound: false, coverage: 1, unreadWords: [], readNotes: [], readParts: true };
+  } else if (newThing !== undefined && oldThing !== undefined && singular(oldThing) !== singular(newThing)) {
+    const fresh = { embed: opts.embed, guess: false };
+    const gunOf = async (thing: string) => tidyNew(`${thing} gun`, await read(`${thing} gun`, fresh), (x) => read(x, fresh));
+    const [oldD, newD] = [await gunOf(oldThing), await gunOf(newThing)];
+    out = { ...newD, recipe: swapThing(r, normalize(oldD.recipe), normalize(newD.recipe), newThing, newD.archetypeFound || newD.recipe.emitter.kind === 'melee'), readNotes: [`replaced: ${oldThing}`, ...newD.readNotes] };
+    swapped = true;
   } else {
     out = await read(restText, { ...opts, previous: r });
     const fresh = await read(restText, { embed: opts.embed, guess: false });
@@ -361,7 +371,7 @@ export async function readEdit(text: string, opts: MatchOptions, read: Read): Pr
   recipe.undo = prev;
   // A typed name stays; otherwise the name follows what the gun now is.
   const renamed = recipe.look.name !== prev.look.name && /\b(?:call|name|rename|named|called)\b/.test(t);
-  if (!renamed) recipe = normalize({ ...recipe, look: { ...recipe.look, name: nameAfter(prev, recipe, out, restText) } });
+  if (!renamed && !swapped) recipe = normalize({ ...recipe, look: { ...recipe.look, name: nameAfter(prev, recipe, out, restText) } });
   recipe.undo = prev;
   recipe.description = describe(recipe);
   const same = playKey({ ...recipe, look: { ...recipe.look, name: prev.look.name } }) === playKey(prev);
@@ -476,6 +486,70 @@ function replaceWhatIsNamed(before: Recipe, edited: Recipe, fresh: MatchDetail, 
     });
   }
   return r;
+}
+
+/**
+ * The thing a gun is of, read from its name ("Bouncing Boomerang Gun" → "boomerang", "Black Hole Gun" →
+ * "black hole"): the longest run of name words that names a thing alone. Undefined for a plain weapon.
+ */
+function oldThingOf(r: Recipe): string | undefined {
+  const ws = words(r.look.name.toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, ' '));
+  // Longest first; of the same length, the one nearest the weapon noun ("Bouncing Boomerang Gun" → "boomerang").
+  for (let n = Math.min(3, ws.length); n >= 1; n--) {
+    for (let i = ws.length - n; i >= 0; i--) {
+      const run = ws.slice(i, i + n).join(' ');
+      if (NOUN_PHRASES.has(run) || AGENTS.has(run)) continue;
+      if (thingOnly(`${run} gun`) === run) return run;
+    }
+  }
+  return r.projectile.thing !== undefined && thingOnly(`${r.projectile.thing} gun`) !== undefined ? r.projectile.thing : undefined;
+}
+
+/**
+ * "make it a <thing>" on a gun of another thing (round-4 ruling D): the gun becomes the new thing's own gun
+ * (`now`, as "<thing> gun" reads fresh) and keeps only what was typed beyond the old thing (`old`, "<old> gun"
+ * read fresh): rules and flights the old thing does not bring, a weapon noun's way of firing, a typed colour.
+ * The old thing's rules, flights, companions, model and name words all go.
+ */
+function swapThing(r: Recipe, old: Recipe, now: Recipe, thing: string, nowWeapon = false): Recipe {
+  const oldKinds = new Set(old.rules.map((x) => x.effect.kind));
+  // A weapon noun typed with the old thing ("bee shotgun") stays: one the old thing's own gun is not named for.
+  const oldNames = new Set(words(old.look.name.toLowerCase()));
+  const typedWeapon = splitName(r.look.name).head.some((w) => NOUN_PHRASES.has(w.toLowerCase()) && !AGENTS.has(w.toLowerCase()) && !oldNames.has(w.toLowerCase()));
+  const weaponKept = !nowWeapon && typedWeapon && (r.emitter.kind !== old.emitter.kind || r.emitter.count !== old.emitter.count || (r.cls ?? '') !== (old.cls ?? ''));
+  const typed = r.rules.filter((x) => !oldKinds.has(x.effect.kind) && x.of !== 'thing' && (weaponKept || x.of !== 'arch'));
+  const key = (x: Rule) => `${x.trigger}:${x.effect.kind}`;
+  const rules = [...now.rules, ...typed.filter((x) => !now.rules.some((y) => key(y) === key(x)))].slice(0, LIMITS.maxRules);
+  const typedFlights = r.projectile.flight.filter((f) => f !== 'straight' && !old.projectile.flight.includes(f));
+  const flights = [...new Set([...now.projectile.flight, ...typedFlights])].filter((f) => f !== 'straight');
+  const np = now.projectile;
+  const projectile = {
+    ...(weaponKept ? r.projectile : np), shape: np.shape, glyph: np.glyph, model: np.model, thing: np.thing, bounces: np.bounces,
+    flight: flights.length > 0 ? flights : ['straight' as Flight],
+  };
+  const { desperation, aimAssist, zoom, hands, critBonus, rear } = r.emitter;
+  const passives = Object.fromEntries(Object.entries({ desperation, aimAssist, zoom, hands, critBonus, rear }).filter(([, v]) => v !== undefined && v !== 0 && v !== 1));
+  const emitter = weaponKept ? r.emitter : { ...now.emitter, ...passives };
+  // A colour the player typed stays; otherwise the new thing's own.
+  const typedColour = r.look.primary !== old.look.primary || r.look.secondary !== old.look.secondary;
+  // The name: the new thing's words (its own gun's name when that says it), the weapon noun if one was typed, typed modifiers.
+  const thingCaps = words(thing).map(cap);
+  const nowName = splitName(now.look.name);
+  const nowWords = words(now.look.name);
+  const says = thingCaps.every((w) => nowWords.some((h) => singular(h.toLowerCase()) === singular(w.toLowerCase())));
+  const oldHead = splitName(r.look.name).head;
+  const weaponWord = oldHead.at(-1)!;
+  const head = weaponKept && (NOUN_PHRASES.has(weaponWord.toLowerCase()) || AGENTS.has(weaponWord.toLowerCase())) ? [...thingCaps, weaponWord]
+    : says ? nowWords.filter((w) => !nowName.mods.includes(w) || thingCaps.includes(w)) : [...thingCaps, 'Gun'];
+  const oldWords = new Set(words(oldThingOf(r) ?? '').map(singular));
+  const typedMods = keptMods(splitName(r.look.name).mods, { ...r, rules: typed, projectile: { ...r.projectile, flight: typedFlights } })
+    .filter((w) => !oldWords.has(singular(w.toLowerCase())) && !oldNames.has(w.toLowerCase()));
+  const name = composeName([...typedMods, ...(says ? nowName.mods : [])], head);
+  return normalize({
+    ...now, ...(weaponKept ? { cls: r.cls } : {}), emitter, projectile, rules,
+    look: { ...now.look, name, ...(typedColour ? { primary: r.look.primary, secondary: r.look.secondary } : {}),
+      ...(r.look.glow ? { glow: r.look.glow } : {}), ...(r.look.silent ? { silent: r.look.silent } : {}) },
+  });
 }
 
 /** Statuses a thing brings (the old thing's go with it when it is replaced). */

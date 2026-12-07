@@ -234,7 +234,7 @@ export function budgetNodes(p: BudgetPanel, maxRows = 6): HTMLElement[] {
     const fill = el('i', '');
     fill.style.width = `${Math.round(it.share * 100)}%`;
     share.appendChild(fill);
-    row.append(el('span', 'w', it.words), share, el('span', 'c', ''));
+    row.append(el('span', 'w', it.words), share, el('span', 'c', it.said));
     list.appendChild(row);
   }
   if (p.items.length > maxRows) list.appendChild(el('div', 'hud-budget-row more', `+${p.items.length - maxRows} more`));
