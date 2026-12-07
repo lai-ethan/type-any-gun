@@ -146,7 +146,8 @@ describe('Run: one room and the screens after it', () => {
     const cards = await run.offersReady();
     expect(cards).toHaveLength(3);
     expect(new Set(cards!.map((c) => c.cat)).size).toBe(3);
-    for (const c of cards!) expect(c.rows.length).toBeGreaterThan(0);
+    // Each card says what it does (its stat rows may be none: an effect changes no number).
+    for (const c of cards!) expect(c.say.length).toBeGreaterThan(0);
     run.pick(0);
     expect(run.state.phase).toBe('between');
     expect(run.screen()).toBe('map');

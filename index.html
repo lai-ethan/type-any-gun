@@ -277,6 +277,9 @@
     .death-card-row button:hover { background: #343c50; }
 
     /* Screens (screens.ts): the hangar, map, draft, workshop, rest, cache, pause, run end. */
+    /* Any screen up: the fight HUD (room header, gun line, health, ammo, callouts) is hidden under it. */
+    #hud:has(> .scr:not([hidden])) > :is(.hud-tl, .hud-tr, .hud-corner, .hud-health, .hud-move, .hud-ammo, .hud-mods, .hud-controls, .hud-banner,
+      .hud-boss, .hud-defeated, .hud-callout, .hud-arrows, .hud-toasts, .hud-wedges, .hud-desp, .hud-hit, .hud-dashburst, .scr-objective, .scr-tutorial) { visibility: hidden; }
     .scr { position: absolute; inset: 0; pointer-events: auto; display: flex; align-items: center; justify-content: center;
       background: radial-gradient(ellipse at center, rgba(8, 10, 16, 0.55), rgba(4, 5, 9, 0.85)); }
     /* Map stops (Cache, Rest, Workshop): the diorama behind shows through (render/diorama.ts); the small panels sit left of it. */
@@ -318,6 +321,8 @@
     .scr-card:hover:not(:disabled) { transform: translateY(-3px); box-shadow: 0 0 18px var(--rarity); }
     .scr-card:disabled { opacity: 0.5; cursor: default; }
     .scr-pick .scr-card-name { font-size: 1.15em; margin-bottom: 6px; }
+    .scr-pick-say { font-size: 0.85em; line-height: 1.35; color: #e6ebf5; margin-bottom: 6px; letter-spacing: 0.03em; }
+    .scr-pick-cost { font-size: 0.85em; line-height: 1.35; color: #ffb02e; margin-bottom: 6px; font-weight: bold; }
     .scr-pick-row { font-size: 0.85em; line-height: 1.5; color: #8fe39a; }
     .scr-pick-row.down { color: #ff8a7a; }
     .scr-pick.trade { --rarity: #ff8a7a; }

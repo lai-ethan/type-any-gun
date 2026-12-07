@@ -65,7 +65,7 @@ export type HintKey = 'map' | 'pick' | 'draft' | 'workshop' | 'event' | 'cache' 
 /** One line of "what this is", shown the first time each screen appears (dismissible, remembered in the save). */
 export const SCREEN_HINTS: Readonly<Record<HintKey, string>> = {
   map: 'Pick the next room · boss after room 5',
-  pick: 'After every fight · 1 of 3',
+  pick: 'TAKE ONE · IT STAYS FOR THE RUN',
   draft: 'Bonus for this run',
   workshop: 'Buy any, or none',
   event: 'Take one, or walk away free',

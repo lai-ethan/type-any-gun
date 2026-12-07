@@ -1040,7 +1040,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
         score: run.state.score, combo: run.state.combo, bestCombo: run.state.bestCombo, modifiers: [...run.state.modifiers],
         act: run.depth().act, step: run.depth().step, node: run.progress.node?.type ?? (run.progress.phase === 'boss' ? 'boss' : null),
         scrap: run.progress.scrap, perks: { ...run.progress.perks }, level: profileOf(save).level, screen: screens.shown,
-        offers: run.offers()?.map((c) => ({ title: c.title, tag: PICK_TAG[c.cat], rows: c.rows.map((r) => r.text) })) ?? null,
+        offers: run.offers()?.map((c) => ({ title: c.title, tag: PICK_TAG[c.cat], say: c.say, ...(c.cost ? { cost: c.cost } : {}), rows: c.rows.map((r) => r.text) })) ?? null,
         held: run.heldBack.map((h) => h.say),
       };
     },

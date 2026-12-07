@@ -405,10 +405,10 @@ export class Screens {
   }
 
   /**
-   * PICK A CHANGE: three (or four) cards, each a caps title, a small tag (EFFECT, WILD, YOURS…) and before → after
+   * PICK A CHANGE: three (or four) cards, each a caps title, a small tag (EFFECT, WILD, YOU TYPED…), a caps line of what it does and before → after
    * rows. Number keys or a click take one; R rerolls when `reroll` is offered. `cards` null: still being drawn.
    */
-  pick(v: { where: string; cards: readonly { cat: string; title: string; rows: readonly { text: string; better: boolean }[]; trade: boolean }[] | null; reroll: string | null },
+  pick(v: { where: string; cards: readonly { cat: string; title: string; say: string; cost?: string; rows: readonly { text: string; better: boolean }[]; trade: boolean }[] | null; reroll: string | null },
     h: { pick(i: number): void; reroll(): void }, hint: ScreenHint | null): void {
     const panel = this.open_('pick', true);
     this.head(panel, 'PICK A CHANGE', undefined, v.where);
@@ -422,6 +422,8 @@ export class Screens {
       b.appendChild(el('span', 'scr-key', `${i + 1}`));
       b.appendChild(el('div', 'scr-card-rarity', c.cat));
       b.appendChild(el('div', 'scr-card-name', c.title));
+      b.appendChild(el('div', 'scr-pick-say', c.say));
+      if (c.cost) b.appendChild(el('div', 'scr-pick-cost', c.cost));
       for (const r of c.rows) b.appendChild(el('div', `scr-pick-row ${r.better ? 'up' : 'down'}`, r.text));
       const go = () => { this.sound.perk(); h.pick(i); };
       b.addEventListener('click', (e) => { e.stopPropagation(); go(); });

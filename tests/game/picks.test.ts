@@ -4,6 +4,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { CATEGORY_WEIGHTS, PICK_BY_ID, PICK_CATEGORIES, PICK_POOL, offerPlan, offerable, type PickCategory } from '../../src/game/picks';
+import { SAY_MAX } from '../../src/game/picksay';
 import { PERK_BY_ID } from '../../src/game/progress/perks';
 import { Run } from '../../src/game/run';
 import { sustainedDps } from '../../src/balance/budget';
@@ -35,6 +36,20 @@ describe('the pick pool', () => {
     for (const c of ['effect', 'flight', 'more', 'shape', 'wild'] as const) expect(PICK_POOL.filter((o) => o.cat === c).length, c).toBeGreaterThanOrEqual(8);
   });
 
+  it('every option has its own short caps line of what it does, and a trade names its cost', async () => {
+    const gun = (await interpret('pistol', undefined, {})).recipe;
+    for (const o of PICK_POOL) {
+      const say = typeof o.say === 'string' ? o.say : o.say({ before: gun, after: gun });
+      expect(say.trim(), o.id).not.toBe('');
+      expect(say, o.id).toBe(say.toUpperCase());
+      expect(say, o.id).not.toBe(o.title);
+      expect(say.length, `${o.id}: ${say}`).toBeLessThanOrEqual(SAY_MAX);
+      expect(say, o.id).not.toMatch(/[.!?]$/);
+      // A trade states its cost: a fixed one, or what it lowers on the gun (run.ts planChange).
+      if (o.trade && o.id !== 'twin') expect(o.cost ?? '', o.id).toMatch(/^−/);
+    }
+  });
+
   it(`every option applies cleanly on ${BASE_GUNS.length} start guns: no throw, no no-op, no lower damage a second (but a stated trade)`, async () => {
     const fits = new Map<string, number>();
     const bad: string[] = [];
@@ -48,7 +63,11 @@ describe('the pick pool', () => {
         let r: Awaited<ReturnType<Run['tryOption']>>;
         try { r = await run.tryOption(o); } catch (err) { bad.push(`${g} · ${o.id}: threw ${String(err)}`); continue; }
         if (!r) { bad.push(`${g} · ${o.id}: no change`); continue; }
-        if (r.rows.length === 0) bad.push(`${g} · ${o.id}: no rows`);
+        // The card says what it does: one short caps line, not the title again (the stat rows may be none).
+        if (r.say.trim() === '' || r.say === o.title || r.say.length > SAY_MAX || r.say !== r.say.toUpperCase()) bad.push(`${g} · ${o.id}: says "${r.say}"`);
+        const raw = typeof o.say === 'string' ? o.say : o.say({ before: r.before, after: r.after });
+        if (raw.length > SAY_MAX) bad.push(`${g} · ${o.id}: "${raw}" is ${raw.length} long`);
+        if (r.rows.some((x) => /^\+ /.test(x.text))) bad.push(`${g} · ${o.id}: a "+ X" row`);
         if (!o.trade && !o.perk && sustainedDps(r.after) < sustainedDps(r.before) * 0.999) bad.push(`${g} · ${o.id}: dps ${sustainedDps(r.before).toFixed(1)} → ${sustainedDps(r.after).toFixed(1)}`);
       }
     }
@@ -107,6 +126,17 @@ describe('drawing an offer', () => {
     expect(ids('flight')).not.toContain('homing');
     expect(ids('effect')).not.toContain('burn');
   });
+
+  it('does not offer from the pool what a held-back idea brings (its YOU TYPED card does)', async () => {
+    const gun = await gunOf('shotgun');
+    const heldBoth: HeldIdea[] = [{ text: 'teleport', say: 'BLINK', units: ['blink'] }, { text: 'freezes', say: 'FREEZE', units: ['freeze'] }];
+    for (let s = 0; s < 20; s++) {
+      const p = offerPlan({ seed: s, act: 2, step: 1, source: 'room', draws: 0, gun, perks: {}, held: heldBoth });
+      const ids = [...p.candidates.effect, ...p.candidates.flight].map((c) => (c.cat === 'held' ? '' : c.option.id));
+      expect(ids).not.toContain('freeze');
+      expect(ids).not.toContain('blink');
+    }
+  });
 });
 
 describe('PICK A CHANGE in a run', () => {
@@ -139,6 +169,7 @@ describe('PICK A CHANGE in a run', () => {
     const i = cards.findIndex((c) => c.cat === 'held');
     expect(i).toBe(0);
     expect(cards[0]!.title).toBe('BOUNCES');
+    expect(cards[0]!.say).toMatch(/^SHOTS BOUNCE OFF WALLS ×\d+$/);
     run.pick(i);
     expect(run.sim.recipe.projectile.flight).toContain('bouncing');
     expect(run.heldBack).toEqual([]);

@@ -66,7 +66,7 @@ export interface Tag {
      * The open PICK A CHANGE's cards (title, small tag, before → after rows), null while they are drawn or when
      * no pick is open. `held`: ideas typed at the start and held back (said "LATER · …"), in typed order.
      */
-    offers: { title: string; tag: string; rows: string[] }[] | null;
+    offers: { title: string; tag: string; say: string; cost?: string; rows: string[] }[] | null;
     held: string[];
   };
   /** For automated checks; no effect unless called. */

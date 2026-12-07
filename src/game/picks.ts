@@ -21,6 +21,7 @@ import { LIMITS } from '../recipe/schema';
 import { PERK_BY_ID } from './progress/perks';
 import { hashSeed, makeRng, pickWeighted } from './progress/rng';
 import type { HeldIdea } from '../interpret/startcap';
+import { effectLine, effectSay, flightLine, newRule, num, type Say } from './picksay';
 
 export type PickCategory = 'held' | 'effect' | 'flight' | 'more' | 'shape' | 'wild';
 export const PICK_CATEGORIES: readonly PickCategory[] = ['held', 'effect', 'flight', 'more', 'shape', 'wild'];
@@ -29,8 +30,14 @@ export interface PickOption {
   id: string;
   /** The card's caps title ("BURN", "MAKE IT A CROSSBOW", "CROUCH · SHIELD"). */
   title: string;
-  /** One line: what it does (for the pool's documentation and checks; the card shows the title and the rows). */
+  /** One line: what it does (for the pool's documentation and checks). */
   rule: string;
+  /** The card's caps line under the title: what happens in play, with the built gun's numbers (picksay.ts). */
+  say: Say;
+  /** A trade's cost, said on its own line in the cost colour ("−1 MAX HEALTH"). */
+  cost?: string;
+  /** What it adds (an effect kind, "flight:<flight>"): not offered while a held-back idea brings the same. */
+  units?: readonly string[];
   cat: PickCategory;
   /** Words read as a typed edit onto the gun (the interpreter's edit path). */
   edit?: string;
@@ -66,7 +73,7 @@ const isFrame = (r: Recipe, ...f: string[]) => f.includes(r.look.frame ?? '') ||
 
 /** An effect card: the words, unless the gun already has the effect. */
 const effect = (id: string, title: string, rule_: string, edit: string, kinds: EffectKind[], o: Partial<PickOption> = {}): PickOption =>
-  ({ id, title, rule: rule_, cat: 'effect', edit, fits: (r) => room(r) && !hasEffect(r, ...kinds), ...o });
+  ({ id, title, rule: rule_, cat: 'effect', edit, units: kinds, say: effectLine(...kinds), fits: (r) => room(r) && !hasEffect(r, ...kinds), ...o });
 
 /** A creature a thing gun's creature grows into ("cat launcher → lion launcher"). */
 export const CREATURE_UP: Readonly<Record<string, string>> = {
@@ -92,13 +99,15 @@ function creatureUp(r: Recipe): Recipe {
 
 /** A shape-shift: "make it a X", offered from the guns it is related to. */
 const shape = (to: string, from: (r: Recipe) => boolean, rule_: string, o: Partial<PickOption> = {}): PickOption => ({
-  id: `shape-${to.replace(/\s+/g, '-')}`, title: `MAKE IT A ${to.toUpperCase()}`, rule: rule_, cat: 'shape', edit: `make it a ${to}`,
+  id: `shape-${to.replace(/\s+/g, '-')}`, title: `MAKE IT A ${to.toUpperCase()}`, rule: rule_, say: rule_.toUpperCase(), cat: 'shape', edit: `make it a ${to}`,
   fits: (r) => from(r) && !new RegExp(`\\b${to}\\b`, 'i').test(r.look.name), ...o,
 });
 
-const wild = (id: string, title: string, rule_: string, o: Partial<PickOption>): PickOption => ({ id, title, rule: rule_, cat: 'wild', ...o });
+const wild = (id: string, title: string, rule_: string, say: Say, o: Partial<PickOption>): PickOption => ({ id, title, rule: rule_, say, cat: 'wild', ...o });
 /** A wild card that is an old perk: offered while the run can still take a stack of it. */
-const perkCard = (id: string, perk: string, title: string, rule_: string, o: Partial<PickOption> = {}): PickOption => wild(id, title, rule_, { perk, ...o });
+const perkCard = (id: string, perk: string, title: string, rule_: string, say: Say, o: Partial<PickOption> = {}): PickOption => wild(id, title, rule_, say, { perk, ...o });
+/** A wild card's line from its new rule (the rule's trigger said: "KILLS BLAST · 3 M AROUND"). */
+const ruleLine = (kind: EffectKind): Say => (c) => effectSay(kind, newRule(c, kind));
 
 // ------------------------------------------------------------------ the pool
 
@@ -126,43 +135,43 @@ export const PICK_POOL: readonly PickOption[] = [
   effect('chain', 'CHAIN LIGHTNING', 'Hits jump to more enemies', 'chain lightning', ['shock']),
 
   // ---------------------------------------------------------------- flight
-  { id: 'homing', title: 'HOMING', rule: 'Shots curve gently toward an enemy just ahead of them', cat: 'flight', edit: 'homing',
+  { id: 'homing', title: 'HOMING', rule: 'Shots curve gently toward an enemy just ahead of them', say: flightLine('homing'), units: ['flight:homing'], cat: 'flight', edit: 'homing',
     fits: (r) => flies(r) && !hasFlight(r, 'homing', 'orbiting') },
-  { id: 'bounce', title: 'BOUNCE ×3', rule: 'Shots bounce off walls three times', cat: 'flight', edit: 'bounces 3 times',
+  { id: 'bounce', title: 'BOUNCE', rule: 'Shots bounce off walls three times', say: flightLine('bouncing'), units: ['flight:bouncing'], cat: 'flight', edit: 'bounces 3 times',
     fits: (r) => flies(r) && !hasFlight(r, 'bouncing', 'orbiting', 'sliding') },
-  { id: 'pierce', title: 'PIERCE', rule: 'Shots go through enemies', cat: 'flight', edit: 'pierces', fits: (r) => flies(r) && !hasFlight(r, 'piercing') },
-  { id: 'split', title: 'SPLIT ON HIT', rule: 'A hit splits the shot into smaller ones', cat: 'flight', edit: 'splits on hit',
+  { id: 'pierce', title: 'PIERCE', rule: 'Shots go through enemies', say: flightLine('piercing'), units: ['flight:piercing'], cat: 'flight', edit: 'pierces', fits: (r) => flies(r) && !hasFlight(r, 'piercing') },
+  { id: 'split', title: 'SPLIT ON HIT', rule: 'A hit splits the shot into smaller ones', say: effectLine('split', 'spawn'), cat: 'flight', edit: 'splits on hit',
     fits: (r) => room(r) && flies(r) && !hasEffect(r, 'split', 'spawn') },
-  { id: 'boomerang', title: 'BOOMERANG', rule: 'Shots fly out and come back through enemies', cat: 'flight', edit: 'comes back like a boomerang',
+  { id: 'boomerang', title: 'BOOMERANG', rule: 'Shots fly out and come back through enemies', say: flightLine('boomerang'), units: ['flight:boomerang'], cat: 'flight', edit: 'comes back like a boomerang',
     fits: (r) => flies(r) && !hasFlight(r, 'boomerang', 'orbiting', 'homing') },
-  { id: 'orbit', title: 'ORBIT RING', rule: 'Shots circle you, cutting what comes close', cat: 'flight', gun: withFlight('orbiting'),
+  { id: 'orbit', title: 'ORBIT RING', rule: 'Shots circle you, cutting what comes close', say: flightLine('orbiting'), units: ['flight:orbiting'], cat: 'flight', gun: withFlight('orbiting'),
     fits: (r) => flies(r) && !hasFlight(r, 'orbiting', 'homing', 'boomerang') && r.emitter.count <= 8, minAct: 2 },
-  { id: 'skydrop', title: 'FROM THE SKY', rule: 'Shots drop on enemies from above', cat: 'flight', gun: withFlight('airdrop'),
+  { id: 'skydrop', title: 'FROM THE SKY', rule: 'Shots drop on enemies from above', say: flightLine('airdrop'), units: ['flight:airdrop'], cat: 'flight', gun: withFlight('airdrop'),
     fits: (r) => flies(r) && !hasFlight(r, 'airdrop', 'orbiting') },
-  { id: 'phase', title: 'THROUGH WALLS', rule: 'Shots pass through cover', cat: 'flight', gun: withFlight('phasing'), fits: (r) => flies(r) && !hasFlight(r, 'phasing') },
-  { id: 'ricochet', title: 'RICOCHET', rule: 'A hit hops to the next enemy', cat: 'flight', edit: 'ricochets',
+  { id: 'phase', title: 'THROUGH WALLS', rule: 'Shots pass through cover', say: flightLine('phasing'), units: ['flight:phasing'], cat: 'flight', gun: withFlight('phasing'), fits: (r) => flies(r) && !hasFlight(r, 'phasing') },
+  { id: 'ricochet', title: 'RICOCHET', rule: 'A hit hops to the next enemy', say: effectLine('ricochet'), cat: 'flight', edit: 'ricochets',
     fits: (r) => room(r) && flies(r) && !hasEffect(r, 'ricochet') && !hasFlight(r, 'bouncing', 'orbiting') },
-  { id: 'accelerate', title: 'SHOTS SPEED UP', rule: 'Shots gather speed as they fly', cat: 'flight', gun: withFlight('accelerating'),
+  { id: 'accelerate', title: 'SHOTS SPEED UP', rule: 'Shots gather speed as they fly', say: flightLine('accelerating'), units: ['flight:accelerating'], cat: 'flight', gun: withFlight('accelerating'),
     fits: (r) => flies(r) && !hasFlight(r, 'accelerating', 'orbiting') },
-  { id: 'sticky', title: 'STICKY BOMBS', rule: 'Shots stick where they hit and burst', cat: 'flight',
+  { id: 'sticky', title: 'STICKY BOMBS', rule: 'Shots stick where they hit and burst', say: (c) => `SHOTS STICK, THEN BLAST · ${num(newRule(c, 'explode')?.effect.radius ?? 2.5)} M`, cat: 'flight',
     gun: (r) => withRules(rule('onExpire', 'explode', { power: 0.4, radius: 2.5 }))(withFlight('sticky')(r)),
     fits: (r) => r.rules.length < LIMITS.maxRules && flies(r) && !hasFlight(r, 'sticky', 'orbiting', 'bouncing') && !hasEffect(r, 'explode'), minAct: 2 },
-  { id: 'blink', title: 'BLINK · ON DASH', rule: 'A dash blinks you a few metres forward', cat: 'flight', gun: withRules(rule('onDash', 'blink')),
+  { id: 'blink', title: 'BLINK ON DASH', rule: 'A dash blinks you a few metres forward', say: effectLine('blink'), units: ['blink'], cat: 'flight', gun: withRules(rule('onDash', 'blink')),
     fits: (r) => room(r) && !hasEffect(r, 'blink') },
 
   // ---------------------------------------------------------------- more
-  { id: 'barrel', title: '+1 BARREL', rule: 'One more shot every pull', cat: 'more', edit: 'one more barrel',
+  { id: 'barrel', title: '+1 BARREL', rule: 'One more shot every pull', say: 'ONE MORE SHOT EVERY PULL', cat: 'more', edit: 'one more barrel',
     fits: (r) => flies(r) && r.emitter.count < 12, weight: 1.3 },
-  { id: 'mag', title: 'BIGGER MAG', rule: 'Twice the rounds before a reload', cat: 'more', edit: 'bigger magazine', fits: (r) => notMelee(r) && r.emitter.magazine < 100 },
-  { id: 'rate', title: 'FASTER FIRE', rule: 'Fires faster', cat: 'more', edit: 'fires faster', fits: (r) => r.emitter.rate < 15, weight: 1.2 },
-  { id: 'reload', title: 'FASTER RELOAD', rule: 'Reloads faster', cat: 'more', edit: 'reloads faster', fits: (r) => notMelee(r) && r.emitter.reloadS > 0.5 },
-  { id: 'range', title: 'MORE RANGE', rule: 'Shots fly further', cat: 'more', edit: 'more range', fits: (r) => flies(r) && r.projectile.speed * r.projectile.lifeS < 300 },
-  { id: 'big', title: 'BIGGER SHOTS', rule: 'Shots are bigger and easier to land', cat: 'more', edit: 'bigger bullets', fits: (r) => flies(r) && r.projectile.size < 1 },
-  { id: 'damage', title: 'HARDER HITS', rule: 'Each hit does more damage', cat: 'more', edit: 'more damage', weight: 1.2 },
-  { id: 'spread', title: 'TIGHTER SPREAD', rule: 'Pellets fly closer together', cat: 'more', edit: 'tighter spread', fits: (r) => r.emitter.spreadDeg > 4 },
-  { id: 'crit', title: 'WEAK SPOTS · +50%', rule: 'Weak-point hits do half again more', cat: 'more', gun: (r) => ({ ...r, emitter: { ...r.emitter, critBonus: Math.min(2, (r.emitter.critBonus ?? 0) + 0.5) } }),
+  { id: 'mag', title: 'BIGGER MAG', rule: 'Twice the rounds before a reload', say: 'MORE ROUNDS BEFORE A RELOAD', cat: 'more', edit: 'bigger magazine', fits: (r) => notMelee(r) && r.emitter.magazine < 100 },
+  { id: 'rate', title: 'FASTER FIRE', rule: 'Fires faster', say: (c) => (c.after.emitter.kind === 'melee' ? 'MORE SWINGS EVERY SECOND' : 'MORE SHOTS EVERY SECOND'), cat: 'more', edit: 'fires faster', fits: (r) => r.emitter.rate < 15, weight: 1.2 },
+  { id: 'reload', title: 'FASTER RELOAD', rule: 'Reloads faster', say: 'LESS TIME STUCK RELOADING', cat: 'more', edit: 'reloads faster', fits: (r) => notMelee(r) && r.emitter.reloadS > 0.5 },
+  { id: 'range', title: 'MORE RANGE', rule: 'Shots fly further', say: 'SHOTS FLY FURTHER BEFORE FADING', cat: 'more', edit: 'more range', fits: (r) => flies(r) && r.projectile.speed * r.projectile.lifeS < 300 },
+  { id: 'big', title: 'BIGGER SHOTS', rule: 'Shots are bigger and easier to land', say: 'WIDER SHOTS · EASIER TO LAND', cat: 'more', edit: 'bigger bullets', fits: (r) => flies(r) && r.projectile.size < 1 },
+  { id: 'damage', title: 'HARDER HITS', rule: 'Each hit does more damage', say: 'EVERY HIT DOES MORE DAMAGE', cat: 'more', edit: 'more damage', weight: 1.2 },
+  { id: 'spread', title: 'TIGHTER SPREAD', rule: 'Pellets fly closer together', say: (c) => (c.after.emitter.kind === 'melee' ? 'A NARROWER, HARDER SWING' : 'PELLETS FLY CLOSER TOGETHER'), cat: 'more', edit: 'tighter spread', fits: (r) => r.emitter.spreadDeg > 4 },
+  { id: 'crit', title: 'WEAK SPOTS', rule: 'Weak-point hits do half again more', say: 'WEAK-POINT HITS DO +50% MORE', cat: 'more', gun: (r) => ({ ...r, emitter: { ...r.emitter, critBonus: Math.min(2, (r.emitter.critBonus ?? 0) + 0.5) } }),
     fits: (r) => (r.emitter.critBonus ?? 0) <= 1.5 },
-  { id: 'scope', title: 'SCOPE', rule: 'Right mouse zooms and tightens the aim', cat: 'more', gun: (r) => ({ ...r, emitter: { ...r.emitter, zoom: 2.5 }, look: { ...r.look, attach: [...new Set([...(r.look.attach ?? []), 'scope' as const])] } }),
+  { id: 'scope', title: 'SCOPE', rule: 'Right mouse zooms and tightens the aim', say: 'RIGHT MOUSE ZOOMS IN ×2.5', cat: 'more', gun: (r) => ({ ...r, emitter: { ...r.emitter, zoom: 2.5 }, look: { ...r.look, attach: [...new Set([...(r.look.attach ?? []), 'scope' as const])] } }),
     fits: (r) => flies(r) && (r.emitter.zoom ?? 1) < 2 },
 
   // ---------------------------------------------------------------- shape-shift
@@ -185,66 +194,66 @@ export const PICK_POOL: readonly PickOption[] = [
   shape('crossbow', (r) => !isFrame(r, 'pistol', 'revolver', 'bow', 'wand', 'crossbow') && r.emitter.kind !== 'melee', 'A heavy bolt that hits hard', { id: 'shape-act-crossbow', weight: 0.4 }),
   shape('harpoon gun', (r) => r.emitter.kind !== 'melee' && !isFrame(r, 'sniper', 'bolt', 'rifle', 'bow', 'crossbow', 'harpoon'), 'A harpoon that drags enemies in', { id: 'shape-act-harpoon', minAct: 2, weight: 0.4 }),
   shape('railgun', (r) => r.emitter.kind !== 'melee' && !isFrame(r, 'sniper', 'bolt', 'rifle', 'railgun'), 'A charged slug through everything', { id: 'shape-act-railgun', minAct: 3, weight: 0.4 }),
-  { id: 'shape-creature', title: 'BIGGER CREATURE', rule: 'The creature it fires grows up (a cat becomes a lion)', cat: 'shape', gun: creatureUp,
+  { id: 'shape-creature', title: 'BIGGER CREATURE', rule: 'The creature it fires grows up (a cat becomes a lion)', say: (c) => `${(c.before.projectile.thing ?? 'IT').toUpperCase()} GROWS INTO ${(c.after.projectile.thing ?? 'MORE').toUpperCase()}`, cat: 'shape', gun: creatureUp,
     fits: (r) => r.projectile.thing !== undefined && CREATURE_UP[r.projectile.thing] !== undefined, weight: 3 },
 
   // ---------------------------------------------------------------- wild
-  wild('kills-explode', 'KILLS EXPLODE', 'Every kill bursts and hurts what is near', { gun: withRules(rule('onKill', 'explode', { power: 0.45, radius: 3 })),
+  wild('kills-explode', 'KILLS EXPLODE', 'Every kill bursts and hurts what is near', ruleLine('explode'), { gun: withRules(rule('onKill', 'explode', { power: 0.45, radius: 3 })),
     fits: (r) => room(r) && !hasTrigger(r, 'onKill', 'explode') }),
-  wild('last-round', 'LAST ROUND · DAMAGE UP', 'The last round in the mag hits much harder', { edit: 'last shot in the mag crits',
+  wild('last-round', 'LAST ROUND', 'The last round in the mag hits much harder', 'LAST ROUND IN THE MAG HITS HARDER', { edit: 'last shot in the mag crits',
     fits: (r) => room(r) && notMelee(r) && r.emitter.magazine > 1 && !hasTrigger(r, 'onLastShot') }),
-  wild('reload-wave', 'RELOAD · SHOCKWAVE', 'Reloading blasts everything near you', { gun: withRules(rule('onReload', 'explode', { power: 0.4, radius: 4 })),
+  wild('reload-wave', 'RELOAD SHOCKWAVE', 'Reloading blasts everything near you', (c) => `RELOAD BLASTS ENEMIES ${num(newRule(c, 'explode')?.effect.radius ?? 4)} M AROUND`, { gun: withRules(rule('onReload', 'explode', { power: 0.4, radius: 4 })),
     fits: (r) => room(r) && notMelee(r) && !hasTrigger(r, 'onReload') }),
-  wild('crouch-shield', 'CROUCH · SHIELD', 'Crouching raises a short shield', { gun: withRules(rule('onCrouch', 'shield', { power: 0.5, durationS: 1.5 })),
+  wild('crouch-shield', 'CROUCH SHIELD', 'Crouching raises a short shield', ruleLine('shield'), { gun: withRules(rule('onCrouch', 'shield', { power: 0.5, durationS: 1.5 })),
     fits: (r) => room(r) && !hasTrigger(r, 'onCrouch') }),
-  wild('dash-fire', 'DASH LEAVES FIRE', 'A dash leaves a burning patch behind', { gun: withRules(rule('onDash', 'zone', { power: 0.5, radius: 2.5, durationS: 3 })),
+  wild('dash-fire', 'DASH LEAVES FIRE', 'A dash leaves a burning patch behind', ruleLine('zone'), { gun: withRules(rule('onDash', 'zone', { power: 0.5, radius: 2.5, durationS: 3 })),
     fits: (r) => room(r) && !hasTrigger(r, 'onDash', 'zone') }),
-  wild('low-rate', 'LOW HEALTH · FASTER FIRE', 'At one health the gun fires much faster', { gun: withRules(rule('whenLowHealth', 'rateBoost', { power: 0.7 })),
+  wild('low-rate', 'LOW HEALTH FRENZY', 'At one health the gun fires much faster', ruleLine('rateBoost'), { gun: withRules(rule('whenLowHealth', 'rateBoost', { power: 0.7 })),
     fits: (r) => room(r) && !hasTrigger(r, 'whenLowHealth') }),
-  wild('streak-rate', 'KILL STREAK · RATE UP', 'Three kills without a hit speed the gun up', { gun: withRules(rule('onKillStreak', 'rateBoost', { power: 0.6, durationS: 4 }, { n: 3 })),
+  wild('streak-rate', 'KILL STREAK · RATE', 'Three kills without a hit speed the gun up', ruleLine('rateBoost'), { gun: withRules(rule('onKillStreak', 'rateBoost', { power: 0.6, durationS: 4 }, { n: 3 })),
     fits: (r) => room(r) && !hasTrigger(r, 'onKillStreak') }),
-  wild('streak-damage', 'KILL STREAK · DAMAGE UP', 'Three kills without a hit make it hit harder', { gun: withRules(rule('onKillStreak', 'damageBoost', { power: 0.6, durationS: 4 }, { n: 3 })),
+  wild('streak-damage', 'KILL STREAK · DAMAGE', 'Three kills without a hit make it hit harder', ruleLine('damageBoost'), { gun: withRules(rule('onKillStreak', 'damageBoost', { power: 0.6, durationS: 4 }, { n: 3 })),
     fits: (r) => room(r) && !hasTrigger(r, 'onKillStreak') }),
-  wild('twin', 'TWIN GUN · LESS DAMAGE EACH', 'A second gun in the other hand; each hits softer', { gun: (r) => ({ ...r, emitter: { ...r.emitter, hands: 2 } }), trade: true,
+  wild('twin', 'TWIN GUN', 'A second gun in the other hand; each hits softer', 'A SECOND GUN IN THE OTHER HAND', { gun: (r) => ({ ...r, emitter: { ...r.emitter, hands: 2 } }), trade: true,
     fits: (r) => notMelee(r) && (r.emitter.hands ?? 1) < 2 && r.emitter.kind !== 'charge' }),
-  wild('glass', 'GLASS · +60% DAMAGE · −1 MAX HEALTH', 'Much harder hits for one less health', { perk: 'glass-rounds', trade: true }),
-  wild('magnet', 'MAGNET · PICKUPS FLY TO YOU', 'Health and power-ups drift to you', { gun: withRules(rule('always', 'magnet', { power: 0.6, durationS: 1 })),
+  wild('glass', 'GLASS ROUNDS', 'Much harder hits for one less health', 'EVERY HIT DOES +60% DAMAGE', { perk: 'glass-rounds', trade: true, cost: '−1 MAX HEALTH' }),
+  wild('magnet', 'MAGNET', 'Health and power-ups drift to you', ruleLine('magnet'), { gun: withRules(rule('always', 'magnet', { power: 0.6, durationS: 1 })),
     fits: (r) => room(r) && !hasEffect(r, 'magnet') }),
-  wild('miss-ammo', 'MISSES RETURN AMMO', 'A shot that hits nothing comes back to the mag', { gun: withRules(rule('onMiss', 'ammoRefill', { power: 0.3 })),
+  wild('miss-ammo', 'MISSES RETURN AMMO', 'A shot that hits nothing comes back to the mag', 'A SHOT THAT MISSES COMES BACK', { gun: withRules(rule('onMiss', 'ammoRefill', { power: 0.3 })),
     fits: (r) => room(r) && flies(r) && !hasTrigger(r, 'onMiss') }),
-  wild('pet', 'PET · A SMALL ONE FOLLOWS YOU', 'A little ally joins you each room', { gun: withRules(rule('onRoomStart', 'summonPet', { power: 0.4, count: 1, durationS: 10 })),
+  wild('pet', 'PET', 'A little ally joins you each room', 'A SMALL PET FIGHTS BESIDE YOU', { gun: withRules(rule('onRoomStart', 'summonPet', { power: 0.4, count: 1, durationS: 10 })),
     fits: (r) => room(r) && !hasEffect(r, 'summonPet', 'summonDrone', 'summonTurret') }),
-  wild('turret', 'TURRET · EACH ROOM', 'A small turret sets up when a room starts', { gun: withRules(rule('onRoomStart', 'summonTurret', { power: 0.4, count: 1, durationS: 10 })),
+  wild('turret', 'TURRET', 'A small turret sets up when a room starts', 'A TURRET SETS UP EACH ROOM', { gun: withRules(rule('onRoomStart', 'summonTurret', { power: 0.4, count: 1, durationS: 10 })),
     fits: (r) => room(r) && !hasEffect(r, 'summonPet', 'summonDrone', 'summonTurret'), minAct: 2 }),
-  wild('desperate', 'DESPERATE · LOW HEALTH HITS HARDER', 'The less health, the harder and faster it fires', { gun: (r) => ({ ...r, emitter: { ...r.emitter, desperation: Math.min(1, (r.emitter.desperation ?? 0) + 0.6) } }),
+  wild('desperate', 'DESPERATE', 'The less health, the harder and faster it fires', 'LOW HEALTH · HITS HARDER, FASTER', { gun: (r) => ({ ...r, emitter: { ...r.emitter, desperation: Math.min(1, (r.emitter.desperation ?? 0) + 0.6) } }),
     fits: (r) => (r.emitter.desperation ?? 0) < 0.4 }),
-  wild('rear', 'FIRES BACK TOO', 'Every shot has a twin fired behind you', { gun: (r) => ({ ...r, emitter: { ...r.emitter, rear: 1 } }), fits: (r) => flies(r) && !r.emitter.rear }),
-  wild('guard', 'SHIELD · RIGHT MOUSE', 'Right mouse or crouch raises a shield in front', { gun: (r) => ({ ...r, emitter: { ...r.emitter, guard: 1 } }), fits: (r) => !r.emitter.guard }),
-  wild('bayonet', 'BAYONET', 'Point blank, it stabs instead of shooting', { gun: (r) => ({ ...r, emitter: { ...r.emitter, bayonet: 1 }, look: { ...r.look, attach: [...new Set([...(r.look.attach ?? []), 'bayonet' as const])] } }),
+  wild('rear', 'FIRES BACK TOO', 'Every shot has a twin fired behind you', 'EVERY SHOT ALSO FIRES BEHIND YOU', { gun: (r) => ({ ...r, emitter: { ...r.emitter, rear: 1 } }), fits: (r) => flies(r) && !r.emitter.rear }),
+  wild('guard', 'HELD SHIELD', 'Right mouse or crouch raises a shield in front', 'RIGHT MOUSE RAISES A SHIELD AHEAD', { gun: (r) => ({ ...r, emitter: { ...r.emitter, guard: 1 } }), fits: (r) => !r.emitter.guard }),
+  wild('bayonet', 'BAYONET', 'Point blank, it stabs instead of shooting', 'POINT BLANK, IT STABS INSTEAD', { gun: (r) => ({ ...r, emitter: { ...r.emitter, bayonet: 1 }, look: { ...r.look, attach: [...new Set([...(r.look.attach ?? []), 'bayonet' as const])] } }),
     fits: (r) => flies(r) && !r.emitter.bayonet }),
-  wild('ramp', 'RAMP · DAMAGE BUILDS', 'Hits build up damage the longer you keep firing', { gun: withRules(rule('onHit', 'rampDamage', { power: 0.4 })),
+  wild('ramp', 'RAMP UP', 'Hits build up damage the longer you keep firing', 'KEEP FIRING · DAMAGE BUILDS TO ×2', { gun: withRules(rule('onHit', 'rampDamage', { power: 0.4 })),
     fits: (r) => room(r) && !hasEffect(r, 'rampDamage') }),
-  wild('kill-heal', 'KILLS · SMALL HEAL', 'Kills now and then mend you', { gun: withRules(rule('onKill', 'heal', { power: 0.25 }, { n: 8 })), minAct: 2,
+  wild('kill-heal', 'KILLS HEAL', 'Kills now and then mend you', 'EVERY 8TH KILL MENDS 1 HEALTH', { gun: withRules(rule('onKill', 'heal', { power: 0.25 }, { n: 8 })), minAct: 2,
     fits: (r) => room(r) && !hasTrigger(r, 'onKill', 'heal') }),
-  wild('jump-slam', 'LANDING · SLAM', 'Landing from a jump shakes enemies near you', { gun: withRules(rule('onLand', 'slam', { power: 0.5, radius: 3 })),
+  wild('jump-slam', 'LANDING SLAM', 'Landing from a jump shakes enemies near you', (c) => `LANDING HITS ENEMIES ${num(newRule(c, 'slam')?.effect.radius ?? 3)} M AROUND`, { gun: withRules(rule('onLand', 'slam', { power: 0.5, radius: 3 })),
     fits: (r) => room(r) && !hasTrigger(r, 'onLand') }),
-  wild('aim-boost', 'AIMING · HARDER HITS', 'Hold right mouse to hit harder', { gun: withRules(rule('whileAiming', 'damageBoost', { power: 0.35, durationS: 1 })),
+  wild('aim-boost', 'STEADY AIM', 'Hold right mouse to hit harder', ruleLine('damageBoost'), { gun: withRules(rule('whileAiming', 'damageBoost', { power: 0.35, durationS: 1 })),
     fits: (r) => room(r) && !hasTrigger(r, 'whileAiming') && !r.emitter.guard }),
   // The old per-room perks, now cards with a clear rule.
-  perkCard('echo', 'echo-chamber', 'ECHO · EVERY 5TH SHOT FIRES TWICE', 'Every fifth pull fires a second time', { minAct: 2 }),
-  perkCard('chain-reaction', 'chain-reaction', 'KILLS · CHANCE TO BLAST', 'A kill sometimes sets off a small blast'),
-  perkCard('reactive', 'reactive-plate', 'WHEN HIT · BLAST BACK', 'Getting hit blasts everything near you'),
-  perkCard('spare-life', 'second-ignition', 'SPARE LIFE · ONCE', 'The first time you would die, you get up at 2 health', { minAct: 2, weight: 0.6 }),
-  perkCard('last-stand', 'last-stand', 'LAST STAND', 'At one health: two safe seconds and slow time, once a room'),
-  perkCard('slipstream', 'slipstream', 'KILLS · DASH BACK', 'Kills often give your dash back'),
-  perkCard('momentum', 'momentum-engine', 'SLIDE · DAMAGE UP', 'A slide makes the gun hit harder for a moment', { minAct: 2 }),
-  perkCard('executioner', 'executioner', 'WEAK-POINT KILL · INSTANT RELOAD', 'A weak-point kill reloads at once'),
-  perkCard('fresh-mag', 'fresh-mag', 'RELOAD · DAMAGE UP', 'After a reload the gun hits harder for two seconds'),
-  perkCard('overdrive', 'overdrive-core', 'OVERDRIVE · +25% GUN · −1 MAX HEALTH', 'A stronger gun for one less health', { trade: true, minAct: 2 }),
-  perkCard('bulwark', 'bulwark', 'SHIELD · EACH ROOM', 'Each room starts with a hit absorbed'),
-  perkCard('second-charge', 'second-charge', '+1 DASH', 'One more dash in store'),
-  perkCard('updraft', 'updraft', '+1 AIR JUMP', 'Jump once more in the air'),
-  perkCard('scrap-leech', 'scrap-leech', 'ELITE KILL · MAYBE HEAL', 'Elite kills sometimes mend one health'),
+  perkCard('echo', 'echo-chamber', 'ECHO', 'Every fifth pull fires a second time', 'EVERY 5TH SHOT FIRES TWICE', { minAct: 2 }),
+  perkCard('chain-reaction', 'chain-reaction', 'CHAIN REACTION', 'A kill sometimes sets off a small blast', '30% OF KILLS BLAST 3 M AROUND'),
+  perkCard('reactive', 'reactive-plate', 'REACTIVE PLATE', 'Getting hit blasts everything near you', 'WHEN HIT · BLAST 6 M AROUND YOU'),
+  perkCard('spare-life', 'second-ignition', 'SPARE LIFE', 'The first time you would die, you get up at 2 health', 'FIRST DEATH · GET UP AT 2 HEALTH', { minAct: 2, weight: 0.6 }),
+  perkCard('last-stand', 'last-stand', 'LAST STAND', 'At one health: two safe seconds and slow time, once a room', 'AT 1 HEALTH · 2 S SAFE, SLOW TIME'),
+  perkCard('slipstream', 'slipstream', 'SLIPSTREAM', 'Kills often give your dash back', 'KILLS REFILL 35% OF A DASH'),
+  perkCard('momentum', 'momentum-engine', 'MOMENTUM', 'A slide makes the gun hit harder for a moment', 'SLIDE · +30% DAMAGE FOR 2.5 S', { minAct: 2 }),
+  perkCard('executioner', 'executioner', 'EXECUTIONER', 'A weak-point kill reloads at once', 'WEAK-POINT KILL · INSTANT RELOAD'),
+  perkCard('fresh-mag', 'fresh-mag', 'FRESH MAG', 'After a reload the gun hits harder for two seconds', 'RELOAD · +20% DAMAGE FOR 2 S'),
+  perkCard('overdrive', 'overdrive-core', 'OVERDRIVE', 'A stronger gun for one less health', 'EVERY GUN STAT +25%', { trade: true, cost: '−1 MAX HEALTH', minAct: 2 }),
+  perkCard('bulwark', 'bulwark', 'BULWARK', 'Each room starts with a hit absorbed', 'EACH ROOM · FIRST HIT IS BLOCKED'),
+  perkCard('second-charge', 'second-charge', '+1 DASH', 'One more dash in store', 'DASH TWICE BEFORE IT RECHARGES'),
+  perkCard('updraft', 'updraft', '+1 AIR JUMP', 'Jump once more in the air', 'JUMP ONCE MORE IN MID-AIR'),
+  perkCard('scrap-leech', 'scrap-leech', 'SCRAP LEECH', 'Elite kills sometimes mend one health', 'ELITE KILLS · 25% CHANCE OF +1 HP'),
 ];
 
 export const PICK_BY_ID: ReadonlyMap<string, PickOption> = new Map(PICK_POOL.map((o) => [o.id, o]));
@@ -310,8 +319,10 @@ export function offerPlan(ctx: OfferContext): { order: PickCategory[]; candidate
   }
   const candidates = { held: [], effect: [], flight: [], more: [], shape: [], wild: [] } as Record<PickCategory, PickCandidate[]>;
   candidates.held = ctx.held.map((held, index) => ({ cat: 'held' as const, held, index }));
+  // A held-back idea comes as its own YOURS card: the pool does not offer it again.
+  const heldUnits = new Set(ctx.held.flatMap((h) => h.units));
   for (const cat of ['effect', 'flight', 'more', 'shape', 'wild'] as const) {
-    const opts = PICK_POOL.filter((o) => o.cat === cat && offerable(o, ctx.gun, act, ctx.perks));
+    const opts = PICK_POOL.filter((o) => o.cat === cat && offerable(o, ctx.gun, act, ctx.perks) && !(o.units ?? []).some((u) => heldUnits.has(u)));
     // A weighted shuffle: each option keyed by u^(1/w).
     const keyed = opts.map((o) => ({ o, k: Math.pow(rng.next(), 1 / Math.max(0.05, o.weight ?? 1)) })).sort((a, b) => b.k - a.k);
     candidates[cat] = keyed.map(({ o }) => ({ cat, option: o }));

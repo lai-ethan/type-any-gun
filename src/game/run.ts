@@ -41,6 +41,7 @@ import { applyPins, ledgerAt, nextLedger, pinsAfter, tuningMul, typedChargeS, ty
 import { capStartGun, type HeldIdea } from '../interpret/startcap';
 import type { ReadSpan } from '../interpret/readback';
 import { offerPlan, type PickCandidate, type PickCategory, type PickOption } from './picks';
+import { heldSay, sayOf } from './picksay';
 import { changeRows, lostFlights, withDps } from './gundiff';
 import { statDiff } from '../balance/ledger';
 import { budgetPanel } from './hudmodel';
@@ -84,11 +85,16 @@ export interface RunState {
   objective: ObjectiveState | null;
 }
 
-/** A PICK A CHANGE card as the screen shows it: a caps title and before → after rows. */
+/** A PICK A CHANGE card as the screen shows it: a caps title, what it does in play, before → after rows. */
 export interface PickCard {
   id: string;
   cat: PickCategory;
   title: string;
+  /** One caps line: what happens in play, with the built gun's numbers (picksay.ts). */
+  say: string;
+  /** A trade's cost, on its own line in the cost colour ("−1 MAX HEALTH"). */
+  cost?: string;
+  /** The stats it changes, before → after. */
   rows: { text: string; better: boolean }[];
   /** The card states a trade (it may lower what it names). */
   trade: boolean;
@@ -434,8 +440,8 @@ export function lavaEdge(w: number): Telegraph[] {
   return [line([x0, y, z0], [x0, y, z1]), line([x1, y, z0], [x1, y, z1]), line([x0, y, z0], [x1, y, z0]), line([x0, y, z1], [x1, y, z1])];
 }
 
-/** A pick's category as the card's small tag ("YOURS" for an idea typed at the start). */
-export const PICK_TAG: Readonly<Record<PickCategory, string>> = { held: 'YOURS', effect: 'EFFECT', flight: 'FLIGHT', more: 'MORE', shape: 'SHAPE', wild: 'WILD' };
+/** A pick's category as the card's small tag ("YOU TYPED" for an idea typed at the start). */
+export const PICK_TAG: Readonly<Record<PickCategory, string>> = { held: 'YOU TYPED', effect: 'EFFECT', flight: 'FLIGHT', more: 'MORE', shape: 'SHAPE', wild: 'WILD' };
 
 /** The most candidates of one category tried before the next category is asked. */
 const TRIES_PER_CATEGORY = 6;
@@ -460,8 +466,7 @@ function perkRows(id: string, armed: Recipe, maxPips: number, mods: RunMods): { 
   if (m.maxPips) rows.push({ text: `HEALTH ${maxPips} → ${maxPips + m.maxPips}`, better: m.maxPips > 0 });
   if (m.dashCharges) rows.push({ text: `DASHES ${mods.dashCharges} → ${mods.dashCharges + m.dashCharges}`, better: true });
   if (m.airJumps) rows.push({ text: `AIR JUMPS ${mods.airJumps} → ${mods.airJumps + m.airJumps}`, better: true });
-  if (rows.length > 0) return rows;
-  return perk.blurb.split(' · ').map((t) => ({ text: t, better: true }));
+  return rows;
 }
 
 export class Run {
@@ -696,7 +701,7 @@ export class Run {
   /** The open pick's cards; null while they are being drawn or when no pick is open. */
   offers(): PickCard[] | null {
     if (this.progress.phase !== 'pick' || !this.cards) return null;
-    return this.cards.map(({ id, cat, title, rows, trade }) => ({ id, cat, title, rows, trade }));
+    return this.cards.map(({ id, cat, title, say, cost, rows, trade }) => ({ id, cat, title, say, ...(cost ? { cost } : {}), rows, trade }));
   }
 
   /** Resolves once the open pick's cards are drawn (at once when they are, or no pick is open). */
@@ -726,7 +731,7 @@ export class Run {
    * reading; a change that changes nothing (`noChange`) leaves the gun as it is.
    */
   async applyEdit(text: string): Promise<InterpretResult> {
-    const card = await this.planChange({ id: 'typed', title: text, rule: text, cat: 'more', edit: text }, TRADE_ASKED.test(text));
+    const card = await this.planChange({ id: 'typed', title: text, rule: text, say: text, cat: 'more', edit: text }, TRADE_ASKED.test(text));
     if (!card) {
       const res = await (this.deps.interpret ?? interpretText)(text, this.typed, this.deps.interpretDeps);
       return { ...res, recipe: this.sim.recipe, noChange: res.noChange || 'no change' };
@@ -740,9 +745,9 @@ export class Run {
    * For checks: option `o` worked out on a copy of the gun in hand exactly as a card would be (nothing is
    * changed): its rows and the guns before and after, or null when it would change nothing.
    */
-  async tryOption(o: PickOption): Promise<{ title: string; rows: PickCard['rows']; before: Recipe; after: Recipe; perk?: string } | null> {
+  async tryOption(o: PickOption): Promise<{ title: string; say: string; rows: PickCard['rows']; before: Recipe; after: Recipe; perk?: string } | null> {
     const c = await this.planChange(o, o.trade === true);
-    return c ? { title: c.title, rows: c.rows, before: c.before, after: c.armed, ...(c.perk ? { perk: c.perk } : {}) } : null;
+    return c ? { title: c.title, say: c.say, rows: c.rows, before: c.before, after: c.armed, ...(c.perk ? { perk: c.perk } : {}) } : null;
   }
 
   /** A planned card made real: the gun (or the perk), the ledger, the panel, the prompts. */
@@ -825,7 +830,7 @@ export class Run {
       else if (h.extra !== undefined) tries.push({ gun: (r) => ({ ...r, emitter: { ...r.emitter, [h.extra!]: h.extra === 'hands' ? 2 : 1 } }) });
       else tries.push({ edit: h.text }, { edit: `it also ${h.text}` });
       for (const t of tries) {
-        const card = await this.planChange({ id: `held-${c.index}`, title: h.say, rule: h.text, cat: 'held', ...t }, false);
+        const card = await this.planChange({ id: `held-${c.index}`, title: h.say, rule: h.text, say: (x) => heldSay(h, x), cat: 'held', ...t }, false);
         if (card) return { ...card, held: c.index };
       }
       return null;
@@ -836,9 +841,11 @@ export class Run {
   /** The gun after option `o` (read as an edit, or changed directly), armed through the edit path; null for no change. */
   private async planChange(o: PickOption, trade: boolean): Promise<PlannedCard | null> {
     const before = this.sim.recipe;
-    const base = { id: o.id, cat: o.cat, title: o.title, trade };
+    const base = { id: o.id, cat: o.cat, title: o.title, trade, ...(o.cost ? { cost: o.cost } : {}) };
+    // A trade's cost has its own line: its rows keep the stats it raises.
+    const kept = (rows: PickCard['rows']) => (o.cost || trade ? rows.filter((r) => r.better) : rows);
     if (o.perk) {
-      return { ...base, rows: perkRows(o.perk, before, this.progress.health.maxPips, this.mods), result: plainResult(this.typed), typed: this.typed, armed: before, before,
+      return { ...base, say: sayOf(o.say, { before, after: before }), rows: kept(perkRows(o.perk, before, this.progress.health.maxPips, this.mods)), result: plainResult(this.typed), typed: this.typed, armed: before, before,
         pins: this.pins, boost: this.boost, edits: this.edits, perk: o.perk };
     }
     let result: InterpretResult;
@@ -870,8 +877,13 @@ export class Run {
       ({ boost, recipe: armed } = floorBoost(before, boost, (b) => this.armAt(typedNow, edits, pins, b)));
     }
     const diff = withDps(normalize(before), normalize(armed), [...statDiff(before, armed), ...lostFlights(normalize(before), normalize(armed))]);
-    const rows = changeRows(diff, 4);
-    return { ...base, rows: rows.length > 0 ? rows : [{ text: `+ ${o.title}`, better: true }], result, typed: result.recipe, armed, before, pins, boost, edits };
+    // "+ BURN" rows say again what the card's line says: the card keeps the numbers that moved.
+    const all = changeRows(diff, 5).filter((r) => !/^\+ /.test(r.text));
+    const rows = kept(all).slice(0, 4);
+    // A trade with no fixed cost says what it lowered on this gun (nothing lowered: no cost line).
+    const lowered = all.filter((r) => !r.better).map((r) => r.text).join(' · ');
+    const cost = o.cost ?? (trade && lowered ? lowered : undefined);
+    return { ...base, ...(cost ? { cost } : {}), say: sayOf(o.say, { before: normalize(before), after: normalize(armed) }), rows, result, typed: result.recipe, armed, before, pins, boost, edits };
   }
 
   // ------------------------------------------------------------ between rooms (the screens call these)
