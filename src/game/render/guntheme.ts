@@ -17,7 +17,7 @@
 import type { Emitter, Look, Recipe } from '../../recipe/schema';
 import { parseModel } from '../../recipe/model';
 import type { GunLayout, PartPaint, PartRole, PartShape, PartSpec } from './gunparts';
-import { playerTyped, type GunFamily } from './gunfamily';
+import { isHeldThing, playerTyped, type GunFamily } from './gunfamily';
 import { typedObject } from './objectmodels';
 import { MATERIAL_BASE, type PayloadDesc, type PayloadMaterial, type PayloadShape, payloadColours } from './payloadmodel';
 
@@ -623,7 +623,7 @@ export function themeLayout(layout: GunLayout, family: GunFamily, grip: readonly
   const melee = MELEE_FAMILIES.has(family);
   // Hands and a trap hold the thing itself: never stretched, shelled or dressed.
   const holds = family === 'hands' || family === 'trap' || family === 'whistle' || family === 'remote' || family === 'shield';
-  const framed = FRAMED.has(family) || !!theme.named;
+  const framed = FRAMED.has(family) || isHeldThing(family) || !!theme.named;
   const stretch = body || melee || holds || framed ? [1, 1, 1] as const : theme.stretch;
   const [sx, sy, sz] = stretch;
   const g = grip;
@@ -638,7 +638,7 @@ export function themeLayout(layout: GunLayout, family: GunFamily, grip: readonly
   // A payload's theme wraps the gun's upper body in a shell shaped like the payload (a toaster's box,
   // a loaf, a blob, a creature's body): the family keeps the grip, hands and muzzle; the payload is the gun.
   let box = bodyBox(parts);
-  if (family === 'objectgun') {
+  if (family === 'objectgun' || isHeldThing(family)) {
     // The gun is the thing already (its own `object` part): nothing more on it.
   } else if (theme.object && theme.objectBody && !body && !melee && !holds && family !== 'thrown' && !framed) {
     // A typed tool is the gun: one `object` part (GunView draws the thing's own model there) in place of the gun's upper body.

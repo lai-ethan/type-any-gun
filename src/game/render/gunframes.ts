@@ -9,7 +9,7 @@
 // Pure data apart from the registration: parts are built once per gun change, never per frame.
 
 import type { Emitter, Frame, Look } from '../../recipe/schema';
-import { registerFrameFamilies } from './gunfamily';
+import { registerFrameFamilies, registerHeldThings } from './gunfamily';
 import { registerGunFamily, type GunLayout, type PartPaint, type PartRole, type PartSpec } from './gunparts';
 import { OBJECT_MODELS, fitModel } from './objectmodels';
 import { findShotModel, type ModelPart, type ShotModel } from './shotmodels';
@@ -442,3 +442,228 @@ registerFrameFamilies((look) => {
   if (look.object && objectGunModel(look.object)) return 'objectgun';
   return look.frame ? FRAME_FAMILY[look.frame] : undefined;
 });
+
+// ------------------------------------------------------------------ held things (judge round)
+// A melee weapon or a thing the gun is, with no hand-made model, is drawn by its kind, so it reads at a glance:
+// a rolling pin is a roller with a handle at each end, an axe a haft and a blade, a bottle a body, neck and cap,
+// a ball a ball, a brick a brick, an instrument its body and neck. Generic but recognisable, original shapes.
+
+/** A point `k` along a haft tipped forward-up by `a` from the grip, raised `up` off its line. */
+const along = (a: number, k: number, up = 0): [number, number, number] => [0, 0.02 + up + Math.sin(a) * k, -Math.cos(a) * k];
+/** A cylinder on the haft line from `k0` to `k1`. */
+const haft = (a: number, k0: number, k1: number, r: number, paint: PartPaint): PartSpec =>
+  part('cyl', [r, k1 - k0, r], along(a, (k0 + k1) / 2), paint, [a - H, 0, 0]);
+const GRIP_WRAP = (): PartSpec[] => [
+  part('cyl', [0.017, 0.12, 0.017], [0, -0.06, 0.03], 'dark', [-0.25, 0, 0]),
+  part('ball', [0.02, 0.02, 0.02], [0, -0.122, 0.046], 'metal'),
+];
+
+/** A rolling pin: a thick roller with a thin handle at each end (one in the hand). */
+function rollingPin(): GunLayout {
+  const a = 0.25;
+  return {
+    parts: [
+      part('cyl', [0.014, 0.12, 0.014], [0, -0.06, 0.03], 'secondary', [-0.25, 0, 0]), // near handle, in the hand
+      part('ball', [0.018, 0.018, 0.018], [0, -0.122, 0.046], 'secondary'), // its knob
+      haft(a, -0.005, 0.03, 0.013, 'secondary'),
+      haft(a, 0.03, 0.31, 0.038, 'primary'), // the roller
+      part('ring', [0.039, 0.039, 0.039], along(a, 0.035), 'dark', [a, 0, 0]),
+      part('ring', [0.039, 0.039, 0.039], along(a, 0.305), 'dark', [a, 0, 0]),
+      haft(a, 0.31, 0.39, 0.013, 'secondary'), // far handle
+      part('ball', [0.018, 0.018, 0.018], along(a, 0.395), 'secondary'), // its knob
+    ],
+    muzzle: along(a, 0.4),
+    scale: 1,
+  };
+}
+
+/** A stick held by one end, its head by what it is: a broom's bristles, a mop's strands, a shovel's scoop, a flame, a knob. */
+function stick(head: 'knob' | 'bristles' | 'mop' | 'scoop' | 'flame' | 'tines' | 'paddle'): () => GunLayout {
+  return () => {
+    const a = 0.18, len = head === 'knob' ? 0.34 : 0.4;
+    const parts: PartSpec[] = [...GRIP_WRAP(), haft(a, 0, len, head === 'knob' ? 0.02 : 0.012, 'primary')];
+    const tip = along(a, len);
+    if (head === 'knob') parts.push(haft(a, len * 0.55, len, 0.03, 'primary'), part('ball', [0.03, 0.03, 0.03], tip, 'primary'));
+    if (head === 'bristles') parts.push(part('box', [0.1, 0.05, 0.05], tip, 'secondary', [a, 0, 0]), part('box', [0.11, 0.012, 0.055], along(a, len - 0.03), 'dark', [a, 0, 0]));
+    if (head === 'mop') for (let i = 0; i < 5; i++) parts.push(part('blob', [0.025, 0.045, 0.025], [(i - 2) * 0.018, tip[1] - 0.01, tip[2] - 0.01], 'white'));
+    if (head === 'scoop') parts.push(part('box', [0.085, 0.012, 0.1], along(a, len + 0.04), 'metal', [a, 0, 0]), part('box', [0.09, 0.03, 0.01], along(a, len), 'dark', [a, 0, 0]));
+    if (head === 'flame') parts.push(part('cone', [0.03, 0.06, 0.03], along(a, len + 0.02, 0.02), 'glow'), part('cyl', [0.022, 0.03, 0.022], tip, 'dark', [a - H, 0, 0]));
+    if (head === 'tines') {
+      parts.push(part('box', [0.12, 0.014, 0.014], tip, 'metal', [a, 0, 0]));
+      for (let i = 0; i < 5; i++) parts.push(part('box', [0.006, 0.006, 0.05], [(i - 2) * 0.026, tip[1] - 0.004, tip[2] - 0.025], 'metal', [a, 0, 0]));
+    }
+    if (head === 'paddle') parts.push(part('box', [0.07, 0.012, 0.13], along(a, len + 0.05), 'primary', [a, 0, 0]));
+    return { parts, muzzle: along(a, len + 0.06), scale: 1 };
+  };
+}
+
+/** An axe: a haft, a heavy head across its top and a broad blade with a bright edge (a pickaxe: a point each side). */
+function axe(pick: boolean): () => GunLayout {
+  return () => {
+    const a = 0.12, len = 0.34;
+    const top = along(a, len);
+    const parts: PartSpec[] = [...GRIP_WRAP(), haft(a, 0, len + 0.03, 0.014, 'primary'),
+      part('box', [0.032, 0.05, 0.05], top, 'dark', [a, 0, 0])]; // the head's eye
+    if (pick) {
+      parts.push(part('cone', [0.018, 0.12, 0.018], [0, top[1] + 0.005, top[2] - 0.07], 'metal', [-H, 0, 0]));
+      parts.push(part('cone', [0.018, 0.1, 0.018], [0, top[1] + 0.005, top[2] + 0.06], 'metal', [H, 0, 0]));
+    } else {
+      parts.push(part('box', [0.012, 0.1, 0.075], [0, top[1] - 0.01, top[2] - 0.055], 'metal', [a, 0, 0])); // the blade
+      parts.push(part('box', [0.014, 0.11, 0.008], [0, top[1] - 0.01, top[2] - 0.095], 'glow', [a, 0, 0])); // its edge
+      parts.push(part('box', [0.02, 0.03, 0.03], [0, top[1], top[2] + 0.035], 'dark', [a, 0, 0])); // the poll behind
+    }
+    return { parts, muzzle: [0, top[1], top[2] - 0.1], scale: 1 };
+  };
+}
+
+/** A frying pan: a handle and a flat round pan facing what it hits. */
+function pan(): GunLayout {
+  const a = 0.2, len = 0.17;
+  const c = along(a, len + 0.09);
+  return {
+    parts: [...GRIP_WRAP(), haft(a, 0, len, 0.014, 'dark'),
+      part('cyl', [0.09, 0.016, 0.09], c, 'dark', [a + H, 0, 0]), // the pan
+      part('ring', [0.09, 0.09, 0.09], c, 'metal', [a, 0, 0]), // its rim
+      part('cyl', [0.075, 0.004, 0.075], [c[0], c[1], c[2] - 0.01], 'primary', [a + H, 0, 0])], // the cooking face
+    muzzle: [c[0], c[1], c[2] - 0.02],
+    scale: 1,
+  };
+}
+
+/** A vessel held in the hand, its mouth forward: a bottle (body, neck, cap), a jar (wide, a lid), a can, a cup (a handle). */
+function vessel(kind: 'bottle' | 'jar' | 'can' | 'cup'): () => GunLayout {
+  return () => {
+    const r = kind === 'bottle' ? 0.04 : kind === 'jar' ? 0.055 : kind === 'can' ? 0.04 : 0.045;
+    const len = kind === 'bottle' ? 0.14 : kind === 'jar' ? 0.12 : kind === 'can' ? 0.12 : 0.09;
+    const z = -0.04;
+    const parts: PartSpec[] = [
+      tube(r, len, [0, 0.0, z], 'primary'), // the body
+      part('ring', [r * 1.02, r * 1.02, r * 1.02], [0, 0, z], 'glow'), // a label band
+    ];
+    let mouth = z - len / 2;
+    if (kind === 'bottle') {
+      parts.push(part('cone', [r, 0.04, r], [0, 0, mouth - 0.02], 'primary', [-H, 0, 0])); // the shoulder
+      parts.push(tube(0.015, 0.05, [0, 0, mouth - 0.06], 'primary')); // the neck
+      parts.push(tube(0.018, 0.018, [0, 0, mouth - 0.09], 'dark')); // the cap
+      mouth -= 0.1;
+    } else if (kind === 'jar') {
+      parts.push(tube(r * 1.05, 0.022, [0, 0, mouth - 0.011], 'dark')); // the lid
+      mouth -= 0.025;
+    } else if (kind === 'can') {
+      parts.push(part('ring', [r, r, r], [0, 0, mouth], 'metal'), part('ring', [r, r, r], [0, 0, z + len / 2], 'metal'));
+    } else {
+      parts.push(part('ring', [0.03, 0.03, 0.03], [r + 0.01, 0, z], 'primary', [0, H, 0])); // the handle
+    }
+    return { parts, muzzle: [0, 0, mouth - 0.01], scale: 1 };
+  };
+}
+
+/** A ball held out: the ball, a seam round it (a bowling ball: three finger holes). */
+function ballThing(bowling: boolean): GunLayout {
+  const c: [number, number, number] = [0, 0.01, -0.06];
+  const parts: PartSpec[] = [part('ball', [0.075, 0.075, 0.075], c, 'primary'), part('ring', [0.076, 0.076, 0.076], c, 'secondary', [0, H, 0])];
+  if (bowling) for (const [x, y] of [[-0.02, 0.05], [0.02, 0.05], [0, 0.02]] as const) parts.push(part('ball', [0.012, 0.012, 0.012], [x, c[1] + y, c[2] - 0.045], 'black'));
+  return { parts, muzzle: [0, c[1], c[2] - 0.08], scale: 1 };
+}
+
+/** A brick (or a box) held out: the block and its mortar lines. */
+function brick(): GunLayout {
+  return {
+    parts: [part('box', [0.09, 0.055, 0.17], [0, 0.0, -0.05], 'primary'),
+      part('box', [0.092, 0.006, 0.172], [0, 0.0, -0.05], 'white'),
+      part('box', [0.092, 0.057, 0.006], [0, 0.0, -0.05], 'white')],
+    muzzle: [0, 0, -0.14],
+    scale: 1,
+  };
+}
+
+/** An instrument: strings (a body, a neck, strings), a drum (a shell, two rims), a wind (a long tube, keys, a bell). */
+function instrument(kind: 'strings' | 'drum' | 'wind'): () => GunLayout {
+  return () => {
+    if (kind === 'drum') {
+      return { parts: [tube(0.08, 0.09, [0, 0.0, -0.06], 'primary'), part('ring', [0.082, 0.082, 0.082], [0, 0, -0.015], 'metal'),
+        part('ring', [0.082, 0.082, 0.082], [0, 0, -0.105], 'metal'), part('cyl', [0.079, 0.004, 0.079], [0, 0, -0.106], 'white', [H, 0, 0])],
+      muzzle: [0, 0, -0.11], scale: 1 };
+    }
+    if (kind === 'wind') {
+      const parts: PartSpec[] = [tube(0.014, 0.3, [0, 0.01, -0.1], 'metal'), part('cone', [0.04, 0.07, 0.04], [0, 0.01, -0.27], 'metal', [-H, 0, 0])];
+      for (let i = 0; i < 4; i++) parts.push(part('ball', [0.008, 0.008, 0.008], [0, 0.026, -0.03 - i * 0.04], 'glow'));
+      return { parts, muzzle: [0, 0.01, -0.31], scale: 1 };
+    }
+    const parts: PartSpec[] = [
+      part('box', [0.1, 0.035, 0.11], [0, 0.0, 0.0], 'primary'), // the lower bout
+      part('box', [0.08, 0.035, 0.08], [0, 0.0, -0.09], 'primary'), // the upper bout
+      part('box', [0.06, 0.036, 0.03], [0, 0.0, -0.045], 'secondary'), // the waist
+      part('box', [0.022, 0.016, 0.17], [0, 0.01, -0.21], 'dark'), // the neck
+      part('ball', [0.016, 0.016, 0.016], [0, 0.012, -0.305], 'dark'), // the scroll
+    ];
+    for (let i = 0; i < 4; i++) parts.push(part('box', [0.002, 0.002, 0.32], [(i - 1.5) * 0.005, 0.02, -0.13], 'glow'));
+    return { parts, muzzle: [0, 0.01, -0.31], scale: 1 };
+  };
+}
+
+type ThingHold = { grip: [number, number, number]; off: [number, number, number]; offPose: 'flat' | 'cup'; offHidden?: boolean };
+const SWING_HOLD: ThingHold = { grip: [0, -0.06, 0.03], off: [-0.04, -0.22, 0.1], offPose: 'flat', offHidden: true };
+const CRADLE_HOLD: ThingHold = { grip: [0, -0.05, 0.02], off: [-0.04, -0.03, -0.08], offPose: 'cup' };
+const HELD_THING_DEFS: readonly [string, () => GunLayout, ThingHold][] = [
+  ['pin', rollingPin, SWING_HOLD], ['stick', stick('knob'), SWING_HOLD], ['broom', stick('bristles'), SWING_HOLD], ['mop', stick('mop'), SWING_HOLD],
+  ['shovel', stick('scoop'), SWING_HOLD], ['torch', stick('flame'), SWING_HOLD], ['rake', stick('tines'), SWING_HOLD], ['oar', stick('paddle'), SWING_HOLD],
+  ['axe', axe(false), SWING_HOLD], ['pickaxe', axe(true), SWING_HOLD], ['pan', pan, SWING_HOLD],
+  ['bottle', vessel('bottle'), CRADLE_HOLD], ['jar', vessel('jar'), CRADLE_HOLD], ['can', vessel('can'), CRADLE_HOLD], ['cup', vessel('cup'), CRADLE_HOLD],
+  ['ball', () => ballThing(false), CRADLE_HOLD], ['bowling', () => ballThing(true), CRADLE_HOLD], ['brick', brick, CRADLE_HOLD],
+  ['strings', instrument('strings'), CRADLE_HOLD], ['drum', instrument('drum'), CRADLE_HOLD], ['wind', instrument('wind'), CRADLE_HOLD],
+];
+/** The held-thing families, by name ("held-pin", "held-axe", ...). */
+export const HELD_THING_FAMILIES: readonly string[] = HELD_THING_DEFS.map(([n]) => `held-${n}`);
+for (const [name, layout, hold] of HELD_THING_DEFS) registerGunFamily(`held-${name}`, { layout, hold, shows: NO_EXTRAS, plain: true, bare: true });
+
+/** The kind of held thing each word names (the first match wins: "rolling pin" before "pin", "pickaxe" before "axe"). */
+const HELD_THING_WORDS: readonly [string, RegExp][] = [
+  ['pin', /\brolling[\s-]*pins?\b/i],
+  ['pickaxe', /\b(?:pick[\s-]?axes?|picks)\b/i],
+  ['axe', /\b(?:axes?|hatchets?|tomahawks?|battle[\s-]?axes?)\b/i],
+  ['pan', /\b(?:frying[\s-]*pans?|skillets?|pans?|woks?)\b/i],
+  ['broom', /\bbrooms?(?:sticks?)?\b/i], ['mop', /\bmops?\b/i], ['shovel', /\b(?:shovels?|spades?)\b/i], ['rake', /\brakes?\b/i],
+  ['torch', /\b(?:torch(?:es)?|candles?)\b/i], ['oar', /\b(?:oars?|paddles?)\b/i],
+  ['stick', /\b(?:bats?|clubs?|sticks?|canes?|batons?|staffs?|cudgels?|truncheons?|nightsticks?|logs?|branch(?:es)?|plungers?)\b/i],
+  ['bottle', /\b(?:bottles?|flasks?|vials?|potions?)\b/i], ['jar', /\bjars?\b/i], ['can', /\b(?:cans?|buckets?|tins?)\b/i],
+  ['cup', /\b(?:cups?|mugs?|teacups?)\b/i],
+  ['bowling', /\bbowling\b/i], ['ball', /\b(?:balls?|snowballs?|globes?|melons?|watermelons?|coconuts?)\b/i],
+  ['brick', /\b(?:bricks?|boxe?s?|crates?|books?|blocks?)\b/i],
+  ['strings', /\b(?:violins?|fiddles?|cellos?|banjos?|ukuleles?|ukes?|harps?|lutes?)\b/i],
+  ['drum', /\b(?:drums?|tambourines?|bongos?)\b/i],
+  ['wind', /\b(?:flutes?|clarinets?|saxophones?|sax|tubas?|horns?|recorders?|oboes?|kazoos?|bagpipes?)\b/i],
+];
+/** Weapons that keep their own family whatever thing words come with them ("baseball bat sword"). */
+const OWN_FAMILY_WORDS = /\b(?:sword|katana|knife|knives|dagger|machete|saber|sabre|scythe|cleaver|glaive|spear|hammer|mallet|chainsaw|saw|fist|gloves?)\b/i;
+
+/** What the gun shoots or is made of, to the end of its phrase. */
+const AMMO_CLAUSE = /\b(?:that|which|shoots?|shooting|firing|throws?|throwing|launch(?:es|ing)?|spits?|of|with|made)\b[^,.;]*/gi;
+/** A gun word just after a thing word ("snowball gun", "bowling ball launcher"): the thing is its ammo. */
+const GUN_AFTER = /^(?:[\s-]+[a-z]+){0,2}?[\s-]+(?:guns?|launchers?|blasters?|cannons?|shooters?|rifles?|pistols?|throwers?|bows?|slingers?|turrets?|smgs?|minigun|gatling|spitters?|sprayers?|catapults?)\b/i;
+
+/**
+ * The held-thing family for a melee weapon, a thing held in the hands, or a gun that is a thing with no hand-made
+ * model; undefined for a named weapon class or a thing that has its own model.
+ */
+export function heldThingFamily(look: Partial<Look>, e: Pick<Emitter, 'kind'>, said: string): string | undefined {
+  if (look.object && objectGunModel(look.object)) return undefined;
+  const isThing = e.kind === 'melee' || look.hold === 'hands' || look.hold === 'held' || look.object !== undefined
+    || (look.frame === undefined && e.kind !== 'beam' && e.kind !== 'stream');
+  if (!isThing || (look.frame !== undefined && e.kind !== 'melee')) return undefined;
+  if (look.object) {
+    for (const [name, re] of HELD_THING_WORDS) if (re.test(look.object)) return `held-${name}`;
+  }
+  if (OWN_FAMILY_WORDS.test(said) && !look.object) return undefined;
+  // A melee weapon is the thing it names. A gun is a thing only when the thing is what it IS: not its ammo
+  // ("a gun that shoots bricks", "a snowball gun", "a brick launcher") nor what it is made of.
+  const text = e.kind === 'melee' || look.object ? said : said.replace(AMMO_CLAUSE, ' ');
+  for (const [name, re] of HELD_THING_WORDS) {
+    const g = new RegExp(re.source, 'gi');
+    for (const m of text.matchAll(g)) {
+      if (e.kind === 'melee' || look.object || !GUN_AFTER.test(text.slice(m.index! + m[0].length))) return `held-${name}`;
+    }
+  }
+  return undefined;
+}
+registerHeldThings(heldThingFamily);

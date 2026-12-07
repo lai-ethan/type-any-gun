@@ -121,6 +121,14 @@ export function registerFrameFamilies(f: (look: Partial<Look>) => GunFamily | un
   frameFamily = f;
 }
 
+/** The family a held thing is drawn as (gunframes.ts heldThingFamily: a rolling pin, an axe, a bottle...). */
+let heldThing: ((look: Partial<Look>, e: Pick<Emitter, 'kind'>, said: string) => GunFamily | undefined) | null = null;
+export function registerHeldThings(f: (look: Partial<Look>, e: Pick<Emitter, 'kind'>, said: string) => GunFamily | undefined): void {
+  heldThing = f;
+}
+/** True for a held-thing family (drawn as the thing, swung or held out; never shelled or stretched). */
+export const isHeldThing = (family: string): boolean => family.startsWith('held-');
+
 const HOLD_FAMILIES = new Map<string, GunFamily>();
 /** Set once holdfamilies.ts registers its trap hold (gunfamily stays usable on its own). */
 const TRAP_FAMILY = new Set<string>();
@@ -138,6 +146,9 @@ export function gunFamily(look: Pick<Look, 'body'> & Partial<Pick<Look, 'name' |
   // A companion that is the whole gun ("pet dog", "drone", "turret") is called with a whistle or a remote, not shot.
   const calls = companionHold(look, recipe);
   if (calls) return calls;
+  // A melee thing, or a thing the gun is with no model of its own, is drawn as what it is (a rolling pin, an axe, a jar).
+  const thing = heldThing?.(look, e, `${look.name ?? ''} ${playerTyped(look.name) ?? ''}`);
+  if (thing) return thing;
   // The weapon the player named, or the thing the gun is: its own silhouette (a melee swing keeps its weapon).
   const framed = e.kind !== 'melee' ? frameFamily?.(look) : undefined;
   if (framed) return framed;

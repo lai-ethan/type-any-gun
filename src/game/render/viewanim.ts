@@ -46,7 +46,8 @@ export function familyStyle(family: GunFamily, e: Pick<Emitter, 'kind' | 'rate' 
     case 'rail': return e.kind === 'beam' ? 'beam' : 'charge';
     case 'beam': return e.kind === 'charge' ? 'charge' : 'beam';
     case 'thrown': return 'throw';
-    default: return animStyle(e, look);
+    // A held thing swung in melee (a rolling pin, an axe) is swung like a blade.
+    default: return e.kind === 'melee' && family.startsWith('held-') ? 'blade' : animStyle(e, look);
   }
 }
 
