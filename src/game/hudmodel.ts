@@ -12,7 +12,7 @@ import type { EnemyRank, Vec3 } from '../sim/types';
 import type { FeedItem } from '../sim/world';
 import { CHARGE_AUTO_S, normalize, type Recipe } from '../recipe/schema';
 import { statDiff, type Budget, type BudgetItem, type BudgetKind } from '../balance/ledger';
-import { lostFlights, payLine, roomLeft, type RoomLeft } from './gundiff';
+import { lostFlights, payLine, roomLeft, shownLabels, withDps, type RoomLeft } from './gundiff';
 import type { ReadSpan, ReadStatus } from '../interpret/readback';
 
 // ---------------------------------------------------------------- kill feed
@@ -457,13 +457,16 @@ export function budgetPanel(result: { readback?: readonly ReadSpan[]; budget?: B
   const items = b.items.filter((it) => it.cost !== 0 || it.base);
   const pos = items.reduce((a, it) => a + Math.abs(it.cost), 0) || 1;
   const segments = items.map((it) => ({ kind: it.base ? 'damage' as BudgetKind : it.kind, w: Math.abs(it.cost) / pos, words: it.words, refund: it.cost < 0 }));
-  const statLines = before && after ? [...statDiff(before, after), ...lostFlights(normalize(before), normalize(after)).map((d) => ({ ...d, dir: 'down' as const }))] : [];
+  const rawLines = before && after ? [...statDiff(before, after), ...lostFlights(normalize(before), normalize(after)).map((d) => ({ ...d, dir: 'down' as const }))] : [];
+  // A lower shot damage with no lower damage a second is folded under a DAMAGE/S row (gundiff.withDps).
+  const statLines = before && after ? withDps(normalize(before), normalize(after), rawLines)
+    .map((d) => ({ ...d, dir: 'dir' in d ? d.dir : 'up' as const })) : [];
   // A stat span says what the gun as equipped got, not what the words asked.
   const truth = (s: ReadSpan): string => {
     if (!before || !after || (s.status !== 'applied' && s.status !== 'guess')) return s.became;
     const label = diffLabel(s.became);
     if (!label || !/→/.test(s.became)) return s.became;
-    const line = statLines.find((d) => d.label === label);
+    const line = rawLines.find((d) => d.label === label);
     const head = s.became.replace(/\s*[\d.].*$/, '').trim();
     if (line) {
       const asked = saidTo(s.became);
@@ -511,7 +514,7 @@ export function budgetPanel(result: { readback?: readonly ReadSpan[]; budget?: B
     sentence,
     unknown: spans.filter((s) => s.status === 'unknown' && !quietSaid(s.became)).map((s) => s.text),
     diff,
-    trade: [limitTrade(spans, items), before && after ? payLine(statLines) : ''].filter((x) => x !== '').join(' · '),
+    trade: [limitTrade(spans, items), before && after ? payLine(statLines, shownLabels(statLines)) : ''].filter((x) => x !== '').join(' · '),
     room: roomLeft(items),
   };
 }

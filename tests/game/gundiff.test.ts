@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CHANGE_ROWS_MAX, changeRow, changeRows, lostFlights, payLine, roomLeft, statName } from '../../src/game/gundiff';
+import { CHANGE_ROWS_MAX, changeRow, changeRows, lostFlights, payLine, roomLeft, shownLabels, statName, withDps } from '../../src/game/gundiff';
 import { statDiff } from '../../src/balance/ledger';
 import { STARTER, normalize } from '../../src/recipe/schema';
 
@@ -40,14 +40,30 @@ describe('the change diff rows', () => {
   });
 
   it('says what paid for a change in stats, never budget points', () => {
-    const line = payLine([{ label: 'damage', from: '18', to: '12', better: false }, { label: 'homing', from: '—', to: 'new', better: true }]);
-    expect(line).toBe('DAMAGE 18 → 12 FOR HOMING');
+    const diff = [{ label: 'damage', from: '18', to: '12', better: false }, { label: 'homing', from: '—', to: 'new', better: true }];
+    expect(payLine(diff)).toBe('PAID · DAMAGE 18 → 12');
     expect(payLine([{ label: 'damage', from: '1', to: '2', better: true }])).toBe('');
+    // Never a stat the rows already show.
+    expect(payLine(diff, shownLabels(diff))).toBe('');
+    expect(payLine(diff, ['homing'])).toBe('PAID · DAMAGE 18 → 12');
   });
 
   it('room left is a word from the base gun share', () => {
     expect(roomLeft([{ cost: 100, base: true }])).toBe('LOTS');
     expect(roomLeft([{ cost: 40, base: true }, { cost: 60 }])).toBe('SOME');
     expect(roomLeft([{ cost: 15, base: true }, { cost: 85 }])).toBe('LOW');
+  });
+
+  it('a lower shot damage with no lower damage a second leads with DAMAGE/S, the per-shot row folded (revolver → flamethrower)', () => {
+    const revolver = normalize({ ...STARTER, emitter: { ...STARTER.emitter, rate: 1.2, magazine: 6 }, projectile: { ...STARTER.projectile, damage: 99 } });
+    const flamer = normalize({ ...STARTER, emitter: { ...STARTER.emitter, kind: 'stream', rate: 14, magazine: 100 }, projectile: { ...STARTER.projectile, damage: 11 } });
+    const lines = withDps(revolver, flamer, statDiff(revolver, flamer));
+    const rows = changeRows(lines).map((r) => r.text);
+    expect(rows[0]).toMatch(/^DAMAGE\/S \d+ → \d+$/);
+    expect(rows.some((r) => /^DAMAGE \d/.test(r))).toBe(false);
+    expect(changeRows(lines)[0]!.better).toBe(true);
+    // A real nerf stays a nerf: lower damage a second keeps the damage row.
+    const weak = normalize({ ...revolver, projectile: { ...revolver.projectile, damage: 50 } });
+    expect(changeRows(withDps(revolver, weak, statDiff(revolver, weak))).map((r) => r.text)).toContain('DAMAGE 99 → 50');
   });
 });

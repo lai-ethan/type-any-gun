@@ -22,8 +22,9 @@ describe('budget panel', () => {
     const p = budgetPanel(e, 'make it explode on impact', armed, arm(e.recipe))!;
     expect(p.diff.length).toBeGreaterThan(0);
     expect(p.diff.every((d) => d.arrow === '▲' || d.arrow === '▼')).toBe(true);
-    expect(p.trade).toMatch(/ → .* FOR /);
-    expect(p.trade).not.toMatch(/\bfree \d|\+\d+ bonus/);
+    // The trade line only says what was paid that the rows do not already show ("PAID · RANGE 40 → 30").
+    expect(p.trade === '' || /^PAID · /.test(p.trade)).toBe(true);
+    expect(p.trade).not.toMatch(/\bfree \d|\+\d+ bonus| FOR /);
   });
 
   it('lists words nothing read as not understood', () => {

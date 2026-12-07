@@ -486,3 +486,22 @@ export function fitToBudget(r: Recipe, budget: number): Recipe {
   out = normalize(out);
   return { ...out, description: describe(out) };
 }
+
+/** Seconds of the burst an edit must not lower: what the gun deals in its first second from a full magazine. */
+export const BURST_S = 1;
+/** Sustained damage a second of the gun's own shots on one target: damage × shots × pulls a second (magazine and reload counted). */
+export function sustainedDps(r: Recipe): number {
+  return r.projectile.damage * Math.max(1, r.emitter.count) * spreadHits(r.emitter.spreadDeg) * pullRate(r.emitter);
+}
+/**
+ * The damage of the gun's own shots in its first BURST_S seconds from a full magazine: the first pull, then
+ * as many more as the gap (and wind-up) allow, counted fractionally so a quicker gun always counts for more,
+ * never more than the magazine holds (a melee swing has no magazine).
+ */
+export function burstDamage(r: Recipe): number {
+  const e = r.emitter;
+  const gap = 1 / Math.max(1e-6, pullRate({ ...e, magazine: 1e6, reloadS: 0 }));
+  const more = Math.max(0, BURST_S / gap);
+  const pulls = 1 + (e.kind === 'melee' ? more : Math.min(Math.max(0, e.magazine - 1), more));
+  return r.projectile.damage * Math.max(1, e.count) * spreadHits(e.spreadDeg) * pulls;
+}

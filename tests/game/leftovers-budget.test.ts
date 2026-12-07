@@ -44,7 +44,9 @@ describe('the panel is true: numbers from the equipped gun before and after', ()
     expect(d1).toBeGreaterThan(d0 * 1.5);
     const line = hud.budget!.diff.find((d) => d.label === 'damage')!;
     expect(Number(line.to)).toBeCloseTo(d1, -0.5);
-    expect(hud.budget!.trade).toMatch(/DAMAGE .* → .* FOR |→ .* FOR DAMAGE/);
+    // What paid is in the rows (bad rows); the trade line repeats none of them.
+    expect(hud.budget!.trade).not.toMatch(/ FOR /);
+    for (const d of hud.budget!.diff) if (!d.better) expect(hud.budget!.trade).not.toContain(`${d.from} → ${d.to}`);
     // "triple the damage" past the rate floor: the panel says capped and prices it at nothing.
     await r.type('triple the damage');
     const said = hud.budget!.sentence.find((s) => s.text === 'triple the damage')!;

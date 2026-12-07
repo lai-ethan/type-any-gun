@@ -26,7 +26,7 @@
 // (fire-time gun numbers, enemy numbers, max pips) and the player as `bodyMods`.
 
 import { interpret as interpretText, type InterpretDeps, type InterpretResult } from '../interpret/index';
-import { LIMITS, STARTER, normalize, type EffectKind, type Recipe } from '../recipe/schema';
+import { CHARGE_MIN_S, LIMITS, STARTER, damageLimits, normalize, type EffectKind, type Recipe } from '../recipe/schema';
 import { statLine } from '../recipe/statline';
 import { deathsPending, endFight, kindOf, LAST_STAND_S, pendingUnits, queueSpawn, setupRoom, type SpawnKind } from '../sim/enemies';
 import { buffsOf, perksOf, power } from '../sim/buffs';
@@ -37,6 +37,7 @@ import { bossBrain } from '../sim/bosses';
 import { NEUTRAL_TUNE, PICKUP_KINDS, addDrop, worldOf, type DropKind, type RunTune } from '../sim/world';
 import { armFor, type Calibrator } from './arm';
 import { BUDGET_TOTAL, type Budget } from '../balance/ledger';
+import { BURST_S, burstDamage, sustainedDps } from '../balance/budget';
 import { GunHistory, applyPins, ledgerAt, nextLedger, pinsAfter, tuningMul, typedChargeS, wasUndo, type Pins } from './gunbudget';
 import { budgetPanel } from './hudmodel';
 import type { Hud } from './hud';
@@ -127,29 +128,82 @@ export function effectBoost(before: Recipe, after: Recipe): Partial<Record<Effec
   return out;
 }
 
-/** What a run's edits have handed back: the shot's damage multiplier and each effect's power multiplier. */
-export interface EditBoost { damage: number; effects: Partial<Record<EffectKind, number>> }
+/**
+ * What a run's edits have handed back: the shot's damage multiplier, each effect's power multiplier, and (only
+ * when damage is at its limit and still short of the floor) a fire-rate multiplier.
+ */
+export interface EditBoost { damage: number; effects: Partial<Record<EffectKind, number>>; rate?: number }
 export const NO_BOOST: EditBoost = { damage: 1, effects: {} };
 
-/** `r` with its shot's damage × the boost (within LIMITS.damage, never below what it was), and its effects' power. */
+/** `r` with its shot's damage × the boost (within LIMITS.damage, never below what it was), its effects' power and its rate. */
 export function boosted(r: Recipe, boost: number | EditBoost): Recipe {
   const b = typeof boost === 'number' ? { damage: boost, effects: {} } : boost;
   const anyEffect = Object.keys(b.effects).length > 0;
-  if (b.damage <= 1 && !anyEffect) return r;
+  const rate = b.rate ?? 1;
+  if (b.damage <= 1 && !anyEffect && rate <= 1) return r;
   const d = r.projectile.damage;
-  const projectile = b.damage > 1 ? { ...r.projectile, damage: Math.max(d, Math.min(d * b.damage, Math.max(d, LIMITS.damage[1]))) } : r.projectile;
+  const projectile = b.damage > 1 ? { ...r.projectile, damage: Math.max(d, Math.min(d * b.damage, Math.max(d, damageLimits(r.emitter.kind, r.cls)[1]))) } : r.projectile;
   const rules = anyEffect ? r.rules.map((x) => {
     const m = b.effects[x.effect.kind];
     return m && m > 1 ? { ...x, effect: { ...x.effect, power: Math.max(x.effect.power, Math.min(LIMITS.power[1], x.effect.power * m)) } } : x;
   }) : r.rules;
-  return { ...r, projectile, rules };
+  const e = r.emitter;
+  // A quicker gun all round: faster fire, a quicker reload and a shorter wind-up (never under CHARGE_MIN_S).
+  const emitter = rate > 1 ? { ...e, rate: Math.max(e.rate, Math.min(LIMITS.rate[1], e.rate * rate)), reloadS: e.reloadS / rate,
+    ...(e.kind === 'charge' ? { chargeS: Math.min(e.chargeS, Math.max(CHARGE_MIN_S, e.chargeS / rate)) } : {}) } : e;
+  return { ...r, emitter, projectile, rules };
+}
+
+export { BURST_S, burstDamage, sustainedDps };
+/** Words that ask for a trade outright ("less damage", "slower", "weaker"): then the edit may lower what they name. */
+export const TRADE_ASKED = /\b(?:less|lower\w*|weak\w*|slow\w*|reduc\w*|decreas\w*|nerf\w*|fewer|trade\w*|sacrific\w*|tone\s+(?:it\s+)?down|worse)\b/i;
+
+/** Each effect's best power in `r`, by kind. */
+function bestPower(r: Recipe): Map<EffectKind, number> {
+  const m = new Map<EffectKind, number>();
+  for (const x of r.rules) m.set(x.effect.kind, Math.max(m.get(x.effect.kind) ?? 0, x.effect.power));
+  return m;
+}
+
+/**
+ * The hard floor at the end of an edit: `boost` raised so `after` (armed with it by `armWith`) has at least
+ * `before`'s sustained dps and burst, and every effect both have at least its power before. Damage first; what
+ * damage cannot reach under its limit comes from the fire rate. `boost` itself when nothing was short.
+ */
+export function floorBoost(before: Recipe, boost: EditBoost, armWith: (b: EditBoost) => Recipe): { boost: EditBoost; recipe: Recipe } {
+  let b = boost;
+  let r = armWith(b);
+  for (let i = 0; i < 6; i++) {
+    const effects = { ...b.effects };
+    let changed = false;
+    const was = bestPower(before);
+    for (const [k, now] of bestPower(r)) {
+      const w = was.get(k);
+      if (w === undefined || now <= 0 || now >= w - 1e-9) continue;
+      effects[k] = (effects[k] ?? 1) * (w / now) * 1.0001;
+      changed = true;
+    }
+    const need = Math.max(sustainedDps(before) / Math.max(1e-9, sustainedDps(r)), burstDamage(before) / Math.max(1e-9, burstDamage(r)));
+    let damage = b.damage;
+    let rate = b.rate ?? 1;
+    if (need > 1 + 1e-9 && r.projectile.damage > 0) {
+      const room = damageLimits(r.emitter.kind, r.cls)[1] / r.projectile.damage;
+      if (room >= need * 1.0001) damage *= need * 1.0001;
+      else { damage *= Math.max(1, room); rate *= (need / Math.max(1, room)) * 1.001; }
+      changed = true;
+    }
+    if (!changed) break;
+    b = { damage, effects, ...(rate > 1 ? { rate } : {}) };
+    r = armWith(b);
+  }
+  return { boost: b, recipe: r };
 }
 
 /**
  * Enemy hp × this per act, on top of the act's own: enemies that commit, arrive close and wind up
  * readable attacks are killed faster than ones that kited at range, so acts II and III take it back.
  */
-export const ACT_HP_TRIM: Record<number, number> = { 1: 1, 2: 1.15, 3: 1.3 };
+export const ACT_HP_TRIM: Record<number, number> = { 1: 1, 2: 1.15, 3: 1.4 };
 
 /** Kills within this many seconds of the last chain the combo. */
 export const COMBO_WINDOW_S = 3;
@@ -571,8 +625,13 @@ export class Run {
         if (more > 1 || Object.keys(eff).length > 0) {
           const effects = { ...boost.effects };
           for (const k of Object.keys(eff) as EffectKind[]) effects[k] = Math.min(EDIT_BOOST_MAX, (effects[k] ?? 1) * eff[k]!);
-          boost = { damage: Math.min(EDIT_BOOST_MAX, boost.damage * more), effects };
+          boost = { ...boost, damage: Math.min(EDIT_BOOST_MAX, boost.damage * more), effects };
           recipe = this.armAt(result.recipe, edits, pins, boost);
+        }
+        // The hard floor: unless a trade was asked for, the edit never lowers the gun's dps, burst or any effect it kept.
+        if (!TRADE_ASKED.test(t)) {
+          const typedNow = result.recipe;
+          ({ boost, recipe } = floorBoost(before, boost, (b) => this.armAt(typedNow, edits, pins, b)));
         }
       }
     } catch (err) {
