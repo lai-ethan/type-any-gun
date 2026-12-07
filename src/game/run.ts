@@ -681,8 +681,13 @@ export class Run {
     if (from === 'typing') {
       this.startFight();
     } else {
-      if (t !== '') this.typedThisClear++;
-      this.state.changesLeft = t === '' ? 0 : Math.max(0, this.state.changesLeft - 1);
+      // A change slot is spent by a change only: an undo gives back the change it undid, an edit that
+      // changed nothing ("no change: already homing") costs nothing.
+      const refund = t !== '' && undo !== undefined && this.typedThisClear > 0;
+      const free = t !== '' && (undo !== undefined || wasUndo(result) || (typeof result.noChange === 'string' && result.noChange !== ''));
+      if (t !== '' && !free) this.typedThisClear++;
+      if (refund) this.typedThisClear = Math.max(0, this.typedThisClear - 1);
+      this.state.changesLeft = t === '' ? 0 : refund ? this.state.changesLeft + 1 : free ? this.state.changesLeft : Math.max(0, this.state.changesLeft - 1);
       if (this.state.changesLeft > 0) {
         this.setPhase('cleared');
         this.ask(this.prompt()!);

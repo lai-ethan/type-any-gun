@@ -116,6 +116,8 @@ export async function playRun(gun: string, seed: number, opts: BotOptions = {}):
   };
   let steps = 0;
   let changeIndex = 0;
+  let typedAt = '';
+  const clearKey = (r: Run): string => `${r.progress.act}:${r.state.room}`;
   let fireWasDown = false;
   let yaw = 0;
   let pitch = 0;
@@ -159,7 +161,10 @@ export async function playRun(gun: string, seed: number, opts: BotOptions = {}):
           if (st.kind === 'boss') res.bosses.push(st.act);
         }
         // The change list in order (one per clear); any further change this clear is left blank.
-        await run.answer(run.state.changesLeft === changesAllowedAtClear(run) ? changes[changeIndex++] ?? '' : '');
+        // (A change that changed nothing costs no slot, so "first answer of this clear" is tracked by the clear itself.)
+        const first = typedAt !== clearKey(run);
+        typedAt = clearKey(run);
+        await run.answer(first && run.state.changesLeft === changesAllowedAtClear(run) ? changes[changeIndex++] ?? '' : '');
         continue;
       }
       if (st.phase === 'between') {

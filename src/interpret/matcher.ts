@@ -764,7 +764,7 @@ let editLayer: Promise<typeof import('./edits')> | undefined;
  * The concept engine (concepts/) reads what the words MEAN as well; explicit mechanic words still win (concept.ts).
  */
 export async function matchDetailed(text0: string, opts: MatchOptions = {}): Promise<MatchDetail> {
-  const d = await matchTraced(text0, opts);
+  const d = await realChange(await matchTraced(text0, opts), opts);
   if (typeof text0 !== 'string') return d;
   // Everything the gun does traces to a typed word (trace.ts): what nothing typed asked for is taken out.
   // A typo asks as the word it stands for ("homign" → homing, "lazer" → laser): the reader's own corrections.
@@ -779,6 +779,14 @@ export async function matchDetailed(text0: string, opts: MatchOptions = {}): Pro
   if (d.recipe.guess) recipe.guess = d.recipe.guess;
   recipe.description = describe(recipe);
   return { ...d, recipe };
+}
+
+/** "no change" is said only of an edit that left the gun as it was (a later pass may have changed it: "3 barrels"). */
+function realChange(d: MatchDetail, opts: MatchOptions): MatchDetail {
+  if (!d.noChange || !opts.previous || /nothing to undo/.test(d.noChange)) return d;
+  if (sameGun(normalize(d.recipe), normalize(opts.previous))) return d;
+  const { noChange: _n, ...rest } = d;
+  return rest;
 }
 
 async function matchTraced(text0: string, opts: MatchOptions = {}): Promise<MatchDetail> {
