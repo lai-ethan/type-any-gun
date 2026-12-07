@@ -191,7 +191,7 @@ export const SHOOTER_FIRE_S = 1.2;
 export const SHOOTER_TELL_S = 0.45;
 /** Shooters aim this fraction of the way to where the player will be when the orb arrives. */
 export const SHOOTER_LEAD = 0;
-export const ORB_SPEED = 10.5;
+export const ORB_SPEED = 9.5;
 export const ORB_RADIUS = 0.3;
 export const ORB_LIFE_S = 6;
 /** Hostile orbs in flight at most. */
@@ -210,7 +210,7 @@ export const FLANK_M = 7;
 export const LUNGE_RANGE = 6;
 export const LUNGE_TELL_S = 0.5;
 export const LUNGE_S = 0.35;
-export const LUNGE_MUL = 3;
+export const LUNGE_MUL = 2.6;
 export const LUNGE_COOLDOWN_S = 1.6;
 /** Chargers: lock a lane within CHARGE_RANGE, wind up CHARGE_TELL_S, dash at CHARGE_SPEED for up to CHARGE_MAX_S; a wall dazes them. */
 export const CHARGE_RANGE = 20;

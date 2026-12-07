@@ -169,7 +169,7 @@ export const ACT_SPECS: Readonly<Record<ActNumber, ActSpec>> = {
   1: {
     act: 1, name: 'Act I', roster: { chaser: 30, shooter: 20, swarm: 18, splitter: 10, charger: 8, bomber: 6, shield: 8 },
     // 12 threat ≈ 7 chasers and two shooters (the old room 1); 24 by step 4.
-    threat0: 19, threatPerStep: 3, eliteShare: 0, affixChance: 0, minibosses: ['shield', 'charger'], waves: 5, budget0: 100, boss: 'warden',
+    threat0: 19, threatPerStep: 2.6, eliteShare: 0, affixChance: 0, minibosses: ['shield', 'charger'], waves: 5, budget0: 100, boss: 'warden',
     // The first room is chasers and shooters; the rest a step or two after (shields need flanking: step 3).
     // Swarm from step 2 and one group a room at most: the second room is a step up, never 25 bodies at once.
     intro: { swarm: 3, splitter: 1, charger: 2, shield: 3, bomber: 3 }, enemyHpMul: 0.85, enemyFireMul: 1.15, enemySpeedMul: 0.9, maxSwarm: 1,
@@ -189,15 +189,15 @@ export const ACT_SPECS: Readonly<Record<ActNumber, ActSpec>> = {
     // 22 ≈ act I's last rooms in threat, but with half the bodies.
     // Ranged fire is the act's teacher, so it is spaced (0.8 s between shots across a room) and a little slower.
     // 12 at step 0 (act I's last rooms were 11 for a fast gun), +3 a step: a ramp through the act, not a wall at its door.
-    threat0: 35, threatPerStep: 8, eliteShare: 0.1, affixChance: 0.3, minibosses: ['bomber', 'shield', 'sniper'], waves: 7, budget0: 240, boss: 'lamplighter', maxSwarm: 2,
-    enemyHpMul: 1.35, enemyFireMul: 0.85, enemySpeedMul: 1, burstPips: 2, burstWindowS: 5, attackTokens: 2, approachS: 1.5, approachMul: 0.8, volleyGapS: 0.55, bossRestS: 1.9, bossCalmS: 8,
+    threat0: 33, threatPerStep: 10, eliteShare: 0.1, affixChance: 0.3, minibosses: ['bomber', 'shield', 'sniper'], waves: 7, budget0: 240, boss: 'lamplighter', maxSwarm: 2,
+    enemyHpMul: 1.35, enemyFireMul: 0.8, enemySpeedMul: 1, burstPips: 2, burstWindowS: 5, attackTokens: 2, approachS: 1.5, approachMul: 0.8, volleyGapS: 0.55, bossRestS: 3.2, bossCalmS: 8,
   },
   3: {
     act: 3, name: 'Act III', roster: { chaser: 8, shooter: 6, shield: 14, swarm: 12, sniper: 14, bomber: 12, splitter: 10, healer: 10, charger: 14 },
     // 26 at step 0, 38 by step 4: hard because of who comes, under 64 bodies.
     // 22 at step 0 (act II's last rooms 24), +3.5 a step.
     threat0: 63, threatPerStep: 8, eliteShare: 0.18, affixChance: 0.5, minibosses: ['charger', 'healer', 'sniper'], waves: 8, budget0: 400, boss: 'foundry-mind', maxSwarm: 2,
-    enemyHpMul: 1.75, enemyFireMul: 1.0, enemySpeedMul: 1, burstPips: 2, burstWindowS: 3.2, attackTokens: 3, approachS: 0.8, approachMul: 0.9, volleyGapS: 0.4, bossRestS: 1.7, bossCalmS: 8,
+    enemyHpMul: 1.75, enemyFireMul: 1.2, enemySpeedMul: 1, burstPips: 2, burstWindowS: 3.2, attackTokens: 3, approachS: 0.8, approachMul: 0.9, volleyGapS: 0.4, bossRestS: 3.0, bossCalmS: 8,
   },
 };
 
@@ -571,7 +571,7 @@ export const BOSSES: readonly BossSpec[] = [
   {
     // hpMul 0.8: 1500 × 0.8 × 2.1 (room 12) × 1.7 (act II enemy hp) = 4284, ×1.9 the Warden (it was 0.79 at ×2: 4977, a
     // 29 s fight at perfect aim with a pistol at the act's budget, ~45 s for a player; now ~25 s / ~38 s).
-    id: 'lamplighter', name: 'The Lamplighter', title: 'Tender of the Works', act: 2, hpMul: 1.55, speed: 4, radius: 1.3, arena: 'lamplighter-bastion',
+    id: 'lamplighter', name: 'The Lamplighter', title: 'Tender of the Works', act: 2, hpMul: 1.45, speed: 4, radius: 1.3, arena: 'lamplighter-bastion',
     weakPoint: 'the lantern it carries (crit ×1.5; hitting it during Lantern Toss staggers it for 1.5 s)',
     notes: 'A walking boss that controls space with fire. It moves between the arena’s quadrants, leaves burning trails, '
       + 'and lobs mortars whose landing circles are drawn first. Burning ground uses the existing hazard tiles (lava kind, '
@@ -599,7 +599,7 @@ export const BOSSES: readonly BossSpec[] = [
   {
     // hpMul 0.68: 1500 × 0.68 × 2.7 (room 18) × 2.6 (act III enemy hp) = 7160, ×1.7 the Lamplighter (it was 0.85: 8951,
     // a 35 s fight at perfect aim with a pistol at the act's budget; now ~28 s).
-    id: 'foundry-mind', name: 'The Foundry Mind', title: 'Heart of the Core', act: 3, hpMul: 1.38, speed: 0, radius: 2.2, arena: 'foundry-caldera',
+    id: 'foundry-mind', name: 'The Foundry Mind', title: 'Heart of the Core', act: 3, hpMul: 1.3, speed: 0, radius: 2.2, arena: 'foundry-caldera',
     weakPoint: 'the core, exposed only while an arm is down or during Overload (crit ×1.5; armored otherwise: 50% less damage)',
     notes: 'A stationary core with two arm turrets (separate targets, 25% of boss hp each). Destroying an arm exposes the core '
       + 'for 6 s and removes that arm’s patterns until the next phase rebuilds it. Phase 3 shrinks the safe floor: the outer '

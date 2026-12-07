@@ -85,11 +85,12 @@ describe('health', () => {
     expect(h.patches).toBe(0);
     h = healAfterClear({ ...h, pips: 2 }, BASE_MODS);
     expect(h.pips).toBe(3);
-    expect(healAfterBoss({ pips: 1, maxPips: 5, patches: 0 }, BASE_MODS).pips).toBe(4);
+    expect(healAfterBoss({ pips: 1, maxPips: 5, patches: 0 }, BASE_MODS).pips).toBe(3);
   });
 
-  it('boss heals three, rest heals two or fortifies', () => {
-    expect(healAfterBoss(H(1), BASE_MODS).pips).toBe(4);
+  // A boss heals two (it was three: a decent player left every boss full and the run's health came from them).
+  it('boss heals two, rest heals two or fortifies', () => {
+    expect(healAfterBoss(H(1), BASE_MODS).pips).toBe(3);
     expect(healAfterBoss(H(4), BASE_MODS).pips).toBe(5);
     expect(rest(H(1), 'heal', BASE_MODS)).toEqual(H(3));
     expect(rest(H(3), 'fortify', BASE_MODS)).toEqual(H(4, 6));

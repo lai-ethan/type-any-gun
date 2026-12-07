@@ -279,7 +279,7 @@ describe('enemies: shooter and hostile orbs', () => {
     // The first shot 1-2 s in, then one every SHOOTER_FIRE_S.
     expect(fires).toBeGreaterThanOrEqual(1 + Math.floor((6 - 2) / SHOOTER_FIRE_S));
     expect(fires).toBeLessThanOrEqual(1 + Math.ceil((6 - 1) / SHOOTER_FIRE_S));
-    expect(ORB_SPEED).toBe(10.5);
+    expect(ORB_SPEED).toBe(9.5);
     expect(ORB_RADIUS).toBe(0.3);
     const s2 = sim();
     spawnEnemy(s2, 'shooter', [0, 0, -15], 1);

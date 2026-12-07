@@ -8,7 +8,7 @@
 // for themselves.
 //
 // Pips: they still mostly do not come back. A cleared room adds a third of a
-// pip (patches); Rest heals 2; an act boss heals 3; a workshop sells pips.
+// pip (patches); Rest heals 2; an act boss heals 2; a workshop sells pips.
 //
 // Pure: the rng is injected.
 

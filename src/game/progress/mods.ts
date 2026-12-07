@@ -216,7 +216,7 @@ export const BASE_MODS: Readonly<ModNumbers> = Object.freeze({
   // A pip back per cleared combat room: a room's damage is forgiven by the next clear, so health measures the room, not the run.
   healOnClear: 1,
   // An act boss is a milestone: three pips back, not a full refill (pips are the run's tension).
-  healOnBoss: 3,
+  healOnBoss: 2,
   restHeal: 2,
   dropChanceMul: 1, draftChoices: 3, draftRerolls: 0, rarityLuck: 0,
   enemyHpMul: 1, enemySpeedMul: 1, enemyFireRateMul: 1, orbSpeedMul: 1, eliteChanceAdd: 0, affixChanceAdd: 0,
