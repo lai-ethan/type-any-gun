@@ -259,6 +259,8 @@ export const BOSS_FIGHT_MUL: Readonly<Record<number, number>> = { 1: 1, 2: 1.2, 
 export const ACT1_LOOP_THREAT = 0.3;
 /** Acts II and III: a chaser takes at least this long to kill with the gun's sustained fire (Run.scaleToGun); 0 = off. */
 export const GUN_TTK_S: Readonly<Record<number, number>> = { 1: 0, 2: 0.5, 3: 0.6 };
+/** Act III: a chaser takes more than one of the gun's shots (its hp at least this × one shot's damage; Run.scaleToGun). */
+export const GUN_HITS: Readonly<Record<number, number>> = { 3: 1.6 };
 /** The most scaleToGun multiplies enemy hp by. */
 export const GUN_HP_MUL_MAX = 3;
 /** In a boss room at most one pip goes in any this many seconds (the burst grace): three hits take 4 s or more. */
@@ -1558,7 +1560,7 @@ export class Run {
 
   /**
    * Acts II and III keep up with a stacked gun: when the gun in hand would kill a chaser here in under
-   * GUN_TTK_S[act] seconds of its sustained fire, the room's enemies (not its boss) get hp until it takes that long,
+   * GUN_TTK_S[act] seconds of its sustained fire (or, in act III, with one shot: GUN_HITS), the room's enemies (not its boss) get hp until it does not,
    * at most GUN_HP_MUL_MAX times. A gun on the run's curve meets the room as it was; a 13-pick gun meets enemies that
    * take two to five hits, not one.
    */
@@ -1568,7 +1570,11 @@ export class Run {
     if (!(ttk > 0) || !this.setup || this.setup.node === 'boss') return;
     this.applyTune();
     const chaser = ENEMY_STATS.chaser.hp * (1 + HP_PER_ROOM * (this.setup.scalingRoom - 1)) * worldOf(this.sim).tune.enemyHpMul;
-    this.gunHpMul = Math.max(1, Math.min(GUN_HP_MUL_MAX, (sustainedDps(this.sim.recipe) * ttk) / Math.max(1e-6, chaser)));
+    // And late, a chaser outlasts one shot: hp at least GUN_HITS[act] × what one shot (two pellets at most) lands.
+    const g = this.sim.recipe;
+    const shot = g.projectile.damage * Math.max(1, Math.min(2, g.emitter.count));
+    const want = Math.max(sustainedDps(g) * ttk, shot * (GUN_HITS[this.progress.act] ?? 0));
+    this.gunHpMul = Math.max(1, Math.min(GUN_HP_MUL_MAX, want / Math.max(1e-6, chaser)));
     this.applyTune();
   }
 
