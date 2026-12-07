@@ -65,7 +65,12 @@ export class Range {
   private edits = 0;
   private pins: Pins = {};
   /** The gun as it was armed and priced before each edit: what "undo" restores. */
-  private readonly history = new GunHistory<{ armed: Recipe; ledger: Budget | null; edits: number; pins: Pins }>();
+  private readonly history = new GunHistory<{ armed: Recipe; typed: Recipe; ledger: Budget | null; edits: number; pins: Pins }>();
+  /**
+   * The gun as interpreted, before calibration: what an edit is read onto (as the run does), so the run and the
+   * range read the same edit the same way.
+   */
+  private typed: Recipe | null = null;
   private readonly deps: RangeDeps;
   /** Home spot (and path) by dummy id, and the sim time each dead one was first seen dead. */
   private readonly homes = new Map<number, RangeDummy>();
@@ -95,9 +100,13 @@ export class Range {
     if (on) this.showHud();
   }
 
-  /** Arrives from the run: holds a copy of its gun with its prompts, standing at the start. */
-  enter(recipe: Recipe, prompts: readonly string[]): void {
+  /**
+   * Arrives from the run: holds a copy of its gun (as armed, and `typed`: as interpreted before calibration, which
+   * edits here are read onto) with its prompts, standing at the start.
+   */
+  enter(recipe: Recipe, prompts: readonly string[], typed: Recipe = recipe): void {
     this.sim.setRecipe(recipe);
+    this.typed = typed;
     this.prompts = [...prompts];
     this.ledger = null;
     this.shown = null;
@@ -170,7 +179,8 @@ export class Range {
       const fresh = newGunText(text);
       const gunText = fresh ?? text;
       // The first prompt, or a "new" one, makes a new gun; any other changes the current gun.
-      const previous = fresh === null && this.prompts.length > 0 ? this.sim.recipe : undefined;
+      // An edit is read onto the gun as typed, not as calibrated (the run does the same).
+      const previous = fresh === null && this.prompts.length > 0 ? this.typed ?? this.sim.recipe : undefined;
       this.deps.on?.onBuild?.(gunText);
       const result = await (this.deps.interpret ?? interpretText)(gunText, previous, this.deps.interpretDeps);
       // Priced as room 1, with the gun's tuning; the asked numbers kept (gunbudget.ts).
@@ -180,6 +190,7 @@ export class Range {
       const undo = edit && wasUndo(result) ? this.history.pop() : undefined;
       if (undo) {
         this.sim.setRecipe(undo.armed);
+        this.typed = undo.typed;
         built = true;
         this.ledger = undo.ledger;
         this.edits = undo.edits;
@@ -189,7 +200,7 @@ export class Range {
         this.deps.on?.onGun?.(this.sim.recipe);
         return { ...result, recipe: this.sim.recipe };
       }
-      const prior = { armed: this.sim.recipe, ledger: this.ledger, edits: this.edits, pins: this.pins };
+      const prior = { armed: this.sim.recipe, typed: this.typed ?? this.sim.recipe, ledger: this.ledger, edits: this.edits, pins: this.pins };
       const edits = edit ? this.edits + 1 : 0;
       const oldPins = edit ? this.pins : {};
       const charge = typedChargeS(gunText);
@@ -197,6 +208,7 @@ export class Range {
       const armAt = (p: Pins) => applyPins(armFor(result.recipe, budgetForRoom(RANGE_ROOM) * tuningMul(edits), this.deps.calibrate ?? calibrate), p);
       const pins = pinsAfter(oldPins, before, armAt(oldPins), asked);
       this.sim.setRecipe(armAt(pins));
+      this.typed = result.recipe;
       built = true;
       if (edit) this.history.push(prior);
       else this.history.clear();

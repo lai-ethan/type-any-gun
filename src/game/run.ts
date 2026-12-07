@@ -390,6 +390,11 @@ export class Run {
   private readonly history = new GunHistory<RunGunState>();
   /** The typed gun as interpreted, before calibration: each room arms it at its own budget. */
   private typed: Recipe = normalize(STARTER);
+
+  /** The gun as typed (interpreted, before calibration): what an edit is read onto, here and in the range. */
+  get typedGun(): Recipe {
+    return this.typed;
+  }
   /** A gun has been typed this run (the starter is held until then). */
   private gunTyped = false;
   private setup: RoomSetup | null = null;

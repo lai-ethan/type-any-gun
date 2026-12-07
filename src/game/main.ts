@@ -363,7 +363,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
       mode = 'range';
       hud.hideCard();
       run.setActive(false);
-      range.enter(run.state.recipe, run.state.prompts);
+      range.enter(run.state.recipe, run.state.prompts, run.typedGun);
       enterSim(range.sim, range.layout, true);
       range.setActive(true);
     } else {
