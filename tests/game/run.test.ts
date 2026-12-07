@@ -419,7 +419,7 @@ describe('Run: rooms from the progression', () => {
     expect(r.run.state.boss).toMatchObject({ phase: 1, name: bossFor(1).name });
   });
 
-  it('clearing act I\'s boss heals 3 pips (capped) and opens act II\'s map after the pick', async () => {
+  it('clearing act I\'s boss heals 2 pips (capped) and opens act II\'s map after the pick', async () => {
     const r = rig();
     await reach(r, 1);
     r.run.debugJump(1, 'boss');
@@ -427,8 +427,8 @@ describe('Run: rooms from the progression', () => {
     r.run.progress = { ...r.run.progress, health: { ...r.run.progress.health, pips: 2, patches: 0 } };
     worldOf(r.run.sim).mods.dropChance = 0;
     clearRoom(r.run);
-    expect(r.run.sim.player.pips).toBe(5);
-    expect(r.run.progress.health.pips).toBe(5);
+    expect(r.run.sim.player.pips).toBe(4);
+    expect(r.run.progress.health.pips).toBe(4);
     await next(r.run);
     expect(r.run.state.act).toBe(2);
     expect(r.run.state.step).toBe(0);

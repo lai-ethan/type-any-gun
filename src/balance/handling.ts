@@ -109,17 +109,19 @@ export const SPRAY_THREAT = 0.85;
  * III), so the slowest class clears about as fast as the rest. Never lowers anything.
  */
 export const CLASS_LIFT: Readonly<Partial<Record<string, { damage: number; speed?: number }>>> = {
-  thrown: { damage: 1.3, speed: 1.25 }, stream: { damage: 1.25 }, harpoon: { damage: 1.3 },
+  thrown: { damage: 1.3, speed: 1.25 }, harpoon: { damage: 1.3 },
   /** A plain thrown shot (a stone, a ball: no blast to forgive a miss). */
   rock: { damage: 1.6, speed: 1.3 },
 };
 /** A blade's damage by act (it walks up to every enemy, and few picks feed it). */
 export const MELEE_LIFT: Readonly<Record<number, number>> = { 1: 1.1, 2: 1.4, 3: 1.5 };
+/** A stream's (a flamethrower's: a few metres of reach) by act. */
+export const STREAM_LIFT: Readonly<Record<number, number>> = { 1: 1.25, 2: 1.4, 3: 1.5 };
 
 export function classLift(r: Recipe, act = 1): Recipe {
   const e = r.emitter;
   const rock = e.kind === 'thrown' && !r.rules.some((x) => x.effect.kind === 'explode');
-  const lift = e.kind === 'melee' ? { damage: MELEE_LIFT[act] ?? 1 } : CLASS_LIFT[r.cls === 'harpoon' ? 'harpoon' : rock ? 'rock' : e.kind];
+  const lift = e.kind === 'melee' ? { damage: MELEE_LIFT[act] ?? 1 } : e.kind === 'stream' ? { damage: STREAM_LIFT[act] ?? 1 } : CLASS_LIFT[r.cls === 'harpoon' ? 'harpoon' : rock ? 'rock' : e.kind];
   if (!lift || (lift.damage <= 1 && (lift.speed ?? 1) <= 1)) return r;
   return { ...r, projectile: { ...r.projectile, damage: r.projectile.damage * lift.damage, speed: r.projectile.speed * (lift.speed ?? 1) } };
 }

@@ -332,11 +332,11 @@ export const STEP_THREAT: Readonly<Partial<Record<ActNumber, Readonly<Partial<Re
 export const SECOND_ROOM_THREAT = 13;
 
 /** The run's first room (act 1, step 0): at most this many threat points (about 5 enemies). */
-export const OPENER_THREAT = 7;
+export const OPENER_THREAT = 6;
 /** The run's first room comes in this many waves (the act's other rooms in ActSpec.waves). */
 export const OPENER_WAVES = 3;
 /** The run's first room: enemy fire rate × this (its shooters teach dodging before they punish standing still). */
-export const OPENER_FIRE_MUL = 0.7;
+export const OPENER_FIRE_MUL = 0.55;
 /**
  * Act I's first EASE_STEPS rooms are where a new player learns: one rusher commits at a time, enemies move at
  * EASE_SPEED_MUL and walk in slowly for their first EASE_APPROACH_S seconds.

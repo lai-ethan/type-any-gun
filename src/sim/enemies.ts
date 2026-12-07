@@ -182,8 +182,9 @@ export const RUSH_MIN = 4;
 export const RUSH_MAX = 8;
 export const SHOOTER_STRAFE = 0.7;
 /**
- * A ranged enemy facing a player with a blade backs off only inside this (m): it holds its ground and keeps shooting,
- * so a blade can close on it (it used to keep 8-40 m and a sword chased shooters round the room for minutes).
+ * A ranged enemy facing a player with a blade or a stream (a flamethrower) backs off only inside this (m): it holds its
+ * ground and keeps shooting, so a short reach can close on it (it used to keep 8-40 m and a sword chased shooters round
+ * the room for minutes).
  */
 export const BLADE_BAND_MIN = 4;
 export const SHOOTER_FIRE_S = 1.2;
@@ -923,7 +924,8 @@ function stepEnemy(sim: Sim, w: World, t: Target, edt: number, events: SimEvent[
   const strafe = (s: number) => { wx += -uz * ai.strafe * s; wz += ux * ai.strafe * s; };
   /** Keep between lo and hi from the player; walk to it when out of sight. Against a blade it stands its ground (BLADE_BAND_MIN). */
   const band = (lo0: number, hi: number, seen: boolean) => {
-    const lo = sim.recipe.emitter.kind === 'melee' ? Math.min(lo0, BLADE_BAND_MIN) : lo0;
+    const k = sim.recipe.emitter.kind;
+    const lo = k === 'melee' || k === 'stream' ? Math.min(lo0, BLADE_BAND_MIN) : lo0;
     if (!seen || d > hi) goToPlayer();
     else if (d < lo) { wx = -ux; wz = -uz; strafe(0.5); }
     else strafe(SHOOTER_STRAFE);

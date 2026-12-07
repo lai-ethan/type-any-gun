@@ -126,8 +126,11 @@ export function withSwarmSurge<T extends SurgeRow>(rows: readonly T[], make: (at
 
 /** SWARM SURGE in act I: one pack joins the room (the first act's rooms stay a handful of bodies). */
 export const ACT1_SURGE_PACKS = 1;
-/** Act I rooms (endless challenges included) send at most this many enemies all told. */
-export const ACT1_ROOM_UNITS = 20;
+/**
+ * Act I rooms (endless challenges included) send at most this many enemies all told (acts.ts ACT_ROOM_UNITS[1] at
+ * most: rooms come in more waves now, never more alive at once).
+ */
+export const ACT1_ROOM_UNITS = 38;
 
 /** LAVA TIDE: a step of new lava glows (inert) this long before it burns, s. */
 export const LAVA_GRACE_S = 2;
