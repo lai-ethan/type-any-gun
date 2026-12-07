@@ -60,7 +60,19 @@ function cut(s: string, max: number): string {
   return Array.from(s).slice(0, max).join('');
 }
 
-const finish = (input: unknown): Recipe => withDescriptions(normalize(input));
+/**
+ * The owner's ruling on teleport: the player's gun never moves the player to where a shot lands. Whatever asked
+ * for a teleport (a word, the model's tags) becomes the player's own short blink on a dash, once.
+ */
+export function blinkNotTeleport(r: Recipe): Recipe {
+  if (!r.rules.some((x) => x.effect.kind === 'teleport')) return r;
+  const had = r.rules.some((x) => x.effect.kind === 'blink');
+  const rules = r.rules.filter((x) => x.effect.kind !== 'teleport');
+  if (!had) rules.push({ trigger: 'onDash', effect: { kind: 'blink', power: 0.5, radius: 3, durationS: 2, count: 1 }, everyS: 1 });
+  return { ...r, rules };
+}
+
+const finish = (input: unknown): Recipe => withDescriptions(blinkNotTeleport(normalize(input)));
 
 /** Rejects with an error once `ms` pass, aborting `controller` so the model can stop. */
 function timeout(ms: number, controller: AbortController): { promise: Promise<never>; clear: () => void } {

@@ -233,6 +233,8 @@ const FLIGHT_SAID: Record<string, string> = { airdrop: 'FROM THE SKY', phasing: 
 /** A rule's trigger, said after its effect ("EXPLODE ON KILL"); nothing for on hit and always. */
 const whenSaid = (x: Rule): string => {
   if (x.trigger === 'onHit' || x.trigger === 'always') return '';
+  // A typed teleport is the player's own blink on a dash (the owner's ruling): "BLINK · ON DASH".
+  if (x.effect.kind === 'blink' && x.trigger === 'onDash') return ' · ON DASH';
   const when = x.trigger === 'onKill' && (x.n ?? 1) > 1 ? `every ${x.n} kills`
     : x.trigger === 'onKillStreak' ? `on a ${x.n ?? 3}-kill streak` : x.trigger === 'everyNthShot' ? `every ${x.n ?? 3} shots` : TRIGGER_WORDS[x.trigger];
   return when ? ` ${when.toUpperCase()}` : '';

@@ -443,10 +443,10 @@ export const LEXICON: LexiconEntry[] = [
     'cant be hurt', 'cant get hurt', 'cannot be hurt'], 'invulnerable', 'onDamaged', { power: 1 }),
 
   // ── Movement and control ───────────────────────────────────────────────────
-  // Teleports the player wherever the shot hits or lands.
-  { phrases: ['teleport', 'teleports', 'teleporting', 'teleportation', 'teleporter', 'warp', 'warps', 'warping', 'portal',
-    'portals', 'portal gun', 'ender pearl', 'translocator', 'beam me up'],
-  apply: { addRules: impact('teleport'), look: colours('#b26bff', '#2cf6ff') } },
+  // The owner's ruling: a teleport gun fires ordinary shots (with the purple warp look); the teleport is the
+  // player's own short forward blink on a dash (sim/extra-effects.ts blink), never a jump to where a shot lands.
+  on(['teleport', 'teleports', 'teleporting', 'teleportation', 'teleporter', 'warp', 'warps', 'warping', 'portal',
+    'portals', 'portal gun', 'ender pearl', 'translocator', 'beam me up'], 'blink', 'onDash', {}, { look: colours('#b26bff', '#2cf6ff') }),
   on(['swap', 'swaps', 'swapping', 'swapper', 'swap places', 'swaps places', 'switch places', 'switches places', 'trade places',
     'trades places', 'switcheroo', 'body swap', 'change places'], 'swap', 'onHit'),
   on(['rocket jump', 'recoil jump', 'launch me', 'launches me', 'propel', 'propels', 'pushes me back', 'knocks me back', 'blasts me back', 'mobility',

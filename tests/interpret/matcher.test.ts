@@ -115,7 +115,7 @@ describe('matchRecipe: common prompts', () => {
   it.each([
     ['fire gun', 'burn'], ['ice pistol', 'freeze'], ['lightning rifle', 'shock'], ['poison darts', 'poison'], ['acid sprayer', 'zone'],
     ['exploding bullets', 'explode'], ['a gun that explodes', 'explode'], ['splitting shots', 'split'], ['healing gun', 'heal'],
-    ['shield gun', 'shield'], ['teleport gun', 'teleport'], ['black hole gun', 'pull'], ['vacuum cannon', 'pull'], ['push gun', 'push'],
+    ['shield gun', 'shield'], ['teleport gun', 'blink'], ['black hole gun', 'pull'], ['vacuum cannon', 'pull'], ['push gun', 'push'],
     ['gravity gun', 'pull'], ['antigravity pistol', 'gravityFlip'], ['stun gun', 'shock'], ['shrink ray', 'shrink'],
     ['confusing pistol', 'charm'], ['charm gun', 'charm'], ['marking rifle', 'mark'], ['vampire gun', 'leech'], ['party gun', 'confetti'],
     ['rocket jump gun', 'recoilJump'], ['slow motion gun', 'slowTime'], ['ricochet pistol', 'ricochet'], ['growing bullets', 'grow'],
@@ -506,7 +506,9 @@ describe('LEXICON', () => {
         emitters.add(r.emitter.kind);
       }
     }
-    expect([...EFFECT_KINDS].filter((k) => !effects.has(k))).toEqual([]);
+    // teleport: the owner's ruling makes a typed teleport the player's blink on a dash; the sim keeps the effect for enemies.
+    expect([...EFFECT_KINDS].filter((k) => !effects.has(k) && k !== 'teleport')).toEqual([]);
+    expect(effects.has('teleport')).toBe(false);
     expect([...TRIGGER_KINDS].filter((k) => !triggers.has(k))).toEqual([]);
     expect([...FLIGHT_KINDS].filter((k) => !flights.has(k))).toEqual([]);
     expect([...EMITTER_KINDS].filter((k) => !emitters.has(k))).toEqual([]);
