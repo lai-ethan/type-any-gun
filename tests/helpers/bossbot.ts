@@ -23,6 +23,34 @@ export class BossBot {
 
   constructor(private readonly prog: BossProgram, private readonly speed: number, private readonly keep = 11) {}
 
+  /**
+   * For a player bot (bot.ts): reads this step's events and returns where to walk to dodge the attack being told
+   * (null when no tell is being dodged). Moves nothing: the caller walks there with its own controls.
+   */
+  steer(sim: Sim, events: readonly SimEvent[], bossId: number): [number, number] | null {
+    for (const e of events) {
+      if (e.t === 'bossTell' && e.target === bossId) {
+        this.tell = e;
+        this.def = this.prog.patterns.find((p) => p.id === e.pattern) ?? { id: e.pattern, shape: e.shape as BossPatternDef['shape'], tellS: 1, cooldownS: 0, params: { orbs: 24, gapDeg: 60, speed: 6 } };
+        this.s = 0;
+        this.goal = this.plan(sim);
+      }
+    }
+    this.s += DT;
+    if (!this.tell) return null;
+    const p = sim.player.pos;
+    let goal = this.goal;
+    if (this.def?.shape === 'line') {
+      const act = Math.max(0, this.s - this.tell.leftS);
+      const q = this.def.params;
+      const a = latticeAngle(this.tell.aim, q, 0, act) - (Math.PI / Math.max(1, q.lines ?? 3)) * 0.5;
+      const r = Math.hypot(p[0] - this.tell.pos[0], p[2] - this.tell.pos[2]);
+      goal = [this.tell.pos[0] + Math.sin(a) * r, this.tell.pos[2] + Math.cos(a) * r];
+    }
+    if (this.s > this.tell.leftS + this.after()) { this.tell = null; this.goal = null; return null; }
+    return goal;
+  }
+
   /** Reads this step's events, then moves the player one step toward safety. */
   step(sim: Sim, events: readonly SimEvent[], bossId: number): void {
     for (const e of events) {

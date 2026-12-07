@@ -17,15 +17,19 @@
 // at a sim-time cap so a test can never hang.
 
 import { PAD_RADIUS, Run } from '../../src/game/run';
-import { eventBlocked, mapChoices, openEvent, priceOf, cannotBuy, PERK_BY_ID, type NodeType } from '../../src/game/progress/index';
+import { eventBlocked, mapChoices, openEvent, priceOf, cannotBuy, restBothPrice, PERK_BY_ID, type NodeType } from '../../src/game/progress/index';
 import { motionOf, refillDash, resetMotion, setBody, stepPlayer, syncToSim, PLAYER, type BodyMods, type MoveInput } from '../../src/game/player';
 import { ARENA_BOUNDS } from '../../src/game/rooms';
 import { BOW_TAP_MIN_S, BOW_TAP_MUL, DT, EYE_HEIGHT, MELEE_REACH_M } from '../../src/sim/sim';
 import { MELEE_LUNGE_M } from '../../src/sim/melee';
 import type { AABB, FireInput, PlayerState, Target, Vec3 } from '../../src/sim/types';
 import { fakeHud, makeSim } from '../game/fakes';
-import { kindOf } from '../../src/sim/enemies';
+import { ENEMY_STATS, kindOf } from '../../src/sim/enemies';
+import { pullRate, sustainedDps } from '../../src/balance/budget';
 import { worldOf, type Hazard } from '../../src/sim/world';
+import { bossBrain } from '../../src/sim/bosses';
+import { BossBot } from './bossbot';
+import { bossFor } from '../../src/game/progress/acts';
 
 /** Dash when an enemy is this close (xz, metres). */
 export const DASH_NEAR = 3;
@@ -60,6 +64,15 @@ export interface RoomLog {
   /** Health when the fight started, and the most it could be. */
   pipsAtStart: number;
   maxPips: number;
+  /** The gun in hand for the fight: sustained damage a second, damage a shot × shots a pull, pulls a second. */
+  gunDps: number;
+  gunHit: number;
+  gunPulls: number;
+  /** Enemies the room sent (splitlings counted) and their mean max hp over their kind's base hp. */
+  spawned: number;
+  hpMul: number;
+  /** Picks taken before the fight. */
+  picks: number;
 }
 
 export interface BotResult {
@@ -111,6 +124,10 @@ export interface BotOptions {
   skill?: Skill;
   /** Stop (alive) once this many combat rooms have been cleared. */
   stopAfterRooms?: number;
+  /** Pool cards (picks.ts ids) taken onto the gun before the first fight, as picks would (a stacked gun). */
+  cards?: readonly string[];
+  /** Start in this act's room of this type instead of act I's first room (e.g. a boss with a stacked gun). */
+  jump?: { act: 1 | 2 | 3; type: 'fight' | 'elite' | 'boss' };
   /** On the map (when not hurt), these node types first in act I (to measure challenge and elite rooms). */
   preferAct1?: readonly NodeType[];
 }
@@ -204,13 +221,23 @@ export async function playRun(gun: string, seed: number, opts: BotOptions = {}):
   };
 
   let body: BodyMods | null = null;
+  let bossBot: BossBot | null = null;
+  let bossBotFor = -1;
+  let dodge: [number, number] | null = null;
   run.hooks.sink.dashRefill = (n) => refillDash(me, n);
   try {
     await run.start(seed, 0);
     await run.answer(gun);
     for (const e of opts.build ?? []) await run.applyEdit(e);
+    for (const id of opts.cards ?? []) await run.debugCard(id);
+    if (opts.jump) run.debugJump(opts.jump.act, opts.jump.type);
     enter();
-    const newLog = (): RoomLog => ({ room: run.state.room, act: run.state.act, step: run.state.step, kind: run.state.kind, mods: run.state.modifiers.join(','), pipsLost: 0, seconds: 0, cleared: false, pipsAtStart: run.sim.player.pips, maxPips: run.progress.health.maxPips });
+    let picks = 0;
+    const newLog = (): RoomLog => {
+      const g = run.sim.recipe;
+      return { room: run.state.room, act: run.state.act, step: run.state.step, kind: run.state.kind, mods: run.state.modifiers.join(','), pipsLost: 0, seconds: 0, cleared: false, pipsAtStart: run.sim.player.pips, maxPips: run.progress.health.maxPips,
+        gunDps: sustainedDps(g), gunHit: g.projectile.damage * Math.max(1, g.emitter.count), gunPulls: pullRate(g.emitter), spawned: 0, hpMul: 0, picks };
+    };
     let log: RoomLog = newLog();
     res.rooms.push(log);
     let roomUnits = 0;
@@ -241,6 +268,7 @@ export async function playRun(gun: string, seed: number, opts: BotOptions = {}):
           const cards = await run.offersReady();
           if (!cards || cards.length === 0) throw new Error('a pick with no cards');
           run.pick(opts.picks === 'first' ? 0 : Math.floor(pickRng() * cards.length));
+          picks++;
           continue;
         }
         const bought = betweenRooms(run, opts.preferAct1);
@@ -263,6 +291,20 @@ export async function playRun(gun: string, seed: number, opts: BotOptions = {}):
       const { move, fire, aimYaw, aimPitch } = decide(sim.targets, me, sim, run.layout.solids, yaw, fireWasDown, memo, pad, hands, pitch);
       yaw = aimYaw; pitch = aimPitch;
       move.yaw = yaw; move.pitch = pitch;
+      // A boss's told attack: all but the novice walk to where its tell says is safe (they read ground markers).
+      // (never onto lava or spikes, or out of the arena: then it keeps to its own feet).
+      const hz = worldOf(sim).hazards;
+      const b = ARENA_BOUNDS;
+      const safe = (x: number, z: number) => x > b.min[0] + 1.5 && x < b.max[0] - 1.5 && z > b.min[2] + 1.5 && z < b.max[2] - 1.5 && standable(x, z, [], hz);
+      if (dodge && [0.25, 0.5, 0.75, 1].every((f) => safe(me.pos[0] + (dodge![0] - me.pos[0]) * f, me.pos[2] + (dodge![1] - me.pos[2]) * f))) {
+        const gx = dodge[0] - me.pos[0], gz = dodge[1] - me.pos[2];
+        const gl = Math.hypot(gx, gz);
+        if (gl > 0.4) {
+          const wx = gx / gl, wz = gz / gl, sy = Math.sin(yaw), cy = Math.cos(yaw);
+          move.fwd = (wx * -sy + wz * -cy) * MOVE_SCALE;
+          move.right = (wx * cy + wz * -sy) * MOVE_SCALE;
+        } else { move.fwd = 0; move.right = 0; }
+      }
       fireWasDown = fire.held;
       // The run's body (chips and perks) as main.ts applies it.
       if (body !== run.body) { body = run.body; setBody(me, body); }
@@ -279,11 +321,22 @@ export async function playRun(gun: string, seed: number, opts: BotOptions = {}):
         }
       }
       for (const e of events) if (e.t === 'playerHurt' && !e.absorbed) res.hurts.push(`r${run.state.room}:${hurtCause(sim, me)}`);
-      for (const e of events) if (e.t === 'enemySpawn') roomUnits++;
+      for (const e of events) {
+        if (e.t !== 'enemySpawn') continue;
+        roomUnits++;
+        const t = sim.targets.find((x) => x.id === e.target);
+        const base = ENEMY_STATS[e.kind as keyof typeof ENEMY_STATS]?.hp;
+        if (t && base && t.kind !== 'boss') { log.hpMul = (log.hpMul * log.spawned + t.maxHp / base) / (log.spawned + 1); log.spawned++; }
+      }
       if (roomUnits > res.maxRoomUnits) res.maxRoomUnits = roomUnits;
       let alive = 0;
       for (const t of sim.targets) if (t.alive && t.kind !== 'dummy') alive++;
       if (alive > res.maxAlive) res.maxAlive = alive;
+      const boss = sim.targets.find((t) => t.alive && t.kind === 'boss');
+      if (boss && !opts.skill?.novice) {
+        if (!bossBot || bossBotFor !== boss.id) { bossBot = new BossBot(bossFor(run.progress.act), PLAYER.speed * 0.9); bossBotFor = boss.id; }
+        dodge = bossBot.steer(sim, events, boss.id);
+      } else dodge = null;
       run.onSimEvents(events);
       run.update();
       steps++;
@@ -310,6 +363,10 @@ export async function playRun(gun: string, seed: number, opts: BotOptions = {}):
 
 function hurtCause(sim: Run['sim'], me: PlayerState): string {
   if (worldOf(sim).feed.some((f) => f.t === 'hazard')) return 'hazard';
+  const boss = sim.targets.find((t) => t.alive && t.kind === 'boss');
+  const brain = boss ? bossBrain(sim, boss.id) : null;
+  const near = living(sim.targets).find((t) => t.kind !== 'boss' && Math.hypot(t.pos[0] - me.pos[0], t.pos[2] - me.pos[2]) - t.radius < 3);
+  if (brain && !near) return `boss:${brain.state}:${brain.pattern?.id ?? '-'}@${sim.time.toFixed(1)}`;
   let best: Target | null = null;
   let bd = 3;
   for (const t of living(sim.targets)) {
@@ -757,6 +814,8 @@ export function describeResult(r: BotResult): string {
 
 /** Map preference by a fixed rule: fights before the rest of the map; when hurt, a rest or a safe node first. */
 const MAP_ORDER: readonly NodeType[] = ['fight', 'workshop', 'cache', 'event', 'elite', 'challenge', 'rest'];
+/** Scrap (act I; × the act's prices later) at which the bot goes shopping when a workshop is on offer. */
+const SHOP_AT = 90;
 const HURT_ORDER: readonly NodeType[] = ['rest', 'workshop', 'cache', 'event', 'fight', 'challenge', 'elite'];
 
 /**
@@ -774,15 +833,24 @@ function betweenRooms(run: Run, prefer?: readonly NodeType[]): number {
       const choices = mapChoices(p);
       // Hurt (two pips or more down): the safest way on the map offers.
       const hurt = p.health.pips <= p.health.maxPips - 2;
-      const order = prefer && p.act === 1 ? [...prefer, ...MAP_ORDER.filter((t) => !prefer.includes(t))] : hurt ? HURT_ORDER : MAP_ORDER;
+      // With scrap to spend (SHOP_AT a workshop's worth), a workshop first, as a player would.
+      const base = hurt ? HURT_ORDER : p.scrap >= SHOP_AT * (1 + 0.3 * (p.act - 1)) ? ['workshop', ...MAP_ORDER.filter((t) => t !== 'workshop')] as NodeType[] : MAP_ORDER;
+      const order = prefer && p.act === 1 ? [...prefer, ...MAP_ORDER.filter((t) => !prefer.includes(t))] : base;
       const pick = [...choices].sort((a, b) => order.indexOf(a.type) - order.indexOf(b.type))[0]!;
       run.chooseNode(pick.id);
       return 0;
     }
     case 'workshop': {
-      const w = p.workshop!;
       let buys = 0;
-      if (p.health.pips < p.health.maxPips && !cannotBuy(w, { t: 'heal' }, p.scrap, p.health.pips, p.health.maxPips)) { run.buy({ t: 'heal' }); buys++; }
+      const can = (b: Parameters<Run['buy']>[0]) => { const q = run.progress; return q.workshop !== null && cannotBuy(q.workshop, b, q.scrap, q.health.pips, q.health.maxPips) === null; };
+      // A typical player: mends while hurt, takes +1 max health, then spends the rest on the gun (a TUNE-UP, an
+      // EXTRA PICK, which opens a pick and comes back here) while it can, two of each a visit at most.
+      while (run.progress.health.pips < run.progress.health.maxPips && can({ t: 'heal' })) { run.buy({ t: 'heal' }); buys++; }
+      if (can({ t: 'maxPip' })) { run.buy({ t: 'maxPip' }); buys++; }
+      const w0 = run.progress.workshop!;
+      if ((w0.tunes ?? 0) < 2 && (w0.tunes ?? 0) <= (w0.picks ?? 0) && can({ t: 'tune' })) { run.buy({ t: 'tune' }); return buys + 1; }
+      if ((w0.picks ?? 0) < 2 && can({ t: 'change' })) { run.buy({ t: 'change' }); return buys + 1; }
+      if ((w0.tunes ?? 0) < 2 && can({ t: 'tune' })) { run.buy({ t: 'tune' }); return buys + 1; }
       const q = run.progress;
       const shelf = q.workshop!.shelf.map((id) => ({ id, rarity: PERK_BY_ID.get(id)!.rarity }))
         .map((x) => ({ ...x, price: priceOf(q.workshop!, { t: 'perk', id: x.id, rarity: x.rarity }) }))
@@ -795,7 +863,11 @@ function betweenRooms(run: Run, prefer?: readonly NodeType[]): number {
       run.leaveWorkshop();
       return buys;
     }
-    case 'rest': run.rest(p.health.pips < p.health.maxPips ? 'heal' : 'fortify'); return 0;
+    case 'rest': {
+      const both = restBothPrice(p.act, p.mods.priceMul) <= p.scrap && p.health.pips < p.health.maxPips;
+      run.rest(both ? 'both' : p.health.pips < p.health.maxPips ? 'heal' : 'fortify');
+      return both ? 1 : 0;
+    }
     case 'cache': run.leaveCache(); return 0;
     // An event: when hurt, a mend it can take (paid in scrap or a curse, never a pip); when whole, a perk
     // paid in scrap alone; else it walks away (the last option is free).
