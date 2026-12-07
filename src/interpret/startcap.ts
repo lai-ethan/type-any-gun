@@ -103,7 +103,10 @@ export function powerfulIdeas(r: Recipe, rows: readonly ReadSpan[]): Idea[] {
 
 /** A shot count typed as a number and a noun ("5 barrels", "ten pellets", "3 cats"). */
 const NUM_WORDS: Readonly<Record<string, number>> = { two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12 };
-const COUNT_NOUNS = 'barrels?|shots?|rounds?|pellets?|bullets?|projectiles?|arrows?|rockets?|missiles?|bolts?|nails?|darts?|grenades?|fireballs?|lasers?|orbs?|blades?|knives|spikes?|shells?';
+const COUNT_NOUNS = 'barrels?|shots?|rounds?|pellets?|bullets?|projectiles?|arrows?|rockets?|missiles?|bolts?|nails?|darts?|grenades?|fireballs?|lasers?|orbs?|blades?|knives|spikes?|shells?|needles?|shurikens?';
+
+/** What follows a count that makes it a magazine: a gun noun, or the magazine itself ("10 round revolver", "30 bullet clip"). */
+const MAG_AFTER = /^\s+(?:(?:in|for)\s+(?:the|a|my|its)\s+)?(?:revolver|pistol|rifle|assault\s+rifle|sniper|handgun|six\s+shooter|shotgun|magnum|minigun|smg|uzi|carbine|musket|machine\s+gun|lmg|gatling|blaster|cannon|crossbow|gun|mags?|magazines?|clips?|drums?|cylinders?|belts?)\b/i;
 
 /** The shot counts typed as "<number> <shot noun>" (the gun's own thing counts too: "5 cats"), any way a count is said. */
 export function typedCounts(text: string, r: Recipe): { n: number; start: number; end: number; numEnd: number; noun: string }[] {
@@ -124,9 +127,12 @@ export function typedCounts(text: string, r: Recipe): { n: number; start: number
   const out: { n: number; start: number; end: number; numEnd: number; noun: string }[] = [];
   for (const m of canon.matchAll(re)) {
     const n = /^\d+$/.test(m[1]!) ? Number(m[1]) : NUM_WORDS[m[1]!.toLowerCase()]!;
-    if (n < 2 || n > 100) continue;
+    if (n < 2 || n > 1000) continue;
     // "a revolver with 6 shots", "holds 8 rounds": what it holds (a magazine), not what it fires at once.
     if (/^(?:shots?|rounds?|bullets?|shells?)$/i.test(m[2]!) && /\b(?:with|holds?|holding)\s+(?:an?\s+)?$/i.test(canon.slice(0, m.index!))) continue;
+    // "10 round revolver", "30 bullet mag", "50 rounds in the mag": the magazine too.
+    if ((/^(?:rounds?|bullets?|shells?)$/i.test(m[2]!) && MAG_AFTER.test(canon.slice(m.index! + m[0].length)))
+      || (/^shots?$/i.test(m[2]!) && /^\s+(?:revolvers?|six\s+shooters?|mags?|magazines?|clips?|cylinders?)\b/i.test(canon.slice(m.index! + m[0].length)))) continue;
     const start = back(m.index!, false);
     const end = back(m.index! + m[0].length, true);
     const numEnd = Math.max(start + 1, back(m.index! + m[1]!.length, true));

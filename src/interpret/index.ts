@@ -15,6 +15,9 @@ import type { StatKey } from './stats';
 import type { GunModel } from './model';
 import { canonCounts, composeFixes, type CountFix } from './numbers';
 import { mergeTags, parseTags, withDescriptions, type TagRead } from './tags';
+import { typedName } from './typedname';
+import { chatterRows, isChatter } from './chatter';
+import { negatedRows, readNegations, withoutNegated, type Negated } from './negation';
 
 /**
  * `coverage` is the matcher's share of understood content words; `modelMs` is how long
@@ -467,6 +470,20 @@ function sayBarrels(o: Outcome): Outcome {
   return { ...o, readback };
 }
 
+/**
+ * The negated words' rows ("NO EXPLODE · NOT BUILT"), and the gun without what they negate, even a weapon's own
+ * (a bazooka that doesn't explode): its rows and its description say it no longer.
+ */
+function sayNegated(o: Outcome, negs: readonly Negated[], text: string): Outcome {
+  const before = o.recipe;
+  const recipe = finish(withoutNegated(o.recipe, negs));
+  const gone = toName(before).filter((u) => !toName(recipe).includes(u));
+  const clean = (became: string) => gone.reduce((b, u) => b.split(' · ').filter((p) => !unitSaid(u).re.test(p)).join(' · '), became);
+  const readback = negatedRows((o.readback ?? []).map((x) => (gone.length > 0 ? { ...x, became: clean(x.became) } : x)), negs, text);
+  const budget = o.budget && gone.length > 0 ? { ...o.budget, items: o.budget.items.map((it) => ({ ...it, became: clean(it.became) })) } : o.budget;
+  return { ...o, recipe: { ...recipe, description: describe(recipe) }, readback, ...(budget ? { budget } : {}) };
+}
+
 async function run(input: unknown, previousInput: unknown, deps: InterpretDeps): Promise<Outcome> {
   const text = cut(typeof input === 'string' ? input.trim() : '', MAX_TEXT);
   const previous = isObj(previousInput) ? finish(previousInput) : undefined;
@@ -508,14 +525,33 @@ export async function interpret(text: string, previous: Recipe | undefined, deps
     const counted = canonCounts(typed);
     const spelt0 = counted.text !== '' ? await correctSpelling(counted.text) : { text: counted.text, fixes: [] };
     const spelt = { text: spelt0.text, fixes: composeFixes(counted.fixes, spelt0.fixes) };
-    result = await run(spelt.fixes.length > 0 ? spelt.text : text, previous, d);
-    const t = spelt.text;
+    // A question or a greeting that names nothing a gun is made of: the plain default gun, every word NOT BUILT.
+    if (!isObj(previous) && isChatter(spelt.text)) {
+      const plain = await withReadback(await run('gun', undefined, d), 'gun', undefined, d);
+      const recipe = finish({ ...plain.recipe, look: { ...plain.recipe.look, name: 'Gun' } });
+      delete plain.detail;
+      return { ...plain, recipe: { ...recipe, description: describe(recipe) }, readback: chatterRows(typed), ms: performance.now() - start };
+    }
+    // What a negation negates is not read at all ("not a pistol, a bazooka", "doesn't explode"): blanked, and said
+    // on a row of its own (negation.ts).
+    const neg = readNegations(spelt.text);
+    result = await run(neg.negs.length > 0 ? neg.text : spelt.fixes.length > 0 ? spelt.text : text, previous, d);
+    const t = neg.text;
     if (t !== '') result = await withReadback(result, t, isObj(previous) ? finish(previous) : undefined, d);
     if (t !== '' && isObj(previous)) result = sayReplaced(result, t, finish(previous));
     if (t !== '') {
       const before = isObj(previous) ? finish(previous) : undefined;
       result = headName(sayBarrels(sayTwin(sayLaser(sayUnits(sayVibe(sayObject(sayCreature(result), before)), before), t), t)), t, before);
+      // A new gun is named in the player's own words, nothing else (typedname.ts).
+      if (!before && withoutRename(t) === t && result.via !== 'model') {
+        const name = typedName(result.recipe.look.name, t, result.recipe, result.readback ?? []);
+        if (name !== result.recipe.look.name) {
+          const recipe = { ...result.recipe, look: { ...result.recipe.look, name } };
+          result = { ...result, recipe: { ...recipe, description: describe(recipe) } };
+        }
+      }
     }
+    if (neg.negs.length > 0) result = sayNegated(result, neg.negs, spelt.text);
     if (spelt.fixes.length > 0) result = sayRepeats(asTyped(result, typed, spelt.fixes), counted.fixes, typed);
     delete result.detail;
   } catch {

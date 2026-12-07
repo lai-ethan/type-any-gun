@@ -90,6 +90,13 @@ describe('every count form, on every noun, is one consistent row', () => {
         const over = rows.filter((s) => s.start < f.replace(/-$/, '').length + 1);
         const said = over.map((s) => s.became).join(' · ');
         if (over.length === 0 || over.every((s) => s.status === 'filler' || s.status === 'unknown')) { bad.push(`${t} :: count has no row`); continue; }
+        // Round 12 (the judge): "10 round rifle" is a magazine of 10, said on its row, never a shot count.
+        if (tail === 'round rifle') {
+          if (n > 1 && r.emitter.magazine !== Math.min(n, 200)) bad.push(`${t} :: magazine ${r.emitter.magazine}, not ${n}`);
+          if (n > 1 && !new RegExp(`\\b${Math.min(n, 200)}\\b`).test(said)) bad.push(`${t} :: "${said}" does not say ${n}`);
+          if (r.emitter.count !== 3) bad.push(`${t} :: fires ${r.emitter.count} (a rifle's own burst is 3)`);
+          continue;
+        }
         if (!new RegExp(`(?:×${n}\\b|\\b${n} (?:SHOTS?|ROUNDS?)\\b|SHOTS \\d+ → ${n}\\b|×${Math.min(n, 24)} (?:MAX )?LATER)`).test(said) && n > 1) bad.push(`${t} :: "${said}" does not say ${n}`);
         const now = /×(\d+) NOW/.exec(said) ?? /SHOTS \d+ → (\d+) NOW/.exec(said);
         if (now && Number(now[1]) !== r.emitter.count) bad.push(`${t} :: says ${now[1]} now, fires ${r.emitter.count}`);

@@ -15,7 +15,7 @@
 import { priceItems, statDiff, type Budget, type BudgetKind, type PricedSpan } from '../balance/ledger';
 import { normalize, type Recipe, type Rule } from '../recipe/schema';
 import { ARCHETYPES, GLYPHS, LEXICON } from './lexicon';
-import { CONDITIONS, withoutRename, type MatchDetail, type MatchOptions } from './matcher';
+import { CONDITIONS, genericName, withoutRename, type MatchDetail, type MatchOptions } from './matcher';
 import { flatten, readStats } from './stats';
 import type { IntentNote } from './intent';
 import { shapedAs } from './frame';
@@ -522,8 +522,11 @@ export async function readBack(text: string, previous: Recipe | undefined, full:
       const joined = nextSpan !== undefined && /^[\s-]{0,2}$/.test(text.slice(s.end, nextSpan.start)) && DELIVERY_HEAD.test(nextWords) && archWord(nextWords);
       const typed2 = joined ? text.slice(s.start, nextSpan!.end) : typed;
       const words2 = joined ? flatten(typed2).replace(/'/g, '').trim() : words;
-      base = { words: typed2, became: `BASE ${words2.toUpperCase()}` };
-      out.push({ text: typed2, start: s.start, end: joined ? nextSpan!.end : s.end, status: 'applied', became: `BASE GUN · ${words2.toUpperCase()}`, kind: 'damage' });
+      // A maker's name is said with the kind of gun it is named as ("UZI · SMG"): the house names it generically.
+      const titled = words2.split(/\s+/).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+      const kind = genericName(titled) !== titled ? ` · ${genericName(titled).toUpperCase()}` : '';
+      base = { words: typed2, became: `BASE ${words2.toUpperCase()}${kind}` };
+      out.push({ text: typed2, start: s.start, end: joined ? nextSpan!.end : s.end, status: 'applied', became: `BASE GUN · ${words2.toUpperCase()}${kind}`, kind: 'damage' });
       if (joined) joinedSpans.add(nextSpan!);
       continue;
     }

@@ -45,7 +45,9 @@ export function countWord(w0: string): number | undefined {
   const t = NUMBER_TYPOS[w] ?? w;
   if (t in UNITS) return UNITS[t];
   if (t in TENS) return TENS[t];
-  if (t === 'hundred') return 100;
+  if (t === 'hundred' || t === 'hundreds') return 100;
+  // Huge counts are a thousand: the reader caps any count far below that (a start gun ×3, later ×8 at most).
+  if (/^(?:thousands?|millions?|billions?|zillions?|gazillions?|bajillions?|kajillions?)$/.test(t)) return 1000;
   if (t === 'dozen') return 12;
   if (t === 'couple') return 2;
   if (w in MULTIPLES) return MULTIPLES[w];
@@ -70,6 +72,7 @@ export function countPhrase(p: string): number | undefined {
     const ta = NUMBER_TYPOS[a] ?? a, tb = NUMBER_TYPOS[b] ?? b;
     if (ta in TENS && tb in UNITS && UNITS[tb]! >= 1 && UNITS[tb]! <= 9) return TENS[ta]! + UNITS[tb]!;
     if (tb === 'hundred' && (ta === 'a' || ta === 'one')) return 100;
+    if (/^(?:thousand|million|billion|zillion|gazillion)$/.test(tb) && (ta === 'a' || ta === 'one')) return 1000;
     if (tb === 'dozen' && countWord(ta) !== undefined) return countWord(ta)! * 12;
   }
   return undefined;
@@ -137,7 +140,7 @@ export function canonCounts(text: string): { text: string; fixes: CountFix[] } {
     // The reader reads its own number words before a noun ("five shot burst rifle", "two shots").
     if (ws.length === 1 && READER_NUMBERS.has(ws[0]!) && !/-/.test(m[0]) && !/^an?\s/i.test(p)) continue;
     if (ws.length === 1 && READER_MULTIPLES.has(ws[0]!) && !/-/.test(m[0])) continue;
-    const lead = /^an?\s+/i.test(p) && !/^an?\s+(?:dozen|couple|hundred)/i.test(p) ? p.match(/^an?\s+/i)![0].length : 0;
+    const lead = /^an?\s+/i.test(p) && !/^an?\s+(?:dozen|couple|hundred|thousand|million|billion|zillion|gazillion)/i.test(p) ? p.match(/^an?\s+/i)![0].length : 0;
     const noun = m[2]!;
     add({ start: m.index! + lead, end: m.index! + m[0].length, to: `${n} ${noun.toLowerCase()}`, note: `${n} ${noun.toLowerCase()}` });
   }
@@ -160,14 +163,19 @@ export function canonCounts(text: string): { text: string; fixes: CountFix[] } {
   }
   // "thirteen bees", "a dozen cats", "twenty-five rockets": the count as digits.
   for (const m of text.matchAll(LOOSE_RE)) {
-    const p = m[1]!;
+    let p = m[1]!;
+    // "a thousand tiny needles": the count is the first word when the two together say no number.
+    if (countPhrase(p) === undefined && /\s/.test(p.replace(/^an?\s+/i, '').trim())) {
+      const one = /^((?:an?\s+)?\S+)/i.exec(p)![1]!;
+      if (countPhrase(one) !== undefined) p = one;
+    }
     const ws = p.toLowerCase().replace(/^an?\s+/, '').replace(/\s+of$/, '').split(/[\s-]+/);
     if (ws.every((w) => /^\d+$/.test(w))) continue;
     if (ws.some((w) => isMultiple(w))) continue;
     if (ws.length === 1 && READER_NUMBERS.has(ws[0]!)) continue;
     const n = countPhrase(p);
     if (n === undefined || n < 2) continue;
-    const lead = /^an?\s+/i.test(p) && !/^an?\s+(?:dozen|couple|hundred)/i.test(p) ? p.match(/^an?\s+/i)![0].length : 0;
+    const lead = /^an?\s+/i.test(p) && !/^an?\s+(?:dozen|couple|hundred|thousand|million|billion|zillion|gazillion)/i.test(p) ? p.match(/^an?\s+/i)![0].length : 0;
     add({ start: m.index! + lead, end: m.index! + p.length, to: String(n), note: String(n) });
   }
   // "tiny tiny tiny": once, more strongly ("very tiny"), its row saying the count.

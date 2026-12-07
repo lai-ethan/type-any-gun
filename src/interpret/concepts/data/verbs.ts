@@ -126,7 +126,7 @@ sit_on,squash,flatten,sit,crush_down<slam ^butt
 stamp,tromp,trample,clomp<slam ^foot
 pile_drive,piledriver,suplex<slam
 hammer_down,hammer,nail,pummel_down<slam *hammer
-bang,thud,thump_down,clunk<slam $thud
+bang,thud,thump_down,clunk<shoot +loud $thud
 splat,splatter_on,squish,splodge<slam +gross
 sploosh,splosh,splash_down<slam =water $splash
 cannonball_dive,cannonball_splash<sploosh +funny

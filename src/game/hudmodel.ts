@@ -647,6 +647,8 @@ function ideaNotes(spans: readonly ReadSpan[], sentence: BudgetPanel['sentence']
   const out: BudgetPanel['notes'] = [];
   const add = (words: string, said: string) => { if (!out.some((n) => n.said === said)) out.push({ words, said }); };
   for (const s of spans) if (/ALREADY ×\d+/.test(s.became) && !priced.has(s.text.toLowerCase())) add(s.text, s.became.toUpperCase());
+  // A negated word is said as what was not built ("NO EXPLODE · NOT BUILT", "NOT PISTOL · NOT BUILT").
+  for (const s of spans) if (/^NOT? .+ · NOT BUILT$/.test(s.became)) add(s.text, s.became);
   if (!after) return out;
   for (const idea of powerfulIdeas(normalize(after), spans)) {
     if (idea.rows.some((r) => priced.has(r.text.toLowerCase()) || /^LATER\b/i.test(r.became))) continue;

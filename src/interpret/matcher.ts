@@ -19,6 +19,7 @@ import {
 } from './lexicon';
 import { SYNONYMS, buildIndex, correctTypo, editDistance, guessFor, readWord, stems } from './ladder';
 import { CLASS_BOUNDS } from '../balance/classes';
+import { typedName } from './typedname';
 import { EFFECT_ADJ, FLIGHT_ADJ, NAMER_WORDS, shortName, singular, type NameParts } from './name';
 import { applyStats, readStats, type StatChange } from './stats';
 import { mechanicsOf, meleeBody, onlyFiller as onlyMechanicFiller, plainEffects } from './mechanics';
@@ -247,7 +248,7 @@ const NEGATIONS = words('no not dont doesnt never without non remove removes sto
 const FILLERS = words('the a an of any more its it them those these my your their bullets shots');
 const INTENSIFIERS = words('very super extremely really insanely ultra mega hyper incredibly absurdly ridiculously crazy so too way extra totally completely absolutely utterly entirely truly seriously');
 const DIMINISHERS = words('slightly somewhat kinda kind bit barely');
-const COUNT_NOUNS = words('bullet shot pellet projectile round laser arrow missile rocket ball at bullets shots pellets projectiles rounds lasers arrows missiles rockets balls');
+const COUNT_NOUNS = words('bullet shot pellet projectile round laser arrow missile rocket ball at bullets shots pellets projectiles rounds lasers arrows missiles rockets balls needle needles dart darts nail nails spike spikes shuriken shurikens');
 const NUMBER_WORDS: Record<string, number> = {
   one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12,
   twenty: 20, fifty: 50, hundred: 100, dozen: 12, couple: 2, few: 3, several: 4,
@@ -841,9 +842,9 @@ let editLayer: Promise<typeof import('./edits')> | undefined;
  */
 /** Maker and model names a player may type: the gun built is named generically ("glock but gold" → "Gold Pistol"). */
 const BRANDS: readonly [RegExp, string][] = [
-  [/\b(?:glock|beretta|luger|walther|deagle|desert\s+eagle|sig\s+sauer|sig)\b/gi, 'Pistol'],
+  [/\b(?:glock|beretta|luger|walther|deagle|desert\s+eagle|sig\s+sauer|sig)s?\b/gi, 'Pistol'],
   [/\bcolt\b/gi, 'Revolver'],
-  [/\b(?:uzi|mp5|mp-5|mac-?10|p90|thompson)\b/gi, 'SMG'],
+  [/\b(?:uzi|mp5|mp-5|mac-?10|p90|thompson)s?\b/gi, 'SMG'],
   [/\b(?:ak-?47|ak|m16|m-16|m4|ar-?15|famas|winchester)\b/gi, 'Rifle'],
   [/\b(?:barrett|dragunov)\b/gi, 'Sniper'],
   [/\b(?:remington|mossberg|spas(?:-?12)?|benelli)\b/gi, 'Shotgun'],
@@ -965,7 +966,7 @@ async function swapTo(text0: string, opts: MatchOptions): Promise<MatchDetail | 
   const flight = flights.length > 0 ? [...f.projectile.flight.filter((fl) => fl !== 'straight'), ...flights] : f.projectile.flight;
   // The fresh X's name, with the old name's words for what it keeps ("Freezing Pistol" made a shotgun: "Freezing Shotgun").
   const keptAdj = prev.look.name.split(/\s+/).filter((w) => carried.some((r) => EFFECT_ADJ[r.effect.kind] === w) && !f.look.name.split(' ').includes(w));
-  const name = [...keptAdj, f.look.name].join(' ').split(' ').slice(-4).join(' ');
+  const name = [...keptAdj, typedName(f.look.name, x, f)].join(' ').split(' ').slice(-4).join(' ');
   const recipe = normalize({ ...f, rules: [...f.rules, ...carried].slice(0, LIMITS.maxRules), projectile: { ...f.projectile, flight },
     look: { ...f.look, name, ...(colour ? { primary: prev.look.primary, ...(prev.look.paint !== undefined ? { paint: prev.look.paint } : {}) } : {}) } });
   recipe.undo = prev;
@@ -1530,6 +1531,10 @@ async function matchAt(fullText: string, depth: number, previous: Recipe | undef
     seg.toks.forEach((tok, pos) => {
       if (seg.used[pos] || !isNumber(tok.t)) return;
       const next = seg.toks.slice(pos + 1, pos + 3).map((t) => t.t);
+      // "10 round revolver", "30 bullet mag", "a 100 round drum": the magazine (stats.ts), never a shot count.
+      const magWord = /^(?:mag|mags|magazine|magazines|clip|clips|drum|drums|cylinder|cylinders|belt|box)$/;
+      if (next[1] !== undefined && ((/^(?:rounds?|bullets?|shells?)$/.test(next[0] ?? '') && (isWeaponWord(next[1]) || magWord.test(next[1])))
+        || (/^shots?$/.test(next[0] ?? '') && (/^(?:revolvers?|six)$/.test(next[1]) || magWord.test(next[1]))))) return;
       if (next.some((w) => COUNT_NOUNS.has(w) || glyphFor(w) !== undefined)) { shotCount = parseNumber(tok.t); seg.used[pos] = true; }
     });
   }

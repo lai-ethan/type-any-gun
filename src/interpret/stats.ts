@@ -197,7 +197,8 @@ const PATTERNS: Pat[] = [
   { re: re(`(?:magazine|mag|clip|cylinder|drum)\\s+(?:of|holds|with|that\\s+holds|size)\\s+${NUM}(?:\\s+(?:rounds?|shots?|bullets?|shells?))?`), make: (m) => ({ stat: 'magazine', factor: 1, set: numOf(m[1]!) }) },
   { re: re(`(?<=(?:revolver|six\\s+shooter|pistol|handgun|magnum|rifle|sniper|shotgun)\\s+(?:with\\s+|holding\\s+|that\\s+holds\\s+|of\\s+)?)${NUM}\\s+(?:shots|rounds|bullets|shells)(?!\\s+(?:at|per|each|in\\s+a))`),
     make: (m) => ({ stat: 'magazine', factor: 1, set: numOf(m[1]!) }) },
-  { re: re(`${NUM}\\s*(?:shot|round)\\s+(?=(?:revolver|pistol|rifle|sniper|handgun|six\\s+shooter|shotgun|magnum)${E})`), make: (m) => ({ stat: 'magazine', factor: 1, set: numOf(m[1]!) }) },
+  // "10 round revolver", "a 30-round rifle", "6 shot revolver": the magazine (the words after the count are the gun, not part of it).
+  { re: new RegExp(`${B}${NUM}\\s*(?:shot(?=\\s+(?:revolver|six\\s+shooter))|round|bullet|shell)s?(?=\\s+(?:revolver|pistol|rifle|assault\\s+rifle|sniper|sniper\\s+rifle|handgun|six\\s+shooter|shotgun|magnum|minigun|smg|uzi|carbine|musket|machine\\s+gun|lmg|gatling|blaster|cannon|crossbow|gun)${E})`, 'gu'), make: (m) => ({ stat: 'magazine', factor: 1, set: numOf(m[1]!) }) },
   // Charge removal: "remove the charge", "no charge", "no charge time", "without charging", "fires instantly".
   { re: re(`(?:remove|removes|get\\s+rid\\s+of|no\\s+more|without|ditch|drop|lose|no|skip|disable)\\s+${DET}(?:charge|charging|charge\\s+up|charge\\s+time|wind\\s*up|windup)(?:\\s+time)?`),
     make: () => ({ stat: 'charge', factor: 0 }) },
