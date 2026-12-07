@@ -644,6 +644,7 @@ export class Run {
     this.boost = NO_BOOST;
     this.heldBack = [];
     this.pickHistory = [];
+    this.lastClear = null;
     this.cards = null;
     this.cardsKey = '';
     if (this.active) this.deps.hud.setBudget(null);
@@ -774,6 +775,15 @@ export class Run {
   }
 
   // ------------------------------------------------------------ PICK A CHANGE
+
+  /** The last clear's health: what it mended and where health is now ("+1 HEALTH · 4/5"). */
+  lastClear: { healed: number; pips: number; max: number } | null = null;
+  /** The last clear's health line, as the pick screen says it. */
+  clearHealthLine(): string | null {
+    const c = this.lastClear;
+    if (!c) return null;
+    return c.healed > 0 ? `+${c.healed} HEALTH · ${c.pips}/${c.max}` : c.pips >= c.max ? `HEALTH FULL · ${c.pips}/${c.max}` : `HEALTH ${c.pips}/${c.max}`;
+  }
 
   /** The open pick's cards; null while they are being drawn or when no pick is open. */
   offers(): PickCard[] | null {
@@ -1807,7 +1817,10 @@ export class Run {
     const scrapBefore = this.progress.scrap;
     const pipsBefore = this.progress.health.pips;
     this.progress = clearRoom(this.progress, objectiveWon === undefined ? { clean } : { clean, objectiveWon });
-    if (this.progress.health.pips > pipsBefore && this.active) this.deps.on?.onClearHeal?.(this.progress.health.pips - pipsBefore);
+    // One rule, said every clear: +1 health a room (more after a boss), or that health is full.
+    const healed = this.progress.health.pips - pipsBefore;
+    this.lastClear = { healed, pips: this.progress.health.pips, max: this.progress.health.maxPips };
+    if (this.active) this.deps.on?.onClearHeal?.(healed);
     // SALVAGE RUSH pays the clear again.
     if (this.state.modifiers.includes('salvage') && this.progress.scrap > scrapBefore) {
       this.progress = earn(this.progress, (this.progress.scrap - scrapBefore) * (ARENA_TUNE.salvageScrapMul - 1));
