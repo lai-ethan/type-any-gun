@@ -29,8 +29,8 @@ describe('tuning: every edit earns budget', () => {
     expect(hud.budget!.total).toBe(100);
     expect(hud.budget!.tuning).toBe(0);
     await r.type('faster fire rate');
-    expect(hud.budget!.total).toBe(108);
-    expect(hud.budget!.tuning).toBe(8);
+    expect(hud.budget!.total).toBe(Math.round(100 * (1 + TUNING_STEP)));
+    expect(hud.budget!.tuning).toBe(Math.round(100 * TUNING_STEP));
   }, 30_000);
 });
 
@@ -65,14 +65,14 @@ describe('the panel is true: numbers from the equipped gun before and after', ()
     expect(said.became).toContain(`→ ${got >= 10 ? got.toFixed(0) : got.toFixed(1)}`);
   }, 60_000);
 
-  it('railgun "double the damage" reaches its charged cap (225), paid with fire rate', async () => {
+  it('railgun "double the damage" reaches its charged cap (225), paid with fire rate if the tuning does not cover it', async () => {
     const { r, hud } = range();
     await r.type('new: railgun');
     const before = r.sim.recipe;
     await r.type('double the damage');
     expect(r.sim.recipe.projectile.damage).toBeGreaterThan(before.projectile.damage);
-    expect(r.sim.recipe.emitter.rate).toBeLessThan(before.emitter.rate);
-    expect(hud.budget!.diff.map((d) => d.label)).toEqual(expect.arrayContaining(['damage', 'rate']));
+    expect(r.sim.recipe.emitter.rate).toBeLessThanOrEqual(before.emitter.rate);
+    expect(hud.budget!.diff.map((d) => d.label)).toEqual(expect.arrayContaining(['damage']));
   }, 60_000);
 });
 

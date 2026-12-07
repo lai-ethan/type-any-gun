@@ -155,15 +155,15 @@ export const ACT_SPECS: Readonly<Record<ActNumber, ActSpec>> = {
   },
   2: {
     act: 2, name: 'Act II', roster: { chaser: 12, shooter: 16, shield: 14, swarm: 12, sniper: 12, bomber: 12, splitter: 12, healer: 8, charger: 8 },
-    // 26 ≈ today's rooms 5–6 in threat, but with half the bodies.
-    threat0: 26, threatPerStep: 3, eliteShare: 0.12, affixChance: 0.3, minibosses: ['bomber', 'shield', 'sniper'], waves: 4, budget0: 200, boss: 'lamplighter',
-    enemyHpMul: 1.7, enemyFireMul: 1.2, burstPips: 2, burstWindowS: 3, attackTokens: 3, approachS: 1.5, approachMul: 0.8, volleyGapS: 0.35,
+    // 22 ≈ act I's last rooms in threat, but with half the bodies.
+    threat0: 22, threatPerStep: 3, eliteShare: 0.12, affixChance: 0.3, minibosses: ['bomber', 'shield', 'sniper'], waves: 4, budget0: 240, boss: 'lamplighter',
+    enemyHpMul: 1.35, enemyFireMul: 1.05, burstPips: 2, burstWindowS: 5, attackTokens: 3, approachS: 1.5, approachMul: 0.8, volleyGapS: 0.5,
   },
   3: {
     act: 3, name: 'Act III', roster: { chaser: 8, shooter: 6, shield: 14, swarm: 12, sniper: 14, bomber: 12, splitter: 10, healer: 10, charger: 14 },
-    // 36 at step 0, 48 by step 4: hard because of who comes, under 64 bodies.
-    threat0: 36, threatPerStep: 3, eliteShare: 0.18, affixChance: 0.5, minibosses: ['charger', 'healer', 'sniper'], waves: 5, budget0: 320, boss: 'foundry-mind',
-    enemyHpMul: 2.6, enemyFireMul: 1.35, burstPips: 0, burstWindowS: 0, attackTokens: 4, approachS: 0, approachMul: 1, volleyGapS: 0.2,
+    // 26 at step 0, 38 by step 4: hard because of who comes, under 64 bodies.
+    threat0: 26, threatPerStep: 3, eliteShare: 0.18, affixChance: 0.5, minibosses: ['charger', 'healer', 'sniper'], waves: 5, budget0: 400, boss: 'foundry-mind',
+    enemyHpMul: 1.6, enemyFireMul: 1.1, burstPips: 2, burstWindowS: 4, attackTokens: 4, approachS: 0.5, approachMul: 1, volleyGapS: 0.3,
   },
 };
 
@@ -172,8 +172,8 @@ export const BUDGET_PER_STEP = 15;
 
 /**
  * The power budget for the gun at (act, step) before RunMods.budgetMul; step 5 is
- * the boss. Act 1: 100 → 175, act 2: 200 → 275, act 3: 320 → 395. The jumps at
- * act starts (+14%, +16%) are what makes the typed gun visibly stronger.
+ * the boss. Act 1: 100 → 175, act 2: 240 → 315, act 3: 400 → 475. The jumps at
+ * act starts (+37%, +27%) are what makes the typed gun visibly stronger.
  */
 export function actBudget(act: ActNumber, step: number): number {
   return ACT_SPECS[act].budget0 + BUDGET_PER_STEP * Math.max(0, Math.min(STEPS_PER_ACT, Math.trunc(step)));
@@ -543,7 +543,8 @@ export const BOSS_HP_PER_ROOM = 0.1;
 
 /**
  * The act's boss max hp before RunMods (tier, perks): base × hpMul × the room scaling at the boss's
- * scalingRoom × the act's enemyHpMul. Act I 2250, II ≈ 4280 (×1.9), III ≈ 7160 (×1.7).
+ * scalingRoom × the act's enemyHpMul. Act I 2250, II ≈ 3400 (×1.5), III ≈ 4410 (×1.3); the boss damage cap
+ * (sim/effect-handlers.ts bossCap) keeps a strong gun from melting any of them.
  */
 export function bossHp(act: ActNumber): number {
   const room = scalingRoom(act, STEPS_PER_ACT);

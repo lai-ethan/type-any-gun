@@ -100,7 +100,23 @@ export function rangeTargetDps(r: Recipe, budget: number): number {
   const walls = r.projectile.flight.includes('phasing') ? FLIGHTS.phasing.mult : 1;
   const homing = r.projectile.flight.includes('homing') ? HOMING_SEEN : 1;
   const selfHurt = 1 + SELF_DAMAGE_REFUND * Math.min(1, Math.max(0, r.emitter.selfDamage) * pullRate(r.emitter));
-  return (targetDps(budget) * utilityDiscount(r) * homing * selfHurt * shortReach(r)) / (hurt * hurt * walls);
+  return (targetDps(budget) * utilityDiscount(r) * homing * selfHurt * shortReach(r) * classFightMul(r)) / (hurt * hurt * walls);
+}
+
+/**
+ * What the range cannot see about a kind of gun in a real fight, measured with the imperfect bot across start
+ * guns of each class (tests/helpers/fairness.ts): a draw held through each shot, a blade or a beam that has to
+ * stand close, a one-round gun that waits out every reload, all lose time and health the ring never charges.
+ * The dps aimed at rises by this much so start guns of different classes clear act I in comparable time.
+ */
+export const CLASS_FIGHT_MUL: Readonly<Partial<Record<Emitter['kind'], number>>> = { charge: 1.15, melee: 1.25, beam: 1.15, stream: 1.1 };
+/** A gun that holds one round (a bolt action) and reloads after every shot. */
+export const ONE_ROUND_FIGHT_MUL = 1.15;
+export function classFightMul(r: Recipe): number {
+  const e = r.emitter;
+  const k = CLASS_FIGHT_MUL[e.kind];
+  if (k !== undefined) return k;
+  return (e.kind === 'single' || e.kind === 'spread') && e.magazine <= 1 ? ONE_ROUND_FIGHT_MUL : 1;
 }
 
 /**

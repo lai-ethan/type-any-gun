@@ -3,6 +3,7 @@ import { DUMMY_RESPAWN_S, DUMMY_SPOTS, Range, newGunText, strafeX } from '../../
 import { ARENA_BOUNDS, RANGE_DUMMIES, RANGE_LAYOUT } from '../../src/game/rooms';
 import { gunDescription, type Interpreter } from '../../src/game/run';
 import { budgetForRoom } from '../../src/balance/budget';
+import { TUNING_STEP } from '../../src/game/gunbudget';
 import { STARTER, normalize, type Recipe } from '../../src/recipe/schema';
 import { DT } from '../../src/sim/sim';
 import type { FireInput } from '../../src/sim/types';
@@ -104,9 +105,9 @@ describe('Range', () => {
     expect(r.prompts).toEqual(['laser']);
     expect(hud.lines).toEqual(['“laser”']);
     // Room 1's budget; an edit earns its tuning (gunbudget.ts), a new gun starts without.
-    expect(budgets.filter((b) => b === budgetForRoom(1) * 1.08).length).toBeGreaterThan(0);
+    expect(budgets.filter((b) => b === budgetForRoom(1) * (1 + TUNING_STEP)).length).toBeGreaterThan(0);
     expect(budgets.at(-1)).toBe(budgetForRoom(1));
-    expect(budgets.every((b) => b === budgetForRoom(1) || b === budgetForRoom(1) * 1.08)).toBe(true);
+    expect(budgets.every((b) => b === budgetForRoom(1) || b === budgetForRoom(1) * (1 + TUNING_STEP))).toBe(true);
   });
 
   it('shows prompts still building with an ellipsis, and a blank prompt changes nothing', async () => {

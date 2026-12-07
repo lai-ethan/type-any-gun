@@ -24,3 +24,17 @@ describe('act I fairness (imperfect bot)', () => {
     expect(lost, lines).toBeGreaterThan(0.15); // not trivial
   }, 600_000);
 });
+
+describe('homing is a gentle assist (imperfect bot)', () => {
+  it('a homing pistol clears act I\'s first rooms no faster than a pistol with a second barrel', async () => {
+    const seeds = [1, 2, 3, 4, 5, 6, 7, 8];
+    const secs = async (gun: string) => {
+      const rooms = (await imperfectRuns(gun, seeds, 3)).flatMap((r) => r.rooms.filter((l) => l.cleared && l.kind !== 'boss'));
+      return rooms.reduce((a, l) => a + l.seconds, 0) / rooms.length;
+    };
+    const homing = await secs('homing pistol');
+    const barrels = await secs('pistol with 2 barrels');
+    // Seconds a room; a few percent of noise across eight seeds.
+    expect(homing, `homing ${homing.toFixed(1)} s, two barrels ${barrels.toFixed(1)} s`).toBeGreaterThanOrEqual(barrels * 0.97);
+  }, 600_000);
+});

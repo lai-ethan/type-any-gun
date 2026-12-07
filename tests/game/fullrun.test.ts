@@ -1,6 +1,6 @@
 // Full seeded runs played by a headless bot (tests/helpers/bot.ts) with the
 // real Run, Sim, matcher and calibration, through the progression layer's three
-// acts: map picks, drafts, workshops and rests by a fixed rule. Difficulty is
+// acts: map picks, PICK A CHANGE cards (seeded random), workshops and rests by a fixed rule. Difficulty is
 // checked by numbers, per act.
 //
 // The intended curve: act I is where a run learns the game (its first room is
@@ -94,12 +94,13 @@ describe('full runs through the acts (bot)', () => {
     expect(rs.filter((r) => r.won).length, all).toBeLessThanOrEqual(1);
   }, 120_000);
 
-  it('act III is reached sometimes: by at least one of the fifteen runs, and won by at most three', async () => {
+  it('act III is reached sometimes: by at least one of the fifteen runs, and won by at most four', async () => {
     const rs = [...(await runsOf(DECENT[0]!)), ...(await runsOf(DECENT[1]!)), ...(await runsOf(HARD))];
     const all = rs.map(describeResult).join('\n');
     expect(rs.filter((r) => r.won || r.act >= 3).length, all).toBeGreaterThanOrEqual(1);
-    // At most three (was two): the perfect-aim bot gets a whole pip back each clear since the fairness pass.
-    expect(rs.filter((r) => r.won).length, all).toBeLessThanOrEqual(3);
+    // At most four (was three, then two): the perfect-aim bot gets a whole pip back each clear since the fairness
+    // pass, and since PICK A CHANGE acts II and III were eased (the imperfect bot wins about one run in forty).
+    expect(rs.filter((r) => r.won).length, all).toBeLessThanOrEqual(4);
   }, 300_000);
 
   it('is deterministic for a seed', async () => {

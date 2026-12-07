@@ -237,7 +237,7 @@ export const ARCHETYPES: LexiconEntry[] = [
     apply: { emitter: { kind: 'beam', rate: 10, magazine: 100, reloadS: 2, kick: 0 },
       projectile: { size: 0.08, damage: 4, speed: 120, lifeS: 1 }, look: { body: 'long', sound: 'zap', recoil: 'none' } } },
   { phrases: ['bow', 'crossbow', 'longbow', 'compound bow', 'recurve bow'],
-    apply: { emitter: { kind: 'charge', chargeS: 1, rate: 1.5, magazine: 1, reloadS: 0.6, kick: 0.1 },
+    apply: { emitter: { kind: 'charge', chargeS: 0.6, rate: 4, magazine: 1, reloadS: 0.3, kick: 0.1 },
       projectile: { shape: 'shard', size: 0.1, damage: 35, speed: 70, gravity: 0.3, lifeS: 3, flight: ['straight'] },
       look: { body: 'long', sound: 'thump', recoil: 'float' } } },
   // Rail and gauss guns charge up, then fire one piercing slug (after the bow, so a tagged

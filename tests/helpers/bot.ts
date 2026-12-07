@@ -105,6 +105,8 @@ export interface BotOptions {
   maxSimS?: number;
   /** Which PICK A CHANGE card it takes: a seeded random one (default), or always the first. */
   picks?: 'random' | 'first';
+  /** Changes read onto the start gun before the first fight, as if taken at picks (a built gun from room 1). */
+  build?: readonly string[];
   /** A human-like aim (lag, wobble, reaction time): see Skill. Absent: the perfect aimer. */
   skill?: Skill;
   /** Stop (alive) once this many combat rooms have been cleared. */
@@ -194,6 +196,7 @@ export async function playRun(gun: string, seed: number, opts: BotOptions = {}):
   try {
     await run.start(seed, 0);
     await run.answer(gun);
+    for (const e of opts.build ?? []) await run.applyEdit(e);
     enter();
     const newLog = (): RoomLog => ({ room: run.state.room, act: run.state.act, step: run.state.step, kind: run.state.kind, mods: run.state.modifiers.join(','), pipsLost: 0, seconds: 0, cleared: false, pipsAtStart: run.sim.player.pips, maxPips: run.progress.health.maxPips });
     let log: RoomLog = newLog();
@@ -705,7 +708,10 @@ function decide(targets: readonly Target[], me: PlayerState, sim: Run['sim'], so
   const e = sim.recipe.emitter;
   // A charge gun fires on release: let go for one step once it is full.
   const release = e.kind === 'charge' && fireWasDown && sim.chargeLeft <= 1e-9;
-  const held = aim !== null && !release && onTarget;
+  // A draw once started is held while the view tracks (as a player keeps the string back): letting go early
+  // would throw the charge away.
+  const drawing = e.kind === 'charge' && fireWasDown && sim.chargeLeft > 1e-9;
+  const held = aim !== null && !release && (onTarget || drawing);
   const fire: FireInput = {
     held,
     pressed: held && !fireWasDown,

@@ -68,7 +68,7 @@ describe('the second step is a step up, not a wall', () => {
     expect(t(1, 1)).toBeGreaterThan(t(1, 0));
     expect(t(1, 1)).toBeLessThan(t(1, 2));
     expect(t(1, 1, 'challenge')).toBeLessThanOrEqual(SECOND_ROOM_THREAT);
-    expect(t(2, 1)).toBe(26);
+    expect(t(2, 1)).toBe(22);
     expect(t(2, 0)).toBeLessThan(t(2, 1));
     expect(t(2, 1)).toBeLessThan(t(2, 2));
   });
@@ -80,13 +80,13 @@ describe('boss hp', () => {
     expect(BOSS_HP_PER_ROOM).toBe(HP_PER_ROOM);
   });
 
-  it('climbs about ×1.9 from act I to II and ×1.7 from II to III (it was ×4.5 and ×2.5, then ×2.2 and ×1.8: spongey)', () => {
+  it('climbs about ×1.5 from act I to II and ×1.3 from II to III (it was ×4.5 and ×2.5, then ×2.2 and ×1.8, then ×1.9 and ×1.7 before the boss damage cap)', () => {
     const [a, b, c] = ACTS.map((act) => bossHp(act));
     expect(a).toBe(2250);
-    expect(b! / a!).toBeGreaterThan(1.8);
-    expect(b! / a!).toBeLessThan(2);
-    expect(c! / b!).toBeGreaterThan(1.6);
-    expect(c! / b!).toBeLessThan(1.8);
+    expect(b! / a!).toBeGreaterThan(1.4);
+    expect(b! / a!).toBeLessThan(1.6);
+    expect(c! / b!).toBeGreaterThan(1.2);
+    expect(c! / b!).toBeLessThan(1.4);
   });
 
   it('the boss the run spawns has that hp', async () => {
@@ -110,7 +110,7 @@ describe('no cliff at act III, a little more bite in act I', () => {
     expect(t(3, 0)).toBeLessThan(36);
     expect(t(3, 0)).toBeLessThanOrEqual(t(2, 4) * 1.3);
     expect(t(3, 1)).toBeGreaterThan(t(3, 0));
-    expect(t(3, 2)).toBe(42);
+    expect(t(3, 2)).toBe(32);
   });
   it("act I's middle rooms (steps 2 and 3) carry a little more than the plain slope", () => {
     expect(t(1, 2)).toBeGreaterThan(18);

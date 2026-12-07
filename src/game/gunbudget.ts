@@ -15,10 +15,10 @@ import { boundsFor } from '../balance/classes';
 import { CHARGE_DAMAGE_MAX, LIMITS, UNDO_DEPTH, normalize, type Recipe } from '../recipe/schema';
 import type { StatKey } from '../interpret/stats';
 
-/** Budget each edit grants (a share of the gun's budget). */
-export const TUNING_STEP = 0.08;
+/** Budget each edit (a PICK A CHANGE card, a range edit) grants, a share of the gun's budget: one card a clear is all a run gains now the perk draft is gone, so each counts. */
+export const TUNING_STEP = 0.15;
 /** The most tuning a run (or a range gun) can bank. */
-export const TUNING_MAX = 0.8;
+export const TUNING_MAX = 1.5;
 /** The longest charge a typed time is honoured to, s. */
 export const TYPED_CHARGE_MAX_S = 5;
 

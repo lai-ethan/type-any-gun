@@ -365,7 +365,8 @@ describe('RunMods: economy and run flow', () => {
     run.progress = { ...run.progress, health: { ...run.progress.health, pips: 1, patches: 0 } };
     worldOf(run.sim).mods.dropChance = 0;
     clear(run);
-    expect(run.progress.health.pips).toBe(4);
+    // 1 + the base 3 + 1.
+    expect(run.progress.health.pips).toBe(5);
   }, 30_000);
   field('restHeal', 'a Rest heals that many pips', () => {
     let p: RunProgress = startRun({ seed: 3 });
