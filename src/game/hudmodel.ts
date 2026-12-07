@@ -12,6 +12,7 @@ import type { EnemyRank, Vec3 } from '../sim/types';
 import type { FeedItem } from '../sim/world';
 import { CHARGE_AUTO_S, normalize, type Recipe } from '../recipe/schema';
 import { statDiff, type Budget, type BudgetItem, type BudgetKind } from '../balance/ledger';
+import { sustainedDps } from '../balance/budget';
 import { lostFlights, payLine, roomLeft, shownLabels, withDps, type RoomLeft } from './gundiff';
 import type { ReadSpan, ReadStatus } from '../interpret/readback';
 import { powerfulIdeas } from '../interpret/startcap';
@@ -525,7 +526,7 @@ export function notBuiltLine(spans: readonly ReadSpan[], max = 64): string[] {
 }
 
 /** A stat span whose ask the fitted gun does not show. */
-const NO_CHANGE = 'NO CHANGE AS FITTED · CAPPED';
+const NO_CHANGE = 'AT ITS LIMIT';
 
 const signed = (n: number): string => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '0');
 
@@ -582,10 +583,13 @@ export function budgetPanel(result: { readback?: readonly ReadSpan[]; budget?: B
     if (line) {
       const asked = saidTo(s.became);
       const clipped = asked !== null && Math.abs(Number(asked) - Number(line.to.replace(/[^\d.]/g, ''))) > 0.1 * Math.max(1, Number(asked));
-      return `${head} ${line.from} → ${line.to}`.toUpperCase() + (clipped ? ` · ASKED ${asked} · CAPPED` : '');
+      // A clipped ask says what it got: the number and MAX (never "capped", which reads as a loss).
+      return `${head} ${line.from} → ${line.to}`.toUpperCase() + (clipped ? ' · MAX' : '');
     }
     if (/already at its limit/i.test(s.became)) return s.became;
-    return `${head.toUpperCase()} · ${NO_CHANGE}`;
+    // The stat was at its limit: say what the change gave instead (its damage a second), else that it is maxed.
+    const a = sustainedDps(normalize(before)), b = sustainedDps(normalize(after));
+    return b > a * 1.02 ? `${head.toUpperCase()} MAX · DAMAGE/S ${Math.round(a)} → ${Math.round(b)}` : `${head.toUpperCase()} · ${NO_CHANGE}`;
   };
   const spans = result.readback.map((s) => ({ ...s, became: truth(s) }));
   const diff = statLines.map((d) => ({ ...d, arrow: d.dir === 'up' ? '▲' as const : '▼' as const }));

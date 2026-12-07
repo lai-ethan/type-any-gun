@@ -114,3 +114,16 @@ describe('budget panel rows say what the words became, tersely', () => {
     expect(p.items.map((x) => x.said)).toEqual(expect.arrayContaining(['HOMING']));
   });
 });
+
+describe('a change at a stat limit', () => {
+  it('never says CAPPED: a clipped ask says MAX, one that moved nothing says what it gave or that it is at its limit', async () => {
+    for (const [g, edit] of [['minigun', 'fires 100 times a second'], ['pistol', 'more damage'], ['smg', 'magazine of 900'], ['bolt action sniper', 'fire rate 40']] as const) {
+      const base = await interpret(g, undefined, {});
+      const armed = arm(base.recipe);
+      const e = await interpret(edit, base.recipe, {});
+      const p = budgetPanel(e, edit, armed, arm(e.recipe));
+      if (!p) continue;
+      expect(JSON.stringify(p), `${g} + ${edit}`).not.toMatch(/CAPPED|NO CHANGE AS FITTED/);
+    }
+  });
+});
