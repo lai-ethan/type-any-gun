@@ -72,9 +72,12 @@ describe('ideas are kept, or said plainly', () => {
     expect(said((await chain('blunderbuss full of nails'))[0]!)).not.toMatch(/guess/);
   });
 
-  it('a made-up word is a guess, said in the description', async () => {
+  it('made-up words build the plain gun: the first tints it, the next is not built, each said', async () => {
     const [r] = await chain('glorptastic zibber');
-    expect(r!.recipe.description).toMatch(/^\(guess from /);
+    expect(r!.recipe.look.name).toBe('Gun');
+    expect(r!.recipe.rules).toEqual([]);
+    expect(said(r!)).toMatch(/glorptastic: applied: MADE-UP · COLOUR ONLY/);
+    expect(said(r!)).toMatch(/zibber: unknown: NOT BUILT · MADE-UP/);
   });
 
   it('a mirror that reflects bullets sends their shots back; a laser sight helps the aim, it marks nothing', async () => {

@@ -28,7 +28,7 @@ throw snakes at them | d=throw +alive
 spider cannon | d=launch +alive
 octopus launcher | +alive ~slippery
 jellyfish gun | +stinging
-porcupine launcher | ~spiky r=mark
+porcupine launcher | ~spiky
 hedgehog cannon | ~spiky
 skunk spray | d=spray +smelly r=repelAura
 pigeon launcher | +flying
@@ -100,7 +100,7 @@ popcorn cannon | +explosive r=explode
 soda spray | d=spray
 coffee hose | d=stream
 banana peel trap | d=trap ~slippery
-cactus launcher | ~spiky r=mark
+cactus launcher | ~spiky
 corn cob | +edible
 baguette sword | d=swing
 salami bat | d=swing
@@ -174,7 +174,7 @@ stare at them | d=beam b=eyes
 yell | d=shout s=wave
 scream | d=shout s=wave
 roar | d=shout +loud
-sing | d=shout r=stunDance
+sing | d=shout
 whistle | d=shout/summon
 tongue whip | d=whip
 tail whip | d=whip
@@ -347,7 +347,7 @@ haunted toaster | +ghostly
 explosive chickens | +explosive r=explode
 bouncy poop | ~bouncy f=bouncing
 sticky bananas | ~sticky
-spiky balloon | ~spiky r=mark
+spiky balloon | ~spiky
 rotten tomato launcher | +gross
 electric eel | !shock r=shock
 cursed bananas | +cursed

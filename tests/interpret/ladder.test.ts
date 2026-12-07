@@ -95,8 +95,10 @@ describe('rung 5: a guess by subject', () => {
 
   it('a clause\'s unread words make one guess, not one each', async () => {
     const d = await matchDetailed('a pistol, glorpy zibbly fnordish');
-    // One made-up word seeds the gun (B11); the others are not guessed at one by one.
-    expect(d.readNotes.filter((n) => n.endsWith('(guess)') || /is new to me/.test(n))).toHaveLength(1);
+    // Made-up words are never guessed at (the owner): each is said as made up, none adds an effect.
+    expect(d.readNotes.filter((n) => n.endsWith('(guess)'))).toHaveLength(0);
+    expect(d.readNotes.filter((n) => /is made up/.test(n)).length).toBeGreaterThan(0);
+    expect(d.recipe.rules).toEqual([]);
   });
 
   it('every word of an edit changes the gun', async () => {
@@ -113,11 +115,11 @@ describe('rung 5: a guess by subject', () => {
     expect(d.readNotes).toEqual(['regret → a theme']);
   });
 
-  it('what a gun fires is read as the thing ("fires a zorp": a Zorp Blaster)', async () => {
+  it('a made-up thing it fires ("fires a zorp") never names the gun or adds an effect: a plain gun, tinted', async () => {
     const d = await matchDetailed('fires a zorp');
-    // A made-up thing seeds a weapon of its own, named for it, with an honest note (B11).
-    expect(d.recipe.look.name).toMatch(/^Zorp /);
-    expect(d.readNotes[0]).toMatch(/^'zorp' is new to me: made it /);
+    expect(d.recipe.look.name).toBe('Gun');
+    expect(d.recipe.rules).toEqual([]);
+    expect(d.readNotes[0]).toBe("'zorp' is made up: colour only");
   });
 
   it('parts past the rule cap are named, not silently dropped', async () => {

@@ -18,7 +18,7 @@ const BANNED = ['homing', 'bouncing', 'piercing', 'boomerang', 'orbiting'];
 describe('each named thing keeps one obvious effect', () => {
   it.each([
     ['snake gun', 'poison'], ['spider gun', 'glue'], ['black hole gun', 'pull'], ['vortex gun', 'pull'], ['wormhole gun', 'pull'],
-    ['hair dryer gun', 'push'], ['dog gun', 'mark'], ['acid gun', 'zone'], ['lava gun', 'zone'],
+    ['hair dryer gun', 'push'], ['acid gun', 'zone'], ['lava gun', 'zone'],
   ])('%s: only %s', async (t, k) => {
     const r = await gun(t);
     expect(kinds(r)).toEqual([k]);

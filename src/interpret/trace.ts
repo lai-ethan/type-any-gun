@@ -265,6 +265,7 @@ const UNIT_SAID: Readonly<Record<string, { re: string; say: string }>> = {
   summonPet: { re: 'PET|ALLY', say: 'PET' },
   summonDrone: { re: 'DRONE', say: 'DRONE' },
   explode: { re: 'EXPLO|BLAST', say: 'EXPLODES' },
+  ammoRefill: { re: 'AMMO REFILL|NEVER RELOADS|REFILLS', say: 'AMMO REFILL' },
   spawn: { re: 'SPAWN|SPLIT|SHOTS|CHILD|SMALLER', say: 'SPAWNS SHOTS' },
   ricochet: { re: 'RICOCHET|BOUNC|HOPS', say: 'RICOCHET' },
 };

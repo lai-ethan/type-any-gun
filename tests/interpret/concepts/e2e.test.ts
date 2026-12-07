@@ -85,7 +85,8 @@ const fitted = (r: Recipe) => { const f = fitToBudget(r, 100); return cost(f) <=
 // untraceable 119 → 135: everything the gun does traces to a typed word (interpret/trace.ts): a thing brings no
 // flight unasked (a candy ball no longer pierces, an eagle no longer bounces) and no second effect beside a typed one.
 // untraceable 135 → 140: a material is a look (round 10): gold pays no score, a brittle taco or egg no longer shatters.
-const CEILING = { plain: 1, untraceable: 140, model: 99, hold: 28 };
+// plain 1 → 5: a made-up word ("squibbler", "glurp gun") only tints a plain gun now (the owner: it never adds an effect).
+const CEILING = { plain: 5, untraceable: 140, model: 99, hold: 28 };
 
 describe('300 ideas, end to end', () => {
   it('there are 300', () => expect(IDEAS.length).toBeGreaterThanOrEqual(300));
@@ -126,6 +127,8 @@ describe('2,000 generated prompts (delivery × noun × modifier), end to end', (
     // 6 → 7: a creature shot flies straight unless homing was typed, so "gun that shoots light harpy eagle" no longer homes.
     // 7 → 10: a thing brings no flight nobody asked for (trace.ts): "crispy bling cannon" no longer pierces,
     // "drizzly harpy eagle staff" no longer bounces, so a few nouns with no effect of their own are plain.
-    expect(plain.length, plain.join('; ')).toBeLessThanOrEqual(10);
+    // 10 → 20: a thing brings no effect that is not obvious (the owner): a baby, a geiger counter or a walkie talkie
+    // no longer marks, charms or bonks, so more of these are a plain gun in the thing's look.
+    expect(plain.length, plain.join('; ')).toBeLessThanOrEqual(20);
   }, 120_000);
 });

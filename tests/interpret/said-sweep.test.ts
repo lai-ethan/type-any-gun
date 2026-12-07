@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { interpret } from '../../src/interpret/index';
 import { capStartGun } from '../../src/interpret/startcap';
 import { budgetPanel } from '../../src/game/hudmodel';
-import { askedUnits, archFlightsIn, namedNature, unitsOf } from '../../src/interpret/trace';
+import { askedUnits, archFlightsIn, namedNature, unitSaid, unitsOf } from '../../src/interpret/trace';
 import { normalize } from '../../src/recipe/schema';
 
 /** The judge's prompts (round 10), then a spread of plain, odd, long, misspelt and numeric ones. */
@@ -68,6 +68,7 @@ describe('the typing sweep', () => {
   it(`${SWEEP.length} start guns: every typed word is said; nothing is in the gun no typed word asks`, async () => {
     const dropped: string[] = [];
     const unasked: string[] = [];
+    const unnamed: string[] = [];
     for (const t of SWEEP) {
       const { result } = await capStartGun(t, await read(t), read);
       const rows = result.readback ?? [];
@@ -80,8 +81,19 @@ describe('the typing sweep', () => {
         const row = rows.find((s) => s.start <= at && at < s.end);
         if (!row) { dropped.push(`${t} :: "${w}" has no row`); continue; }
         if (row.status === 'filler') continue;
-        if (row.status === 'merged') continue; // said in its row: ALREADY SAID, PART OF, FLAVOUR, LATER, SAYS WHAT IT FIRES
-        if (row.status === 'unknown') { if (!panel || panel.unknown.includes(row.text) || /^(?:NOT BUILT|FLAVOUR)/.test(row.became)) continue; }
+        if (row.status === 'merged' && /^(?:FLAVOUR ONLY|NOT BUILT)/.test(row.became)) {
+          const line = (panel?.unknown ?? []).join(' ').toLowerCase();
+          if (!(line.includes(w.toLowerCase()) || /\+\d+ more/.test(line))) dropped.push(`${t} :: "${w}" (${row.became}) is struck through with no NOT BUILT row`);
+          continue;
+        }
+        if (row.status === 'merged') continue; // said in its row: ALREADY SAID, PART OF, LATER, SAYS WHAT IT FIRES
+        // A word that built nothing is on the NOT BUILT line (folded: its words, or "+N MORE").
+        if (row.status === 'unknown') {
+          const line = (panel?.unknown ?? []).join(' ').toLowerCase();
+          if (panel && (line.includes(w.toLowerCase()) || /\+\d+ more/.test(line))) continue;
+          dropped.push(`${t} :: "${w}" built nothing and is not on the NOT BUILT line`);
+          continue;
+        }
         if (!panel) { dropped.push(`${t} :: no panel`); break; }
         const priced = panel.sentence.some((p) => p.cost !== undefined && p.text.toLowerCase() === row.text.toLowerCase());
         const noted = panel.notes.some((n) => n.words.toLowerCase().split(/\s+/).some((x) => row.text.toLowerCase().split(/\s+/).includes(x)));
@@ -104,8 +116,18 @@ describe('the typing sweep', () => {
         // A thing the gun is named for, typed as such ("Bowling Ball Launcher" for "a bowling ball").
         || r.look.name.toLowerCase().split(/\s+/).some((w) => !/^(?:gun|launcher|blaster|cannon|shooter)$/.test(w) && new RegExp(`\\b${w}`).test(said.toLowerCase()));
       if (rest.length > 1 || (rest.length === 1 && !thing)) unasked.push(`${t} :: ${rest.join(', ')}`);
+      // 3. Each effect on the gun is named where the player reads: a row, a note or a LATER row tied to a typed
+      //    word, unless it is the weapon class's own (a railgun pierces).
+      if (panel) {
+        const shown = [...panel.items.map((i) => i.said), ...panel.notes.map((n) => n.said), ...panel.later].join(' | ').toUpperCase();
+        for (const u of units) {
+          if (archFlightsIn(said).has(u)) continue;
+          if (!unitSaid(u).re.test(shown)) unnamed.push(`${t} :: ${u} not in [${shown}]`);
+        }
+      }
     }
     expect(dropped).toEqual([]);
     expect(unasked).toEqual([]);
+    expect(unnamed).toEqual([]);
   }, 600_000);
 });

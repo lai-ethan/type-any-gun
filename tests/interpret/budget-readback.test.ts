@@ -36,11 +36,12 @@ describe('readback: every span of the prompt is accounted for', () => {
     expect(r.readback!.find((s) => s.text === 'and')!.status).toBe('filler');
   });
 
-  it('a made-up word that the reader guessed at is reported as a guess, not as understood', async () => {
+  it('a made-up word is said as made up: it only tints the gun (the owner: no effect, no name)', async () => {
     const r = await read('shotgun that is very glorptastic');
     const s = r.readback!.find((x) => /glorptastic/.test(x.text))!;
-    expect(['guess', 'unknown']).toContain(s.status);
-    expect(s.became).toMatch(/guess|not built/i);
+    expect(s.became).toBe('MADE-UP · COLOUR ONLY');
+    expect(r.recipe.look.name).toBe('Shotgun');
+    expect(r.recipe.rules).toEqual([]);
   });
 
   it('a sound is said as flavour only and costs nothing', async () => {

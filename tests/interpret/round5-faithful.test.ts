@@ -174,14 +174,16 @@ describe('specific misses', () => {
   // Each object: its look key and its one obvious effect (any one of those listed).
   const objects: [string, string, string[]][] = [
     ['anvil', 'anvil', ['push', 'knockDown']], ['sock', 'sock', ['repelAura', 'gasCloud']], ['stapler', 'stapler', ['glue']],
-    ['soda can', 'soda can', ['explode']], ['cactus', 'cactus', ['mark']], ['spaghetti', 'spaghetti', ['slowEnemies']],
-    ['trombone', 'trombone', ['stunDance']], ['lava lamp', 'lava lamp', ['burn']],
+    ['soda can', 'soda can', ['explode']], ['cactus', 'cactus', []], ['spaghetti', 'spaghetti', ['slowEnemies']],
+    // The owner: a thing brings an effect only when it is obvious (a cactus pricks nothing extra, a trombone makes no one dance).
+    ['trombone', 'trombone', []], ['lava lamp', 'lava lamp', ['burn']],
   ];
   for (const [text, thing, effects] of objects) {
-    it(`"${text}": drawn as a ${thing}, with its one obvious effect (${effects.join(' or ')})`, async () => {
+    it(`"${text}": drawn as a ${thing}, with its one obvious effect (${effects.join(' or ') || 'none'})`, async () => {
       const r = await read(text);
       expect(r.projectile.thing).toBe(thing);
-      expect(kinds(r).some((k) => effects.includes(k)), kinds(r).join(',')).toBe(true);
+      if (effects.length === 0) expect(kinds(r).filter((k) => k !== 'push'), kinds(r).join(',')).toEqual([]);
+      else expect(kinds(r).some((k) => effects.includes(k)), kinds(r).join(',')).toBe(true);
       const own = new Set(r.rules.filter((x) => x.of === 'thing').map((x) => x.effect.kind));
       expect(own.size).toBeLessThanOrEqual(2);
       expect(r.emitter.kind).not.toBe('melee');
@@ -336,7 +338,8 @@ describe('the wide sweep: what was found dropped, each as its own prompt', () =>
   it(`${SWEEP.length} strange prompts: every word reads back as something`, async () => {
     const bad: string[] = [];
     for (const t of SWEEP) {
-      for (const s of (await full(t)).readback ?? []) if (s.status === 'unknown') bad.push(`${t}: ${s.text}`);
+      // A word that built nothing says so on its own NOT BUILT row ("pizza cutter frisbee": NOT BUILT · FRISBEE).
+      for (const s of (await full(t)).readback ?? []) if (s.status === 'unknown' && !/^NOT BUILT · /.test(s.became)) bad.push(`${t}: ${s.text}`);
     }
     expect(bad).toEqual([]);
   }, 120_000);

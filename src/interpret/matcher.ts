@@ -14,7 +14,7 @@ import {
 } from '../recipe/schema';
 import { BEAM_LIFE_S } from '../sim/sim';
 import {
-  AIRSTRIKE, AIRSTRIKE_SHELLS, ARCHETYPES, DESPERATE, GLYPHS, GUN_WORDS, LEXICON, ORBIT, THEME_EFFECTS, THEME_GLYPHS, THEME_LOOKS, WALLS, fx,
+  AIRSTRIKE, AIRSTRIKE_SHELLS, ARCHETYPES, DESPERATE, GLYPHS, GUN_WORDS, LEXICON, ORBIT, THEME_GLYPHS, THEME_LOOKS, WALLS, fx,
   type LexiconEntry,
 } from './lexicon';
 import { SYNONYMS, buildIndex, correctTypo, guessFor, readWord, stems } from './ladder';
@@ -459,12 +459,6 @@ async function loadRealWords(): Promise<void> {
   await realWords;
 }
 
-/** A word of the English word list (or a plural, or an un- word of one), or one the knowledge base knows: not made up. */
-function englishWord(w: string): boolean {
-  const forms = [w, w.replace(/s$/, ''), w.replace(/es$/, ''), w.replace(/ies$/, 'y'), w.replace(/^(?:un|re|non|dis)/, '')];
-  return forms.some((x) => x.length >= 3 && (inWordList(x) || realWord(x)));
-}
-
 /** True when the matcher reads `t` as it is: a known word, its plural, a prefix phrase's word, or a stem of one. */
 function knownWord(t: string): boolean {
   if (KNOWN_WORDS.has(t) || isNumber(t) || glyphNoun(t) !== undefined) return true;
@@ -787,6 +781,13 @@ export async function correctSpelling(text: string): Promise<{ text: string; fix
             && [...c].every((ch, i) => ch === w[i] || (/[aeiouy]/.test(ch) && /[aeiouy]/.test(w[i]!))));
       }
     }
+    // A short word with one letter dropped from a word the reader knows ("fsh" → fish): the only such word, same first letter.
+    if (to === undefined && (w.length === 3 || w.length === 4) && !knownWord(w) && !realWord(w) && !inWordList(w)) {
+      const near = TYPO_TARGETS.filter((c) => c.length === w.length + 1 && c[0] === w[0] && [...c].some((_, i) => c.slice(0, i) + c.slice(i + 1) === w));
+      if (near.length === 1) to = near[0];
+    }
+    // "an d": the split "and".
+    if (to === undefined && w === 'd' && words[k - 1]?.[0].toLowerCase() === 'an') to = 'and';
     if (to === undefined || to === w) continue;
     out += text.slice(at, m.index!) + to;
     at = m.index! + typed.length;
@@ -1804,9 +1805,8 @@ async function matchAt(fullText: string, depth: number, previous: Recipe | undef
   const themed = depth === 1 && !previous && !archetype && live.length === 0 && spawns.length === 0
     && shotCount === undefined && verbAt < 0 && content.length > 0 && !toks.some((t) => GUN_WORDS.some((w) => wordMatches(w, t.t, true)));
   const textHash = hash(text.trim().toLowerCase());
-  // A theme of real words ("my homework", "regret") is a look only: nothing typed asked for an effect. Only a
-  // made-up word ("zorp") seeds a mild one.
-  if (themed && content.some((c) => !englishWord(c.tok.t))) rules.push(structuredClone(THEME_EFFECTS[(textHash >>> 19) % THEME_EFFECTS.length]!));
+  // A theme ("my homework", "regret", a made-up "zorp") is a look only: nothing typed asked for an effect.
+
 
   // One rule per trigger and effect; an edit does not re-add what the gun already has.
   const kept = base.rules.filter((_, i) => !removeRuleIndexes.has(i));

@@ -237,7 +237,9 @@ async function capIdeas(text: string, result: InterpretResult, reread: (t: strin
       let first = true;
       readback = readback.map((s) => {
         if (!(s.start < typedCount.end && typedCount.start < s.end) || s.text.trim() === '') return s;
-        const row = first ? { ...s, status: 'applied' as const, became: `${typedCount.n} ${typedCount.noun} · ${overCap.from <= 1 ? `×${cap}` : `SHOTS ${overCap.from} → ${cap}`} NOW · ×${overCap.to} LATER` }
+        // More than the gun can ever fire at once ("10 barrels": 8 at most) says the cap plainly.
+        const most = typedCount.n > overCap.to ? `×${overCap.to} MAX LATER` : `×${overCap.to} LATER`;
+        const row = first ? { ...s, status: 'applied' as const, became: `${typedCount.n} ${typedCount.noun} · ${overCap.from <= 1 ? `×${cap}` : `SHOTS ${overCap.from} → ${cap}`} NOW · ${most}` }
           : { ...s, status: 'merged' as const, became: `PART OF "${typedCount.n} ${typedCount.noun}"` };
         first = false;
         return row;

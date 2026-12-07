@@ -48,12 +48,36 @@ function swapped(a: string, b: string): boolean {
   return d.length === 2 && d[1] === d[0]! + 1 && a[d[0]!] === b[d[1]!] && a[d[1]!] === b[d[0]!];
 }
 
+/** Joining words: a short unknown word one letter off one of these is that word misspelt ("wth", "tht", "adn"), never a made-up word. */
+const FUNCTION_WORDS = ('with that the and then than this from into when what have your also just like make some for but its has was '
+  + 'are can will who very much only all any out off our they them their there here were been more most each such even ever').split(' ');
+
+/** One insertion, deletion, substitution or swap apart. */
+function oneOff(a: string, b: string): boolean {
+  if (a === b || Math.abs(a.length - b.length) > 1) return false;
+  if (a.length === b.length) {
+    const d: number[] = [];
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) d.push(i);
+    return d.length === 1 || swapped(a, b);
+  }
+  const [s, l] = a.length < b.length ? [a, b] : [b, a];
+  for (let i = 0; i < l.length; i++) if (l.slice(0, i) + l.slice(i + 1) === s) return true;
+  return false;
+}
+
 /** The everyday word a short typo stands for, or undefined. `known` says the reader knows a word as it is. */
 export function shortTypo(w: string, known: (w: string) => boolean): string | undefined {
   if (Object.hasOwn(FIXES, w)) return FIXES[w];
   if (w.length < 3 || w.length > 6 || known(w)) return undefined;
   for (const c of SHORT_WORDS) if (swapped(w, c)) return c;
   if (w.endsWith('z') && SHORT_WORDS.has(`${w.slice(0, -1)}s`)) return `${w.slice(0, -1)}s`;
+  // A short word one letter off a joining word ("wth" → with, "tht" → that): filler, never a guess.
+  if (w.length <= 4) {
+    const near = FUNCTION_WORDS.filter((c) => c.length >= 3 && oneOff(w, c) && (w.length > 3 || c.length >= 3));
+    // Prefer the one with the same first letter, then the one with the same length plus one ("wth" → with).
+    const best = near.find((c) => c[0] === w[0] && c.length === w.length + 1) ?? near.find((c) => c[0] === w[0]) ?? (near.length === 1 ? near[0] : undefined);
+    if (best) return best;
+  }
   return undefined;
 }
 
@@ -157,9 +181,11 @@ const GIANT_GUN_RE = /\b(giant|gigantic|colossal|enormous|massive|humongous|tita
 /** Any gun named. */
 const GUN_NAMED_RE = /\b(?:pistol|revolver|rifle|shotgun|smg|sniper|minigun|cannon|launcher|bazooka|crossbow|bow|blaster|railgun|gun|uzi|magnum|laser|flamethrower|sword)s?\b/i;
 
-const NUMBER_WORD: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, ten: 10, twelve: 12, another: 1, an: 1 };
+const NUMBER_WORD: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, twelve: 12, twenty: 20, another: 1, an: 1 };
+/** "giant" anywhere is a size (a bigger gun, bigger shots), never a creature. */
+const GIANT_ANY_RE = /\b(giant|gigantic|colossal|humongous|mammoth)\b(?!\s*-)/gi;
 const DOUBLE_OTHER = /\b(?:double|twin)[\s-]+barrel(?:l?ed)?[\s-]+(revolvers?|pistols?|rifles?|smgs?|snipers?|sniper\s+rifles?|minigun|cannons?|launchers?|rocket\s+launchers?|crossbows?|blasters?|guns?|uzis?|carbines?)\b/gi;
-const BARRELS_RE =/\b(\d|one|two|three|four|five|six|seven|eight|another)\s+(?:more\s+|extra\s+|additional\s+)?barrels?\b/gi;
+const BARRELS_RE =/\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten|twelve|twenty|another)\s+(?:more\s+|extra\s+|additional\s+)?barrels?\b/gi;
 
 /** "kicks like a mule" kept the gun gun-shaped: "kick" here is the gun's kick, not a melee kick. */
 
@@ -275,6 +301,17 @@ export function readIntent(text0: string, known: (w: string) => boolean = () => 
     notes.push({ words: [w.toLowerCase()], note: 'read as huge', kind: 'read' });
     return 'huge ';
   });
+  t = t.replace(GIANT_ANY_RE, (_m, w: string) => {
+    notes.push({ words: [w.toLowerCase()], note: 'read as huge', kind: 'read' });
+    return 'huge';
+  });
+  // "a gun that shots fish": "shots" after a joining word is the verb, misspelt.
+  t = t.replace(/\b(that|which|it|and)\s+shots\b/g, (_m, w: string) => {
+    notes.push({ words: ['shots'], note: 'read as "shoots" (a typo)', kind: 'read' });
+    return `${w} shoots`;
+  });
+  // "never ever reloads": the second word only stresses the first.
+  t = t.replace(/\bnever\s+(?:ever\s+)+/g, 'never ');
   // "gold plated": a finish, the colour of it.
   t = t.replace(/\b(gold|golden|silver|chrome|copper|bronze|nickel|platinum)[\s-]+plated\b/gi, (_m, metal: string) => {
     notes.push({ words: ['plated'], note: 'flavour only: "plated"', kind: 'flavour' });
@@ -288,6 +325,13 @@ export function readIntent(text0: string, known: (w: string) => boolean = () => 
   // "two shotguns that shoot lasers": a gun's shots that look like laser bolts, not a gun of laser guns.
   if (/\b(?:pistol|revolver|rifle|shotgun|smg|sniper|minigun|cannon|crossbow|bow|blaster|uzi|magnum|akimbo)s?\b/.test(t)) {
     t = t.replace(/(?:\b(?:that|which)\s+)?\b(?:shoots?|fires?|shooting|firing)\s+((?:laser|lazer)s)\b/g, (_m, l: string) => {
+      notes.push({ words: [l], note: 'read as laser bolts', kind: 'read' });
+      return ' with laser bullets ';
+    });
+  }
+  // "a sniper with a laser": on a gun that is no laser, the laser is the look of its shots (laser bolts).
+  if (/\b(?:pistol|revolver|rifle|shotgun|smg|sniper|minigun|cannon|crossbow|bow|blaster|uzi|magnum|akimbo|launcher|gatling)s?\b/.test(t)) {
+    t = t.replace(/\b(?:with|and|plus|that\s+has|has)\s+(?:an?\s+|some\s+)?((?:laser|lazer)s?)\b(?!\s+(?:sights?|scopes?|pointers?|dots?|bullets?|beams?|rounds?|bolts?|shots?|guns?|rifles?|pistols?))/g, (_m, l: string) => {
       notes.push({ words: [l], note: 'read as laser bolts', kind: 'read' });
       return ' with laser bullets ';
     });

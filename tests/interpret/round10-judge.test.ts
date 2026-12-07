@@ -44,7 +44,7 @@ describe('1. the head noun wins; no word is dropped silently', () => {
     const { shown, r } = await start('no recoil silent pistol');
     expect(r.look.silent).toBe(1);
     expect(shown).toContain('NO RECOIL · STEADY');
-    expect(shown).toContain('SILENT · QUIET SHOT');
+    expect(shown).toContain('SILENT · QUIET SHOT · NO MUZZLE BANG');
   });
 
   it('"totally" and "giant" are not guesses; giant is a size', async () => {

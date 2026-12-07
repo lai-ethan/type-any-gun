@@ -202,7 +202,7 @@ export function shapedAs(text: string): { thing: string; object: string; rest: s
 }
 
 /** How many barrels the words ask for, from `have` (the gun's barrels before): undefined when they do not say. */
-export function barrelsOf(text: string, have: number): { barrels: number; added: number } | undefined {
+export function barrelsOf(text: string, have: number): { barrels: number; added: number; asked?: number } | undefined {
   const t = text.toLowerCase();
   if (LESS_BARRELS.test(t)) return { barrels: Math.max(1, have - 1), added: 0 };
   let added = 0, said = false;
@@ -216,7 +216,7 @@ export function barrelsOf(text: string, have: number): { barrels: number; added:
   if (said) return { barrels: Math.min(8, have + added), added };
   for (const m of rest.matchAll(SET_BARRELS)) {
     const n = num(m[1]);
-    if (n !== undefined) return { barrels: Math.max(1, Math.min(8, n)), added: Math.max(0, n - have) };
+    if (n !== undefined) return { barrels: Math.max(1, Math.min(8, n)), added: Math.max(0, n - have), asked: n };
   }
   return undefined;
 }
@@ -254,6 +254,7 @@ export function withFrame(typed: string, read: string, previous: Recipe | undefi
   const have = barrels ?? (frame ? FRAME_BARRELS[frame] : prev ? Math.max(1, Math.min(8, prev.emitter.count)) : 1);
   const b = barrelsOf(t, frame === 'double' && named === 'double' && !prev ? 1 : have);
   let shots: number | undefined;
+  const asked = b?.asked;
   if (b) {
     barrels = b.barrels;
     if (prev && b.added > 0) shots = Math.max(1, prev.emitter.count) + b.added;
@@ -283,7 +284,7 @@ export function withFrame(typed: string, read: string, previous: Recipe | undefi
   if (paint) look.paint = paint;
   // A new weapon named in an edit starts with its own barrels: the old count leaves the name ("Quad Revolver" → "Double Barrel Shotgun").
   if (prev && named && named !== pl.frame) {
-    look.name = look.name.replace(/\b(?:Twin|Triple|Quad|Penta|Hexa|Septa|Octo)\s+/g, '').trim() || look.name;
+    look.name = look.name.replace(/\b(?:Twin|Triple|Quad|Penta|Hexa|Septa|Octo|\d+-Barrel)\s+/g, '').trim() || look.name;
     // "make it a crossbow" on the "Burning Arrows Bow": the gun is named for what was typed, not the old words.
     const what = typed.toLowerCase().replace(/^\s*(?:please\s+)?(?:now\s+)?(?:make|turn|change)\s+(?:it|the\s+gun)\s+(?:into\s+)?(?:an?\s+)?/, '').trim();
     const head = what.split(/\s+/).pop() ?? '';
@@ -313,9 +314,10 @@ export function withFrame(typed: string, read: string, previous: Recipe | undefi
     const n = Math.min(8, shots);
     out.emitter = { ...recipe.emitter, count: n, spreadDeg: Math.max(recipe.emitter.spreadDeg, 3 + 2 * n) };
     // The name says the count built ("Quad Sniper", not a stale "Twin Sniper").
-    const word = COUNT_NAMES[n];
+    // More barrels than are drawn ("10 barrels") keep the typed number in the name, not the drawn count's word.
+    const word = asked !== undefined && asked > 8 ? `${asked}-Barrel` : COUNT_NAMES[n];
     if (word) {
-      const name = look.name.replace(/\b(?:Twin|Triple|Quad|Penta|Hexa|Septa|Octo|Multi|Double)\s+/g, '');
+      const name = look.name.replace(/\b(?:Twin|Triple|Quad|Penta|Hexa|Septa|Octo|Multi|Double|\d+-Barrel)\s+/g, '');
       look.name = `${word} ${name}`.slice(0, 40).trim();
     }
   }

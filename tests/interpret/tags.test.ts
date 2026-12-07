@@ -276,7 +276,7 @@ describe('mergeTags', () => {
 
   it('the tags name is used only when the gun still has the matcher\'s default name', async () => {
     const base = await matchDetailed('fires a zorp');
-    expect(base.defaultName).toBe('Zorp Blaster');
+    expect(base.defaultName).toBe('Gun');
     const renamed = { ...base, recipe: normalize({ ...base.recipe, look: { ...base.recipe.look, name: 'My Gun' } }) };
     expect(mergeTags(renamed, tags({ name: 'Bubble Trouble' })).look.name).toBe('My Gun');
     const unknown: MatchDetail = { recipe: base.recipe, archetypeFound: false, coverage: 0, unreadWords: [], readNotes: [] };

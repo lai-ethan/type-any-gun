@@ -15,6 +15,7 @@ import { statDiff, type Budget, type BudgetItem, type BudgetKind } from '../bala
 import { lostFlights, payLine, roomLeft, shownLabels, withDps, type RoomLeft } from './gundiff';
 import type { ReadSpan, ReadStatus } from '../interpret/readback';
 import { powerfulIdeas } from '../interpret/startcap';
+import { unitSaid, unitsOf } from '../interpret/trace';
 
 // ---------------------------------------------------------------- kill feed
 
@@ -423,12 +424,99 @@ export function terseResult(became: string): string {
 }
 
 /** A row's few words, keeping a capped count's "7 BARRELS · ×3 NOW · ×7 LATER" whole (the rest comes as a pick). */
-function laterSaid(became: string): string {
+function laterSaid(became: string, r?: Recipe | null, words = ''): string {
   const up = became.toUpperCase();
-  const capped = /((?:\d+ [A-Z]+ · )?(?:×\d+|SHOTS \d+ → \d+) NOW) · (×\d+|MORE) LATER/.exec(up);
-  if (!capped) return terseResult(became);
+  const capped = /((?:\d+ [A-Z]+ · )?(?:×\d+|SHOTS \d+ → \d+) NOW) · (×\d+(?: MAX)?|MORE) LATER/.exec(up);
+  if (!capped) return didSaid(became, r, words);
   const head = /^\d+ [A-Z]+ · /.test(capped[1]!) ? capped[1]! : capped[1]!.replace(/^SHOTS \d+ → (\d+) NOW$/, '×$1 NOW');
   return `${head} · ${capped[2]} LATER`;
+}
+
+/** How long a status lasts, said after its name ("BURN 3 S"), for the effects whose time is what they are. */
+const TIMED = new Set(['burn', 'freeze', 'poison', 'slowEnemies', 'stunDance', 'fear', 'charm', 'blind', 'glue', 'shrink', 'polymorph', 'zone', 'gasCloud', 'puddle', 'critter']);
+/** Finishes a metal is drawn in: "GOLD · GOLD FINISH". */
+const METALS = /^(?:GOLD|GOLDEN|SILVER|CHROME|BRONZE|COPPER|BRASS|STEEL|IRON|PLATINUM|NICKEL)$/;
+const SAID_MAX = 34;
+
+/**
+ * What a row's words did, in a few caps fragments with their numbers ("FIRES TOASTER · BURN 3 S", "GOLD FINISH",
+ * "GUN ×1.5 · BIGGER SHOTS", "REFILLS ITSELF · MAG 200"): the readback's fragments, each said as what it is,
+ * the gun `r` giving the numbers. At most three fragments and about 34 letters.
+ */
+export function didSaid(became: string, r?: Recipe | null, words = ''): string {
+  const n = r ? normalize(r) : null;
+  const W = words.toUpperCase().replace(/\s+/g, ' ').trim();
+  const raw = became.toUpperCase().replace(/ \(GUESS\)$/, '').split(' · ').map((f) => f.trim()).filter(Boolean);
+  const out: string[] = [];
+  const stats: string[] = [];
+  const push = (f: string) => { if (f !== '' && !out.includes(f) && f !== 'STRAIGHT') out.push(f); };
+  for (let i = 0; i < raw.length; i++) {
+    let f = raw[i]!;
+    if (f === 'BASE GUN' && raw.length > 1) continue;
+    if (/^READ AS\b/.test(f) || f === 'THE GUN ITSELF') continue;
+    if (/^SAYS WHAT IT FIRES$/.test(f)) continue;
+    const stat = /^(.*?)\s+(\S+(?:\s?[A-Z%/]+)?)\s+→\s+(.+)$/.exec(f);
+    if (stat && !/^SHOTS$/.test(stat[1]!)) { stats.push(`${stat[1]} ${stat[3]}`.replace(/(\d)S$/, '$1 S')); continue; }
+    if (f === 'QUIET SHOT') { push('QUIET SHOT'); push('NO MUZZLE BANG'); continue; }
+    const shot = /^(.+) SHOT$/.exec(f);
+    if (shot) { push(shot[1] === 'SHOT' ? 'NEW SHOT' : `FIRES ${shot[1]}`); continue; }
+    if (f === 'COLOUR' || f === `${W} LOOK` && /^[A-Z]+$/.test(W) && METALS.test(W)) { push(METALS.test(W) ? `${W} FINISH` : W ? `${W} PAINT` : 'COLOUR'); continue; }
+    if (f === 'AMMO REFILL' && n && n.rules.some((x) => x.effect.kind === 'ammoRefill' && x.trigger === 'always')) { push('NEVER RELOADS'); continue; }
+    if (f === 'DRAWN BIGGER' && n?.look.scale) { push(`GUN ×${Math.round(n.look.scale * 10) / 10}`); continue; }
+    // An effect with a time: "BURN 3 S".
+    if (n) {
+      const rule = n.rules.find((x) => String(x.effect.kind).replace(/[A-Z]/g, (c) => ` ${c}`).toUpperCase() === f.replace(/ (?:ON|WHEN|EVERY|WHERE|AT|IN|WHILE|STANDING|WHEN) .*$/, ''));
+      if (rule && TIMED.has(rule.effect.kind) && rule.effect.durationS && !/\d/.test(f)) { push(`${f} ${Math.round(rule.effect.durationS * 10) / 10} S`); continue; }
+    }
+    push(f);
+  }
+  // A short line; the first always stays, and so does every effect the gun has (a row names what it does).
+  // What it does comes before its numbers.
+  const must = n ? unitsOf(n).map((u) => unitSaid(u).re) : [];
+  const needed = (f: string) => must.some((re) => re.test(f));
+  const keep: string[] = [];
+  for (const f of [...out, ...stats]) {
+    if (keep.length > 0 && !needed(f) && (keep.length >= 3 || [...keep, f].join(' · ').length > SAID_MAX)) continue;
+    keep.push(f);
+  }
+  return keep.join(' · ') || terseResult(became);
+}
+
+/** Words of a likeness note that say nothing of their own ("feel like a ... used by ..."). */
+const NOTE_STOP = /^(?:feel|feels|like|a|an|the|used|by|on|only|but|when|it|to|i|want|of|some|that)$/i;
+
+/**
+ * The NOT BUILT line: every phrase that built nothing (not understood, flavour only, a condition the game cannot
+ * know, a made-up word past the first), each said once in a few words, folded into one line ("RAINY TUESDAYS ·
+ * MEDIEVAL SIEGE WEAPON · BLORP"), at most `max` letters with "+N MORE" for the rest.
+ */
+export function notBuiltLine(spans: readonly ReadSpan[], max = 64): string[] {
+  const phrases: string[] = [];
+  let last: { became: string; end: number } | undefined;
+  for (const s of [...spans].sort((a, b) => a.start - b.start)) {
+    const dropped = s.status === 'unknown' || (s.status === 'merged' && /^(?:FLAVOUR ONLY|NOT BUILT)\b/i.test(s.became));
+    if (!dropped) { if (s.status !== 'filler') last = undefined; continue; }
+    const words = s.text.trim().split(/\s+/).filter((w) => !NOTE_STOP.test(w)).join(' ');
+    if (words === '') continue;
+    // The next span of the same note is the same phrase ("rainy" + "Tuesdays").
+    if (last && last.became === s.became && phrases.length > 0) {
+      const prev = phrases[phrases.length - 1]!;
+      if (prev.split(' ').length < 4) phrases[phrases.length - 1] = `${prev} ${words}`;
+      last.end = s.end;
+      continue;
+    }
+    phrases.push(words);
+    last = { became: s.became, end: s.end };
+  }
+  const out: string[] = [];
+  let len = 0;
+  for (let i = 0; i < phrases.length; i++) {
+    const p = phrases[i]!;
+    if (out.length > 0 && len + p.length + 3 > max) { out.push(`+${phrases.length - i} MORE`); break; }
+    out.push(p);
+    len += p.length + 3;
+  }
+  return out;
 }
 
 /** A stat span whose ask the fitted gun does not show. */
@@ -523,14 +611,14 @@ export function budgetPanel(result: { readback?: readonly ReadSpan[]; budget?: B
       words: it.base ? (/\(base\)$/.test(it.words) ? it.words : `${it.words} (base)`) : guess ? `${it.words} → ${became.replace(/ \(guess\)$/i, '')} (guess)` : capped.has(it.words) ? `${it.words} (capped)` : it.words,
       cost: signed(c), share: b.total > 0 ? Math.min(1, Math.abs(c) / b.total) : 0,
       kind: it.base ? 'damage' as BudgetKind : it.kind, became, base: it.base === true, ...(guess ? { guess: true } : {}),
-      said: laterSaid(became),
+      said: laterSaid(became, after, it.base ? '' : it.words),
     };
   });
   return {
     total: b.total, spent: b.spent, tuning: Math.max(0, Math.round(opts.tuning ?? 0)), segments,
     items: rows,
     sentence,
-    unknown: spans.filter((s) => s.status === 'unknown' && !quietSaid(s.became)).map((s) => s.text),
+    unknown: notBuiltLine(spans),
     later: [...new Set(spans.filter((s) => /^later\b/i.test(s.became)).map((s) => s.became.toUpperCase()))],
     notes: ideaNotes(spans, sentence, after ?? null),
     diff,
@@ -552,7 +640,9 @@ function ideaNotes(spans: readonly ReadSpan[], sentence: BudgetPanel['sentence']
   for (const idea of powerfulIdeas(normalize(after), spans)) {
     if (idea.rows.some((r) => priced.has(r.text.toLowerCase()) || /^LATER\b/i.test(r.became))) continue;
     const row = idea.rows[0]!;
-    add(idea.rows.map((r) => r.text).join(' '), laterSaid(row.became));
+    const words = idea.rows.map((r) => r.text).join(' ');
+    const did = laterSaid(row.became, after, words);
+    add(words, did.startsWith(words.toUpperCase()) ? did : `${words.toUpperCase()} · ${did}`);
   }
   // Every other word that built something free ("silent", "no recoil", "giant"): said with what it did.
   for (const s of spans) {
@@ -561,15 +651,15 @@ function ideaNotes(spans: readonly ReadSpan[], sentence: BudgetPanel['sentence']
     // The same idea said by another row already shown ("fires" beside "5 shots", "cats" beside a held "5 cats").
     if (/\bLATER\b/i.test(s.became) || spans.some((o) => o !== s && (o.became === s.became || /^LATER\b/i.test(o.became)) && (priced.has(o.text.toLowerCase()) || /^LATER\b/i.test(o.became))
       && (o.became === s.became || Math.abs(o.start - s.end) <= 1 || Math.abs(s.start - o.end) <= 1))) continue;
-    add(s.text, freeSaid(s.text, s.became));
+    add(s.text, freeSaid(s.text, s.became, after));
   }
   return out;
 }
 
 /** A free word's note: its words and what it did, in a few caps ("SILENT · QUIET SHOT", "NO RECOIL · STEADY"). */
-export function freeSaid(words: string, became: string): string {
+export function freeSaid(words: string, became: string, r?: Recipe | null): string {
   const up = became.toUpperCase().replace(/ \(GUESS\)$/, '');
-  const did = /^RECOIL [\d.]+ → 0$/.test(up) || /^RECOIL .* → 0\b/.test(up) ? 'STEADY' : terseResult(up);
+  const did = /^RECOIL [\d.]+ → 0$/.test(up) || /^RECOIL .* → 0\b/.test(up) ? 'STEADY' : didSaid(up, r, words);
   const w = words.toUpperCase().replace(/\s+/g, ' ').trim();
   return did === '' || did === w ? w : `${w} · ${did}`;
 }

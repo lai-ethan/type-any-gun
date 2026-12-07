@@ -121,9 +121,8 @@ describe('interpret', () => {
     expect(calls).toHaveLength(1);
     expect(res.via).toBe('matcher');
     expect(res.modelMs).not.toBeNull();
-    // The matcher's gun, its guess said in the description ("(guess from ...)", index.ts markGuesses).
-    expect(res.recipe.guess).toBeDefined();
-    expect(res.recipe.description).toMatch(/^\(guess from /);
+    // The matcher's gun; its made-up word is said as made up on its row (it only tints the gun).
+    expect(res.readback?.find((s) => s.text === 'glorp')?.became).toBe('MADE-UP · COLOUR ONLY');
     expect({ ...res.recipe, guess: undefined, description: '' }).toEqual({ ...finish(await matchRecipe(ODD)), guess: undefined, description: '' });
   });
 

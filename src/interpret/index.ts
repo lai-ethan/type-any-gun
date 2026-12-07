@@ -226,10 +226,15 @@ function sayUnits(o: Outcome, previous: Recipe | undefined): Outcome {
     if (readback.some((x) => re.test(x.became.toUpperCase()))) continue;
     if (had.has(u) && previous) continue;
     const words = wordsOf(u);
-    const row = readback.find((x) => built(x) && words?.test(x.text)) ?? readback.find((x) => built(x) && !/^(?:NOT BUILT|FLAVOUR)/.test(x.became));
+    let row = readback.find((x) => built(x) && words?.test(x.text)) ?? readback.find((x) => built(x) && !/^(?:NOT BUILT|FLAVOUR)/.test(x.became));
+    // Nothing built it on its own row ("a fridge that freezes": the fridge read as ice): the words that ask for it say it.
+    if (!row) {
+      row = readback.find((x) => x.status === 'merged' && words?.test(x.text) && !/^(?:NOT BUILT|FLAVOUR|LATER)/i.test(x.became));
+      if (row) { row.status = 'applied'; row.became = ''; }
+    }
     if (!row) continue;
     const guess = / \(guess\)$/.test(row.became);
-    row.became = `${row.became.replace(/ \(guess\)$/, '')} · ${say}${guess ? ' (guess)' : ''}`;
+    row.became = row.became === '' ? say : `${row.became.replace(/ \(guess\)$/, '')} · ${say}${guess ? ' (guess)' : ''}`;
     changed = true;
   }
   return changed ? { ...o, readback } : o;
@@ -237,7 +242,8 @@ function sayUnits(o: Outcome, previous: Recipe | undefined): Outcome {
 
 /** "laser bullets" on a gun that is no laser: the row says it is the look of the shots, nothing more. */
 function sayLaser(o: Outcome, text: string): Outcome {
-  if (!o.readback || !(LASER_SHOTS.test(text) || /\b(?:shoots?|fires?|shooting|firing)\s+(?:laser|lazer)s\b/i.test(text)) || o.recipe.emitter.kind === 'beam' || o.recipe.projectile.shape !== 'shard') return o;
+  const withLaser = /\b(?:with|and|plus|has)\s+(?:an?\s+|some\s+)?(?:laser|lazer)s?\b(?!\s+(?:sights?|scopes?|pointers?|dots?|guns?|rifles?|pistols?))/i;
+  if (!o.readback || !(LASER_SHOTS.test(text) || withLaser.test(text) || /\b(?:shoots?|fires?|shooting|firing)\s+(?:laser|lazer)s\b/i.test(text)) || o.recipe.emitter.kind === 'beam' || o.recipe.projectile.shape !== 'shard') return o;
   const readback = o.readback.map((x) => (/^(?:laser|lazer|lasor|lazor)s?(?:[\s-]+(?:bullets?|rounds?|shots?|bolts?|ammo|beams?|blasts?|shells?|pellets?|slugs?))?$/i.test(x.text.trim())
     ? { ...x, status: 'applied' as const, became: 'LASER-BOLT LOOK · LOOK ONLY' } : x));
   return { ...o, readback };

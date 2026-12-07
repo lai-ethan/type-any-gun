@@ -241,18 +241,24 @@ describe('B11 made-up words', () => {
   const MADE_UP = ['blorp', 'zindle', 'quaxor', 'flimbo', 'snarfle', 'grubnik', 'wozzle', 'vexmo', 'skronk', 'yabbit', 'murfle', 'glimbo',
     'frizzop', 'brontle', 'quibbo', 'zorpin', 'splonk', 'nimbex', 'klarf', 'thwizzle', 'droobly', 'fennix', 'squanch', 'blivet', 'yonk',
     'plorkus', 'gribble', 'snozzle', 'vorpix', 'twindle'];
-  it('30 made-up words: an honest note each, and at least 20 different guns', async () => {
+  it('30 made-up words: an honest note each; each builds the plain gun, never named for it, no effect, in at least 20 tints', async () => {
     expect(MADE_UP).toHaveLength(30);
-    const tuples = new Set<string>();
+    const tints = new Set<string>();
     let honest = 0;
     for (const w of MADE_UP) {
       const res = await read(w);
       const r = res.recipe;
-      if (res.readNotes.some((n) => n.includes(`'${w}' is new to me`))) honest++;
-      tuples.add(`${r.emitter.kind}|${r.projectile.flight.join('+')}|${r.rules[0]?.effect.kind ?? '-'}|${(r.projectile.model ?? r.projectile.shape).split('.')[0]}`);
+      if (!res.readNotes.some((n) => n.includes(`'${w}' is made up`))) continue; // read as a real word after all ("gribble")
+      honest++;
+      // The owner: a made-up word never replaces the gun or its name and never adds an effect.
+      expect(r.look.name.toLowerCase(), w).not.toContain(w);
+      expect(r.rules, w).toEqual([]);
+      expect(r.emitter.kind, w).toBe('single');
+      expect(r.projectile.flight, w).toEqual(['straight']);
+      tints.add(r.look.primary);
     }
     expect(honest).toBeGreaterThanOrEqual(25);
-    expect(tuples.size).toBeGreaterThanOrEqual(20);
+    expect(tints.size).toBeGreaterThanOrEqual(20);
   });
 });
 

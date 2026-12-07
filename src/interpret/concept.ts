@@ -18,7 +18,7 @@
 
 import { LIMITS, STARTER, normalize, type Flight, type Recipe, type Rule } from '../recipe/schema';
 import { lookup } from './concepts/knowledge';
-import { seededGun, seededModel } from './seeded';
+import { seededColours, seededModel } from './seeded';
 import { encodeModel } from '../recipe/model';
 import { applyEdit } from '../recipe/edit';
 import { describe } from '../recipe/describe';
@@ -175,7 +175,7 @@ function residual(text: string, drop: Set<string>): string {
 }
 
 /** True when nothing but filler is left for the matcher. */
-const blank = (s: string) => !/[\p{L}\p{N}]/u.test(s.replace(/\b(a|an|the|of|my|with|that|which|it|its|and|gun|thing)\b/g, ''));
+const blank = (s: string) => !/[\p{L}\p{N}]/u.test(s.replace(/\b(a|an|the|of|my|with|that|which|it|its|and|gun|thing|look|looks|style|skin|vibe|theme|fires|shoots|shoot|launches|throws|lobs|spits)\b/g, ''));
 
 /** The payload's model descriptor (recipe/model.ts), or undefined when nothing flies. */
 function modelOf(u: Understanding): string | undefined {
@@ -318,7 +318,7 @@ export async function mergeConcept(text: string, opts: MatchOptions, plain: Matc
     if (sig) return sig;
   }
   const made = opts.previous ? [] : madeUpWords(withoutRename(text), plain);
-  if (made.length > 0) return seeded(text, opts, plain, match, made[0]!);
+  if (made.length > 0) return seeded(text, opts, plain, match, made);
   if (!opts.previous) {
     const spoken = spokenFor(text, plain);
     if (spoken) return spoken;
@@ -407,40 +407,25 @@ function understandsAsPart(w: string): boolean {
   return Boolean(p.props.material || p.props.element || p.props.traits.length > 0 || p.props.surface.length > 0);
 }
 
-/** Kind nouns for a seeded gun's name. */
-const SEEDED_NOUN: Record<string, string> = {
-  single: 'Blaster', spread: 'Scattergun', burst: 'Burster', thrown: 'Lobber', stream: 'Hose', charge: 'Cannon', beam: 'Ray', melee: 'Blade',
-};
-
 /**
- * A made-up word seeds a weapon of its own (seeded.ts): the rest of the text is read as usual, then the
- * word's delivery (unless a weapon noun or a firing word set one), flight, effect and look go on top.
+ * A made-up word (the owner: it never replaces the gun or its name and never adds an effect): the rest of the
+ * text is read as usual (a plain gun when nothing is left) and the first made-up word only tints it, from the
+ * word's hash, unless a colour was typed. Every made-up word is said on its row ("XYZZY · MADE-UP · COLOUR ONLY").
  */
-async function seeded(text: string, opts: MatchOptions, plain: MatchDetail, match: MatchFn, word: string): Promise<MatchDetail> {
-  const s = seededGun(word);
-  const restText = residual(text, new Set([word]));
+async function seeded(text: string, opts: MatchOptions, plain: MatchDetail, match: MatchFn, made: readonly string[]): Promise<MatchDetail> {
+  const word = made[0]!;
+  const restText = residual(text, new Set(made));
   const base = blank(restText) ? null : await match(restText, { ...opts, guess: false });
-  const r0 = base?.recipe ?? normalize(STARTER);
-  const keep = base !== null && (base.archetypeFound || base.kindWord === true);
-  const flight = new Set<Flight>(r0.projectile.flight);
-  if (s.flight !== 'straight') { flight.add(s.flight); flight.delete('straight'); }
-  const kind = keep ? r0.emitter.kind : s.emitter.kind!;
-  const head = keep ? (base!.defaultName ?? r0.look.name).split(' ').slice(-1)[0]! : SEEDED_NOUN[kind] ?? 'Blaster';
-  const cap = (w: string) => w.charAt(0).toUpperCase() + w.slice(1);
-  let recipe = normalize({
-    ...r0,
-    emitter: keep ? r0.emitter : { ...r0.emitter, ...s.emitter },
-    projectile: { ...r0.projectile, ...(keep ? {} : s.projectile), shape: 'sphere', glyph: '', model: s.model, flight: [...flight] },
-    rules: [...r0.rules, ...s.rules].slice(-LIMITS.maxRules),
-    look: { ...r0.look, primary: s.colours[0], secondary: s.colours[1], name: `${cap(word)} ${head}` },
-  });
-  recipe = applyEdit(recipe, {});
-  const note = `'${word}' is new to me: made it ${keep ? `fire ${s.shotSummary}` : `a gun that ${s.summary}`}`;
+  const r0 = base?.recipe ?? (await match('gun', { ...opts, guess: false })).recipe;
+  const [primary, secondary] = seededColours(word);
+  const tint = !(base?.colourWord ?? false);
+  const recipe = normalize({ ...r0, look: { ...r0.look, ...(tint ? { primary, secondary } : {}) } });
+  recipe.description = describe(recipe);
+  const notes = made.map((w, i) => `'${w}' is made up: ${i === 0 && tint ? 'colour only' : 'not built'}`);
   return {
-    // The seeded delivery is a guess: a model's tags may still say how it fires (kindWord only for typed firing words).
-    ...(base ?? plain), recipe, archetypeFound: base?.archetypeFound ?? false, kindWord: keep, themed: undefined, readParts: true,
-    coverage: plain.coverage, colourWord: base?.colourWord ?? false, ...(keep ? {} : { seeded: word }), unreadWords: [], defaultName: recipe.look.name,
-    readNotes: dedupe([note, ...(base?.readNotes ?? [])]),
+    ...(base ?? plain), recipe, archetypeFound: base?.archetypeFound ?? false, kindWord: base?.kindWord ?? false, themed: undefined, readParts: true,
+    coverage: plain.coverage, colourWord: base?.colourWord ?? false, unreadWords: [], defaultName: recipe.look.name,
+    readNotes: dedupe([...notes, ...(base?.readNotes ?? [])]),
   };
 }
 
@@ -593,7 +578,7 @@ async function mergeInner(text: string, opts: MatchOptions, plain: MatchDetail, 
   // made up ("stepping" → steppe) is no reading at all.
   const mainP = u.payloads[0];
   const themeLead = !opts.previous && plain.themed === true && !plain.archetypeFound
-    && (mainP ? (TRUSTED.has(mainP.how) || (mainP.how === 'guess' && tokenize(cut).filter((t) => t !== BREAK).length <= 2))
+    && (mainP ? TRUSTED.has(mainP.how)
       && !splitWords(mainP.words.noun).some((w) => Object.hasOwn(THEME_GLYPHS, w)) : u.deliveryFrom === 'verb' || u.deliveryFrom === 'head');
   if (themeLead) for (const p of u.payloads) for (const w of splitWords(p.words.noun)) owned.tokens.add(w);
   if (!owned.any && !body && !trap && !themeLead) {

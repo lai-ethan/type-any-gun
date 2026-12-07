@@ -285,15 +285,12 @@ export function compose(input: ComposeInput): Composed {
   if ((surf('sharp') || props.shape === 'blade') && !melee && delivery !== 'beam') addFlight('piercing', surf('sharp') ? 'surface:sharp' : 'shape:blade', 'cuts through enemies');
   if (melee && surf('sharp')) { damage *= 1.15; note('stat:damage', 'surface:sharp', 'a sharp edge cuts deep'); }
   else if (melee && hardishEarly(props) && delivery === 'swing') addRule({ trigger: 'onHit', kinds: ['push'], power: 0.35, radius: 1.5, prio: 5, from: `material:${props.material ?? 'hard'}`, note: 'a blunt clonk that knocks them back' });
-  if (surf('spiky')) addRule({ trigger: 'onHit', kinds: ['mark'], power: 0.4, prio: 6, from: 'surface:spiky', note: 'spikes leave wounds that take extra damage' });
   // Only a thing made to break (glass, ice, crystal) shatters by nature; a brittle taco is just a taco.
   if (surf('brittle') && !gas && !fluid && (mat('glass') || mat('ice') || mat('crystal'))) addRule({ trigger: 'onHit', kinds: ['shatter', 'split'], power: 0.4, count: 4, prio: 6, from: 'surface:brittle', note: 'shatters into shards' });
   if (surf('sticky') && !melee) addRule({ trigger: 'onHit', kinds: ['glue', 'slowEnemies'], power: 0.4, radius: 1.5, durationS: 3, prio: 7, from: 'surface:sticky', note: 'sticks to them and gums them up' });
   if (surf('slippery') && !hardish && !gas && !tMain('alive')) {
     addRule({ trigger: 'onExpire', kinds: ['puddle', 'slowEnemies'], power: 0.5, radius: 2.5, durationS: 4, ...fuel, prio: 7, from: 'surface:slippery', note: 'leaves a slippery puddle they slide in' });
   }
-  if (surf('soft') && !surf('sticky') && !gas && !fluid) addRule({ trigger: 'onHit', kinds: ['push'], power: 0.2, radius: 1, prio: 3, from: 'surface:soft', note: 'bonks them back softly' });
-  if (surf('fluffy') && !t('alive')) addRule({ trigger: 'onHit', kinds: ['slowEnemies'], power: 0.3, radius: 1.5, durationS: 2, prio: 3, from: 'surface:fluffy', note: 'smothers them in fluff' });
   if (surf('rough') && !melee) { damage *= 1.1; note('stat:damage', 'surface:rough', 'rough and scraping'); }
 
   if (mass >= 4 && !melee && !gas && delivery !== 'beam') addRule({ trigger: 'onHit', kinds: ['push'], power: clamp(0.2 + (mass - 3) * 0.2, LIMITS.power), radius: 1.5, prio: 6, from: `mass:${mass}`, note: 'the weight knocks them back' });
@@ -302,7 +299,6 @@ export function compose(input: ComposeInput): Composed {
   if (mass <= 1 && (t('floaty') || t('flying')) && thrownLike && !t('alive')) {
     gravity = -0.15; speed = Math.min(speed, 14);
     note('stat:gravity', 'trait:floaty', 'floats up as it drifts');
-    addRule({ trigger: 'onHit', kinds: ['gravityFlip'], power: 0.4, radius: 1.5, prio: 5, from: 'trait:floaty', note: 'lifts them off their feet' });
   }
 
   // Elements.
@@ -328,7 +324,7 @@ export function compose(input: ComposeInput): Composed {
 
   // Materials.
   if (gas && delivery !== 'cloud' && delivery !== 'spray') addRule({ trigger: 'onExpire', kinds: ['gasCloud', 'zone'], power: 0.25, radius: 2.5, durationS: 3, count: cloudStatus, ...fuel, prio: 8, from: `material:${props.material ?? 'gas'}`, note: 'lingers as a cloud where it lands' });
-  if (mat('paper') || mat('cloth')) { damage *= 0.7; rate *= 1.3; addRule({ trigger: 'onHit', kinds: ['mark'], power: 0.2, prio: 3, from: `material:${props.material}`, note: mat('paper') ? 'flutters and gives paper cuts' : 'soft cloth wraps them up' }); }
+  if (mat('paper') || mat('cloth')) { damage *= 0.7; rate *= 1.3; }
   if (mat('metal') && !melee) { damage *= 1.15; note('stat:damage', 'material:metal', 'solid metal hits hard'); }
   if (mat('energy') && !melee) { speed *= 1.3; note('stat:speed', 'material:energy', 'pure energy flies fast'); }
   if (mat('shadow')) addFlight('phasing', 'material:shadow', 'slips through walls');
@@ -342,7 +338,6 @@ export function compose(input: ComposeInput): Composed {
     addFlight('homing', 'trait:alive', 'runs at the nearest enemy by itself');
     if (['launch', 'throw', 'shoot', 'roll', 'rain'].includes(delivery)) addRule({ trigger: 'onExpire', kinds: ['critter', 'summonPet'], power: 0.5, durationS: 4, prio: 8, from: 'trait:alive', note: 'lands and keeps biting as a little critter' });
   }
-  if (tMain('biting') && delivery !== 'bite' && delivery !== 'summon') addRule({ trigger: 'onHit', kinds: ['mark'], power: 0.3, prio: 5, from: 'trait:biting', note: 'bites, leaving them open to more damage' });
   if (t('flying') && thrownLike && tMain('alive')) { gravity = 0; note('stat:gravity', 'trait:flying', 'flies'); }
   if (t('swarm') && !melee && delivery !== 'beam' && delivery !== 'summon') {
     count = Math.max(count, Math.min(LIMITS.count[1], 3 + (input.count ?? 0)));
@@ -356,7 +351,6 @@ export function compose(input: ComposeInput): Composed {
   if (t('seeking')) addFlight('homing', 'trait:seeking', 'seeks out enemies');
   if (t('returning')) addFlight('boomerang', 'trait:returning', 'comes back to you');
   if (t('ghostly')) addFlight('phasing', 'trait:ghostly', 'passes through walls');
-  if (t('spinning') && !melee) addRule({ trigger: 'onHit', kinds: ['ricochet'], power: 0.5, prio: 4, from: 'trait:spinning', note: 'spins off toward the next enemy' });
 
   // Character.
   if (t('explosive')) {
@@ -368,20 +362,15 @@ export function compose(input: ComposeInput): Composed {
   if (t('magnetic')) addRule({ trigger: 'onHit', kinds: ['pull'], power: 0.5, radius: 4, prio: 7, from: 'trait:magnetic', note: 'pulls enemies together' });
   if (t('scary')) addRule({ trigger: 'onHit', kinds: ['fear'], power: 0.4, durationS: 2, prio: 6, from: 'trait:scary', note: 'scares them off' });
   if (t('smelly') && !elem('stink')) addRule({ trigger: 'onHit', kinds: ['repelAura', 'fear'], power: 0.35, radius: 2.5, durationS: 2, prio: 6, from: 'trait:smelly', note: 'the smell makes them back away' });
-  if (t('gross') && !t('smelly') && !elem('stink')) addRule({ trigger: 'onHit', kinds: ['slowEnemies'], power: 0.3, radius: 1.5, durationS: 2, prio: 4, from: 'trait:gross', note: 'so gross they gag and slow down' });
   if (t('love')) addRule({ trigger: 'onHit', kinds: ['charm'], power: 0.5, prio: 7, from: 'trait:love', note: 'charms them onto your side' });
-  else if (t('cute') && !t('scary')) addRule({ trigger: 'onHit', kinds: ['charm'], power: 0.3, prio: 4, from: 'trait:cute', note: 'too cute to fight: charms them' });
-  if (t('sweet') && !t('love') && !t('cute')) addRule({ trigger: 'onHit', kinds: ['charm'], power: 0.25, prio: 3, from: 'trait:sweet', note: 'so sweet they forget to fight' });
   if (t('spicy') && !elem('fire')) addRule({ trigger: 'onHit', kinds: ['burn'], power: 0.4, prio: 7, from: 'trait:spicy', note: 'so spicy it burns' });
-  if (t('sour')) addRule({ trigger: 'onHit', kinds: ['slowEnemies'], power: 0.3, radius: 1, durationS: 2, prio: 3, from: 'trait:sour', note: 'so sour they pucker up and slow down' });
   if (t('sleepy')) addRule({ trigger: 'onHit', kinds: ['slowEnemies', 'slowTime'], power: 0.5, radius: 2, durationS: 3, prio: 6, from: 'trait:sleepy', note: 'makes them drowsy' });
   if (t('dizzy')) addRule({ trigger: 'onHit', kinds: ['stunDance', 'slowEnemies'], power: 0.4, prio: 6, from: 'trait:dizzy', note: 'leaves them dizzy' });
-  if (t('musical')) addRule({ trigger: 'onHit', kinds: ['stunDance', 'slowEnemies'], power: 0.4, prio: 6, from: 'trait:musical', note: 'they cannot help dancing' });
   // At most one confetti rule (C12): a party thing's kills, else a funny thing's hits.
   if (t('funny') && !t('party')) addRule({ trigger: 'onHit', kinds: ['confetti'], power: 0.3, prio: 2, from: 'trait:funny', note: 'a silly burst on every hit' });
   if (t('party')) addRule({ trigger: 'onKill', kinds: ['confetti'], power: 0.6, prio: 2, from: 'trait:party', note: 'kills end in confetti' });
   if (t('loud') && delivery !== 'shout') addRule({ trigger: 'onHit', kinds: ['push'], power: 0.25, radius: 2, prio: 3, from: 'trait:loud', note: 'so loud it knocks them back' });
-  if (t('angry')) { rate *= 1.2; addRule({ trigger: 'onKill', kinds: ['rampDamage', 'damageBoost'], power: 0.3, prio: 4, from: 'trait:angry', note: 'gets angrier with every kill' }); }
+  if (t('angry')) rate *= 1.2;
   if (t('cursed')) addRule({ trigger: 'onHit', kinds: ['mark'], power: 0.5, prio: 6, from: 'trait:cursed', note: 'curses them to take more damage' });
   if (t('healing')) addRule({ trigger: 'onHit', kinds: ['leech'], power: 0.4, prio: 7, from: 'trait:healing', note: 'heals you as it hits' });
   if (t('edible') && (delivery === 'bite')) addRule({ trigger: 'onHit', kinds: ['eat', 'leech'], power: 0.6, prio: 10, from: 'trait:edible', note: 'you eat it: heals you' });
@@ -395,8 +384,6 @@ export function compose(input: ComposeInput): Composed {
   if (t('glowing') && !mat('light')) addRule({ trigger: 'onHit', kinds: ['reveal'], power: 0.3, everyS: 4, prio: 2, from: 'trait:glowing', note: 'lights them up' });
   if (t('tough') && melee) { damage *= 1.1; note('stat:damage', 'trait:tough', 'tough'); }
   if (props.shape === 'creature' && !tMain('alive') && thrownLike) addFlight('homing', 'shape:creature', 'scuttles toward them');
-  if (props.shape === 'ring' && thrownLike && !flights.includes('boomerang')) addRule({ trigger: 'onHit', kinds: ['ricochet'], power: 0.4, prio: 2, from: 'shape:ring', note: 'rings off to another enemy' });
-  if (props.shape === 'slab' && thrownLike) addRule({ trigger: 'onHit', kinds: ['push'], power: 0.3, radius: 1.5, prio: 2, from: 'shape:slab', note: 'flat and blunt: shoves them' });
   if (props.shape === 'shard' && thrownLike && !flights.includes('piercing')) addFlight('piercing', 'shape:shard', 'a pointed shard pierces through');
 
   // Aura: the strongest area effect is always on around the player.

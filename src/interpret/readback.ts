@@ -275,6 +275,9 @@ export function changeSummary(without: Recipe, full: Recipe, words?: string): st
   for (const x of b.rules) {
     if (kinds.has(`${x.trigger}:${x.effect.kind}`)) continue;
     if (x.effect.kind === 'critter') { parts.push('LANDS · CHASES'); continue; }
+    // A cluster: the shots it lets go only blow up, so it is a blast.
+    const c = x.effect.child;
+    if (x.effect.kind === 'spawn' && c && c.rules.length > 0 && c.rules.every((y) => y.effect.kind === 'explode')) { parts.push(`EXPLODES · CLUSTER${whenSaid(x)}`); continue; }
     const name = String(x.effect.kind).replace(/[A-Z]/g, (c) => ` ${c}`).toUpperCase();
     parts.push(`${name}${whenSaid(x)}`);
   }
@@ -348,6 +351,25 @@ function noteFor(notes: readonly string[], words: string): { guess: boolean; to:
   return undefined;
 }
 
+/** Words that may say again what the gun already is ("bullets", "shoots"): never NOT BUILT for being said twice. */
+const BENIGN = /^(?:bullets?|rounds?|shots?|ammo|projectiles?|shells?|pellets?|shoot\w*|fir(?:e|es|ing)|launch\w*|throw\w*|gun\w*|weapons?|blasts?|hits?|enemies|enemy|them|things?|leaves?|breathes?|makes?|turns?|puts?|gets?|becomes?|has|have|keeps?|sets?|drops?)$/;
+/** Words that only turn another word around ("never", "no"): with nothing to turn around they built nothing. */
+const NEGATING = /^(?:never|no|not|without|dont|doesnt|cant|wont|none)$/;
+
+/** True when `full` carries what `alone` built over the plain gun (its firing, effects, flights and shot). */
+function carries(full: Recipe, alone: Recipe, plain: Recipe): boolean {
+  const f = normalize(full);
+  if (alone.emitter.kind !== plain.emitter.kind && f.emitter.kind !== alone.emitter.kind) return false;
+  // A summon of any kind is the summon ("robot turret": the robot is the turret).
+  const k = (x: Rule) => (String(x.effect.kind).startsWith('summon') ? 'summon' : x.effect.kind);
+  const kinds = new Set(f.rules.map(k));
+  if (alone.rules.some((x) => !plain.rules.some((p) => k(p) === k(x)) && !kinds.has(k(x)))) return false;
+  if (alone.projectile.flight.some((x) => x !== 'straight' && !f.projectile.flight.includes(x))) return false;
+  const shot = (r: Recipe) => r.projectile.thing ?? r.projectile.glyph ?? '';
+  if (shot(alone) !== '' && shot(alone) !== shot(plain) && shot(f) !== shot(alone)) return false;
+  return true;
+}
+
 /** At most this many spans are read again; the rest are classed by whether the reader knows the word. */
 const MAX_ABLATIONS = 14;
 
@@ -384,6 +406,8 @@ export async function readBack(text: string, previous: Recipe | undefined, full:
     if (content.length === 0) return undefined;
     return intents.find((n) => content.every((w) => n.words.includes(w)));
   };
+  const madeUp = new Map<string, boolean>();
+  for (const n of notes) { const m = /^'(.+)' is made up: (colour only|not built)$/.exec(n); if (m) madeUp.set(m[1]!.toLowerCase(), m[2] === 'colour only'); }
   const intentDone = new Set<IntentNote>();
   const phraseEnd = new Map<IntentNote, number>();
   for (const s of spans) {
@@ -441,6 +465,13 @@ export async function readBack(text: string, previous: Recipe | undefined, full:
       out.push({ text: typed, start: s.start, end: s.end, status: 'filler', became: '' });
       continue;
     }
+    // A made-up word ("xyzzy"): never the gun, its name or an effect; the first one tints the gun, the rest are not built.
+    const made = madeUp.get(words.toLowerCase());
+    if (made !== undefined) {
+      out.push(made ? { text: typed, start: s.start, end: s.end, status: 'applied', became: 'MADE-UP · COLOUR ONLY', kind: 'look' }
+        : { text: typed, start: s.start, end: s.end, status: 'unknown', became: 'NOT BUILT · MADE-UP' });
+      continue;
+    }
     const isArch = ARCH_WORDS.has(words) || ARCH_WORDS.has(words.replace(/s$/, '')) || BASE_NOUNS.has(words) || BASE_NOUNS.has(words.replace(/s$/, ''));
     let without: Recipe | undefined;
     if (ablations < MAX_ABLATIONS) {
@@ -475,7 +506,7 @@ export async function readBack(text: string, previous: Recipe | undefined, full:
       continue;
     }
     // "a wooden spoon that launches soup": with no weapon named, the thing that fires is the gun itself.
-    if (!base && !previous && !isArch && new RegExp(`(?:^|\\b(?:a|an|the|my)\\s+)${words.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s+(?:that|which|who)\\s+(?:shoots|fires|throws|launches|spits|lobs|sprays|flings|hurls)\\b`, 'i').test(flatten(text))
+    if (!base && !previous && !isArch && new RegExp(`(?:^|\\b(?:a|an|the|my)\\s+)${words.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s+(?:(?:that|which|who)\\s+(?:shoots|fires|throws|launches|spits|lobs|sprays|flings|hurls)|full\\s+of|filled\\s+with)\\b`, 'i').test(flatten(text))
       && !hasWeaponNoun(text) && !full.recipe.look.object) {
       base = { words: typed, became: `BASE GUN · ${words.toUpperCase()}` };
       out.push({ text: typed, start: s.start, end: s.end, status: 'applied', became: `${words.toUpperCase()} · THE GUN ITSELF`, kind: 'look' });
@@ -571,6 +602,35 @@ export async function readBack(text: string, previous: Recipe | undefined, full:
       x.status = 'applied'; x.became = `${became} · WITH ${y.text.toUpperCase()}`;
       y.status = 'applied'; y.became = `${became} · WITH ${x.text.toUpperCase()}`;
       priced.push({ words, became, full: full.recipe, without });
+    }
+  }
+  // A known word that still reads as said already, though no other row says its idea and the gun does not
+  // carry what it builds alone ("laser" on a sniper, "never" with nothing after it): NOT BUILT, said so.
+  if (!previous) {
+    let plainGun: Recipe | undefined;
+    for (const x of out) {
+      if (x.status !== 'merged' || x.became !== ALREADY || ablations >= MAX_ABLATIONS + 14) continue;
+      const w = flatten(x.text).replace(/'/g, '').toLowerCase().trim();
+      if (BENIGN.test(w) || FILLER.has(w) || SOFT_FILLER.has(w) || STRUCTURE.has(w)) continue;
+      // A doing word after "that"/"and" ("that scratches", "and stuns") says how a thing already built acts.
+      const before = flatten(text.slice(0, x.start)).toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').trim().split(/\s+/).at(-1) ?? '';
+      if (/^(?:that|which|who|and|to|also|it|then|they|he|she)$/.test(before) && !NEGATING.test(w)) continue;
+      // A word right before the weapon it describes ("robot turret") is that weapon's.
+      const next = out.find((o) => o.start >= x.end && o.status !== 'filler');
+      if (next && (/^BASE GUN\b/.test(next.became) || base?.words === next.text) && text.slice(x.end, next.start).trim() === '') continue;
+      const stem = w.slice(0, Math.max(3, Math.min(5, w.length - 1)));
+      if (out.some((o) => o !== x && o.status !== 'filler' && o.status !== 'unknown' && (o.text.toLowerCase().includes(stem) || o.became.toLowerCase().includes(stem)))) continue;
+      ablations++;
+      plainGun ??= normalize((await read('gun', {})).recipe);
+      const alone = normalize((await read(w, {})).recipe);
+      if (playKey(alone) !== playKey(plainGun) && carries(full.recipe, alone, plainGun)) continue;
+      if (playKey(alone) === playKey(plainGun) && shapeKey(alone) === shapeKey(plainGun) && !NEGATING.test(w)) {
+        // Alone it only names or tints the gun ("doom"): a look, when the gun's name carries it.
+        if (full.recipe.look.name.toLowerCase().split(/[\s-]+/).includes(w)) { x.status = 'applied'; x.became = `${w.toUpperCase()} LOOK`; x.kind = 'look'; }
+        continue;
+      }
+      x.status = 'unknown';
+      x.became = `NOT BUILT · ${w.toUpperCase()}`;
     }
   }
   // Kinds for the spans that were priced.

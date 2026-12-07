@@ -798,10 +798,10 @@ export const LEXICON: LexiconEntry[] = [
   emitter(['big magazine', 'large magazine', 'extended mag', 'extended magazine', 'extended clip', 'drum', 'drum mag', 'lots of ammo',
     'more ammo', 'deep magazine', 'big clip', 'huge magazine'], { magazine: 60 }),
   // Infinite ammo really never runs dry: the biggest magazine, refilled all the time.
-  { ...emitter(['infinite ammo', 'unlimited ammo', 'endless ammo', 'bottomless', 'bottomless clip', 'never runs out', 'infinite bullets',
+  { ...emitter(['infinite ammo', 'unlimited ammo', 'endless ammo', 'bottomless', 'bottomless clip', 'never runs out', 'never ever runs out', 'infinite bullets',
     'unlimited bullets', 'infinite mag', 'infinite magazine', 'unlimited magazine', 'endless magazine', 'never runs dry'],
   { magazine: 200, reloadS: 0.2 }, { addRules: [fx('ammoRefill', 'always', { power: 1 })] }, 'Bottomless'), keepTriggers: true },
-  { ...emitter(['never reloads', 'no reload', 'never reload', 'never needs to reload', 'never has to reload',
+  { ...emitter(['never reloads', 'never ever reloads', 'never ever reload', 'never ever needs to reload', 'no reload', 'never reload', 'never needs to reload', 'never has to reload',
     'never need to reload', 'doesnt need to reload', 'dont need to reload', 'doesnt have to reload', 'no need to reload',
     'never needs reloading', 'never reloading', 'without reloading', 'no reloading', 'no reloads', 'remove the reload',
     'removes the reload', 'remove reload', 'remove reloading', 'get rid of reload', 'get rid of the reload', 'skip reload'],
@@ -949,7 +949,7 @@ export const LEXICON: LexiconEntry[] = [
   named('Two-Way', emitter(['shoots backwards', 'fires backwards', 'backwards', 'backward', 'rear gun', 'tail gun', 'both ways',
     'both directions', 'front and back', 'rear guard'], { rear: 1 })),
   named('Assisted', emitter(['auto aim', 'autoaim', 'aimbot', 'aim bot', 'aim assist', 'aim assisted', 'sticky aim', 'soft lock',
-    'never misses', 'cant miss', 'perfect aim assist', 'aim lock', 'snaps to heads', 'auto target', 'auto targeting'], { aimAssist: 1, spreadDeg: 0 })),
+    'never misses', 'never ever misses', 'cant miss', 'perfect aim assist', 'aim lock', 'snaps to heads', 'auto target', 'auto targeting'], { aimAssist: 1, spreadDeg: 0 })),
 
   // ── Melee ──────────────────────────────────────────────────────────────────
   // A melee weapon swings (emitter 'melee'): cuts that reach MELEE_REACH_M through everything in
@@ -1022,11 +1022,10 @@ export const LEXICON: LexiconEntry[] = [
   ...things([
   on(['chicken', 'chickens', 'hen', 'hens', 'rooster', 'roosters', 'angry chickens', 'angry birds', 'duck', 'ducks', 'goose', 'geese',
     'turkey', 'peck', 'pecks', 'pecking'], 'push', 'onHit', { power: 0.3, radius: 1 }),
-  // Cats scratch and leave the enemy marked. A creature shot flies straight unless homing was typed (creatures.ts).
-  on(['cat', 'cats', 'kitten', 'kittens', 'kitty', 'tiger', 'tigers', 'lion', 'lions', 'scratch', 'scratches', 'claw', 'claws', 'meow',
-    'pounce', 'pounces'], 'mark', 'onHit', { power: 0.4 }, { projectile: { speed: 70 } }),
-  // Dogs bite: one effect, the bite mark.
-  on(['dog', 'dogs', 'puppy', 'puppies', 'pupper', 'woof', 'bark', 'barks'], 'mark', 'onHit', { power: 0.3 }),
+  // A cat or a dog is the creature it is (creatures.ts: it flies straight, or lands and chases): no mark nobody asked for.
+  projectile(['cat', 'cats', 'kitten', 'kittens', 'kitty', 'tiger', 'tigers', 'lion', 'lions', 'meow'], { speed: 70 }),
+  on(['scratch', 'scratches', 'claw', 'claws', 'pounce', 'pounces'], 'mark', 'onHit', { power: 0.4 }, { projectile: { speed: 70 } }),
+  projectile(['dog', 'dogs', 'puppy', 'puppies', 'pupper', 'woof', 'bark', 'barks'], {}),
   on(['spaghetti', 'noodle', 'noodles', 'pasta', 'ramen', 'linguine', 'udon', 'tangle', 'tangles', 'tangled'], 'slowEnemies', 'onHit', {},
     { projectile: { flight: ['sticky'] }, look: colours('#ffd88a', '#d1452a') }),
   on(['mirror', 'mirrors', 'magic mirror', 'reflection', 'reflective', 'reflect', 'reflects', 'looking glass', 'mirrored'], 'ricochet', 'onHit',
