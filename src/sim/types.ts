@@ -37,8 +37,9 @@ export interface Target {
   weak?: number;
   /** A challenge room's carrier (it flees; the renderer marks it with a beacon). */
   carrier?: boolean;
-  /** A boss's damage bucket (effect-handlers.ts bossCap): full-strength damage left, and the sim time it was last filled. */
+  /** A boss's damage buckets (effect-handlers.ts bossCap): full-strength and overflow damage left, and the sim time they were last filled. */
   capLeft?: number;
+  capOverLeft?: number;
   capAt?: number;
 }
 

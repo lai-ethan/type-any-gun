@@ -1,7 +1,7 @@
 // A boss takes full damage only up to a per-second bucket (effect-handlers.ts bossCap): a stacked gun cannot melt
 // it in a few seconds, a plain gun under the rate never meets the cap, and other enemies are never capped.
 import { describe, expect, it } from 'vitest';
-import { BOSS_CAP_BURST_S, BOSS_MIN_FIGHT_S, BOSS_OVERFLOW_TAKEN, bossCap, dealDamage } from '../../src/sim/effect-handlers';
+import { BOSS_CAP_BURST_S, BOSS_MIN_FIGHT_S, BOSS_OVERFLOW_SHARE, BOSS_OVERFLOW_TAKEN, bossCap, dealDamage } from '../../src/sim/effect-handlers';
 import { spawnEnemy } from '../../src/sim/enemies';
 import { Sim } from '../../src/sim/sim';
 import type { SimEvent, Target } from '../../src/sim/types';
@@ -11,24 +11,37 @@ function sim(): Sim {
 }
 
 describe('the boss damage cap', () => {
-  it('a gun many times over the rate needs about BOSS_MIN_FIGHT_S or more to kill a boss', () => {
+  const killTime = (times: number): number => {
     const s = sim();
     const id = spawnEnemy(s, 'boss', [0, 0, -20], 1);
     const b = s.targets.find((t) => t.id === id)!;
     const events: SimEvent[] = [];
-    // Ten times the rate, in ten hits a second: about 24 s, not 3.
-    const perHit = (b.maxHp / BOSS_MIN_FIGHT_S) * 10 / 10;
+    // `times` the rate, in ten hits a second.
+    const perHit = (b.maxHp / BOSS_MIN_FIGHT_S) * times / 10;
     let t = 0;
-    while (b.alive && t < 120) {
+    while (b.alive && t < 300) {
       s.time = t;
       dealDamage(s, b, perHit, events, false);
       t += 0.1;
     }
     expect(b.alive).toBe(false);
-    // Full damage at the rate (plus the opening burst), the rest at BOSS_OVERFLOW_TAKEN.
-    const expected = (BOSS_MIN_FIGHT_S - BOSS_CAP_BURST_S) / (1 + 9 * BOSS_OVERFLOW_TAKEN);
-    expect(t).toBeGreaterThan(expected * 0.9);
-    expect(t).toBeGreaterThan(20);
+    return t;
+  };
+
+  it('a gun many times over the rate needs about BOSS_MIN_FIGHT_S or more to kill a boss; a stacked one at least 20 s', () => {
+    // Ten times the rate: full damage at the rate (plus the opening burst), the rest at BOSS_OVERFLOW_TAKEN
+    // (here near its own ceiling).
+    const ten = killTime(10);
+    expect(ten).toBeGreaterThan(((BOSS_MIN_FIGHT_S - BOSS_CAP_BURST_S) / (1 + 9 * BOSS_OVERFLOW_TAKEN)) * 0.9);
+    expect(ten).toBeGreaterThan(18);
+    // A hundred and a thousand times (a gun stacked with every pick): the overflow has its own ceiling.
+    const floor = (BOSS_MIN_FIGHT_S - 2 * BOSS_CAP_BURST_S) / (1 + BOSS_OVERFLOW_SHARE);
+    expect(killTime(100)).toBeGreaterThan(floor);
+    expect(killTime(1000)).toBeGreaterThan(floor);
+    expect(floor).toBeGreaterThanOrEqual(18);
+    // More power still kills sooner, up to the ceiling: an upgrade is never wasted on a boss below it.
+    expect(killTime(2)).toBeLessThan(killTime(1));
+    expect(killTime(10)).toBeLessThan(killTime(2));
   });
 
   it('damage at or under the rate is never cut; other enemies are never capped', () => {

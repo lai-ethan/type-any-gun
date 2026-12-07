@@ -83,23 +83,33 @@ export function targetDamageTaken(tg: Target): number {
 
 /**
  * A boss takes full damage only up to a bucket that refills at maxHp / BOSS_MIN_FIGHT_S a second (holding at
- * most BOSS_CAP_BURST_S of it); damage past the bucket counts BOSS_OVERFLOW_TAKEN. So a stacked gun still
- * fights a boss for about BOSS_MIN_FIGHT_S or more, while a plain gun (well under the rate) never meets the cap.
+ * most BOSS_CAP_BURST_S of it); damage past the bucket counts BOSS_OVERFLOW_TAKEN, and that overflow itself
+ * comes from a second bucket at BOSS_OVERFLOW_SHARE of the rate. So a gun over the rate still kills a little
+ * faster, but even a stacked one fights a boss for BOSS_MIN_FIGHT_S / (1 + BOSS_OVERFLOW_SHARE) or more, while a
+ * plain gun (well under the rate) never meets the cap.
  */
 export const BOSS_MIN_FIGHT_S = 30;
 export const BOSS_CAP_BURST_S = 2;
-export const BOSS_OVERFLOW_TAKEN = 0.02;
+export const BOSS_OVERFLOW_TAKEN = 0.05;
+export const BOSS_OVERFLOW_SHARE = 0.4;
 
 /** Damage `dmg` as a boss `tg` takes it at `time` (see BOSS_MIN_FIGHT_S); anything else takes it whole. */
 export function bossCap(tg: Target, dmg: number, time: number): number {
   if (tg.kind !== 'boss' || !(dmg > 0) || !(tg.maxHp > 0)) return dmg;
   const rate = tg.maxHp / BOSS_MIN_FIGHT_S;
-  const cap = rate * BOSS_CAP_BURST_S;
-  const left = tg.capLeft === undefined ? cap : Math.min(cap, tg.capLeft + rate * Math.max(0, time - (tg.capAt ?? time)));
+  const dt = Math.max(0, time - (tg.capAt ?? time));
+  const refill = (left: number | undefined, r: number): number => {
+    const cap = r * BOSS_CAP_BURST_S;
+    return left === undefined ? cap : Math.min(cap, left + r * dt);
+  };
+  const left = refill(tg.capLeft, rate);
+  const overLeft = refill(tg.capOverLeft, rate * BOSS_OVERFLOW_SHARE);
   tg.capAt = time;
   const full = Math.min(dmg, left);
+  const over = Math.min((dmg - full) * BOSS_OVERFLOW_TAKEN, overLeft);
   tg.capLeft = left - full;
-  return full + (dmg - full) * BOSS_OVERFLOW_TAKEN;
+  tg.capOverLeft = overLeft - over;
+  return full + over;
 }
 
 /**
