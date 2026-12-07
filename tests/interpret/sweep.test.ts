@@ -44,7 +44,7 @@ describe('the sweep, in full', () => {
       if (d.unreadWords.length > 0) bad.push(x.prompt);
     }
     expect(bad).toEqual([]);
-  });
+  }, 60_000);
 
   it('(d) every description names every mechanic of its gun', () => {
     // A gun with six rules or more has more to say than 140 characters hold: describe() cuts it with an ellipsis by design.

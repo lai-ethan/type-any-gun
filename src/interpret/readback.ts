@@ -476,7 +476,7 @@ export async function readBack(text: string, previous: Recipe | undefined, full:
     }
     // "a wooden spoon that launches soup": with no weapon named, the thing that fires is the gun itself.
     if (!base && !previous && !isArch && new RegExp(`(?:^|\\b(?:a|an|the|my)\\s+)${words.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s+(?:that|which|who)\\s+(?:shoots|fires|throws|launches|spits|lobs|sprays|flings|hurls)\\b`, 'i').test(flatten(text))
-      && !hasWeaponNoun(text)) {
+      && !hasWeaponNoun(text) && !full.recipe.look.object) {
       base = { words: typed, became: `BASE GUN · ${words.toUpperCase()}` };
       out.push({ text: typed, start: s.start, end: s.end, status: 'applied', became: `${words.toUpperCase()} · THE GUN ITSELF`, kind: 'look' });
       continue;
