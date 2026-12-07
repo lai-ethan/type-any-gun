@@ -144,6 +144,7 @@ export class Screens {
     this.layer.replaceChildren();
     this.keys = {};
     this.shown = '';
+    this.pendingPick = null;
   }
 
   /** One line over the HUD: the room's objective and its progress (null hides it). */
@@ -172,8 +173,11 @@ export class Screens {
   private mapObserver: ResizeObserver | null = null;
 
   private revealTimer: ReturnType<typeof setTimeout> | null = null;
+  /** A card number pressed on PICK A CHANGE before its cards were drawn. */
+  private pendingPick: number | null = null;
 
   private open_(name: string, wide = false): HTMLDivElement {
+    if (name !== 'pick') this.pendingPick = null;
     if (this.revealTimer !== null) { clearTimeout(this.revealTimer); this.revealTimer = null; }
     this.mapObserver?.disconnect();
     this.mapObserver = null;
@@ -410,15 +414,20 @@ export class Screens {
    * PICK A CHANGE: three (or four) cards, each a caps title, a small tag (EFFECT, WILD, YOU TYPED…), a caps line of what it does and before → after
    * rows. Number keys or a click take one; R rerolls when `reroll` is offered. `cards` null: still being drawn.
    */
-  pick(v: { where: string; cards: readonly { cat: string; title: string; say: string; cost?: string; rows: readonly { text: string; better: boolean }[]; trade: boolean }[] | null; reroll: string | null },
+  pick(v: { where: string; health?: string | null; cards: readonly { cat: string; title: string; say: string; cost?: string; rows: readonly { text: string; better: boolean }[]; trade: boolean }[] | null; reroll: string | null },
     h: { pick(i: number): void; reroll(): void }, hint: ScreenHint | null): void {
     const panel = this.open_('pick', true);
     this.head(panel, 'PICK A CHANGE', undefined, v.where);
+    // Every clear mends one health: said here, the same way every time.
+    if (v.health) panel.appendChild(el('div', 'scr-pick-health', `ROOM CLEAR · ${v.health}`));
     this.hintBox(panel, hint);
     const cards = v.cards;
     const row = el('div', `scr-cards${cards && cards.length === 3 ? ' scr-cards-3' : ''}`);
-    if (!cards) row.appendChild(el('div', 'scr-sub', '…'));
-    else cards.forEach((c, i) => {
+    // A number pressed while the cards are still being drawn is kept and taken once they are up.
+    if (!cards) {
+      row.appendChild(el('div', 'scr-sub', '…'));
+      for (let i = 0; i < 4; i++) this.keys[`${i + 1}`] = () => { this.pendingPick = i; };
+    } else cards.forEach((c, i) => {
       const b = el('button', `scr-card scr-pick${c.trade ? ' trade' : ''}`);
       b.type = 'button';
       b.appendChild(el('span', 'scr-key', `${i + 1}`));
@@ -439,6 +448,12 @@ export class Screens {
       panel.appendChild(more);
     }
     this.footer(panel, cards ? `1–${cards.length} · pick` : '', null, null);
+    const early = this.pendingPick;
+    this.pendingPick = null;
+    if (cards && early !== null && early < cards.length) {
+      const go = this.keys[`${early + 1}`];
+      if (go) queueMicrotask(() => { if (this.shown === 'pick') go(); });
+    }
   }
 
   workshop(v: WorkshopView, h: { buy(i: ShopItem): void; leave(): void }, hint: ScreenHint | null): void {
