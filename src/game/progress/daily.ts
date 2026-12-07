@@ -35,12 +35,24 @@ export const DAILY_TWISTS: readonly { id: string; name: string; blurb: string; m
   { id: 'wordy', name: 'Wordy', blurb: '2 picks after every fight', mods: { picksPerClear: 1 } },
 ];
 
-export interface DailySpec { date: string; seed: number; twist: (typeof DAILY_TWISTS)[number] }
+/** The daily gun: everyone plays the same typed gun that day (the map seed is the date's too). */
+export const DAILY_GUNS: readonly string[] = [
+  'shotgun that fires bees', 'bouncing freezing minigun', 'rubber duck cannon', 'crossbow that explodes', 'homing poison pistol',
+  'sniper rifle that pierces', 'flamethrower that slows', 'boomerang that burns', 'revolver with ricochet', 'laser beam that shocks',
+  'grenade launcher full of glue', 'nail gun that splits', 'pistol that fires cats', 'mortar that rains fire', 'double barrel shotgun that freezes',
+  'smg with lifesteal', 'bow with homing arrows', 'railgun that pulls enemies', 'slingshot that fires frogs', 'hand cannon that knocks back',
+  'minigun that fires teacups', 'chain lightning wand', 'harpoon gun that drags enemies', 'acid sprayer', 'banana launcher that bounces',
+  'katana that throws blades', 'cannon that shoots chickens', 'musket that marks enemies', 'bubble gun that slows', 'trumpet that blasts sound waves',
+];
+
+export interface DailySpec { date: string; seed: number; twist: (typeof DAILY_TWISTS)[number]; gun: string }
 
 export function dailySpec(date: string): DailySpec {
   const seed = dailySeed(date);
-  const twist = DAILY_TWISTS[Math.floor(makeRng(seed ^ 0x9e3779b9).next() * DAILY_TWISTS.length)]!;
-  return { date, seed, twist };
+  const rng = makeRng(seed ^ 0x9e3779b9);
+  const twist = DAILY_TWISTS[Math.floor(rng.next() * DAILY_TWISTS.length)]!;
+  const gun = DAILY_GUNS[Math.floor(makeRng(seed ^ 0x51ed270b).next() * DAILY_GUNS.length)]!;
+  return { date, seed, twist, gun };
 }
 
 // ---------------------------------------------------------------- the local board

@@ -60,10 +60,30 @@ describe('save', () => {
   });
 
   it('runs migrations in order and treats a gap or a throwing step as corrupt', () => {
-    const steps = { 0: (o: Record<string, unknown>) => ({ ...o, version: 1, xp: 10 }) };
+    const steps = { 0: (o: Record<string, unknown>) => ({ ...o, version: 1, xp: 10 }), 1: (o: Record<string, unknown>) => ({ ...o, version: 2 }) };
     expect(loadSave(withRaw('{}'), steps).data.xp).toBe(10);
     expect(loadSave(withRaw('{}'), {}).status).toBe('corrupt');
     expect(loadSave(withRaw('{}'), { 0: () => { throw new Error('boom'); } }).status).toBe('corrupt');
+  });
+
+  it('a version 1 save (before the records board) migrates with everything kept and an empty board', () => {
+    const old = { ...played(), version: 1 } as Record<string, unknown>;
+    delete old['records'];
+    const r = loadSave(withRaw(JSON.stringify(old)));
+    expect(r.status).toBe('migrated');
+    expect(r.data.xp).toBe(played().xp);
+    expect(r.data.stats).toEqual(played().stats);
+    expect(r.data.locker).toEqual(played().locker);
+    expect(r.data.records).toEqual({ fastestWinS: null, winsByFamily: {}, recent: [] });
+  });
+
+  it('the records board round-trips; a bad entry is dropped', () => {
+    const s = { ...played(), records: { fastestWinS: 812, winsByFamily: { SHOTGUN: 2 }, recent: [{ gun: 'Bee Shotgun', family: 'SHOTGUN', score: 9000, depth: 36, won: true, fightS: 812, heat: 1, daily: null }, 'junk'] } };
+    const r = loadSave(withRaw(JSON.stringify(s)));
+    expect(r.data.records.fastestWinS).toBe(812);
+    expect(r.data.records.winsByFamily).toEqual({ SHOTGUN: 2 });
+    expect(r.data.records.recent).toHaveLength(1);
+    expect(r.data.records.recent[0]!.gun).toBe('Bee Shotgun');
   });
 
   it('a save from a newer build loads read-only and is never overwritten', () => {

@@ -5,7 +5,7 @@
 
 import {
   ACT_SPECS, ARENA_MODIFIERS, BIOME_BY_ID, CHALLENGES, CHIPS, EMPTY_DRAFT_SCRAP, NODE_INFO, OBJECTIVES, PERK_BY_ID, START_BONUSES, STEPS_PER_ACT, TIERS, UNLOCK_TRACK,
-  bossFor, bossNext, cannotBuy, curseLine, restBothPrice, tuneTarget, TUNE_EFFECT_MUL, TUNE_DAMAGE_MUL, waveGroups, rollArenaModifiers, roomSetup, dailyBoard, nextUnlock, nodeRisk, currentPrompt, dailySpec, mapChoices, nextUnlockOf, priceOf, profileOf, twistsUpTo, validateLoadout,
+  bossFor, bossNext, clockText, HEAT_SAY, cannotBuy, curseLine, restBothPrice, tuneTarget, TUNE_EFFECT_MUL, TUNE_DAMAGE_MUL, waveGroups, rollArenaModifiers, roomSetup, dailyBoard, nextUnlock, nodeRisk, currentPrompt, dailySpec, mapChoices, nextUnlockOf, priceOf, profileOf, twistsUpTo, validateLoadout,
   type MapNode, type NodeType, type Rarity, type RevealStep, type DailyBoardView, type RunProgress, type RunReport, type RunSummary, type SaveData, type TutorialContext, type WorkshopBuy,
 } from './progress/index';
 
@@ -411,7 +411,8 @@ export function hangarView(save: SaveData): HangarView {
       ...START_BONUSES.filter((b) => pr.startBonuses.has(b.id)).map((b) => ({ id: b.id, name: b.name, blurb: b.blurb, on: lo.startBonus === b.id })),
     ],
     tiers: TIERS.map((t) => ({ level: t.level, name: t.name, twist: t.twist, locked: t.level > pr.maxTier, on: lo.tier === t.level, twists: twistsUpTo(t.level) })),
-    features: { locker: pr.features.has('locker'), challenges: pr.features.has('challenges'), daily: pr.features.has('daily') },
+    // The daily gun is open from the first run: a fresh reason to come back every day.
+    features: { locker: pr.features.has('locker'), challenges: pr.features.has('challenges'), daily: true },
     newPilot: pr.level <= 1 && save.stats.runs === 0,
   };
 }
@@ -438,17 +439,23 @@ export function statsLines(save: SaveData): [string, string][] {
     ['Best score', `${s.bestScore}`], ['Best combo', `${s.bestCombo}`], ['Furthest', depthText(s.bestDepth)],
     ['Guns typed', `${s.gunsTyped}`], ['Changes typed', `${s.changesTyped}`], ['Scrap earned', `${s.scrapEarned}`],
     ['Objectives won', `${s.objectivesWon}`], ['Time fighting', `${m} min`],
+    // The records board (records.ts): the fastest win and wins per gun family.
+    ['Fastest win', save.records?.fastestWinS != null ? clockText(save.records.fastestWinS) : '—'],
+    ['Wins by gun', Object.entries(save.records?.winsByFamily ?? {}).sort((a, b) => b[1] - a[1]).map(([f, n]) => `${f} ${n}`).join(' · ') || '—'],
   ];
 }
 
 export function dailyView(save: SaveData, date: string): {
   date: string; twist: string; blurb: string; board: { score: number; depth: string; gun: string }[];
+  /** The day's gun prompt (everyone plays it), and the day's best so far (null before a run). */
+  gun: string; best: number | null;
   /** The ranked board (daily.dailyBoard): today's lines with times, the personal best, yesterday's best, the next target. */
   ranked: DailyBoardView | null;
 } {
   const d = dailySpec(date);
   return {
-    date, twist: d.twist.name, blurb: d.twist.blurb,
+    date, twist: d.twist.name, blurb: d.twist.blurb, gun: d.gun,
+    best: (save.daily[date] ?? []).reduce<number | null>((m, e) => (m === null || e.score > m ? e.score : m), null),
     board: (save.daily[date] ?? []).map((e) => ({ score: e.score, depth: depthText(e.depth), gun: e.gun })),
     ranked: (() => { try { return dailyBoard(save.daily, date); } catch { return null; } })(),
   };
@@ -469,9 +476,13 @@ export interface RunEndView {
   reveal: RevealStep[];
   /** "Level 6: Chip slot" after the run, or null at the top. */
   nextUnlock: string | null;
+  /** The build recap: the gun's name, the typed words, every pick taken, and one line of numbers. */
+  recap?: { gun: string; typed: string; picks: string[]; line: string };
+  /** The records this run beat ("BEST SCORE · FASTEST WIN"), or none. */
+  beat?: string[];
 }
 
-export function runEndView(report: RunReport, summary: RunSummary): RunEndView {
+export function runEndView(report: RunReport, summary: RunSummary, gun?: string): RunEndView {
   const pr = profileOf(report.save);
   const tier = report.newTier !== null ? TIERS[report.newTier] : undefined;
   return {
@@ -480,14 +491,31 @@ export function runEndView(report: RunReport, summary: RunSummary): RunEndView {
     level: { before: report.levelBefore, after: report.levelAfter, into: pr.into, need: pr.need },
     levelUps: report.levelUps.map((l) => ({ level: l.level, unlocks: l.unlocks.map((u) => u.label) })),
     challenges: report.challenges.map((c) => ({ name: c.name, xp: c.xp, reward: c.unlock?.label ?? null })),
-    newTier: tier ? `TIER ${tier.level} · ${tier.name.toUpperCase()}` : null,
+    newTier: tier ? `HEAT ${tier.level} OPEN · ${HEAT_SAY[tier.level] ?? tier.name.toUpperCase()}` : null,
     lockerBest: report.lockerBest,
     dailyRank: report.dailyRank !== null ? `DAILY #${report.dailyRank}` : null,
     // A best of nothing (a run that scored 0) is no record worth a line.
     record: typeof report.record === 'string' && !/·\s*0$/.test(report.record) ? report.record : null,
     reveal: Array.isArray(report.reveal) ? report.reveal : [],
     nextUnlock: (() => { const n = nextUnlock(report.levelAfter); return n ? `Level ${n.level} · ${n.name}` : null; })(),
+    ...(gun ? { recap: recapOf(gun, summary) } : {}),
+    beat: Array.isArray(report.beat) ? report.beat : [],
   };
+}
+
+/** The end screen's build recap: the gun, its typed words, the picks, kills, time and score (HEAT when above 0). */
+export function recapOf(gun: string, s: RunSummary): { gun: string; typed: string; picks: string[]; line: string } {
+  const [typed = '', ...picks] = s.prompts;
+  const heat = s.tier > 0 ? ` · HEAT ${s.tier}` : '';
+  return {
+    gun: gun.toUpperCase(), typed: `“${typed}”`, picks: picks.map((p) => p.toUpperCase()),
+    line: `${s.kills} KILLS · ${clockText(s.fightS)} · ${s.score} PTS${heat}${s.daily ? ' · DAILY' : ''}`,
+  };
+}
+
+/** The records board's last runs, one line each: "WON · Bee Shotgun · 12400 · Act III boss · 14:02". */
+export function recentLines(save: SaveData): string[] {
+  return (save.records?.recent ?? []).map((r) => `${r.won ? 'WON' : depthText(r.depth).toUpperCase()} · ${r.gun} · ${r.score}${r.heat > 0 ? ` · HEAT ${r.heat}` : ''} · ${clockText(r.fightS)}`);
 }
 
 // ------------------------------------------------------------------ tutorial

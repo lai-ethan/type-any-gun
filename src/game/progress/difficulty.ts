@@ -36,6 +36,11 @@ export const TIERS: readonly Tier[] = [
 
 export const MAX_TIER = TIERS.length - 1;
 
+/** Each tier as HEAT, terse: what it adds ("HEAT 2 · FEWER HEALS"). HEAT n opens by winning on HEAT n − 1. */
+export const HEAT_SAY: readonly string[] = ['AS DESIGNED', 'TOUGHER ENEMIES', 'FEWER HEALS · DEARER SHOP', 'MORE ELITES', 'SHORTER TELLS', 'FASTER ENEMIES', 'LESS HEALTH · TOUGHER BOSSES'];
+/** "HEAT 2 · FEWER HEALS · DEARER SHOP". */
+export const heatLine = (tier: number): string => `HEAT ${clampTier(tier)} · ${HEAT_SAY[clampTier(tier)] ?? ''}`;
+
 /** A tier number clamped to [0, MAX_TIER]. */
 export function clampTier(t: number): number {
   return Number.isFinite(t) ? Math.min(MAX_TIER, Math.max(0, Math.trunc(t))) : 0;

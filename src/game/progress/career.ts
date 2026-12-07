@@ -14,6 +14,7 @@ import { BASE_OBJECTIVES, type ObjectiveKind } from './objectives';
 import type { PerkPool } from './perks';
 import type { SaveData } from './save';
 import { START_BONUSES } from './starts';
+import { addRecord, type RecentRun } from './records';
 import { addRun, depthOf, type RunSummary } from './summary';
 import { levelFromXp, levelUpReveal, runXp, unlocksBetween, unlocksUpTo, type Feature, type RevealStep, type Unlock, type XpBreakdown } from './xp';
 
@@ -96,9 +97,11 @@ export interface RunReport {
   reveal: RevealStep[];
   /** Rank on the daily board (1-based) or null. */
   dailyRank: number | null;
+  /** The records this run beat ("BEST SCORE", "FASTEST WIN", "FIRST SHOTGUN WIN"). */
+  beat: string[];
 }
 
-export interface FinishedGun { name: string; description: string }
+export interface FinishedGun { name: string; description: string; family?: string }
 
 /**
  * Applies a finished run to the save. `xpMul` is the run's RunMods.xpMul.
@@ -136,8 +139,12 @@ export function applyRun(save: SaveData, run: RunSummary, gun: FinishedGun, xpMu
     dailyRank = r.rank;
   }
 
+  const entry: RecentRun = {
+    gun: gun.name, family: gun.family ?? 'PISTOL', score: run.score, depth: depthOf(run), won: run.won, fightS: run.fightS, heat: run.tier, daily: run.daily,
+  };
+  const rec = run.debug ? { records: save.records, beat: [] as string[] } : addRecord(save.records, entry, save.stats);
   const next: SaveData = {
-    ...save, xp: totalXp, stats, locker, daily,
+    ...save, xp: totalXp, stats, locker, daily, records: rec.records,
     achievements: [...save.achievements, ...challenges.map((c) => c.id)],
   };
   const after = profileOf(next);
@@ -146,7 +153,7 @@ export function applyRun(save: SaveData, run: RunSummary, gun: FinishedGun, xpMu
     levelUps: unlocksBetween(before.level, levelAfter),
     challenges,
     newTier: after.maxTier > before.maxTier ? after.maxTier : null,
-    lockerBest: isNewBest, dailyRank,
+    lockerBest: isNewBest, dailyRank, beat: rec.beat,
     record: isNewBest ? `GUN BEST · ${run.score}` : null,
     reveal: levelUpReveal(save.xp, [
       ...xp.lines,

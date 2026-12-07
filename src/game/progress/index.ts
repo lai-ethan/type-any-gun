@@ -235,6 +235,7 @@ export * from './nodetext';
 export * from './hangar';
 export * from './objectives';
 export * from './perks';
+export * from './records';
 export * from './rng';
 export * from './runmap';
 export * from './runstate';

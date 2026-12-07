@@ -40,7 +40,7 @@ import { NEUTRAL_BODY, PLAYER, motionOf, refillDash, resetMotion, setBody, stepP
 import { Range } from './range';
 import { ARENA_BOUNDS, BOSS_ROOM, LAYOUTS, MODIFIERS, MODIFIER_INFO, RANGE_LAYOUT, WALL_HEIGHT, freeSpot, type Layout, type RoomModifier } from './rooms';
 import {
-  ARENA_TUNE, bossFor, completeTutorial, legalLoadout, loadSave, memoryStore, profileOf, setPinned, toggleChip, writeSave, applyRun,
+  ARENA_TUNE, bossFor, completeTutorial, dailySpec, gunFamilyWord, legalLoadout, loadSave, memoryStore, profileOf, setPinned, toggleChip, writeSave, applyRun,
   type KeyValueStore, type LockerEntry, type SaveData, type TutorialContext, type TutorialEvent,
 } from './progress/index';
 import { COMBO_WINDOW_S, FIRST_GUN_LABEL, PAD_RADIUS, Run, comboMultiplier, PICK_TAG, type RunOptions } from './run';
@@ -50,7 +50,7 @@ import { eventView } from './eventview';
 import { rangeToggleAllowed } from './rangekey';
 import {
   FIGHT_CONTROLS, cacheView, challengesView, dailyView, draftView, firstRun, hangarView, hintSeen, hintsReset, mapView, perksLine, restView, runEndView, screenHint,
-  statsLines, tutorialLine, whereLine, workshopView, type HintKey, type RunEndView,
+  recentLines, statsLines, tutorialLine, whereLine, workshopView, type HintKey, type RunEndView,
 } from './screenmodel';
 import { debugSpawn, grantSave, overrideInput, resetSaveData, type DebugInput, type Mode } from './tag';
 import { Audio as GunAudio } from './render/audio';
@@ -229,11 +229,13 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   /** The run ended (death or win): the career takes it, the save is written, the sequence shows. */
   function finishRun(): void {
     const r = run.state.recipe;
-    const report = applyRun(save, debugUsed ? { ...run.summary, debug: true } : run.summary, { name: r.look.name, description: r.description }, run.mods.xpMul);
+    const t = run.typedGun;
+    const family = gunFamilyWord({ frame: t.look.frame, object: t.look.object, kind: t.emitter.kind, count: t.emitter.count, rate: t.emitter.rate });
+    const report = applyRun(save, debugUsed ? { ...run.summary, debug: true } : run.summary, { name: r.look.name, description: r.description, family }, run.mods.xpMul);
     save = { ...report.save, loadout: legalLoadout(report.save) };
     debugUsed = false;
     persist();
-    endView = runEndView(report, run.summary);
+    endView = runEndView(report, run.summary, r.look.name);
     shownScreen = '';
     if (mode === 'run') showDeathCard();
   }
@@ -253,7 +255,9 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     shownScreen = '';
     hud.hideCard();
     screens.hide();
-    void run.start(newSeed(), Date.now(), opts);
+    const started = run.start(newSeed(), Date.now(), opts);
+    // A daily is the day's gun: everyone types the same words (dailySpec), so it is typed for the player.
+    if (daily) void started.then(() => typeGun(dailySpec(today()).gun));
     lock();
   }
   const today = () => new Date().toISOString().slice(0, 10);
@@ -747,7 +751,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     const pr = profileOf(save);
     screens.hangar(hangarView(save), {
       tab, error: hangarError, locker: save.locker, challenges: challengesView(save), stats: statsLines(save),
-      daily: pr.features.has('daily') ? dailyView(save, today()) : null, newBadges: {},
+      daily: dailyView(save, today()), recent: recentLines(save), newBadges: {},
     }, {
       start: () => startRun(false),
       daily: () => startRun(true),

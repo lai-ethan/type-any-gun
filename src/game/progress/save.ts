@@ -16,6 +16,7 @@
 import { BOARD_SIZE, isDateString, pruneBoards, type BoardEntry } from './daily';
 import { clampTier } from './difficulty';
 import { LOCKER_SIZE, type LockerEntry } from './locker';
+import { emptyRecords, readRecords, type Records } from './records';
 import { emptyStats, type LifetimeStats } from './summary';
 
 /** The slice of Storage the save needs. */
@@ -26,7 +27,7 @@ export interface KeyValueStore {
 
 export const SAVE_KEY = 'type-any-gun.progress';
 export const CORRUPT_KEY = `${SAVE_KEY}.corrupt`;
-export const SAVE_VERSION = 1;
+export const SAVE_VERSION = 2;
 
 export interface SaveData {
   version: number;
@@ -49,6 +50,8 @@ export interface SaveData {
   stats: LifetimeStats;
   /** Unlock ids the player has seen (the hangar marks the rest NEW). */
   seen: string[];
+  /** The records board: fastest win, wins per gun family, the last runs (records.ts). */
+  records: Records;
 }
 
 export function freshSave(): SaveData {
@@ -56,7 +59,7 @@ export function freshSave(): SaveData {
     version: SAVE_VERSION, xp: 0, achievements: [],
     loadout: { chips: [], overclock: false, startBonus: null, tier: 0 },
     cosmetics: { gun: null, arm: null, visor: null, title: null },
-    tutorial: [], locker: [], daily: {}, stats: emptyStats(), seen: [],
+    tutorial: [], locker: [], daily: {}, stats: emptyStats(), seen: [], records: emptyRecords(),
   };
 }
 
@@ -87,6 +90,8 @@ export const MIGRATIONS: Readonly<Record<number, Migration>> = {
     loadout: { chips: o['chips'], overclock: false, startBonus: null, tier: 0 },
     stats: o['stats'],
   }),
+  // Version 2 adds the records board; everything else is kept as it was.
+  1: (o) => ({ ...o, version: 2, records: emptyRecords() }),
 };
 
 // ---------------------------------------------------------------- field checks
@@ -196,6 +201,7 @@ export function sanitize(o: Json): { data: SaveData; repaired: string[] } {
     daily: take('daily', readBoards(o['daily']), d.daily),
     stats: take('stats', readStats(o['stats']), d.stats),
     seen: take('seen', strList(o['seen'], 500), d.seen),
+    records: take('records', readRecords(o['records']), d.records),
   };
   return { data, repaired };
 }
