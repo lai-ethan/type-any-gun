@@ -203,7 +203,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
       onBuild: () => { if (mode === 'run') assemble(); },
       onGun: (r) => { if (mode === 'run') showGun(r); },
       onRoom: (sim, layout) => { if (mode === 'run') { view.setBossLook(bossFor(run.progress.act).id); enterSim(sim, layout, true); } },
-      onClearHeal: (n) => hud.arena.toast(`+${n} HEALTH`, 'pip'),
+      onClearHeal: (n) => hud.arena.toast(n > 0 ? `+${n} HEALTH` : 'HEALTH FULL', 'pip'),
       onOffers: () => { shownScreen = ''; },
       onDead: (state) => {
         // The card goes into the run-end screen; the cursor comes back for its buttons.
@@ -675,7 +675,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
       case 'pick': {
         const cost = run.pickRerollCost();
         screens.pick({
-          where: whereLine(p), reroll: cost === null ? null : cost === 0 ? `Reroll (${p.rerolls})` : `Reroll · ${cost} scrap`,
+          where: whereLine(p), health: run.clearHealthLine(), reroll: cost === null ? null : cost === 0 ? `Reroll (${p.rerolls})` : `Reroll · ${cost} scrap`,
           cards: run.offers()?.map((c) => ({ ...c, cat: PICK_TAG[c.cat] })) ?? null,
         }, {
           pick: (i) => { try { run.pick(i); learn('picked'); } catch (err) { screens.toast(String((err as Error).message), 2); } after(); },
@@ -1025,8 +1025,10 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     }
   });
 
-  // Boot: the model in the background, the run asking for the first gun.
-  if (DEFAULT_MODEL && webgpuAvailable()) {
+  // Boot: the run asking for the first gun. The game makes no network request of its own: the in-browser model
+  // (a download from a model host) loads only when asked for with ?model in the address; the matcher reads alone.
+  const modelAsked = typeof location !== 'undefined' && new URLSearchParams(location.search).has('model');
+  if (modelAsked && DEFAULT_MODEL && webgpuAvailable()) {
     modelState = { kind: 'loading', f: 0 };
     showModel();
     loadModel(DEFAULT_MODEL, (f) => { modelState = { kind: 'loading', f }; showModel(); }).then(
