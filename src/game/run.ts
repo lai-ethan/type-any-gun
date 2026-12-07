@@ -1119,6 +1119,10 @@ export class Run {
       // A behaviour card's rows are its own numbers (radius, damage, duration...), never a stat the budget moved.
       const own = o.numbers ? o.numbers(ctx) : ownRows(ctx);
       rows = own.map((text) => ({ text, better: true })).slice(0, 3);
+    } else if (o.cat === 'held') {
+      // A typed idea says its own numbers first; the damage it gained with the pick follows.
+      const own = ownRows(ctx).map((text) => ({ text, better: true }));
+      rows = [...own, ...rows.filter((r) => !own.some((x) => x.text === r.text))].slice(0, 3);
     }
     // A trade with no fixed cost says what it lowered on this gun (nothing lowered: no cost line).
     const lowered = all.filter((r) => !r.better).map((r) => r.text).join(' · ');
