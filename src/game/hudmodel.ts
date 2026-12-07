@@ -394,6 +394,8 @@ export interface BudgetPanel {
   }[];
   /** Content words nothing read ("not understood: sings opera"). */
   unknown: string[];
+  /** Ideas the start gun's cap held back for a pick, one row each ("LATER · BOUNCES"), in typed order. */
+  later: string[];
   /** Before → after (edits only), from the guns as equipped: damage, rate, mag, reload, charge, effect power. */
   diff: { label: string; from: string; to: string; arrow: '▲' | '▼'; better: boolean }[];
   /** "DAMAGE 18 → 12 FOR HOMING", or a stat at its limit and the word that holds it (empty when nothing). */
@@ -514,6 +516,7 @@ export function budgetPanel(result: { readback?: readonly ReadSpan[]; budget?: B
     items: rows,
     sentence,
     unknown: spans.filter((s) => s.status === 'unknown' && !quietSaid(s.became)).map((s) => s.text),
+    later: spans.filter((s) => /^later\b/i.test(s.became)).map((s) => s.became.toUpperCase()),
     diff,
     trade: [limitTrade(spans, items), before && after ? payLine(statLines, shownLabels(statLines)) : ''].filter((x) => x !== '').join(' · '),
     room: roomLeft(items),

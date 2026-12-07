@@ -200,8 +200,8 @@
     .hud-seg.refund { background-image: repeating-linear-gradient(45deg, rgba(0,0,0,0.55) 0 2px, transparent 2px 4px) !important; }
     .k-damage { --kc: #ff8a5c; } .k-handling { --kc: #6cc6ff; } .k-effect { --kc: #c48bff; } .k-utility { --kc: #7be38f; } .k-drawback { --kc: #b9b9b9; } .k-look { --kc: #6a7080; }
     .hud-seg { background: var(--kc); }
-    .hud-budget-said, .hud-budget-unknown, .hud-budget-items, .hud-budget-diff, .hud-budget-trade { display: none; }
-    .hud-budget.open .hud-budget-said, .hud-budget.open .hud-budget-unknown, .hud-budget.open .hud-budget-diff, .hud-budget.open .hud-budget-trade { display: block; }
+    .hud-budget-said, .hud-budget-unknown, .hud-budget-later, .hud-budget-items, .hud-budget-diff, .hud-budget-trade { display: none; }
+    .hud-budget.open .hud-budget-said, .hud-budget.open .hud-budget-unknown, .hud-budget.open .hud-budget-later, .hud-budget.open .hud-budget-diff, .hud-budget.open .hud-budget-trade { display: block; }
     .hud-budget.open .hud-budget-items { display: grid; }
     .hud-budget.open { background: rgba(8, 10, 16, 0.72); border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 6px; padding: 6px 8px; }
     .hud-budget.open .rb, .hud-budget.open .hud-budget-row .w { pointer-events: auto; }
@@ -215,6 +215,7 @@
     /* Heard but free ("flavour only", "not built"): quiet, dim and italic, a faint dotted line. */
     .rb.rb-quiet { font-style: italic; opacity: 0.6; color: inherit; text-decoration-style: dotted; text-decoration-thickness: 1px; text-decoration-color: rgba(255, 255, 255, 0.4); }
     .hud-budget-unknown { color: #ff9a90; font-weight: bold; }
+    .hud-budget-later { color: #9fd8ff; font-weight: bold; font-size: 11px; letter-spacing: 0.04em; }
     .hud-budget-items { grid-template-columns: 1fr 56px auto; column-gap: 8px; row-gap: 1px; margin-top: 3px; align-items: center; }
     .hud-budget-row { display: contents; }
     .hud-budget-row .w { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; border-left: 3px solid var(--kc); padding-left: 5px; }

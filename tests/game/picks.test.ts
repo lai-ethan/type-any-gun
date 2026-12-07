@@ -144,3 +144,13 @@ describe('PICK A CHANGE in a run', () => {
     expect(run.heldBack).toEqual([]);
   });
 });
+
+describe('the start gun\'s panel', () => {
+  it('shows each held-back idea as its own LATER row', async () => {
+    const hud = fakeHud();
+    const run = new Run({ hud, interpretDeps: {}, makeSim });
+    await run.start(5, 0);
+    await run.answer('freezing bouncy pistol');
+    expect(hud.budget!.later).toEqual(['LATER · BOUNCES']);
+  });
+});
