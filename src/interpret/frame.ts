@@ -296,6 +296,10 @@ export function withFrame(typed: string, read: string, previous: Recipe | undefi
   if (SAW_RE.test(t) && out.projectile.shape === 'disc' && !out.projectile.thing && out.emitter.kind !== 'melee') {
     out.projectile = { ...out.projectile, thing: 'saw blade' };
   }
+  // A teddy bear is drawn as one (not as a bear).
+  if (/\bteddy(?:\s+bears?)?\b|\bteddies\b|\bplushies?\b/.test(both) && out.projectile.glyph && !out.projectile.thing && !out.projectile.model) {
+    out.projectile = { ...out.projectile, thing: 'teddy bear' };
+  }
   // A black hole is drawn as one (a black ball in a glowing ring) when it is what the gun shoots.
   if (/\bblack\s*holes?\b|\bsingularit(?:y|ies)\b/.test(t) && !out.projectile.thing && !out.projectile.model && !out.projectile.glyph
     && out.rules.some((x) => x.effect.kind === 'pull')) {

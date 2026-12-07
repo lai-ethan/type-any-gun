@@ -405,9 +405,34 @@ const toaster = fitModel({
   motion: 'face',
 });
 
-/** The things a gun can be (interpret/frame.ts OBJECT_NOUNS), each with a hand-made model. */
+const GLASS = '#cfe6ee', GLASS_EDGE = '#9fc4d0';
+/** A glass jar on its side, mouth forward, with what it holds (the gun's colour) showing through and crawling out. */
+const jar = fitModel({
+  parts: [
+    { s: 'cyl', w: 1.0, h: 1.3, d: 1.0, z: 0.15, rx: H, c: GLASS }, // the jar
+    { s: 'cyl', w: 0.78, h: 1.0, d: 0.78, z: 0.2, rx: H, c: 'p' }, // what is inside, seen through it
+    { s: 'cyl', w: 1.04, h: 0.08, d: 1.04, z: 0.55, rx: H, c: GLASS_EDGE }, // a glass rib
+    { s: 'ring', w: 0.86, h: 0.16, d: 0.86, z: -0.55, rx: H, c: '#8a8f98' }, // the open mouth's rim
+    { s: 'cyl', w: 1.02, h: 0.06, d: 1.02, z: 0.82, rx: H, c: GLASS_EDGE }, // the base
+    { s: 'ball', w: 0.16, h: 0.12, d: 0.22, x: 0.32, y: 0.42, z: -0.2, c: 'p' }, { s: 'ball', w: 0.16, h: 0.12, d: 0.22, x: -0.25, y: 0.46, z: 0.25, c: 'p' },
+    { s: 'ball', w: 0.14, h: 0.1, d: 0.2, x: 0.05, y: 0.5, z: -0.45, c: 'p' },
+  ],
+  motion: 'face',
+});
+/** A bottle on its side, neck forward. */
+const bottle = fitModel({
+  parts: [
+    { s: 'cyl', w: 0.8, h: 1.2, d: 0.8, z: 0.3, rx: H, c: GLASS },
+    { s: 'cyl', w: 0.6, h: 0.9, d: 0.6, z: 0.35, rx: H, c: 'p' },
+    { s: 'cone', w: 0.8, h: 0.35, d: 0.8, z: -0.45, rx: -H, c: GLASS },
+    { s: 'cyl', w: 0.3, h: 0.45, d: 0.3, z: -0.75, rx: H, c: GLASS_EDGE },
+  ],
+  motion: 'face',
+});
+
+/** The things a gun can be (interpret/frame.ts OBJECT_NOUNS, containers), each with a hand-made model. */
 export const OBJECT_GUNS: Readonly<Record<string, ShotModel>> = {
-  duck, vacuum, mirror, umbrella, guitar, 'hair dryer': hairDryer, teapot, trumpet, toaster,
+  duck, vacuum, mirror, umbrella, guitar, 'hair dryer': hairDryer, teapot, trumpet, toaster, jar, bottle, flask: bottle, vial: bottle,
 };
 
 /** The model a gun that is `noun` is drawn as: a hand-made one, else a shot model or a typed tool's model of that name. */

@@ -380,6 +380,23 @@ const disc: ShotModel = {
   ],
 };
 
+const FUR = '#a8723f', FUR_LIGHT = '#e8c79a';
+/** A teddy bear: a round brown body and head, round ears, a pale muzzle and belly, button eyes. */
+const teddy: ShotModel = {
+  motion: 'tumble', rate: 5, trail: FUR,
+  parts: [
+    { s: 'ball', w: 0.9, h: 0.95, d: 0.8, y: -0.3, c: FUR }, // body
+    { s: 'ball', w: 0.55, h: 0.6, d: 0.2, y: -0.3, z: 0.34, c: FUR_LIGHT }, // belly
+    { s: 'ball', w: 0.75, h: 0.7, d: 0.7, y: 0.45, c: FUR }, // head
+    { s: 'ball', w: 0.3, h: 0.3, d: 0.18, x: 0.32, y: 0.8, c: FUR }, { s: 'ball', w: 0.3, h: 0.3, d: 0.18, x: -0.32, y: 0.8, c: FUR }, // ears
+    { s: 'ball', w: 0.32, h: 0.24, d: 0.22, y: 0.35, z: 0.32, c: FUR_LIGHT }, // muzzle
+    { s: 'ball', w: 0.1, h: 0.08, d: 0.08, y: 0.42, z: 0.44, c: '#1a1210' }, // nose
+    { s: 'ball', w: 0.09, h: 0.09, d: 0.06, x: 0.15, y: 0.56, z: 0.3, c: '#111111' }, { s: 'ball', w: 0.09, h: 0.09, d: 0.06, x: -0.15, y: 0.56, z: 0.3, c: '#111111' },
+    { s: 'ball', w: 0.3, h: 0.5, d: 0.3, x: 0.5, y: -0.2, rz: 0.5, c: FUR }, { s: 'ball', w: 0.3, h: 0.5, d: 0.3, x: -0.5, y: -0.2, rz: -0.5, c: FUR }, // arms
+    { s: 'ball', w: 0.32, h: 0.3, d: 0.4, x: 0.25, y: -0.75, z: 0.1, c: FUR }, { s: 'ball', w: 0.32, h: 0.3, d: 0.4, x: -0.25, y: -0.75, z: 0.1, c: FUR }, // legs
+  ],
+};
+
 /** A black hole: a pitch-black ball inside a glowing purple ring of matter, spinning flat. */
 const blackHole: ShotModel = {
   motion: 'spin', rate: 9, trail: '#8040ff',
@@ -678,6 +695,7 @@ export const SHOT_MODELS: Readonly<Record<string, { keys: readonly string[]; mod
   shuriken: { keys: ['shuriken', 'shurikens', 'ninja star', 'throwing star'], model: shuriken },
   boomerang: { keys: ['boomerang', 'boomerangs', '🪃'], model: boomerang },
   disc: { keys: ['disc', 'discs', 'disk', 'frisbee', 'cd', 'dvd', '💿', '📀', '🥏'], model: disc },
+  teddy: { keys: ['teddy bear', 'teddy bears', 'teddy', 'teddies', 'plushie', 'plushies', 'stuffed bear', '🧸'], model: teddy },
   blackHole: { keys: ['black hole', 'black holes', 'blackhole', 'singularity', 'vortex', 'wormhole'], model: blackHole },
   sawBlade: { keys: ['saw', 'sawblade', 'saw blade', 'buzzsaw', 'buzz saw', 'circular saw'], model: sawBlade },
   bolt: { keys: ['bolt', 'bolts', 'lightning', 'thunderbolt', 'thunder', 'zap', 'electric', '⚡'], model: bolt },

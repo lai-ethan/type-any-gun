@@ -378,6 +378,7 @@ construction_paper<paper #e04040 #4060c0
 wrapping_paper,gift_wrap<paper s4 +party #e04040 #40a050
 paper_airplane,paper_plane<paper @cone +flying +floaty +funny s2 m1
 paper_ball,crumpled_paper<paper @ball
+homework,worksheet,assignment,essay,report_card,test_paper,exam,quiz_sheet<paper #f4f4ec #3050c0
 origami<paper +cute
 envelope<office_item @slab %paper s2 m1 #f8f8f0
 letter,mail<envelope #f0f0e0

@@ -50,6 +50,8 @@ export interface GunTheme {
   objectBody?: boolean;
   /** The player named the weapon (Look.frame) or typed its colour (Look.paint): its silhouette stays, never shelled, stretched or dressed. */
   named?: boolean;
+  /** It shoots a typed thing (a glyph or a named thing): one of them rides big on a gun that would not show it. */
+  rider?: boolean;
 }
 
 export type ThemeInput = { look: Pick<Look, 'name' | 'primary' | 'secondary'> & Partial<Look>; emitter: Pick<Emitter, 'kind' | 'rate'> & Partial<Emitter> }
@@ -363,7 +365,9 @@ export function gunTheme(input: ThemeInput): GunTheme {
   const named = r.look.frame !== undefined || r.look.object !== undefined || (r.look.paint ?? 0) > 0 ? { named: true } : {};
   if (obj?.body) return { desc, derived: false, seed, colours, finish, stretch: [1, 1, 1], parts: [], object: obj.id, objectBody: true, ...named };
   if (obj) return { desc, derived, seed, colours, finish, stretch: [1, 1, 1], parts: [], object: obj.id, objectBody: false, ...named };
-  return { desc, derived, seed, colours, finish, stretch, parts, ...named };
+  // A typed thing it shoots (a glyph or a named thing): one rides big on the gun (themeLayout).
+  const rider = input.projectile?.thing !== undefined || (input.projectile?.shape === 'glyph' && !!input.projectile.glyph);
+  return { desc, derived, seed, colours, finish, stretch, parts, ...named, ...(rider ? { rider: true } : {}) };
 }
 
 // ------------------------------------------------------------------ parts
@@ -677,9 +681,11 @@ export function themeLayout(layout: GunLayout, family: GunFamily, grip: readonly
   if (ls > 0) parts.push(part('ball', [ls, ls, ls], [muzzle[0], muzzle[1], muzzle[2] - ls * 0.35], 'main', [0, 0, 0], 'loaded'));
   // A gun named only for the thing it fires ("a teddy bear", "my homework"): one of the things sits big on top, so
   // the hand reads as that thing's launcher at a glance (the muzzle's own small one is easy to miss).
-  if (ls > 0 && theme.derived && !framed && !body && !melee && !holds && !theme.object && family !== 'thrown') {
+  if (ls > 0 && theme.rider && !body && !melee && !holds && !theme.object && family !== 'thrown') {
     const top = bodyBox(parts.filter((p) => p.role !== 'loaded'));
-    const big = Math.min(0.09, Math.max(0.07, (top.z1 - top.z0) * 0.3));
+    // On a gun already shelled as the thing, a smaller one (the shell says the most of it).
+    const shelled = !theme.derived && !framed;
+    const big = shelled ? 0.042 : Math.min(0.09, Math.max(0.07, (top.z1 - top.z0) * 0.3));
     parts.push(part('ball', [big, big, big], [(top.x0 + top.x1) / 2, top.y1 + big * 0.55, top.z0 + (top.z1 - top.z0) * 0.5], 'main', [0, 0, 0], 'loaded'));
   }
   // A live payload crawls over the body (bees on a hive).

@@ -38,7 +38,8 @@ describe('held things are drawn as what they are', () => {
   it.each([
     ['a broom', 'held-broom'], ['a mop', 'held-mop'], ['a shovel', 'held-shovel'], ['a baseball bat', 'held-stick'],
     ['a frying pan', 'held-pan'], ['a pickaxe', 'held-pickaxe'], ['a log', 'held-stick'],
-    ['a jar of honey', 'held-jar'], ['a jar of angry wasps', 'held-jar'], ['a cup of tea', 'held-cup'], ['a bucket of paint', 'held-can'], ['a bottle', 'held-bottle'],
+    // A jar of something is the gun itself, big in hand (round 10: a held jar read as a tiny blob on a pistol).
+    ['a jar of honey', 'objectgun'], ['a jar of angry wasps', 'objectgun'], ['a cup of tea', 'held-cup'], ['a bucket of paint', 'held-can'], ['a bottle', 'held-bottle'],
     ['a bowling ball', 'held-bowling'], ['a brick', 'held-brick'],
     ['a violin', 'held-strings'], ['a violin that shoots notes', 'held-strings'], ['a drum', 'held-drum'], ['a torch', 'held-torch'], ['a candle', 'held-torch'],
   ])('%s is drawn as %s', async (t, family) => {

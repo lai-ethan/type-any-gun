@@ -315,6 +315,15 @@ const FIRE_VERBS = new Set(['shoots', 'shoot', 'fires', 'launches', 'launch', 't
 /** How a shot is delivered (what a firing verb may really change). */
 const DELIVERY_SAID = /\b(?:THROWN|STREAM|SPRAY|BEAM|MELEE|CHARGE|BURST|SPREAD|FROM THE SKY|LOBBED)\b/;
 
+/** Words of what a thing is made of: a look, never a number or an effect of their own. */
+const MATERIAL_WORDS = new Set(('plush plushie plushy fluffy fuzzy furry wooden wood glass golden gold silver metal metallic steel iron plastic rubber '
+  + 'stone crystal paper cardboard leather velvet chrome ceramic porcelain bone brass bronze copper marble').split(' '));
+/** Two guns that do the same things (the same effects, flights and firing), whatever their numbers and looks. */
+function sameDoing(a: Recipe, b: Recipe): boolean {
+  const k = (r: Recipe) => JSON.stringify([normalize(r).rules.map((x) => `${x.trigger}:${x.effect.kind}`).sort(), [...normalize(r).projectile.flight].sort(), normalize(r).emitter.kind]);
+  return k(a) === k(b);
+}
+
 /** True when the text names a weapon (an archetype phrase or a melee weapon noun). */
 function hasWeaponNoun(text: string): boolean {
   const ws = flatten(text).toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter(Boolean);
@@ -475,6 +484,11 @@ export async function readBack(text: string, previous: Recipe | undefined, full:
     if (changed && FIRE_VERBS.has(words) && !DELIVERY_SAID.test(changeSummary(without!, full.recipe))) {
       // "a crossbow that shoots chickens": "shoots" says what follows is fired; the chickens' row says what they are.
       out.push({ text: typed, start: s.start, end: s.end, status: 'merged', became: 'SAYS WHAT IT FIRES' });
+      continue;
+    }
+    if (changed && ws.every((w) => MATERIAL_WORDS.has(w)) && sameDoing(without!, full.recipe)) {
+      // "plush", "wooden", "glass": what it is made of is its look (the numbers it nudged are the fit's to settle).
+      out.push({ text: typed, start: s.start, end: s.end, status: 'applied', became: `${words.toUpperCase()} LOOK`, kind: 'look' });
       continue;
     }
     if (changed) {
