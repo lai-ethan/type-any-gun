@@ -100,8 +100,10 @@ export const BOSS_PHASES: Record<1 | 2 | 3, { glow: number; eye: number; open: n
 
 /** Seconds of the death swell before a robot bursts. */
 export const DEATH_S: Record<EnemyKind, number> = { chaser: 0.06, shooter: 0.06, shield: 0.08, swarm: 0.04, boss: 0.7 };
+/** Height of the spawn-in light at an arriving robot's feet (metres). */
+export const SPAWN_BEAM_M = 2.4;
 /** Seconds of the spawn-in pop. */
-export const SPAWN_S = 0.45;
+export const SPAWN_S = 0.3;
 
 /**
  * Each legged kind's gait (rigmotion.ts), in metres at its built size: leg length
@@ -119,11 +121,23 @@ export const GAITS: Partial<Record<SpawnKind, { g: Gait; offsets: readonly numbe
 /** Per-enemy draw cost at rest, measured on the built rigs (meshes after merging): see RobotLayer.drawCalls. */
 const MERGE = true;
 
-/** Health bars (RobotLayer.bar): size at up to 14 m (grown beyond it), and the range they show in. */
-export const BAR_W = 0.8;
-export const BAR_H = 0.06;
+/**
+ * Health bars (RobotLayer.bar): size at up to BAR_GROW_M (grown beyond it, so a far bar stays about 4 px
+ * tall and 40 px wide at 576 px), and the range they show in. A plain enemy's bar shows for BAR_SHOW_S
+ * after it was last hit; an elite's or a mini-boss's always.
+ */
+export const BAR_W = 0.9;
+export const BAR_H = 0.09;
+export const BAR_GROW_M = 8;
 export const BAR_NEAR_M = 2.5;
 export const BAR_FAR_M = 45;
+export const BAR_SHOW_S = 4;
+/** Whether a robot's health bar shows: an elite or mini-boss always, any other while hurt and hit in the last BAR_SHOW_S. */
+export function barShows(tg: Pick<Target, 'kind' | 'hp' | 'maxHp' | 'rank'>, sinceHitS: number): boolean {
+  if (tg.kind === 'boss' || tg.hp <= 0) return false;
+  if (tg.rank) return true;
+  return tg.hp < tg.maxHp && sinceHitS < BAR_SHOW_S;
+}
 /** The colour a contact wind-up flickers the body. */
 export const WINDUP_FLASH = 0xffa020;
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
@@ -222,6 +236,8 @@ interface Rig {
   walk: number;
   time: number;
   flash: number;
+  /** Seconds since it was last hit (its health bar shows for BAR_SHOW_S after). */
+  sinceHit: number;
   plateFlash: number;
   squash: Spring;
   tilt: Spring;
@@ -866,7 +882,8 @@ export class RobotLayer {
       case 'hit': {
         const r = this.rigs.get(e.target);
         if (r && r.dying < 0) {
-          r.flash = 0.09;
+          r.flash = 0.1;
+          r.sinceHit = 0;
           r.squash.kick(-2.2 - Math.min(3, e.damage / 14));
           // Shoved by where it was hit: leans away from the impact, twists off a glancing hit.
           const p = r.root.position;
@@ -992,7 +1009,7 @@ export class RobotLayer {
       baseBody: new THREE.Color(col.body), baseEye: new THREE.Color(col.eye), baseGlow: new THREE.Color(col.glow),
       p: {}, legs: [], knees: [], flames: [], ice, mark,
       mats: [], baseOpacity: [], baseTransparent: [], fade: 1, hm: 0, grow: 1, lift: 0,
-      seen: 0, phase: (tg.id * 1.73) % (Math.PI * 2), walk: 0, time: 0, flash: 0, plateFlash: 0,
+      seen: 0, phase: (tg.id * 1.73) % (Math.PI * 2), walk: 0, time: 0, flash: 0, sinceHit: 99, plateFlash: 0,
       squash: new Spring(260, 12), tilt: new Spring(90, 10), recoil: new Spring(200, 16),
       facing: Math.atan2(tg.facing[0], tg.facing[2]), spawnT: 0, dying: -1, burnAcc: 0,
       lastX: tg.pos[0], lastZ: tg.pos[2], hover: tg.ai?.hover ?? ENEMY_STATS[real].height,
@@ -1125,7 +1142,8 @@ export class RobotLayer {
     b.t = 0;
     b.mesh.visible = true;
     b.mesh.position.set(tg.pos[0], this.floorY, tg.pos[2]);
-    b.mesh.scale.set(st.radius * 1.3, 14, st.radius * 1.3);
+    // A short flash of light at the feet (SPAWN_BEAM_M tall), not a column that fills the view.
+    b.mesh.scale.set(st.radius * 1.1, SPAWN_BEAM_M, st.radius * 1.1);
     const sp = this.fx.sparks;
     this.c.setHex(BEAM_MAT_COLOR);
     const n = tg.kind === 'swarm' ? 3 : tg.kind === 'boss' ? 40 : 12;
@@ -1318,9 +1336,9 @@ export class RobotLayer {
     for (const b of this.beams) {
       if (!b.mesh.visible) continue;
       b.t += dt;
-      const u = b.t / 0.5;
+      const u = b.t / 0.3;
       if (u >= 1) { b.mesh.visible = false; continue; }
-      b.mat.opacity = 0.8 * (1 - u);
+      b.mat.opacity = 0.55 * (1 - u);
       b.mesh.scale.x = b.mesh.scale.z = Math.max(0.05, b.mesh.scale.x * (1 - dt * 3));
     }
     this.drop(false);
@@ -1331,14 +1349,14 @@ export class RobotLayer {
    * Not drawn for the boss (the HUD bar), nor within BAR_NEAR_M (the near fade: no strip across the view), nor far off.
    */
   private bar(r: Rig, tg: Target, cam: THREE.Vector3): void {
-    if (tg.kind === 'boss' || tg.hp >= tg.maxHp || tg.hp <= 0 || this.bars >= MAX_ENEMIES || !r.root.parent || r.spawnT < SPAWN_S) return;
+    if (!barShows(tg, r.sinceHit) || this.bars >= MAX_ENEMIES || !r.root.parent || r.spawnT < SPAWN_S) return;
     const p = r.root.position;
     const dx = cam.x - p.x, dz = cam.z - p.z;
     const d = Math.hypot(dx, dz);
     if (d < BAR_NEAR_M || d > BAR_FAR_M) return;
     const yaw = Math.atan2(dx, dz);
-    const w = BAR_W * Math.max(1, d / 14);
-    const h = BAR_H * Math.max(1, d / 14);
+    const w = BAR_W * Math.max(1, d / BAR_GROW_M);
+    const h = BAR_H * Math.max(1, d / BAR_GROW_M);
     // The root stands at the hit centre (hover over the ground): the bar goes just over the rig's own top.
     const y = p.y - r.hover + r.hm * r.root.scale.x + 0.22 + h;
     const frac = Math.max(0, Math.min(1, tg.hp / tg.maxHp));
@@ -1361,6 +1379,7 @@ export class RobotLayer {
     const frozen = (st.freeze ?? 0) > 0;
     const da = frozen ? 0 : dt; // frozen robots stop moving
     r.time += da;
+    r.sinceHit += dt;
     const t = r.time + r.phase;
     const kind = r.kind;
     // Every rig is built in metres for its own kind's standard radius.
@@ -1480,7 +1499,13 @@ export class RobotLayer {
     }
 
     // Anticipation reads in the body: it sinks and draws back as an attack winds up, then the action throws it forward.
-    if (w > 0.02 && !boss) { P.position.y -= 0.06 * w; P.rotation.x -= 0.12 * w * w; }
+    // A melee rusher (chaser, splitter, charger) crouches back hard: low, drawn away from the player, nose down.
+    const rusher = r.real === 'chaser' || r.real === 'splitter' || r.real === 'charger';
+    if (w > 0.02 && !boss) {
+      P.position.y -= (rusher ? 0.16 : 0.06) * w;
+      if (rusher) P.position.z -= 0.24 * w;
+      P.rotation.x -= (rusher ? 0.22 : 0.12) * w * w;
+    }
     if (acting) P.rotation.x += 0.35;
     if (dazed) {
       P.rotation.z += Math.sin(t * 9) * 0.25;
@@ -1540,7 +1565,7 @@ export class RobotLayer {
         r.p.jaw!.rotation.x = 0.55 * lunge * (acting ? 1 : 0.7 + 0.3 * Math.sin(t * 30));
         r.p.tail!.rotation.y = Math.sin(t * (6 + speed)) * 0.4;
         r.p.tail!.rotation.x = -0.2 * w;
-        this.hot(r, Math.max(w, lunge * 0.5));
+        this.hot(r, Math.max(w, lunge * 0.5), w > 0.02);
         break;
       }
       case 'shooter': {
@@ -1633,7 +1658,7 @@ export class RobotLayer {
       body.emissive.lerp(this.c.setHex(WINDUP_FLASH), Math.min(1, 0.35 + 0.65 * cu) * on);
     }
     // Materialising: the body glows the beam's colour and cools as it lands.
-    if (spawnGlow > 0) body.emissive.lerp(this.c.setHex(BEAM_MAT_COLOR), spawnGlow * 0.9);
+    if (spawnGlow > 0) body.emissive.lerp(this.c.setHex(BEAM_MAT_COLOR), spawnGlow * 0.5);
     if ((st.charm ?? 0) > 0) r.eye.color.copy(TINT.charmed);
 
     r.ice.visible = frozen;
@@ -1846,13 +1871,14 @@ export class RobotLayer {
   }
 
   /** Eyes and glow parts heat toward red-white with `h` (wind-up), blinking near the end. */
-  private hot(r: Rig, h: number): void {
+  private hot(r: Rig, h: number, tell = false): void {
     if (h <= 0.01) {
       r.eye.color.copy(r.flash > 0 ? TINT.white : r.baseEye);
       r.glow.color.copy(r.baseGlow);
       return;
     }
-    const blink = h > 0.7 && Math.sin(r.time * 40) > 0 ? 1 : 0;
+    // A real attack tell (not just a close enemy) flashes the eye white from its start, so it reads early.
+    const blink = (tell || h > 0.7) && Math.sin(r.time * 40) > 0 ? 1 : 0;
     r.eye.color.copy(r.baseEye).lerp(blink ? TINT.white : TINT.red, Math.min(1, h * 1.1));
     r.glow.color.copy(r.baseGlow).lerp(TINT.white, h * 0.8);
   }

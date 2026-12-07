@@ -10,8 +10,9 @@
 //                 callouts; damage-direction wedges; arrows to the last few enemies;
 //                 pickup toasts; the room's modifier banner; the pause notice, the
 //                 text box, the card
-//   bottom left   health pips (with shield and overcharge chips) above the prompts
-//                 that made the gun and its description — always visible
+//   bottom left   health pips (with shield and overcharge chips) above the gun: in a fight
+//                 one line (name · stat line); the typed prompts and the budget panel only
+//                 for a few seconds after a build or change, and while paused or typing
 //   bottom centre the dash bar (its key on it)
 //   bottom right  ammo, big, with the reload bar
 // The screen edge reddens at low health. Score pops at the enemy are fx.ts's (in 3D).
@@ -46,8 +47,8 @@ export interface Hud {
   /**
    * The gun card's budget panel (hudmodel.budgetPanel): the typed sentence underlined by what each span
    * became, the segmented budget bar, its line items and, for an edit, the before → after numbers. Open for
-   * BUDGET_OPEN_S after it is set and whenever the game is paused or the text box is open; otherwise folded
-   * to the one-line bar. `mode`: 'fresh' (default) opens it for BUDGET_OPEN_S; 'hold' keeps it open until the
+   * BUDGET_OPEN_S after it is set and whenever the game is paused or the text box is open; otherwise hidden
+   * (the fight shows the gun's one line). `mode`: 'fresh' (default) opens it for BUDGET_OPEN_S; 'hold' keeps it open until the
    * next call (the workshop); 'quiet' redraws it without opening it (a new room's budget). Null hides it.
    */
   setBudget(p: BudgetPanel | null, mode?: 'fresh' | 'hold' | 'quiet'): void;
@@ -106,6 +107,8 @@ export interface HudFrame {
   /** Most pips the player can have (bars drawn: at least 5, more with max-pip perks); 0 = just `pips`. */
   maxPips?: number;
   shieldS: number;
+  /** The grace after a hit (sim invulnS): the health bar flashes, no further hit can land. */
+  grace?: boolean;
   boostS: number;
   /** Desperation gun: 0..1 of health missing (0 for any other gun); the screen edge pulses red with it. */
   desp01: number;
@@ -118,6 +121,12 @@ export function emptyFrame(): HudFrame {
     pips: 5, shieldS: 0, boostS: 0, desp01: 0,
   };
 }
+
+/** How long the crosshair's hit marker shows: a plain hit, a weak-point hit, a kill X, a headshot kill X (seconds). */
+export const HIT_MARK_S = 0.22;
+export const HIT_MARK_CRIT_S = 0.3;
+export const KILL_MARK_S = 0.4;
+export const KILL_MARK_HEAD_S = 0.5;
 
 export interface ArenaHud {
   /** Draws what changed in `f`; ages the kill feed by `dt`. */
@@ -375,6 +384,10 @@ export function createHud(root: HTMLElement): GameHud {
   function syncBudget(): void {
     const open = budgetFresh || budgetHeld || !paused.hidden || !box.hidden;
     budgetEl.classList.toggle('open', open);
+    // In a fight (not just built or changed, not paused, not typing) the corner is one line: the gun's
+    // name and stat line. The typed words, the note and the budget come back with the panel.
+    corner.classList.toggle('quiet', !open);
+    topLeft.classList.toggle('quiet', !open);
   }
   function drawBudget(p: BudgetPanel): void {
     budgetEl.replaceChildren(...budgetNodes(p));
@@ -511,7 +524,7 @@ export function createHud(root: HTMLElement): GameHud {
     despOpacity: -1, despPeriod: -1,
     run: null as boolean | null, extras: null as boolean | null, score: '', combo: '', combo01: NaN, wave: '', boss: null as boolean | null, bossHp: NaN, bossPhase: -1,
     ammo: '', mag: '', reload: NaN, charge: NaN, dash: NaN, dashReady: null as boolean | null, speed: '', gap: NaN,
-    shield: null as boolean | null, boost: null as boolean | null,
+    shield: null as boolean | null, boost: null as boolean | null, grace: null as boolean | null,
     shape: '' as string, ring: NaN, land: NaN, chargeFill: NaN, chargeFull: null as boolean | null,
   };
   const banners = new BannerQueue();
@@ -543,6 +556,8 @@ export function createHud(root: HTMLElement): GameHud {
       cross.classList.toggle('idle', sinceShot > RING_IDLE_S);
       if (f.maxPips) pipBars(f.maxPips);
       pips(f.pips);
+      const grace = f.grace === true;
+      if (grace !== shown.grace) { shown.grace = grace; health.classList.toggle('grace', grace); }
       const extras = extrasShown(f.simple === true);
       if (f.run !== shown.run || extras.score !== shown.extras) {
         shown.run = f.run;
@@ -720,13 +735,14 @@ export function createHud(root: HTMLElement): GameHud {
       if (hitState.kill && hitState.t > 0) return; // a kill X is showing: let it finish
       // A crit holds over plain hits that follow it within its time (a shotgun's other pellets).
       if (!crit && hitState.crit && hitState.t > 0) { hitState.scale = Math.max(hitState.scale, scale); return; }
-      hitState.t = hitState.dur = crit ? 0.24 : 0.13;
+      // Long enough to be seen at a glance (a plain hit was 0.13 s and easily missed).
+      hitState.t = hitState.dur = crit ? HIT_MARK_CRIT_S : HIT_MARK_S;
       hitState.scale = crit ? scale * 1.15 : scale;
       hitState.crit = crit;
       hitState.marked = marked;
     },
     killMark(head = false) {
-      hitState.t = hitState.dur = head ? 0.42 : 0.34;
+      hitState.t = hitState.dur = head ? KILL_MARK_HEAD_S : KILL_MARK_S;
       hitState.scale = head ? 1.3 : 1.15;
       hitState.kill = true;
       hitState.head = head;

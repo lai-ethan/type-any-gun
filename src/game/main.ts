@@ -58,7 +58,7 @@ import { Fx } from './render/fx';
 import { MultiKill, hitMarkerScale, multiKillName } from './render/feel';
 import { GunView, viewKey } from './render/gunview';
 import { setPlayerTyped } from './render/guntheme';
-import { CONTROLS_CARD_S, bossLabel, extrasShown, gunNote, type BannerItem } from './hudmodel';
+import { CONTROLS_CARD_S, FIGHT_HINT_S, bossLabel, extrasShown, gunNote, type BannerItem } from './hudmodel';
 import { GameScene, type ArenaLayout } from './render/scene';
 import { ShotLayer } from './render/shots';
 import { desperationLook } from './render/flightfx';
@@ -203,6 +203,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
       onBuild: () => { if (mode === 'run') assemble(); },
       onGun: (r) => { if (mode === 'run') showGun(r); },
       onRoom: (sim, layout) => { if (mode === 'run') { view.setBossLook(bossFor(run.progress.act).id); enterSim(sim, layout, true); } },
+      onClearHeal: (n) => hud.arena.toast(`+${n} HEALTH`, 'pip'),
       onDead: (state) => {
         // The card goes into the run-end screen; the cursor comes back for its buttons.
         deathCard = cardElement(state, false);
@@ -455,6 +456,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
       if (f.t === 'hazard') hazardHurt = true;
     }
     if (hurtThisStep && !hazardHurt) showHurtDirection(cur.sim, feed);
+    if (hurtThisStep) graceFrom = cur.sim.time;
     cur.onSimEvents(events);
     cur.update();
     // The score a kill earned pops up where the enemy died.
@@ -471,6 +473,8 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   /** The hostile orb nearest the player before the step (the one that hits is gone after it). */
   const orbNear = { d2: Infinity, x: 0, z: 0, vx: 0, vz: 0 };
   let hurtThisStep = false;
+  /** Sim time of the last hit taken: the health bar shows its grace (no further hit lands) while invulnS runs after it. */
+  let graceFrom = -Infinity;
   function noteNearestOrb(sim: Sim): void {
     orbNear.d2 = Infinity;
     const p = sim.player.pos;
@@ -560,6 +564,8 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     hf.pips = sim.player.pips;
     hf.maxPips = mode === 'run' ? run.progress.health.maxPips : 0;
     hf.shieldS = sim.player.shieldS;
+    // The grace after a hit: the health bar flashes while no further hit can land (not for a dash's moment).
+    hf.grace = sim.player.invulnS > 0 && sim.time - graceFrom < 1.5 && sim.player.pips > 0;
     hf.boostS = sim.damageBoostS;
     // Desperation (flightfx.ts): the gun's heat and the screen edge, by missing health.
     const desp = desperationLook(sim.recipe.emitter.desperation ?? 0, sim.player.pips, MAX_PIPS);
@@ -768,8 +774,9 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     persist();
   }
 
-  /** Seconds the controls card has been up. */
+  /** Seconds the controls card has been up; seconds of the current fight (the fight hint shows its first FIGHT_HINT_S). */
   let controlsS = 0;
+  let fightS = 0;
   function tutorialTick(dt: number): void {
     if (mode !== 'run' || atHangar) { screens.tutorial(null); hud.setControls(null); return; }
     const st = run.state;
@@ -779,7 +786,12 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     if (controls && !paused()) {
       controlsS += dt;
       if (controlsS >= CONTROLS_CARD_S) { save = { ...save, tutorial: [...save.tutorial, 'hint:controls'] }; persist(); controlsS = 0; }
+    } else if (controlsS > 0 && st.phase !== 'fighting' && !save.tutorial.includes('hint:controls')) {
+      // The first room is over: the card has had its room.
+      save = { ...save, tutorial: [...save.tutorial, 'hint:controls'] }; persist(); controlsS = 0;
     }
+    if (st.phase !== 'fighting') fightS = 0;
+    else if (!paused()) fightS += dt;
     hud.setControls(controls ? FIGHT_CONTROLS : null);
     if (st.prompts.length >= 1) learn('gunBuilt');
     if (run.summary.nodesByAct.some((n) => n > 0)) learn('roomCleared');
@@ -787,7 +799,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     if (screens.open) ctx = 'other'; // the screens show their own tips
     else if (heldAsk !== null) ctx = 'intro';
     else if (hud.asking) ctx = st.phase === 'typing' ? 'typingGun' : st.phase === 'cleared' ? 'typingChange' : 'other';
-    else if (st.phase === 'fighting') ctx = 'fighting';
+    else if (st.phase === 'fighting') ctx = fightS <= FIGHT_HINT_S ? 'fighting' : 'other';
     // A boss banner holds the centre: the hint waits under it (hud.centreBusy).
     screens.tutorial(hud.arena.centreBusy() ? null : tutorialLine(save, ctx));
   }

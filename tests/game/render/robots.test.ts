@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { easeOutBack, windup } from '../../../src/game/render/robots';
+import { BAR_SHOW_S, barShows, easeOutBack, windup } from '../../../src/game/render/robots';
 import type { EnemyAI, Target } from '../../../src/sim/types';
 
 function enemy(kind: Target['kind'], ai: Partial<EnemyAI>, variant?: Target['variant']): Target {
@@ -38,5 +38,21 @@ describe('easeOutBack', () => {
     for (let u = 0; u <= 1; u += 0.01) peak = Math.max(peak, easeOutBack(u));
     expect(peak).toBeGreaterThan(1.02);
     expect(easeOutBack(2)).toBeCloseTo(1);
+  });
+});
+
+describe('health bars', () => {
+  const t = (hp: number, rank?: Target['rank'], kind: Target['kind'] = 'chaser') => ({ kind, hp, maxHp: 10, rank });
+  it('a hurt enemy shows its bar for a few seconds after a hit, then it goes', () => {
+    expect(barShows(t(10), 0)).toBe(false);
+    expect(barShows(t(6), 0.5)).toBe(true);
+    expect(barShows(t(6), BAR_SHOW_S + 0.1)).toBe(false);
+    expect(BAR_SHOW_S).toBeGreaterThanOrEqual(2);
+  });
+  it('elites and mini-bosses always show theirs; the boss has its own bar at the top', () => {
+    expect(barShows(t(10, 'elite'), 99)).toBe(true);
+    expect(barShows(t(10, 'miniboss'), 99)).toBe(true);
+    expect(barShows(t(5, undefined, 'boss'), 0)).toBe(false);
+    expect(barShows(t(0, 'elite'), 0)).toBe(false);
   });
 });

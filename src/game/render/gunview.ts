@@ -39,6 +39,7 @@ import { buildPayloadModel } from './payloadmodel';
 import { gunFamily, setShownCompanion, type GunFamily } from './gunfamily';
 import { HELD_PAYLOAD } from './holdfamilies';
 import { GuardPlate } from './guardplate';
+import { GUARD_REARM_S } from '../../sim/guard';
 import { recipeModel } from './conceptlook';
 import { typedObject } from './objectmodels';
 import { objectGunModel, paintModel } from './gunframes';
@@ -426,11 +427,11 @@ export class GunView implements GunDrawer {
   private reach = 0;
   /**
    * The sim's held shield each frame (sim.guardUp, guardHits, shieldRearmS): a gun's plate comes up
-   * into the lower left; a held riot shield comes up square in front of the off side.
+   * across the lower middle; a held riot shield comes up square in front of the off side.
    */
   setGuard(up: boolean, hits: number, rearmS: number): void {
     const held = this.hasGuard && this.family === 'shield';
-    this.guard.setState(up && this.hasGuard && !held, hits, rearmS > 0);
+    this.guard.setState(up && this.hasGuard && !held, hits, rearmS > 0, 1 - rearmS / GUARD_REARM_S);
     this.guardRaise.target = held && up ? 1 : 0;
   }
   /** The ADS weight now (0..1), for the crosshair and the scope overlay. */
@@ -453,7 +454,7 @@ export class GunView implements GunDrawer {
     this.muzzle.add(this.despOrb);
     this.rig.add(this.gripArm, this.offArm);
     camera.add(this.anchor);
-    camera.add(this.guard.node);
+    camera.add(this.guard.node, ...this.guard.rearmBar);
   }
 
   /** Builds the hands for a gun's family (their pose differs per family) and places them. Materials are shared and kept. */

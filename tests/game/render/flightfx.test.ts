@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  accelHeat, accelStreak, airdropMarker, AIRDROP_MARK_FROM, desperationLook, desperationPulse, fallSeconds, floorBelow,
+  accelHeat, accelStreak, airdropMarker, BOUNCE_FLARE_S, bounceGlow, AIRDROP_MARK_FROM, desperationLook, desperationPulse, fallSeconds, floorBelow,
   insideSolid, phaseVisible,
 } from '../../../src/game/render/flightfx';
 import { ACCEL_MAX } from '../../../src/sim/flight';
@@ -94,5 +94,19 @@ describe('desperation look', () => {
       const p = desperationPulse(l);
       expect(Math.abs(p.opacity * 20 - Math.round(p.opacity * 20))).toBeLessThan(1e-9);
     }
+  });
+});
+
+describe('ricochet streak', () => {
+  it('is plain before a bounce, brighter after each (up to three), and flares just after one', () => {
+    expect(bounceGlow(0, 0)).toEqual({ gain: 1, white: 0 });
+    const late = (n: number) => bounceGlow(n, BOUNCE_FLARE_S + 1);
+    expect(late(1).gain).toBeGreaterThan(1);
+    expect(late(2).gain).toBeGreaterThan(late(1).gain);
+    expect(late(3).gain).toBeGreaterThan(late(2).gain);
+    expect(late(9).gain).toBe(late(3).gain);
+    expect(bounceGlow(1, 0).gain).toBeGreaterThan(late(1).gain);
+    expect(bounceGlow(1, 0).white).toBeGreaterThan(late(1).white);
+    expect(bounceGlow(3, 0).white).toBeLessThanOrEqual(0.85);
   });
 });

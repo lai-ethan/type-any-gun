@@ -94,3 +94,17 @@ export function desperationPulse(l: number): { opacity: number; periodS: number 
   if (k <= 0) return { opacity: 0, periodS: 0 };
   return { opacity: Math.round((0.25 + 0.65 * k) * 20) / 20, periodS: Math.round((1.4 - 0.9 * k) * 20) / 20 };
 }
+
+/** Seconds a ricochet's fresh segment flares after a bounce. */
+export const BOUNCE_FLARE_S = 0.25;
+
+/**
+ * A ricochet's streak after `bounces` bounces, `since` seconds after the last: each bounce leaves it
+ * brighter (glow gain, up to three bounces) and whiter (core lerp to white), plus a short flare.
+ */
+export function bounceGlow(bounces: number, since: number): { gain: number; white: number } {
+  if (bounces <= 0) return { gain: 1, white: 0 };
+  const flare = since >= 0 && since < BOUNCE_FLARE_S ? 1 - since / BOUNCE_FLARE_S : 0;
+  const n = Math.min(3, bounces);
+  return { gain: 1 + 0.35 * n + 1.2 * flare, white: Math.min(0.85, 0.15 * n + 0.5 * flare) };
+}

@@ -30,7 +30,7 @@ import * as THREE from 'three';
 import { LIMITS } from '../../recipe/schema';
 import type { AABB, Shot, Vec3 } from '../../sim/types';
 import { FLIGHT_ACCELERATING, FLIGHT_AIRDROP, FLIGHT_PHASING } from '../../sim/flight';
-import { accelHeat, accelStreak, airdropMarker, fallSeconds, floorBelow, insideSolid, phaseVisible } from './flightfx';
+import { accelHeat, accelStreak, bounceGlow, airdropMarker, fallSeconds, floorBelow, insideSolid, phaseVisible } from './flightfx';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { colorOf, type ShotDrawer } from './scene';
 import { sharedFx, type SharedFx } from './particles';
@@ -267,6 +267,9 @@ export class ShotLayer implements ShotDrawer {
   private readonly lastPos = new Float32Array(SLOTS * 3);
   private readonly bounceAt = new Float32Array(SLOTS).fill(-9);
   private readonly bounceN = new Float32Array(SLOTS * 3);
+  /** Bounces so far and where the last one was (the streak after it starts there). */
+  private readonly bounces = new Uint8Array(SLOTS);
+  private readonly bouncePos = new Float32Array(SLOTS * 3);
   private readonly popKind = new Uint8Array(SLOTS);
   private readonly popModel: (ShotModel | null)[] = new Array<ShotModel | null>(SLOTS).fill(null);
   private readonly popCol = new Float32Array(SLOTS * 6);
@@ -717,6 +720,13 @@ export class ShotLayer implements ShotDrawer {
         } else {
           this.back.copy(this.dir).negate();
         }
+        // A ricochet: the streak runs back only to the last bounce, brighter with each bounce.
+        const bn = this.bounces[k]!;
+        if (bn > 0) {
+          const b3 = k * 3;
+          len = Math.min(len, Math.hypot(this.p.x - this.bouncePos[b3]!, this.p.y - this.bouncePos[b3 + 1]!, this.p.z - this.bouncePos[b3 + 2]!) + rad);
+          this.back.copy(this.dir).negate();
+        }
         if (len > 0.03) {
           // A payload's streak is in its own colour.
           if (model?.trail && model.trail !== 'p' && !s.hostile) second.copy(colorOf(model.trail));
@@ -727,10 +737,11 @@ export class ShotLayer implements ShotDrawer {
           const w = (beam ? Math.max(rad, 0.06) * 1.2 : Math.max(rad * 0.9, fast ? 0.03 : 0.035)) * endOn;
           this.sc.set(w, w, len);
           this.m.compose(this.p, this.q, this.sc);
-          this.put(this.tracerCore, this.white.setRGB(1, 1, 0.92).lerp(beam ? color : second, beam ? 0.45 : fast ? 0.15 : 0.3));
-          this.sc.set(w * 3, w * 3, len * 1.1);
+          const bg = bounceGlow(bn, this.time - this.bounceAt[k]!);
+          this.put(this.tracerCore, this.white.setRGB(1, 1, 0.92).lerp(beam ? color : second, (beam ? 0.45 : fast ? 0.15 : 0.3) * (1 - bg.white)));
+          this.sc.set(w * 3 * (bn > 0 ? 1.2 : 1), w * 3 * (bn > 0 ? 1.2 : 1), len * 1.1);
           this.m.compose(this.p, this.q, this.sc);
-          this.put(this.tracerGlow, fast ? this.white.copy(second).multiplyScalar(1.8) : beam ? color : second);
+          this.put(this.tracerGlow, this.white.copy(beam ? color : second).multiplyScalar((fast ? 1.8 : 1) * bg.gain));
           if (beam) {
             // The beam's sheath: a wide faint skin round the core, breathing.
             const sw = w * (5 + Math.sin(this.time * 18 + s.id));
@@ -787,11 +798,14 @@ export class ShotLayer implements ShotDrawer {
       this.seenId[k] = s.id;
       this.history.reset(k);
       this.bounceAt[k] = -9;
+      this.bounces[k] = 0;
       this.popKind[k] = POP_NONE;
     } else if ((flags & FLIGHT_BOUNCING) !== 0 && speed > 1) {
       const d = this.lastDir[k3]! * this.dir.x + this.lastDir[k3 + 1]! * this.dir.y + this.lastDir[k3 + 2]! * this.dir.z;
       if (d < 0.35) {
         this.bounceAt[k] = this.time;
+        if (this.bounces[k]! < 255) this.bounces[k]!++;
+        this.bouncePos[k3] = this.lastPos[k3]!; this.bouncePos[k3 + 1] = this.lastPos[k3 + 1]!; this.bouncePos[k3 + 2] = this.lastPos[k3 + 2]!;
         let nx = this.dir.x - this.lastDir[k3]!, ny = this.dir.y - this.lastDir[k3 + 1]!, nz = this.dir.z - this.lastDir[k3 + 2]!;
         const l = Math.hypot(nx, ny, nz) || 1;
         nx /= l; ny /= l; nz /= l;

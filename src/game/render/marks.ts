@@ -3,7 +3,7 @@
 //   drops       pickups that bob and spin over a soft glow on the floor (pip: a red
 //               cross, overcharge: an amber diamond), lit, with an emissive floor
 //   telegraphs  warnings, each its own shape so none can be mistaken for another:
-//               spawn     a floor ring round a filled disc and a beam of light rising
+//               spawn     a floor ring round a filled disc and a short post of light (a ground marker)
 //               sniper    a red laser with a wide glow that thickens as it charges,
 //                         white and blinking once it has locked
 //               charge    a lane on the floor: fill, two bright edge rails and chevrons
@@ -20,6 +20,8 @@ import * as THREE from 'three';
 import { PickupLayer } from './pickups3d';
 import type { Telegraph, World } from '../../sim/world';
 
+/** Height of the light post a spawn marker raises (metres): low enough to stay a ground marker. */
+export const SPAWN_POST_M = 2.2;
 const DROPS = 24;
 const RINGS = 48;
 const LINES = 48;
@@ -180,11 +182,12 @@ export class MarksLayer {
           this.ring(t.pos[0], y, t.pos[2], rad * (1 + 0.15 * Math.sin(this.time * 10)), col, 0.9 * pulse);
           this.disc(t.pos[0], y - 0.01, t.pos[2], rad * u, col, 0.35);
           if (this.li < LINES) {
-            // A beam of light where the enemy will appear, widening as it comes.
+            // A short post of light where the enemy will appear (SPAWN_POST_M: a marker on the ground, never a
+            // tall translucent column across the view), widening a little as it comes.
             this.a.set(t.pos[0], t.pos[1], t.pos[2]);
             this.b.set(0, 1, 0);
-            const w = Math.max(0.08, rad * 0.6 * u);
-            this.line(14, w, w, col, 0.25 + 0.35 * u);
+            const w = Math.max(0.06, Math.min(0.3, rad * 0.3 * u));
+            this.line(SPAWN_POST_M, w, w, col, 0.2 + 0.3 * u);
           }
           break;
         }

@@ -540,8 +540,8 @@ export function limitTrade(spans: readonly ReadSpan[], items: readonly BudgetIte
   return groups.slice(0, 2).map((g) => `${g.heads.join(' + ').toUpperCase()} MAXED · ${g.k}`).join(' · ');
 }
 
-/** Seconds the panel stays open after a build or an edit, before it folds to its one-line bar. */
-export const BUDGET_OPEN_S = 6;
+/** Seconds the panel stays open after a build or an edit, before the fight's corner folds to the gun's one line. */
+export const BUDGET_OPEN_S = 4;
 
 /**
  * Example prompts for the "Describe your gun" box: three are shown at random under it (PROMPT_CHIPS_SHOWN),
@@ -634,6 +634,8 @@ export function extrasShown(firstRun: boolean): Extras {
 
 /** The first fight's controls card: shown this long (seconds of fighting), then it gets out of the way. */
 export const CONTROLS_CARD_S = 14;
+/** The fight's tutorial line (CLEAR THE ROOM) shows for the fight's first seconds only. */
+export const FIGHT_HINT_S = 3;
 
 /** The budget panel's own words: its title, its sum, and the one line that says why an edit took power from somewhere. */
 export const POWER_TITLE = 'UPGRADE ROOM';

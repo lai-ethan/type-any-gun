@@ -104,10 +104,10 @@ export const EFFECT_TINT: Record<EffectKind, string> = {
 };
 /** Effects felt by the player: they also tint the screen edge. */
 const SCREEN_TINT: Partial<Record<EffectKind, number>> = {
-  heal: 0.35, shield: 0.3, slowTime: 0.45, damageBoost: 0.3, rateBoost: 0.3, teleport: 0.4, swap: 0.4,
+  heal: 0.35, shield: 0.3, slowTime: 0.45, damageBoost: 0.3, rateBoost: 0.3, teleport: 0.12, swap: 0.4,
   gravityFlip: 0.4, recoilJump: 0.2, leech: 0.25,
   speedBoost: 0.25, jumpBoost: 0.2, lowGravitySelf: 0.25, jetpack: 0.2, dashReset: 0.2, ammoRefill: 0.2, maxPipUp: 0.4,
-  extraLife: 0.4, invisibility: 0.35, invulnerable: 0.35, armor: 0.25, rocketJump: 0.2, blink: 0.4, freezeTime: 0.5,
+  extraLife: 0.4, invisibility: 0.35, invulnerable: 0.35, armor: 0.25, rocketJump: 0.2, blink: 0.12, freezeTime: 0.5,
   gravityWorld: 0.3, reveal: 0.25, thorns: 0.2, scoreMult: 0.2,
 };
 const CONFETTI = ['#ff4d6d', '#ffd23f', '#3bceac', '#4d96ff', '#c77dff', '#ffffff'];
@@ -586,8 +586,10 @@ export class Fx {
         if (e.crit) { this.punch = Math.min(0.035, this.punch + 0.008); this.ring(e.pos, 2.6, 0.35, '#ffd23f', false, 0.1); }
         break;
       case 'bounce':
+        // A ricochet: a spray of hot white-yellow sparks off the surface, and a small flash.
         this.burst(e.pos, secondary, 6, 2, 6, 0.25, 0.05, 9, false);
-        this.impact(e.pos, 0.18, secondary);
+        this.burst(e.pos, this.c2.setRGB(1, 0.95, 0.7), 10, 3, 9, 0.18, 0.035, 12, false);
+        this.impact(e.pos, 0.22, this.c.setRGB(1, 1, 0.85));
         break;
       case 'swing': {
         // The arc the swing cut, at its reach; a heavy weapon (a hammer) also slams a dust ring into the floor ahead.
@@ -826,13 +828,18 @@ export class Fx {
         this.burst(pos, col, n, radius * 1.5, radius * 4, 0.5, 0.11, kind === 'freeze' ? 3 : 4, false);
       }
       this.elemental(kind, pos, radius, col);
+    } else if (kind === 'teleport' || kind === 'blink') {
+      // The player lands here: a brief small arrival flash at the feet (a floor ring and a few
+      // sparks), never a cloud round the eye.
+      this.ring([pos[0], 0.05, pos[2]], 0.9, 0.25, tint, false, 0.1);
+      this.burst([pos[0], 0.2, pos[2]], col, 6, 0.6, 2, 0.25, 0.05, 2, false);
     } else {
       // A small puff where it happened.
       this.burst(pos, col, 14, 1, 3, 0.45, 0.08, 1, false);
       this.elemental(kind, pos, 0.6, col);
     }
     const peak = SCREEN_TINT[kind];
-    if (peak !== undefined) this.screenTint(tint, peak, kind === 'slowTime' ? 1.2 : 0.5);
+    if (peak !== undefined) this.screenTint(tint, peak, kind === 'slowTime' ? 1.2 : kind === 'teleport' || kind === 'blink' ? 0.2 : 0.5);
   }
 
   /** Extra looks for freeze (frost shards), burn (flames and smoke) and shock (forked bolts). */

@@ -171,6 +171,9 @@
     .hud-pip { width: 30px; height: 16px; background: rgba(0, 0, 0, 0.5); border: 2px solid rgba(255, 255, 255, 0.25); transform: skewX(-12deg); }
     .hud-pip.on { background: linear-gradient(#7aff8a, #22b84a); border-color: #c8ffd0; }
     .hud-health.low .hud-pip.on { background: linear-gradient(#ff7a6a, #d0201a); border-color: #ffc8c0; }
+    /* The grace after a hit: the bar blinks white-blue while no further hit can land. */
+    .hud-health.grace .hud-pip { animation: hud-grace 0.16s steps(2, jump-none) infinite alternate; border-color: #bfefff; }
+    @keyframes hud-grace { from { filter: none; } to { filter: brightness(2.2) saturate(0.3); box-shadow: 0 0 8px #9fe8ff; } }
     .hud-chip { margin-left: 8px; font-size: 11px; font-weight: bold; padding: 1px 6px; border-radius: 3px; }
     .hud-chip-shield { background: #2a8cff; }
     .hud-chip-boost { background: #e0a000; color: #1a1000; text-shadow: none; }
@@ -180,6 +183,9 @@
     .hud-prompts div:first-child { font-size: 17px; }
     .hud-prompts div + div { color: #9fe3a8; }
     .hud-description { margin-top: 6px; opacity: 0.8; font-size: 13px; }
+    .hud-corner.quiet .hud-prompts, .hud-corner.quiet .hud-gunnote, .hud-corner.quiet .hud-budget { display: none; }
+    .hud-tl.quiet .hud-model { display: none; }
+    .hud-corner.quiet .hud-description { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .hud-gunnote { margin-top: 3px; font-size: 12px; font-weight: bold; letter-spacing: 0.06em; color: #7ae0ff; }
     .hud-gunnote.same { color: #ffb86a; }
     /* The budget panel: the typed sentence underlined by what each span became, the power bar, its items and an edit's diff.
