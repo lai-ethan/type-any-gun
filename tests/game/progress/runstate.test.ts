@@ -139,12 +139,17 @@ describe('run progress', () => {
     expect(() => pickPerk(forced, 'bulwark')).toThrow();
   });
 
-  it('a pick reroll spends a free reroll (or scrap at a workshop\'s EXTRA PICK) and draws again', () => {
+  it('a pick reroll spends a free reroll, else scrap (dearer each time on the same screen), and draws again', () => {
     let p = startRun({ seed: 3, startBonus: null });
     p = chooseNode(p, mapChoices(p)[0]!.id);
     p = clearRoom(p, { clean: true });
-    expect(pickRerollPrice(p)).toBeNull();
-    expect(() => rerollPick(p)).toThrow(/no rerolls/);
+    // No free reroll: it costs scrap, 15 in act I, ×1.5 the next time on the same screen.
+    expect(pickRerollPrice({ ...p, scrap: 0 })).toBe(15);
+    expect(() => rerollPick({ ...p, scrap: 0 })).toThrow(/not enough scrap/);
+    const paid = rerollPick({ ...p, scrap: 100 });
+    expect(paid.scrap).toBe(85);
+    expect(paid.pick!.draws).toBe(1);
+    expect(pickRerollPrice(paid)).toBe(23);
     const r = rerollPick({ ...p, rerolls: 1 });
     expect(r.rerolls).toBe(0);
     expect(r.pick!.draws).toBe(1);

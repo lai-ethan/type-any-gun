@@ -437,7 +437,7 @@ export const PICK_POOL: readonly PickOption[] = [
   wild('planted', 'PLANTED', 'Standing still, the gun hits harder', (c) => `STANDING STILL · +${num(100 * (newRule(c, 'damageBoost')?.effect.power ?? 0.4))}% DAMAGE`, { gun: withRules(rule('whileStill', 'damageBoost', { power: 0.4, durationS: 1 })),
     fits: (r) => room(r) && !hasTrigger(r, 'whileStill') }),
   wild('unscathed', 'UNSCATHED', 'At full health, the gun hits harder', (c) => `AT FULL HEALTH · +${num(100 * (newRule(c, 'damageBoost')?.effect.power ?? 0.3))}% DAMAGE`, { gun: withRules(rule('whenFullHealth', 'damageBoost', { power: 0.3, durationS: 1 })),
-    fits: (r) => room(r) && !hasTrigger(r, 'whenFullHealth') }),
+    cost: 'OFF WHILE HURT', fits: (r) => room(r) && !hasTrigger(r, 'whenFullHealth') }),
   wild('panic', 'PANIC RING', 'Getting hit scares every enemy near you away', (c) => `WHEN HIT · ENEMIES ${num(newRule(c, 'fear')?.effect.radius ?? 6)} M AROUND FLEE`, { gun: withRules(rule('onDamaged', 'fear', { power: 0.6, radius: 6 })),
     fits: (r) => room(r) && !hasTrigger(r, 'onDamaged') }),
   wild('pulse', 'PULSE', 'Every few seconds a ring shoves enemies away from you', (c) => `EVERY 4 S · SHOVE ${num(newRule(c, 'push')?.effect.radius ?? 5)} M AROUND`, { gun: withRules(rule('onTimer', 'push', { power: 0.6, radius: 5 }, { everyS: 4 })),
@@ -480,6 +480,8 @@ export interface OfferContext {
   cards?: number;
   /** The run's earlier pick screens, oldest first: the card ids shown and the one taken (null: none, a reroll). */
   history?: readonly PickScreen[];
+  /** A RARE PICK (bought at a workshop): WILD and FRAME cards first, the other kinds only to fill the screen. */
+  rare?: boolean;
 }
 
 /** One PICK A CHANGE screen as it went: the cards it showed and the one taken. */
@@ -579,13 +581,17 @@ export function offerPlan(ctx: OfferContext): OfferPlan {
   const weights = { ...CATEGORY_WEIGHTS[act]! };
   const order: PickCategory[] = [];
   if (ctx.held.length > 0) order.push('held');
-  const wildFirst = ctx.source === 'elite' || ctx.source === 'boss';
+  const wildFirst = ctx.source === 'elite' || ctx.source === 'boss' || ctx.rare === true;
   // Shape cards are rare (shapeAllowed: one screen in four at most, three a run): on other screens the slot goes
   // to an effect, a flight or a wild card.
   const shapes = shapeAllowed(history);
   // Every second screen (and every elite or boss clear) brings a shape or a wild card near the front.
   const oddOne = wildFirst || screen % 2 === 1;
-  if (wildFirst) order.push('wild');
+  if (ctx.rare) {
+    // A RARE PICK: wild cards and, when one may come, a frame; the rest only fill what they cannot.
+    order.push('wild');
+    if (shapes) order.push('shape');
+  } else if (wildFirst) order.push('wild');
   else if (oddOne) order.push(shapes && rng.next() < 0.5 ? 'shape' : 'wild');
   const rest = (Object.keys(weights) as Exclude<PickCategory, 'held'>[]).filter((c) => !order.includes(c) && (shapes || c !== 'shape'));
   while (rest.length > 0) {

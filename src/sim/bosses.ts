@@ -56,7 +56,8 @@ export const BOSS_TELL_MIN_S = 0.6;
 const calmNow = (sim: Sim, b: BossBrain) => sim.time - b.bornS < worldOf(sim).tune.bossCalmS;
 const restOf = (sim: Sim, b: BossBrain) => (worldOf(sim).tune.bossRestS || BOSS_REST_S) * (calmNow(sim, b) ? BOSS_CALM_REST : 1);
 /** The phase-change burst: tell, orbs, gap (orbs left out toward the player), speed. */
-export const PHASE_BURST: BossPatternDef = { id: 'phase-burst', shape: 'ring', tellS: 1, cooldownS: 0, params: { orbs: 24, gapDeg: 60, speed: 6 } };
+// 18 orbs with a 75° gap toward the player: the phase change is a beat to read, not the fight's hardest moment.
+export const PHASE_BURST: BossPatternDef = { id: 'phase-burst', shape: 'ring', tellS: 1, cooldownS: 0, params: { orbs: 18, gapDeg: 75, speed: 6 } };
 /** Orbs in the slam's shock ring (gaps on aim + k·TAU/n, so a dash straight out along one is clear). */
 export const SLAM_RING_ORBS = 12;
 /** Spiral emissions before an arm points at where the player stood. */

@@ -181,11 +181,11 @@ export const SHOOTER_POINT_BLANK = 3.5;
 export const RUSH_MIN = 4;
 export const RUSH_MAX = 8;
 export const SHOOTER_STRAFE = 0.7;
-export const SHOOTER_FIRE_S = 2;
+export const SHOOTER_FIRE_S = 1.2;
 /** The last this many seconds before a shooter's orb, it shows a wind-up ring (world telegraph 'lunge'). */
 export const SHOOTER_TELL_S = 0.45;
 /** Shooters aim this fraction of the way to where the player will be when the orb arrives. */
-export const SHOOTER_LEAD = 0.6;
+export const SHOOTER_LEAD = 0;
 export const ORB_SPEED = 12;
 export const ORB_RADIUS = 0.3;
 export const ORB_LIFE_S = 6;
@@ -193,6 +193,14 @@ export const ORB_LIFE_S = 6;
 export const MAX_ORBS = 96;
 /** Height above the feet that enemies aim at. */
 export const AIM_HEIGHT = 1.0;
+/**
+ * Flankers: from FLANK_FROM_ROOM on (act II), FLANK_SHARE of chasers come in from the side of the player's view: they
+ * walk to a point FLANK_M to that side of the player and only then close (and lunge) from there. Standing still and
+ * facing one way lets them in; turning and moving keeps them in front.
+ */
+export const FLANK_FROM_ROOM = 7;
+export const FLANK_SHARE = 0.5;
+export const FLANK_M = 7;
 /** Chasers within LUNGE_RANGE stop for LUNGE_TELL_S (the tell), then lunge at LUNGE_MUL × speed for LUNGE_S. */
 export const LUNGE_RANGE = 6;
 export const LUNGE_TELL_S = 0.5;
@@ -213,15 +221,17 @@ export const SNIPER_TELL_S = 1.5;
 export const SNIPER_LOCK_S = 0.35;
 export const SNIPER_SPEED = 40;
 export const SNIPER_RADIUS = 0.22;
-export const SNIPER_COOLDOWN_S = 3.2;
+export const SNIPER_COOLDOWN_S = 2.8;
 /** Bombers: keep BOMBER_MIN–BOMBER_MAX away and lob a shell over cover every BOMBER_FIRE_S, landing where the player is heading. */
 export const BOMBER_MIN = 9;
 export const BOMBER_MAX = 20;
-export const BOMBER_FIRE_S = 3;
+export const BOMBER_FIRE_S = 2.4;
 export const BOMB_FLIGHT_S = 1.15;
 export const BOMB_GRAVITY = 14;
 export const BOMB_BLAST = 2.6;
 export const BOMB_RADIUS = 0.35;
+/** A shell leads the player by this share of their motion over its flight (0: it lands where they stand). */
+export const BOMB_LEAD = 0;
 /**
  * Healers mend allies within HEALER_RANGE by HEALER_FRACTION of their max hp, at most
  * HEALER_MAX_HP, every HEALER_EVERY_S, and back off from a player nearer than HEALER_FLEE.
@@ -280,8 +290,9 @@ export const CONTACT_SLACK = 0.1;
  * melee attack is wound up at least this long (the renderer shows the wind-up on the body and a ring
  * at its feet); a lunge or a dash already told (ACT_GO) lands on touch.
  */
+// A boss's touch is wound up a whole second (its feet ring shows it): a blade at its side has time to swing and step off.
 export const CONTACT_WINDUP_S: Record<SpawnKind, number> = {
-  chaser: 0.4, shooter: 0.4, shield: 0.7, swarm: 0.5, boss: 0.4, bomber: 0.4, sniper: 0.4, splitter: 0.4, splitling: 0.4, charger: 0.4, healer: 0.4,
+  chaser: 0.5, shooter: 0.4, shield: 0.7, swarm: 0.65, boss: 1, bomber: 0.4, sniper: 0.4, splitter: 0.45, splitling: 0.55, charger: 0.4, healer: 0.4,
 };
 /** After a contact hit an enemy waits this long (enemy seconds) before it may wind up again. */
 export const ATTACK_COOLDOWN_S = 1.2;
@@ -584,7 +595,10 @@ function newAI(sim: Sim, kind: SpawnKind, room: number, rank: EnemyRank | undefi
     case 'shooter': ai.fireS = 1 + rng.next(); ai.strafe = rng.next() < 0.5 ? -1 : 1; ai.spawnS = 2 + 2 * rng.next(); break;
     case 'bomber': ai.fireS = 1.5 + 1.5 * rng.next(); ai.strafe = rng.next() < 0.5 ? -1 : 1; ai.spawnS = 3; break;
     case 'sniper': ai.fireS = 1.5 + rng.next(); ai.strafe = rng.next() < 0.5 ? -1 : 1; ai.spawnS = 3; break;
-    case 'chaser': case 'splitter': ai.fireS = 0.8 * rng.next(); break;
+    case 'chaser': case 'splitter':
+      ai.fireS = 0.8 * rng.next();
+      if (kind === 'chaser' && room >= FLANK_FROM_ROOM && rng.next() < FLANK_SHARE) ai.flank = rng.next() < 0.5 ? -1 : 1;
+      break;
     case 'charger': ai.fireS = 1 + rng.next(); break;
     case 'healer': ai.spawnS = HEALER_EVERY_S; ai.strafe = rng.next() < 0.5 ? -1 : 1; break;
     case 'boss': ai.fireS = 1.5; ai.spawnS = BOSS_SPAWN_S; ai.actY = 1.6; break;
@@ -955,7 +969,18 @@ function stepEnemy(sim: Sim, w: World, t: Target, edt: number, events: SimEvent[
           if (ai.actS! <= 0) { ai.act = ACT_IDLE; ai.fireS = LUNGE_COOLDOWN_S; }
         } else {
           ai.fireS -= dt;
-          if (d > reach) goToPlayer();
+          // A flanker walks round to the side of the player's view first (until it is there, or close).
+          const aim = sim.player.aim;
+          const al = Math.hypot(aim[0], aim[2]);
+          if (ai.flank && al > EPS && d > LUNGE_RANGE) {
+            const sx = (-aim[2] / al) * ai.flank;
+            const sz = (aim[0] / al) * ai.flank;
+            const gx = pl[0] + sx * FLANK_M;
+            const gz = pl[2] + sz * FLANK_M;
+            // Already off to that side (its bearing from the player's view over 50°): close in.
+            const side = (pdx * -sx + pdz * -sz) / Math.max(EPS, d);
+            if (side < 0.64) { seek(sim, w, t, gx, gz, dir2, pl[1], events); wx = dir2[0]; wz = dir2[1]; } else goToPlayer();
+          } else if (d > reach) goToPlayer();
           if (ai.fireS <= 0 && d < LUNGE_RANGE && d > reach + 0.5 && sameLevel(t, pl) && pathClear(sim.cfg.solids, pos[0], pos[2], pl[0], pl[2], t.radius, feetOf(t))) {
             ai.act = ACT_TELL; ai.actS = tellOf(w.tune, LUNGE_TELL_S); ai.actX = ux; ai.actZ = uz;
             events.push({ t: 'enemyWindup', target: t.id, kind, s: ai.actS });
@@ -1267,8 +1292,13 @@ function capsuleD2(sim: Sim, x: number, y: number, z: number): number {
 
 /** The closest an enemy's centre may stand to the player, horizontally. */
 function minDist(t: Target): number {
-  return PLAYER_RADIUS + t.radius + gapNow;
+  return PLAYER_RADIUS + t.radius + gapNow + (t.kind === 'boss' ? BOSS_GAP_EXTRA : 0);
 }
+/**
+ * A boss keeps this much more room from the player than other enemies: a blade fighting it close still sees it whole
+ * (the view never sits inside its body), and a melee swing (MELEE_REACH_M from the eye to its surface) still reaches.
+ */
+export const BOSS_GAP_EXTRA = 1;
 /**
  * The gap kept this step: MIN_GAP on the ground; RAISED_GAP while the player stands up on
  * something (a crate top, a spire: there may be no floor MIN_GAP away for a climber to stand on).
@@ -1528,8 +1558,9 @@ function fireAimed(sim: Sim, t: Target, speed: number, radius: number, lead: num
 function lob(sim: Sim, t: Target, events: SimEvent[]): void {
   const p = focus;
   const T = BOMB_FLIGHT_S;
-  const tx = p.pos[0] + p.vel[0] * T * 0.7;
-  const tz = p.pos[2] + p.vel[2] * T * 0.7;
+  // It lands where the player stands now (its ground marker shows where): moving off the spot is the dodge.
+  const tx = p.pos[0] + p.vel[0] * T * BOMB_LEAD;
+  const tz = p.pos[2] + p.vel[2] * T * BOMB_LEAD;
   const ty = p.pos[1] + BOMB_RADIUS;
   const x = t.pos[0];
   const y = t.pos[1] + t.radius;

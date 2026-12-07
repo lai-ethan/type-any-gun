@@ -435,7 +435,8 @@ export class Screens {
       row.appendChild(el('div', 'scr-sub', '…'));
       for (let i = 0; i < 4; i++) this.keys[`${i + 1}`] = () => { this.pendingPick = i; };
     } else cards.forEach((c, i) => {
-      const b = el('button', `scr-card scr-pick${c.trade ? ' trade' : ''}`);
+      // Only a card that costs something looks like a trade (its cost row in amber); one with no cost here reads plain.
+      const b = el('button', `scr-card scr-pick${c.cost ? ' trade' : ''}`);
       b.type = 'button';
       b.appendChild(el('span', 'scr-key', `${i + 1}`));
       b.appendChild(el('div', 'scr-card-rarity', c.cat));
@@ -470,17 +471,19 @@ export class Screens {
     this.stats(panel, v.pips, v.maxPips, v.scrap);
     const shelf = el('div', v.items.filter((it) => it.card).length === 3 ? 'scr-cards scr-cards-3' : 'scr-cards');
     let n = 0;
-    for (const it of v.items) if (it.card) shelf.appendChild(this.card(it.card, `${++n}`, () => h.buy(it), `${it.price} scrap`, it.why));
+    // Keys 1–9 then 0 (a tenth item).
+    const keyOf = (i: number) => `${i % 10}`;
+    for (const it of v.items) if (it.card) shelf.appendChild(this.card(it.card, keyOf(++n), () => h.buy(it), `${it.price} scrap`, it.why));
     panel.appendChild(shelf);
     const svc = el('div', 'scr-svcs');
     for (const it of v.items) {
       if (it.card) continue;
-      const b = this.button(`${it.label} · ${it.price} scrap`, () => h.buy(it), { key: `${++n}`, disabled: it.why, cls: 'svc' });
+      const b = this.button(`${it.label} · ${it.price} scrap`, () => h.buy(it), { key: keyOf(++n), disabled: it.why, cls: 'svc' });
       b.appendChild(el('span', 'scr-svc-blurb', it.why ? `${it.blurb} · ${it.why}` : it.blurb));
       svc.appendChild(b);
     }
     panel.appendChild(svc);
-    this.footer(panel, `1–${n} · buy`, null, { label: 'Leave', f: h.leave });
+    this.footer(panel, n >= 10 ? '1–9, 0 · buy' : `1–${n} · buy`, null, { label: 'Leave', f: h.leave });
     this.keys.Escape = this.keys.Enter!;
   }
 

@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { GUN_THREAT_MIN, SPRAY_THREAT, PULL_FLOOR, PULL_FLOOR_WIDE, SLOW_SHOT_SIZE, gunThreat, handlingFloor, isWide } from '../../src/balance/handling';
 import { pullRate, sustainedDps } from '../../src/balance/budget';
-import { ACT1_ROOM_UNITS, ACT1_SURGE_PACKS, ACT_SPECS, BOSSES, GAMBLE_MIN_HELD, HEALS_PER_VISIT, MAX_ROOM_UNITS, SWARM_GROUP, composeRoom, makeRng, roomSetup, tuneTarget, optionBlocked, optionTerms, EVENT_BY_ID, roomThreat, withSwarmSurge } from '../../src/game/progress/index';
+import { ACT1_ROOM_UNITS, ACT1_SURGE_PACKS, ACT_SPECS, BOSSES, GAMBLE_MIN_HELD, HEALS_PER_VISIT, MAX_ROOM_UNITS, SWARM_GROUP, composeRoom, makeRng, roomSetup, tuneTarget, optionBlocked, optionTerms, EVENT_BY_ID, roomThreat, withSwarmSurge, SCRAP_POINTS } from '../../src/game/progress/index';
 import { BOSS_BURST_WINDOW_S, GUN_HP_MUL_MAX, Run } from '../../src/game/run';
 import { BOSS_TELL_MIN_S } from '../../src/sim/bosses';
 import { hitPlayer } from '../../src/sim/enemies';
@@ -133,6 +133,49 @@ describe('scrap has places to go', () => {
     expect(power()).toBeGreaterThan(before);
     const again = workshopView(run.progress)!.items.find((i) => i.key === 'tune')!;
     expect(again.price).toBeGreaterThan(tune.price);
+  });
+
+  it('more sinks: a FULL REPAIR (two or more missing, once a visit), a RARE PICK of wild and frame cards, a paid reroll on any pick, and scrap left at the end turns into score', async () => {
+    const run = await newRun('pistol');
+    run.debugGrant({ scrap: 1000 });
+    run.debugJump(1, 'workshop');
+    const v = workshopView(run.progress)!;
+    expect(v.items.map((i) => i.key)).toEqual(expect.arrayContaining(['fullHeal', 'rarePick']));
+    // Full health: no repair to buy.
+    expect(v.items.find((i) => i.key === 'fullHeal')!.why).toBe('full health');
+    run.progress = { ...run.progress, health: { ...run.progress.health, pips: 2 } };
+    const scrap = run.progress.scrap;
+    run.buy({ t: 'fullHeal' });
+    expect(run.progress.health.pips).toBe(run.progress.health.maxPips);
+    expect(run.progress.scrap).toBe(scrap - run.progress.workshop!.prices.fullHeal);
+    run.progress = { ...run.progress, health: { ...run.progress.health, pips: 2 } };
+    expect(workshopView(run.progress)!.items.find((i) => i.key === 'fullHeal')!.why).toBe('sold out');
+    // A RARE PICK opens a pick of wild (and frame) cards, then comes back here.
+    run.buy({ t: 'rarePick' });
+    expect(run.progress.phase).toBe('pick');
+    const cards = await run.offersReady();
+    expect(cards!.filter((c) => c.cat === 'wild' || c.cat === 'shape').length).toBeGreaterThanOrEqual(2);
+    run.pick(0);
+    expect(run.progress.phase).toBe('workshop');
+    expect(workshopView(run.progress)!.items.find((i) => i.key === 'rarePick')!.why).toBe('sold out');
+  });
+
+  it('a pick past its free rerolls can be rerolled for scrap, and the scrap held at the end is worth score', async () => {
+    const run = await newRun('pistol');
+    run.debugJump(1, 'workshop');
+    run.progress = { ...run.progress, rerolls: 0, scrap: 100, workshop: null, phase: 'pick', pick: { source: 'room', step: 2, draws: 0, left: 1 } };
+    (run as unknown as { drawCards(): void }).drawCards();
+    await run.offersReady();
+    expect(run.pickRerollCost()).toBe(15);
+    run.rerollPick();
+    expect(run.progress.scrap).toBe(85);
+    expect(run.pickRerollCost()).toBeGreaterThan(15);
+    // Dying with 85 scrap: SCRAP_POINTS each go onto the score.
+    const before = run.state.score;
+    run.sim.player.invulnS = 0;
+    (run as unknown as { die(): void }).die();
+    expect(run.state.score - before).toBe(85 * SCRAP_POINTS);
+    expect(run.summary.scrapScore).toBe(85 * SCRAP_POINTS);
   });
 
   it('a rest sells heal and +1 max together for scrap', async () => {

@@ -316,8 +316,10 @@ export function workshopView(p: RunProgress): WorkshopView | null {
   });
   const services: ShopItem[] = [
     item('heal', { t: 'heal' }, 'Heal', `+1 HEALTH · ${w.healsLeft} LEFT`),
+    item('fullHeal', { t: 'fullHeal' }, 'FULL REPAIR', 'BACK TO FULL HEALTH · ONCE'),
     item('maxPip', { t: 'maxPip' }, 'Max health', '+1 MAX HEALTH'),
     item('change', { t: 'change' }, 'EXTRA PICK', CHANGE_BLURB),
+    item('rarePick', { t: 'rarePick' }, 'RARE PICK', 'WILD AND FRAME CARDS · ONCE'),
     item('tune', { t: 'tune' }, 'TUNE-UP', tuneBlurb(tuneTarget(p.gun?.effects))),
     item('reroll', { t: 'reroll' }, 'New perks', 'SWAP THE PERKS ON SALE'),
   ];
@@ -515,7 +517,7 @@ export function recapOf(gun: string, s: RunSummary): { gun: string; typed: strin
   const heat = s.tier > 0 ? ` · HEAT ${s.tier}` : '';
   return {
     gun: gun.toUpperCase(), typed: `“${typed}”`, picks: picks.map((p) => p.toUpperCase()),
-    line: `${s.kills} KILLS · ${clockText(s.fightS)} · ${s.score} PTS${heat}${s.daily ? ' · DAILY' : ''}`,
+    line: `${s.kills} KILLS · ${clockText(s.fightS)} · ${s.score} PTS${s.scrapScore ? ` (SCRAP +${s.scrapScore})` : ''}${heat}${s.daily ? ' · DAILY' : ''}`,
   };
 }
 

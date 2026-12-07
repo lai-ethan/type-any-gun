@@ -88,7 +88,7 @@ export function targetDamageTaken(tg: Target): number {
  * faster, but even a stacked one fights a boss for BOSS_MIN_FIGHT_S / (1 + BOSS_OVERFLOW_SHARE) or more, while a
  * plain gun (well under the rate) never meets the cap.
  */
-export const BOSS_MIN_FIGHT_S = 30;
+export const BOSS_MIN_FIGHT_S = 45;
 export const BOSS_CAP_BURST_S = 2;
 export const BOSS_OVERFLOW_TAKEN = 0.05;
 export const BOSS_OVERFLOW_SHARE = 0.4;

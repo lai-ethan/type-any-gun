@@ -86,7 +86,15 @@ export const BASE_PRICES = {
   /** TUNE-UP: the gun's first effect hits TUNE_EFFECT_MUL harder (or its damage TUNE_DAMAGE_MUL with none); dearer each time. */
   tune: 40,
   perk: { common: 40, rare: 60, epic: 90, legendary: 150 } as Readonly<Record<Rarity, number>>,
+  /** RARE PICK: an EXTRA PICK of WILD and FRAME cards (the run-changing ones), once a visit. */
+  rarePick: 70,
+  /** FULL REPAIR: back to full health, once a visit, when two or more are missing (dearer than one heal, cheaper than three). */
+  fullHeal: 70,
+  /** A REROLL on any PICK A CHANGE once its free rerolls are spent (× the act's prices; ×1.5 each time on the same screen). */
+  pickReroll: 15,
 } as const;
+/** Score for each scrap still held when the run ends: hoarding pays a little, spending usually pays more. */
+export const SCRAP_POINTS = 20;
 /** Prices grow 20% an act (income grows 70%: a later visit affords about two buys). */
 export const PRICE_PER_ACT = 0.2;
 /** Pips a workshop sells per visit. */
@@ -105,13 +113,13 @@ export const REPEAT_PRICE_MUL = 1.3;
 /** Perks on the shelf. */
 export const SHELF_SIZE = 3;
 
-export interface Prices { heal: number; maxPip: number; reroll: number; change: number; tune: number; perk: Record<Rarity, number> }
+export interface Prices { heal: number; maxPip: number; reroll: number; change: number; tune: number; fullHeal: number; rarePick: number; perk: Record<Rarity, number> }
 
 export function workshopPrices(act: ActNumber, priceMul = 1): Prices {
   const f = (1 + PRICE_PER_ACT * (act - 1)) * priceMul;
   const p = (x: number) => Math.max(1, Math.round(x * f));
   return {
-    heal: p(BASE_PRICES.heal), maxPip: p(BASE_PRICES.maxPip), reroll: p(BASE_PRICES.reroll), change: p(BASE_PRICES.change), tune: p(BASE_PRICES.tune),
+    heal: p(BASE_PRICES.heal), maxPip: p(BASE_PRICES.maxPip), reroll: p(BASE_PRICES.reroll), change: p(BASE_PRICES.change), tune: p(BASE_PRICES.tune), fullHeal: p(BASE_PRICES.fullHeal), rarePick: p(BASE_PRICES.rarePick),
     perk: { common: p(BASE_PRICES.perk.common), rare: p(BASE_PRICES.perk.rare), epic: p(BASE_PRICES.perk.epic), legendary: p(BASE_PRICES.perk.legendary) },
   };
 }
@@ -130,7 +138,18 @@ export interface Workshop {
   picks?: number;
   /** TUNE-UPs bought here. */
   tunes?: number;
+  /** FULL REPAIRs bought here (one a visit). */
+  fullHeals?: number;
+  /** RARE PICKs bought here (one a visit). */
+  rare?: number;
 }
+
+/** A PICK A CHANGE reroll past the free ones, in act `act`, after `paid` paid rerolls on this screen. */
+export function pickRerollScrap(act: ActNumber, paid: number, priceMul = 1): number {
+  return Math.max(1, Math.round(BASE_PRICES.pickReroll * (1 + PRICE_PER_ACT * (act - 1)) * priceMul * 1.5 ** Math.max(0, paid)));
+}
+/** The most a FULL REPAIR may be bought at one visit. */
+export const FULL_HEALS_PER_VISIT = 1;
 
 /** A workshop's stock: the shelf is a draft with +1 luck (shops lean rarer than room drafts). */
 export function openWorkshop(rng: Rng, act: ActNumber, draft: DraftContext, priceMul = 1): Workshop {
@@ -139,12 +158,14 @@ export function openWorkshop(rng: Rng, act: ActNumber, draft: DraftContext, pric
 }
 
 export type WorkshopBuy =
-  | { t: 'heal' } | { t: 'maxPip' } | { t: 'change' } | { t: 'tune' } | { t: 'reroll' } | { t: 'perk'; id: string; rarity: Rarity };
+  | { t: 'heal' } | { t: 'fullHeal' } | { t: 'rarePick' } | { t: 'maxPip' } | { t: 'change' } | { t: 'tune' } | { t: 'reroll' } | { t: 'perk'; id: string; rarity: Rarity };
 
 /** Price of a buy at this workshop; rerolls get 50% dearer each time. */
 export function priceOf(w: Workshop, b: WorkshopBuy): number {
   switch (b.t) {
     case 'heal': return w.prices.heal;
+    case 'rarePick': return w.prices.rarePick ?? Math.round(w.prices.change * BASE_PRICES.rarePick / BASE_PRICES.change);
+    case 'fullHeal': return w.prices.fullHeal ?? Math.round(w.prices.heal * BASE_PRICES.fullHeal / BASE_PRICES.heal);
     case 'maxPip': return w.prices.maxPip;
     case 'change': return Math.round(w.prices.change * REPEAT_PRICE_MUL ** (w.picks ?? 0));
     case 'tune': return Math.round(w.prices.tune * REPEAT_PRICE_MUL ** (w.tunes ?? 0));
@@ -158,6 +179,9 @@ export function cannotBuy(w: Workshop, b: WorkshopBuy, scrap: number, pips: numb
   if (priceOf(w, b) > scrap) return 'not enough scrap';
   if (b.t === 'heal' && w.healsLeft <= 0) return 'sold out';
   if (b.t === 'heal' && pips >= maxPips) return 'full health';
+  if (b.t === 'fullHeal' && (w.fullHeals ?? 0) >= FULL_HEALS_PER_VISIT) return 'sold out';
+  if (b.t === 'rarePick' && (w.rare ?? 0) >= 1) return 'sold out';
+  if (b.t === 'fullHeal' && pips > maxPips - 2) return pips >= maxPips ? 'full health' : 'for 2 or more missing';
   if (b.t === 'maxPip' && w.maxPipLeft <= 0) return 'sold out';
   if (b.t === 'perk' && !w.shelf.includes(b.id)) return 'not on the shelf';
   if (b.t === 'perk' && (w.sold ?? []).includes(b.id)) return 'sold';

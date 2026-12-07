@@ -61,7 +61,7 @@ import {
   type ActNumber, type GunTags, type ObjectiveEvent, type ObjectiveKind, type ObjectiveState, type RestChoice, type RoomSetup, type RunMods, type RunProgress,
   type RunStart, type RunSummary, type TallyEvent, type WorkshopBuy, type NodeType, type ModDelta,
   ARENA_TUNE, AFFIXES, CURSES, OPENER_FIRE_MUL, isOpener, isEased, waveGroups, EASE_SPEED_MUL, EASE_APPROACH_S, objectiveScrap, chooseEvent as chooseEventP, curseLine, hashSeed, lavaTideState, LAVA_WARN_S, withSwarmSurge, ACT1_SURGE_PACKS, TUNE_EFFECT_MUL, TUNE_DAMAGE_MUL, tuneTarget,
-  liveCapAt, roomUnitsAt, liveWeight, ENDLESS_LOOPS, WAVE_GAP_S,
+  liveCapAt, roomUnitsAt, liveWeight, ENDLESS_LOOPS, WAVE_GAP_S, SCRAP_POINTS,
 } from './progress/index';
 import {
   ARENA_BOUNDS, actModifiers, doubled, entryUnits, hash01, layoutNamed, pickSpawn, spawnCalls, unitsPerSpawn, LAYOUTS,
@@ -278,7 +278,7 @@ export const PICKUP_POINTS = 50;
 export const PLACED_PICKUPS_MAX = 3;
 /** An endless room's repeats are this light in act I (× its threat; 0.6 from act II): a first act's challenge never piles up. */
 /** Acts II and III's bosses hold out longer against a stacked gun (× BOSS_MIN_FIGHT_S): they must demand more of a run. */
-export const BOSS_FIGHT_MUL: Readonly<Record<number, number>> = { 1: 1, 2: 1.2, 3: 1.8 };
+export const BOSS_FIGHT_MUL: Readonly<Record<number, number>> = { 1: 1, 2: 1.2, 3: 1.5 };
 export const ACT1_LOOP_THREAT = 0.3;
 /** An endless room's repeats by act, × its threat (act I's is ACT1_LOOP_THREAT). */
 export const LOOP_THREAT: Readonly<Record<number, number>> = { 1: ACT1_LOOP_THREAT, 2: 0.4, 3: 0.5 };
@@ -314,6 +314,8 @@ export const EARLY_FEW_S = 3;
 export const RUSH_LEFT = 2;
 /** Seconds a spawn is telegraphed before it arrives. */
 export const SPAWN_TELL_S = 1;
+/** A holdPad room keeps at most this share of the act's live cap alive at once. */
+export const PAD_LIVE_SHARE = 0.7;
 /** A holdPad objective's pad: radius in metres. */
 export const PAD_RADIUS = 3;
 /** Chance a plain spawn is made elite in an ELITE SQUAD room (the act's own elites come from the plan). */
@@ -1004,7 +1006,7 @@ export class Run {
     const k = p.pick!;
     const plan = offerPlan({
       seed: p.seed, act: p.act, step: k.step, source: k.source, draws: k.draws, gun: this.typed, perks: p.perks, held: this.heldBack,
-      history: this.pickHistory,
+      history: this.pickHistory, ...(k.rare ? { rare: true } : {}),
     });
     const want = pickCards(p);
     const out: PlannedCard[] = [];
@@ -1016,7 +1018,8 @@ export class Run {
     for (let i = 0; i < order.length; i++) {
       const cat = order[i]!;
       if (out.length >= want) break;
-      const n = cat === 'held' ? plan.heldCards : 1;
+      // A RARE PICK fills the screen with wild cards where it can.
+      const n = cat === 'held' ? plan.heldCards : k.rare && cat === 'wild' ? want : 1;
       let got = 0;
       let tries = 0;
       for (const c of plan.candidates[cat]) {
@@ -2160,15 +2163,24 @@ export class Run {
     this.state.fightS += this.fightSeconds();
     this.breakCombo();
     this.progress = dieP(setPips(this.progress, 0));
-    this.tally({ t: 'end', won: false, score: this.state.score, fightS: this.state.fightS });
+    const scrapScore = this.cashScrap();
+    this.tally({ t: 'end', won: false, score: this.state.score, fightS: this.state.fightS, scrapScore });
     this.setPhase('dead');
     this.showBanner();
     this.showPrompts();
     this.deps.on?.onDead?.(this.state);
   }
 
+  /** The run is over: scrap still held turns into score (SCRAP_POINTS each); returns the points. */
+  private cashScrap(): number {
+    const pts = Math.round(Math.max(0, this.progress.scrap) * SCRAP_POINTS * this.mods.scoreMul);
+    this.state.score += pts;
+    return pts;
+  }
+
   private win(): void {
-    this.tally({ t: 'end', won: true, score: this.state.score, fightS: this.state.fightS });
+    const scrapScore = this.cashScrap();
+    this.tally({ t: 'end', won: true, score: this.state.score, fightS: this.state.fightS, scrapScore });
     this.setPhase('won');
     this.showBanner();
     this.deps.on?.onWon?.(this.state);
@@ -2204,7 +2216,9 @@ export class Run {
 
   /** Most enemies alive at once in this room (progress/acts.ts liveCapAt; every body counts). */
   liveCap(): number {
-    return liveCapAt(this.progress.act, this.state.step);
+    const cap = liveCapAt(this.progress.act, this.state.step);
+    // Holding a pad: the room never crowds it past PAD_LIVE_SHARE of the act's cap (standing on it is the room's pressure).
+    return this.state.objective?.kind === 'holdPad' ? Math.max(4, Math.floor(cap * PAD_LIVE_SHARE)) : cap;
   }
 
   /** Most enemies this room sends all told (progress/acts.ts roomUnitsAt). */

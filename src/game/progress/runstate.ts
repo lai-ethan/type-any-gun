@@ -17,7 +17,7 @@
 import { ACT_SPECS, STEPS_PER_ACT, actBudget, composeRoom, scalingRoom, type ActNumber, type CombatNode, type RoomPlan } from './acts';
 import { draftPerks, rerollDraft, takePerk, type Draft, type DraftContext } from './draft';
 import {
-  EMPTY_DRAFT_SCRAP, cacheReward, cannotBuy, clearScrap, healAfterBoss, healAfterClear, objectiveScrap, openWorkshop, priceOf, rest, restBothPrice,
+  EMPTY_DRAFT_SCRAP, cacheReward, cannotBuy, clearScrap, healAfterBoss, healAfterClear, objectiveScrap, openWorkshop, pickRerollScrap as rerollScrap, priceOf, rest, restBothPrice,
   setMaxPips, type Health, type RestChoice, type Workshop, type WorkshopBuy,
 } from './economy';
 import { foldMods, type GunTags, type RunMods } from './mods';
@@ -44,6 +44,10 @@ export interface OpenPick {
   draws: number;
   /** Picks still to take here, this one included. */
   left: number;
+  /** Rerolls paid for in scrap on this screen (each dearer: economy.ts pickRerollScrap). */
+  paid?: number;
+  /** A RARE PICK bought at a workshop: WILD and FRAME cards (picks.ts OfferContext.rare). */
+  rare?: boolean;
 }
 
 export interface RunProgress {
@@ -214,6 +218,7 @@ export function roomSetup(p: RunProgress): RoomSetup {
   const gunThreat = p.act === 1 ? Math.max(0.5, Math.min(1, p.gun?.threat ?? 1)) : 1;
   const plan = composeRoom(rng, {
     act: p.act, step, node, threatMul: p.mods.threatMul, gunMul: gunThreat, eliteChanceAdd: p.mods.eliteChanceAdd, affixChanceAdd: p.mods.affixChanceAdd,
+    ...(p.node?.objective ? { objective: p.node.objective } : {}),
   });
   return {
     plan, node, budget: actBudget(p.act, step) * p.mods.budgetMul, scalingRoom: scalingRoom(p.act, step),
@@ -265,22 +270,26 @@ export function rerollPick(p: RunProgress): RunProgress {
   const cost = pickRerollPrice(p);
   if (cost === null) throw new Error('no rerolls left');
   if (p.scrap < cost) throw new Error('not enough scrap');
-  return { ...p, pick: next, scrap: p.scrap - cost, workshop: { ...p.workshop!, rerolls: p.workshop!.rerolls + 1 } };
+  if (p.pick.source === 'workshop' && p.workshop) return { ...p, pick: next, scrap: p.scrap - cost, workshop: { ...p.workshop, rerolls: p.workshop.rerolls + 1 } };
+  return { ...p, pick: { ...next, paid: (p.pick.paid ?? 0) + 1 }, scrap: p.scrap - cost };
 }
 
-/** What a reroll of the open pick costs in scrap: 0 with a free reroll, the workshop's price at an EXTRA PICK, else null (none). */
+/**
+ * What a reroll of the open pick costs in scrap: 0 with a free reroll, the workshop's price at an EXTRA PICK, else
+ * (any other pick) a scrap price that grows on the same screen (economy.ts pickRerollScrap).
+ */
 export function pickRerollPrice(p: RunProgress): number | null {
   if (p.phase !== 'pick' || !p.pick) return null;
   if (p.rerolls > 0) return 0;
   if (p.pick.source === 'workshop' && p.workshop) return priceOf(p.workshop, { t: 'reroll' });
-  return null;
+  return rerollScrap(p.act, p.pick.paid ?? 0, p.mods.priceMul);
 }
 
 /** A card was taken (run.ts applied it): the next pick of this clear, or on (the map, the workshop, the next act). */
 export function pickTaken(p: RunProgress): RunProgress {
   if (p.phase !== 'pick' || !p.pick) throw new Error('no pick open');
   const k = p.pick;
-  if (k.left > 1) return { ...p, pick: { ...k, left: k.left - 1, draws: k.draws + 1 } };
+  if (k.left > 1) return { ...p, pick: { ...k, left: k.left - 1, draws: k.draws + 1, paid: 0 } };
   if (k.source === 'workshop') return { ...p, phase: 'workshop', pick: null };
   return afterDraft({ ...p, pick: null });
 }
@@ -371,11 +380,17 @@ export function buy(p: RunProgress, b: WorkshopBuy): RunProgress {
   const q: RunProgress = { ...p, scrap: p.scrap - cost };
   switch (b.t) {
     case 'heal': return { ...q, health: { ...q.health, pips: Math.min(q.health.maxPips, q.health.pips + 1) }, workshop: { ...w, healsLeft: w.healsLeft - 1 } };
+    case 'fullHeal': return { ...q, health: { ...q.health, pips: q.health.maxPips }, workshop: { ...w, fullHeals: (w.fullHeals ?? 0) + 1 } };
     case 'maxPip': return { ...q, health: rest(q.health, 'fortify', q.mods), workshop: { ...w, maxPipLeft: w.maxPipLeft - 1 } };
     // EXTRA PICK: a PICK A CHANGE now; back to the workshop after it.
     case 'change': {
       const n = w.picks ?? 0;
       return { ...q, phase: 'pick', workshop: { ...w, picks: n + 1 }, pick: { source: 'workshop', step: p.node?.step ?? 0, draws: 50 * n, left: 1 } };
+    }
+    // RARE PICK: an EXTRA PICK of wild and frame cards, once a visit.
+    case 'rarePick': {
+      const n = w.picks ?? 0;
+      return { ...q, phase: 'pick', workshop: { ...w, picks: n + 1, rare: (w.rare ?? 0) + 1 }, pick: { source: 'workshop', step: p.node?.step ?? 0, draws: 50 * n + 7, left: 1, rare: true } };
     }
     // TUNE-UP: the run (run.ts tuneUp) makes the gun's first effect (or its damage) hit harder.
     case 'tune': return { ...q, workshop: { ...w, tunes: (w.tunes ?? 0) + 1 }, tuneUps: (q.tuneUps ?? 0) + 1 };

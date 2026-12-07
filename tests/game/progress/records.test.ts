@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest';
 import {
   DAILY_GUNS, RECENT_MAX, addRecord, applyRun, dailySpec, emptyRecords, emptySummary, freshSave, gunFamilyWord, heatLine, heatChanges, heatRunLine, TIERS, tally, type RecentRun,
 } from '../../../src/game/progress/index';
-import { recapOf, recentLines, recordsLine, runEndView, statsLines } from '../../../src/game/screenmodel';
+import { mapView, recapOf, recentLines, recordsLine, runEndView, statsLines } from '../../../src/game/screenmodel';
+import { startRun } from '../../../src/game/progress/runstate';
 
 const run = (o: Partial<RecentRun> = {}): RecentRun => ({ gun: 'Bee Shotgun', family: 'SHOTGUN', score: 5000, depth: 23, won: false, fightS: 600, heat: 0, daily: null, ...o });
 
@@ -72,6 +73,9 @@ describe('heat', () => {
       expect(said).toBe(fields.length);
     }
     expect(heatRunLine(0)).toBe('HEAT 0 · AS DESIGNED');
+    // The map header says the run's HEAT in full; HEAT 0 says nothing.
+    expect(mapView(startRun({ seed: 2, tier: 2 })).heat).toBe(heatRunLine(2));
+    expect(mapView(startRun({ seed: 2, tier: 0 })).heat).toBeNull();
     expect(heatRunLine(2)).toBe('HEAT 2 · ENEMIES +10% HEALTH · 1 CLEAR IN 6 HEALS NOTHING · SHOP +15% · +21% SCORE');
   });
 });

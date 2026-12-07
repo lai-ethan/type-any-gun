@@ -79,6 +79,11 @@ export interface EnemyAI {
   spawnS: number;
   /** Shooter: +1 or -1, the way it circles while in range. */
   strafe: number;
+  /**
+   * A flanker (a chaser from act II on, enemies.ts FLANK_*): +1 or −1, the side of the player's view it comes in from
+   * before it closes (0 or absent: straight in).
+   */
+  flank?: number;
   /** Boss: bursts fired so far (each burst turns by half an orb spacing). */
   bursts: number;
   /** Seconds left of not chasing after a contact knockback. */

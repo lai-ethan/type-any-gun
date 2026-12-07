@@ -3,7 +3,9 @@
 // and ends once they are dead; act II's challenges press about as hard as its ordinary fights.
 
 import { describe, expect, it } from 'vitest';
-import { ENDLESS_LOOPS } from '../../src/game/progress/index';
+import { ACT_SPECS, ENDLESS_LOOPS, composeRoom, liveCapAt, makeRng, roomThreat } from '../../src/game/progress/index';
+import { PAD_LIVE_SHARE, Run } from '../../src/game/run';
+import { fakeHud, makeSim } from './fakes';
 import { DECENT_SKILL, playRun, type BotResult } from '../helpers/bot';
 
 const PICKS = ['damage', 'rate', 'reload', 'big', 'homing'];
@@ -24,7 +26,7 @@ describe('challenge rooms', () => {
       expect(l.cleared, t).toBe(true);
       expect(l.objectiveWon, t).toBe(false);
       // The act's waves and at most ENDLESS_LOOPS repeats of two waves each.
-      expect(l.waves, t).toBeLessThanOrEqual(5 + 2 * ENDLESS_LOOPS[2]!);
+      expect(l.waves, t).toBeLessThanOrEqual(ACT_SPECS[2].waves + 2 * ENDLESS_LOOPS[2]!);
       expect(l.seconds, t).toBeLessThan(150);
     }
     expect(rs.filter((r) => !r.died).length, t).toBeGreaterThanOrEqual(2);
@@ -47,4 +49,33 @@ describe('challenge rooms', () => {
     expect(timed.filter((r) => r.rooms[0]!.objectiveWon).length, t).toBeGreaterThanOrEqual(Math.ceil(timed.length * 0.6));
     expect(ch.filter((r) => r.died).length, t).toBeLessThanOrEqual(1);
   }, 900_000);
+});
+
+describe('a challenge is never deadlier than a fight for its goal', () => {
+  it('TAKE NO HITS sends the act\'s own roster at the challenge\'s lighter threat (its goal only forfeits a bonus)', () => {
+    let shields = 0;
+    for (let seed = 0; seed < 200; seed++) {
+      for (const act of [1, 2] as const) {
+        const nh = composeRoom(makeRng(seed), { act, step: 4, node: 'challenge', objective: 'noHit' });
+        const f = roomThreat({ act, step: 4, node: 'fight' });
+        expect(nh.threat).toBeLessThanOrEqual(f + 1e-9);
+        if (nh.rows.some((r) => r.kind === 'shield' || r.kind === 'bomber')) shields++;
+      }
+    }
+    // The timed goals skip shields and bombers in acts I and II; TAKE NO HITS is a plain fight's mix.
+    expect(shields).toBeGreaterThan(50);
+  });
+
+  it('a pad room keeps at most PAD_LIVE_SHARE of the act\'s live cap alive (the pad is never swarmed past it)', async () => {
+    const run = new Run({ hud: fakeHud(), interpretDeps: {}, makeSim });
+    await run.start(4, 0);
+    await run.answer('pistol');
+    run.debugJump(2, 'challenge', 2, undefined, ['swarm'], 'holdPad');
+    expect(run.liveCap()).toBe(Math.floor(liveCapAt(2, 2) * PAD_LIVE_SHARE));
+    const plain = new Run({ hud: fakeHud(), interpretDeps: {}, makeSim });
+    await plain.start(4, 0);
+    await plain.answer('pistol');
+    plain.debugJump(2, 'challenge', 2, undefined, ['swarm'], 'survive');
+    expect(plain.liveCap()).toBe(liveCapAt(2, 2));
+  });
 });

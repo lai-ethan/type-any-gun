@@ -57,6 +57,8 @@ export interface RunSummary {
   /** Fastest combat room clear, seconds (Infinity when none). */
   fastestClearS: number;
   fightS: number;
+  /** Score the scrap still held at the end turned into (economy.ts SCRAP_POINTS each). */
+  scrapScore?: number;
 }
 
 export type TallyEvent =
@@ -72,7 +74,7 @@ export type TallyEvent =
   | { t: 'perk'; id: string }
   | { t: 'prompt'; text: string; act: ActNumber; first?: boolean; frame?: boolean }
   | { t: 'objective'; won: boolean }
-  | { t: 'end'; won: boolean; score: number; fightS: number };
+  | { t: 'end'; won: boolean; score: number; fightS: number; scrapScore?: number };
 
 export function emptySummary(seed: number, tier = 0, daily: string | null = null, chips: readonly string[] = [], chipSlotsUsed = 0): RunSummary {
   return {
@@ -129,7 +131,7 @@ export function tally(s: RunSummary, e: TallyEvent): RunSummary {
         framesByAct: e.frame && !e.first ? bump(s.framesByAct ?? [0, 0, 0], e.act) : s.framesByAct ?? [0, 0, 0] };
     }
     case 'objective': return { ...s, objectivesTried: s.objectivesTried + 1, objectivesWon: s.objectivesWon + (e.won ? 1 : 0) };
-    case 'end': return { ...s, won: e.won, score: Math.max(0, e.score), fightS: Math.max(0, e.fightS) };
+    case 'end': return { ...s, won: e.won, score: Math.max(0, e.score), fightS: Math.max(0, e.fightS), scrapScore: Math.max(0, e.scrapScore ?? 0) };
   }
 }
 
