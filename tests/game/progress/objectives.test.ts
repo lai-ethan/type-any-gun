@@ -21,10 +21,30 @@ describe('objectives', () => {
     let s = startObjective('survive', 1);
     s = stepAll(s, [...tick(1, OBJECTIVES.survive.goal(1) - 1), { t: 'hurt' }]);
     expect(s.status).toBe('active');
-    expect(objectiveLine(s)).toBe('SURVIVE 1s');
+    expect(objectiveLine(s)).toBe('SURVIVE · 1 S LEFT');
     s = stepObjective(s, { t: 'time', dt: 1 });
     expect(s.status).toBe('won');
     expect(endsRoomOnWin(s)).toBe(true);
+  });
+
+  it('endless rooms end when everything sent is dead: survive is won, a pad not held is lost (the bonus, not the run)', () => {
+    expect(stepAll(startObjective('survive', 2), [...tick(1, 10), { t: 'clear' }]).status).toBe('won');
+    const pad = stepAll(startObjective('holdPad', 2), [{ t: 'pad', on: true }, ...tick(1, 5), { t: 'clear' }]);
+    expect(pad.status).toBe('failed');
+    expect(endsRoomOnWin(pad)).toBe(false);
+  });
+
+  it('map cards and banners say the goal in caps: STAND ON THE PAD 15 S, SURVIVE 25 S, TAKE NO HITS FOR BONUS', () => {
+    expect(OBJECTIVES.holdPad.brief(OBJECTIVES.holdPad.goal(1))).toBe('STAND ON THE PAD 15 S');
+    expect(OBJECTIVES.survive.brief(OBJECTIVES.survive.goal(1))).toBe('SURVIVE 25 S');
+    expect(OBJECTIVES.noHit.brief(1)).toBe('TAKE NO HITS FOR BONUS');
+    for (const k of [...BASE_OBJECTIVES, ...UNLOCKABLE_OBJECTIVES]) for (const a of [1, 2, 3]) {
+      const b = OBJECTIVES[k].brief(OBJECTIVES[k].goal(a));
+      expect(b, k).toBe(b.toUpperCase());
+    }
+    // A later act's clock is a little longer, never a whole minute.
+    expect(OBJECTIVES.survive.goal(3)).toBeLessThanOrEqual(35);
+    expect(OBJECTIVES.holdPad.goal(3)).toBeLessThanOrEqual(20);
   });
 
   it('noHit: fails on the first hurt, wins on clear', () => {

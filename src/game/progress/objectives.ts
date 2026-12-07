@@ -58,45 +58,52 @@ export interface ObjectiveSpec {
 
 export const OBJECTIVES: Readonly<Record<ObjectiveKind, ObjectiveSpec>> = {
   survive: {
-    kind: 'survive', name: 'Hold Out', brief: (g) => `Survive ${g} s`,
-    // 40 s in act 1 is about two normal waves of pressure; +10 s an act.
-    // Act I's is 25 s (a first challenge is a taste, not a whole life); +10 s an act after.
-    goal: (act) => (act <= 1 ? 25 : 30 + 10 * act), endsRoom: true, spawnMode: 'endless',
-    notes: 'Waves repeat (composeRoom with the same plan, re-rolled each loop) until the timer ends; then every enemy left dies with no score.',
+    kind: 'survive', name: 'Hold Out', brief: (g) => `SURVIVE ${g} S`,
+    // Act I's is 25 s (a first challenge is a taste, not a whole life); +5 s an act after.
+    goal: (act) => 20 + 5 * Math.max(1, Math.min(3, act)), endsRoom: true, spawnMode: 'endless',
+    notes: 'Waves repeat (composeRoom, re-rolled each loop, at most ENDLESS_LOOPS times) until the timer ends; then every enemy left dies with no score. '
+      + 'If everything sent is dead first, the room is survived.',
   },
   noHit: {
-    kind: 'noHit', name: 'Untouched', brief: () => 'No damage taken',
+    kind: 'noHit', name: 'Untouched', brief: () => 'TAKE NO HITS FOR BONUS',
     goal: () => 1, endsRoom: false, spawnMode: 'normal',
     notes: 'A shield absorb is not a hit. Fails on the first pip lost; the room continues as a normal fight.',
   },
   carrier: {
-    kind: 'carrier', name: 'Intercept', brief: (g) => `Kill the carrier in ${g} s`,
+    kind: 'carrier', name: 'Intercept', brief: (g) => `KILL THE CARRIER IN ${g} S`,
     // 25 s in act 1: long enough to find it, short enough to force a chase.
     goal: (act) => 30 - 2.5 * act, endsRoom: true, spawnMode: 'carrier',
     notes: 'One carrier (a hasted elite shooter body, no weapon, marked with a beacon) spawns far from the player and runs between '
       + 'spawn points; it escapes when the timer runs out (send carrierEscaped). Killing it wins and ends the room.',
   },
   holdPad: {
-    kind: 'holdPad', name: 'Uplink', brief: (g) => `Hold the pad ${g} s`,
-    goal: (act) => (act <= 1 ? 15 : 15 + 5 * act), endsRoom: true, spawnMode: 'endless',
-    notes: 'A 3 m pad in the open. Progress fills while on it and drains at half speed off it. Enemies favour the pad.',
+    kind: 'holdPad', name: 'Uplink', brief: (g) => `STAND ON THE PAD ${g} S`,
+    goal: (act) => (act <= 1 ? 15 : act === 2 ? 18 : 20), endsRoom: true, spawnMode: 'endless',
+    notes: 'A 3 m pad in the open. Progress fills while on it and drains at half speed off it. Enemies favour the pad. '
+      + 'The waves stop after ENDLESS_LOOPS repeats: once everything sent is dead the room ends, the bonus lost.',
   },
   headhunter: {
-    kind: 'headhunter', name: 'Headhunter', brief: (g) => `${g} weak-point kills`,
+    kind: 'headhunter', name: 'Headhunter', brief: (g) => `${g} WEAK-POINT KILLS`,
     goal: (act) => 6 + 3 * act, endsRoom: false, spawnMode: 'normal',
     notes: 'Counts kill events with crit set. Fails if the room clears first.',
   },
   combo: {
-    kind: 'combo', name: 'Chain', brief: (g) => `${g}-kill combo`,
+    kind: 'combo', name: 'Chain', brief: (g) => `${g}-KILL COMBO`,
     goal: (act) => 10 + 5 * act, endsRoom: false, spawnMode: 'normal',
     notes: 'Send the combo after every kill. Fails if the room clears first. Rooms with this objective get +1 swarm group if it fits the caps.',
   },
   speedrun: {
-    kind: 'speedrun', name: 'Blitz', brief: (g) => `Clear in ${g} s`,
+    kind: 'speedrun', name: 'Blitz', brief: (g) => `CLEAR IN ${g} S`,
     goal: (act) => 45 + 10 * act, endsRoom: false, spawnMode: 'normal',
     notes: 'The room clock (run.ts fightClock, which jumps when waves come early) is the timer.',
   },
 };
+
+/**
+ * An endless room (survive, holdPad) repeats its waves at most this many times by act, then sends nothing more:
+ * a player who ignores the pad meets a few waves and loses the bonus, never an endless stream.
+ */
+export const ENDLESS_LOOPS: Readonly<Record<number, number>> = { 1: 1, 2: 2, 3: 2 };
 
 /** Drain rate off the pad, as a fraction of the fill rate. */
 export const PAD_DRAIN = 0.5;
@@ -140,7 +147,10 @@ export function stepObjective(s: ObjectiveState, e: ObjectiveEvent): ObjectiveSt
       if (n.kind === 'noHit') n.status = 'won';
       else if (n.kind === 'speedrun') n.status = n.elapsedS <= n.goal ? 'won' : 'failed';
       else if (n.kind === 'headhunter' || n.kind === 'combo') n.status = n.progress >= n.goal ? 'won' : 'failed';
-      // survive, holdPad and carrier end the room themselves (their rooms spawn until then): a clear changes nothing.
+      // survive and holdPad rooms stop sending after ENDLESS_LOOPS: everything sent is dead. Surviving it all is a
+      // survive won; a pad not held by then is lost (the room ends, its bonus forfeit). A carrier room cannot clear while it runs.
+      if (n.kind === 'survive') n.status = 'won';
+      else if (n.kind === 'holdPad' || n.kind === 'carrier') n.status = 'failed';
       break;
   }
   if (n.status === 'active') {
@@ -161,14 +171,14 @@ export function objectiveLine(s: ObjectiveState, reward?: number | null): string
   if (s.status === 'failed') return `${spec.name.toUpperCase()} FAILED`;
   const left = Math.max(0, Math.ceil(s.goal - s.progress));
   switch (s.kind) {
-    case 'survive': return `SURVIVE ${left}s`;
-    case 'noHit': return 'Untouched: do not get hit';
-    case 'carrier': return `KILL THE CARRIER ${left}s`;
+    case 'survive': return `SURVIVE · ${left} S LEFT`;
+    case 'noHit': return 'TAKE NO HITS FOR BONUS';
+    case 'carrier': return `KILL THE CARRIER · ${left} S LEFT`;
     // Seconds still to stand on it (they drain back off it), and where to go when off it.
     case 'holdPad': return s.onPad ? `HOLD THE PAD · ${left} S` : `STAND ON THE PAD · ${left} S LEFT`;
     case 'headhunter': return `WEAK-POINT KILLS ${s.progress}/${s.goal}`;
     case 'combo': return `COMBO ${s.progress}/${s.goal}`;
-    case 'speedrun': return `CLEAR IN ${left}s`;
+    case 'speedrun': return `CLEAR IN ${left} S`;
   }
 }
 

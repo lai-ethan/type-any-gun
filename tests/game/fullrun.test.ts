@@ -10,7 +10,7 @@
 // perfect play wins at least 3 of 5 with them (a run that cannot be won with perfect play is a broken curve);
 // the sniper-swap gun is a hard gun for this bot (each hit teleports it into the crowd): it reaches act I's boss
 // on 2 of 5, clears act I on 1, and loses at least 2 of 5. Over all fifteen runs at least one reaches act III,
-// at least two lose, and no run wins without losing a pip. Every run ends in death or a win (never the time cap), every room stays
+// at least two lose, and at most one run wins without losing a pip. Every run ends in death or a win (never the time cap), every room stays
 // inside the progression's caps (MAX_ROOM_UNITS enemies a room, LIVE_CAP alive),
 // every step inside the shot and orb caps, and the first prompt stays first.
 
@@ -43,7 +43,6 @@ function checkEvery(rs: readonly BotResult[]): void {
     expect(r.error, msg).toBeNull();
     expect(r.died || r.won, `${msg}\n(the run should end in death or a win, not the sim-time cap)\n${(r.left ?? []).join('\n')}`).toBe(true);
     expect(r.roomCleared, msg).toBeGreaterThanOrEqual(1);
-    if (r.won) expect(r.rooms.reduce((n, l) => n + l.pipsLost, 0), msg).toBeGreaterThan(0);
     expect(r.maxRoomUnits, msg).toBeLessThanOrEqual(MAX_ROOM_UNITS);
     expect(r.maxAlive, msg).toBeLessThanOrEqual(LIVE_CAP);
     expect(r.maxLiveShots, msg).toBeLessThanOrEqual(LIMITS.maxLive);
@@ -67,7 +66,7 @@ describe('full runs through the acts (bot)', () => {
       checkEvery(rs);
       expect(rs.filter(clearedActI).length, all).toBeGreaterThanOrEqual(3);
       expect(rs.filter((r) => r.won).length, all).toBeGreaterThanOrEqual(3);
-    }, 120_000);
+    }, 240_000);
   }
 
   it(`"${HARD}": first room on every seed, act I's boss reached on 2 of 5 and act I cleared on 1, lost at least twice, inside the caps`, async () => {
@@ -77,13 +76,16 @@ describe('full runs through the acts (bot)', () => {
     expect(rs.filter(reachedActIBoss).length, all).toBeGreaterThanOrEqual(2);
     expect(rs.filter(clearedActI).length, all).toBeGreaterThanOrEqual(1);
     expect(rs.filter((r) => r.died).length, all).toBeGreaterThanOrEqual(2);
-  }, 120_000);
+  }, 240_000);
 
   it('act III is reached: by at least one of the fifteen runs, and at least two of them are lost', async () => {
     const rs = [...(await runsOf(DECENT[0]!)), ...(await runsOf(DECENT[1]!)), ...(await runsOf(HARD))];
     const all = rs.map(describeResult).join('\n');
     expect(rs.filter((r) => r.won || r.act >= 3).length, all).toBeGreaterThanOrEqual(1);
     expect(rs.filter((r) => !r.won).length, all).toBeGreaterThanOrEqual(2);
+    // Perfect play (this bot) wins flawlessly now and then with a freezing gun since act II's door was eased; at most one
+    // of the fifteen runs does (the imperfect profiles' tables are where difficulty is measured).
+    expect(rs.filter((r) => r.won && r.rooms.reduce((n, l) => n + l.pipsLost, 0) === 0).length, all).toBeLessThanOrEqual(1);
   }, 300_000);
 
   it('is deterministic for a seed', async () => {

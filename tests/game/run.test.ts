@@ -9,8 +9,8 @@ import {
   Run, clipPrompts, compactPrompts, gunDescription, promptLines, tuneFor, type Interpreter, type Phase,
 } from '../../src/game/run';
 import { MIN_SPAWN_DIST, LAYOUTS, entryUnits, layoutNamed, type Layout } from '../../src/game/rooms';
-import { ACT_HP_TRIM, EARLY_GAP_S, SPAWN_TELL_S } from '../../src/game/run';
-import { ACT_SPECS, LIVE_CAP, OPENER_FIRE_MUL, MAX_ROOM_UNITS, STEPS_PER_ACT, bossFor, roomSetup } from '../../src/game/progress/index';
+import { ACT_HP_TRIM, EARLY_GAP_S, SPAWN_TELL_S, actHpRamp } from '../../src/game/run';
+import { ACT_SPECS, OPENER_FIRE_MUL, STEPS_PER_ACT, bossFor, roomSetup, liveCapAt, roomUnitsAt, liveWeight } from '../../src/game/progress/index';
 import { BOUNTY_SCORE, LAST_STAND_S, kindOf, shieldBlocks, spawnEnemy } from '../../src/sim/enemies';
 import { buff, buffsOf, perksOf } from '../../src/sim/buffs';
 import { companionsOf, summon } from '../../src/sim/companions';
@@ -328,18 +328,18 @@ describe('Run: rooms from the progression', () => {
       for (const step of [0, 2, 4]) {
         r.run.debugJump(act, 'fight', step, undefined, ['double']);
         expect(r.run.state).toMatchObject({ phase: 'fighting', act, step });
-        expect(units(r.run)).toBeLessThanOrEqual(MAX_ROOM_UNITS);
+        expect(units(r.run)).toBeLessThanOrEqual(roomUnitsAt(act, step));
         const t = worldOf(r.run.sim).tune;
-        expect(t.enemyHpMul).toBeCloseTo(ACT_SPECS[act].enemyHpMul * ACT_HP_TRIM[act]! * r.run.mods.enemyHpMul, 9);
+        expect(t.enemyHpMul).toBeCloseTo(ACT_SPECS[act].enemyHpMul * ACT_HP_TRIM[act]! * actHpRamp(act, step) * r.run.gunHpMul * r.run.mods.enemyHpMul, 9);
         // The run's first room (act I step 0) shoots slower still (acts.ts OPENER_FIRE_MUL).
         expect(t.enemyFireRateMul).toBeCloseTo(ACT_SPECS[act].enemyFireMul * r.run.mods.enemyFireRateMul * (act === 1 && step === 0 ? OPENER_FIRE_MUL : 1), 9);
         expect(t.burstPips).toBe(ACT_SPECS[act].burstPips);
-        expect(t.summonBudget).toBe(MAX_ROOM_UNITS - units(r.run));
+        expect(t.summonBudget).toBe(roomUnitsAt(act, step) - units(r.run));
       }
     }
   });
 
-  it('keeps at most LIVE_CAP enemies alive (and arriving) and sends the rest as others die', async () => {
+  it('keeps at most the act\'s live cap alive (and arriving) and sends the rest as others die', async () => {
     const r = rig();
     // Seed 24's act III step 5 fight, doubled, sends 44 enemies.
     await r.run.start(24, 0);
@@ -347,16 +347,18 @@ describe('Run: rooms from the progression', () => {
     const run = r.run;
     run.debugJump(3, 'fight', 4, undefined, ['double']);
     const due = run.enemiesLeft();
-    expect(due).toBeGreaterThan(LIVE_CAP);
-    expect(due).toBeLessThanOrEqual(MAX_ROOM_UNITS);
+    const cap = liveCapAt(3, 4);
+    expect(due).toBeGreaterThan(cap);
+    expect(due).toBeLessThanOrEqual(roomUnitsAt(3, 4));
     let most = 0;
     while (run.fightClock() < 40) {
       run.sim.player.invulnS = 1e9;
       tick(run);
-      most = Math.max(most, enemies(run.sim).length);
+      // A swarm unit or splitling weighs half against the cap.
+      most = Math.max(most, enemies(run.sim).reduce((n, t) => n + liveWeight(kindOf(t)), 0));
     }
-    expect(most).toBeGreaterThan(LIVE_CAP - 10);
-    expect(most).toBeLessThanOrEqual(LIVE_CAP);
+    expect(most).toBeGreaterThan(cap - 4);
+    expect(most).toBeLessThanOrEqual(cap);
     const killsBefore = run.state.kills;
     clearRoom(run);
     expect(run.state.kills - killsBefore).toBeGreaterThanOrEqual(due - most);

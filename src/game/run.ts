@@ -27,7 +27,7 @@
 import { interpret as interpretText, type InterpretDeps, type InterpretResult } from '../interpret/index';
 import { CHARGE_MIN_S, LIMITS, STARTER, damageLimits, normalize, type EffectKind, type Recipe } from '../recipe/schema';
 import { statLine } from '../recipe/statline';
-import { ENEMY_STATS, HP_PER_ROOM, deathsPending, endFight, kindOf, LAST_STAND_S, pendingUnits, queueSpawn, setupRoom, type SpawnKind } from '../sim/enemies';
+import { ENEMY_STATS, HP_PER_ROOM, deathsPending, endFight, kindOf, LAST_STAND_S, pendingUnits, SPLIT_COUNT, queueSpawn, setupRoom, type SpawnKind } from '../sim/enemies';
 import { buffsOf, perksOf, power } from '../sim/buffs';
 import { clearCompanions } from '../sim/companions';
 import type { Sim } from '../sim/sim';
@@ -61,10 +61,11 @@ import {
   startRun, stepObjective, tally, buy as buyP, bossNext, composeRoom, subRng, generateActMap, nodeById, applyDelta, clampMods, grantPerk,
   type ActNumber, type GunTags, type ObjectiveEvent, type ObjectiveKind, type ObjectiveState, type RestChoice, type RoomSetup, type RunMods, type RunProgress,
   type RunStart, type RunSummary, type TallyEvent, type WorkshopBuy, type NodeType, type ModDelta,
-  ARENA_TUNE, AFFIXES, CURSES, OPENER_FIRE_MUL, isOpener, isEased, waveGroups, EASE_SPEED_MUL, EASE_APPROACH_S, objectiveScrap, chooseEvent as chooseEventP, curseLine, hashSeed, lavaTideState, LAVA_WARN_S, withSwarmSurge, ACT1_SURGE_PACKS, ACT1_ROOM_UNITS, TUNE_EFFECT_MUL, TUNE_DAMAGE_MUL, tuneTarget,
+  ARENA_TUNE, AFFIXES, CURSES, OPENER_FIRE_MUL, isOpener, isEased, waveGroups, EASE_SPEED_MUL, EASE_APPROACH_S, objectiveScrap, chooseEvent as chooseEventP, curseLine, hashSeed, lavaTideState, LAVA_WARN_S, withSwarmSurge, ACT1_SURGE_PACKS, TUNE_EFFECT_MUL, TUNE_DAMAGE_MUL, tuneTarget,
+  liveCapAt, roomUnitsAt, liveWeight, ENDLESS_LOOPS, WAVE_GAP_S,
 } from './progress/index';
 import {
-  ARENA_BOUNDS, LIVE_CAP, actModifiers, doubled, entryUnits, hash01, layoutNamed, pickSpawn, spawnCalls, unitsPerSpawn, LAYOUTS,
+  ARENA_BOUNDS, actModifiers, doubled, entryUnits, hash01, layoutNamed, pickSpawn, spawnCalls, unitsPerSpawn, LAYOUTS,
   type Layout, type RoomModifier, type WaveEntry,
 } from './rooms';
 import type { Hazard, Telegraph } from '../sim/world';
@@ -238,6 +239,15 @@ export function floorBoost(before: Recipe, boost: EditBoost, armWith: (b: EditBo
  * readable attacks are killed faster than ones that kited at range, so acts II and III take it back.
  */
 export const ACT_HP_TRIM: Record<number, number> = { 1: 1, 2: 1.15, 3: 1.4 };
+/**
+ * The rank and file's hp by map step on top of ACT_HP_TRIM (acts II and III): an act's first rooms are a step up
+ * from the act before, and the act grows to its full hp by its fourth room (a boss keeps its own hp).
+ */
+export const ACT_HP_RAMP: Readonly<Record<number, readonly number[]>> = { 2: [0.8, 0.9, 1, 1.1, 1.15, 1], 3: [1.05, 1.2, 1.3, 1.4, 1.45, 1] };
+/** The rank and file's hp ramp at (act, step): 1 where there is none. */
+export const actHpRamp = (act: number, step: number): number => ACT_HP_RAMP[act]?.[Math.max(0, Math.min(5, Math.trunc(step)))] ?? 1;
+/** Swarm packs a SWARM SURGE adds by act (each within the room's caps). */
+export const SURGE_PACKS: Readonly<Record<number, number>> = { 1: ACT1_SURGE_PACKS, 2: 1, 3: 2 };
 
 /**
  * What a clear's heal says, the same on the toast and the pick screen: what it mended ("+1 HEALTH", "+3 HEALTH"
@@ -265,18 +275,24 @@ export const PLACED_PICKUPS_MAX = 3;
 /** Acts II and III's bosses hold out longer against a stacked gun (× BOSS_MIN_FIGHT_S): they must demand more of a run. */
 export const BOSS_FIGHT_MUL: Readonly<Record<number, number>> = { 1: 1, 2: 1.2, 3: 1.8 };
 export const ACT1_LOOP_THREAT = 0.3;
+/** An endless room's repeats by act, × its threat (act I's is ACT1_LOOP_THREAT). */
+export const LOOP_THREAT: Readonly<Record<number, number>> = { 1: ACT1_LOOP_THREAT, 2: 0.4, 3: 0.5 };
 /** Acts II and III: a chaser takes at least this long to kill with the gun's sustained fire (Run.scaleToGun); 0 = off. */
-export const GUN_TTK_S: Readonly<Record<number, number>> = { 1: 0, 2: 0.5, 3: 0.6 };
+export const GUN_TTK_S: Readonly<Record<number, number>> = { 1: 0, 2: 0.25, 3: 0.35 };
 /** Act III: a chaser takes more than one of the gun's shots (its hp at least this × one shot's damage; Run.scaleToGun). */
-export const GUN_HITS: Readonly<Record<number, number>> = { 3: 1.6 };
+export const GUN_HITS: Readonly<Record<number, number>> = { 3: 1.2 };
 /** The most scaleToGun multiplies enemy hp by. */
 export const GUN_HP_MUL_MAX = 3;
 /** In a boss room at most one pip goes in any this many seconds (the burst grace): three hits take 4 s or more. */
-export const BOSS_BURST_WINDOW_S = 2.1;
+export const BOSS_BURST_WINDOW_S = 2.8;
+/** Act III's boss room (its adds and burning floor pile on): one pip in any this many seconds. */
+export const CORE_BURST_WINDOW_S = 3;
 /** The Warden (act I's boss, a first-time player's first) is gentler still: one pip in any 2.5 s. */
 export const WARDEN_BURST_WINDOW_S = 2.5;
 /** An act I challenge drops one health pickup by the player when its clock is half run. */
 export const ACT1_CHALLENGE_HEAL_AT = 0.5;
+/** A boss's new phase drops one health pickup beside the player. */
+export const BOSS_PHASE_PIP = true;
 /** A boss arena's free health pickup lies this far from the player's start. */
 export const BOSS_PIP_M = 5;
 /** Banked pickups come back this far from the player's start. */
@@ -688,6 +704,7 @@ export class Run {
     this.edits = 0;
     this.pins = {};
     this.boost = NO_BOOST;
+    this.tunes = 0;
     this.heldBack = [];
     this.pickHistory = [];
     this.lastClear = null;
@@ -1175,6 +1192,7 @@ export class Run {
    * or with no effect its damage TUNE_DAMAGE_MUL. The gun in hand is armed again at once.
    */
   private tuneUp(): void {
+    this.tunes++;
     const kind = tuneTarget(this.progress.gun?.effects) as EffectKind | undefined;
     this.boost = kind
       ? { ...this.boost, effects: { ...this.boost.effects, [kind]: (this.boost.effects[kind] ?? 1) * TUNE_EFFECT_MUL } }
@@ -1358,6 +1376,14 @@ export class Run {
         const spec = bossFor(this.progress.act);
         if (t.capFightS === undefined) t.capFightS = BOSS_MIN_FIGHT_S * (BOSS_FIGHT_MUL[this.progress.act] ?? 1);
         boss = { hp: t.hp, maxHp: t.maxHp, phase: (bossBrain(this.sim, t.id)?.phase ?? (t.ai?.phase ?? 1) - 1) + 1, name: spec.name, title: spec.title };
+        // Each new phase drops one health by the player (BOSS_PHASE_PIP): a long fight with a plain gun can be won by dodging.
+        if (boss.phase > this.bossPhaseSeen) {
+          if (this.bossPhaseSeen > 0 && BOSS_PHASE_PIP) {
+            const p = this.sim.player.pos;
+            addDrop(worldOf(this.sim), 'pip', [p[0] + 1.5, 0.5, p[2]]);
+          }
+          this.bossPhaseSeen = boss.phase;
+        }
         break;
       }
     }
@@ -1426,15 +1452,20 @@ export class Run {
   private lastObjectiveAt: number | null = null;
   /** This room's act I mid-challenge health has dropped. */
   private midHeal = false;
+  /** The boss phase this room has seen (0 before its boss shows). */
+  private bossPhaseSeen = 0;
 
   private appendLoop(): void {
-    const cap = this.progress.act === 1 ? ACT1_ROOM_UNITS : MAX_ROOM_UNITS;
+    const cap = this.roomUnitCap();
     const left = cap - this.roomUnits;
-    if (left <= 0 || !this.setup) return;
+    // At most ENDLESS_LOOPS repeats: then the room sends nothing more (a pad not held by the time they are dead is lost).
+    if (left <= 0 || !this.setup || this.loops >= (ENDLESS_LOOPS[this.progress.act] ?? 1)) return;
     this.loops++;
     const rng = subRng(this.progress.seed, 'endless', this.progress.act, this.state.step, this.loops);
-    const plan = composeRoom(rng, { act: this.progress.act, step: this.state.step, node: 'challenge', threatMul: this.mods.threatMul * (this.progress.act === 1 ? ACT1_LOOP_THREAT : 0.6) });
+    const plan = composeRoom(rng, { act: this.progress.act, step: this.state.step, node: 'challenge', threatMul: this.mods.threatMul * (LOOP_THREAT[this.progress.act] ?? 0.5) });
     const at = this.fightClock() + 2;
+    // A repeat comes as two waves (its first half now, the rest a wave gap later), not the act's four or five.
+    const firstAt = Math.min(...plan.rows.map((r) => r.atS));
     let budget = left;
     for (const r of plan.rows) {
       const per = entryUnits({ kind: r.kind as SpawnKind, count: 1 }) * (r.kind === 'swarm' ? 8 : 1);
@@ -1443,8 +1474,9 @@ export class Run {
       if (n <= 0) continue;
       budget -= n * per;
       const count = r.kind === 'swarm' ? n * 8 : n;
-      this.waves.push({ kind: r.kind as SpawnKind, count, atS: at + r.atS, ...(r.rank ? { rank: r.rank } : {}), ...(r.affix ? { affix: r.affix } : {}) });
+      this.waves.push({ kind: r.kind as SpawnKind, count, atS: at + (r.atS > firstAt + 2 * WAVE_GAP_S - 0.01 ? WAVE_GAP_S : 0), ...(r.rank ? { rank: r.rank } : {}), ...(r.affix ? { affix: r.affix } : {}) });
     }
+    this.waves.sort((a, b) => a.atS - b.atS);
     this.roomUnits = cap - budget;
   }
 
@@ -1543,9 +1575,10 @@ export class Run {
     const budget = w.tune.summonBudget;
     w.tune = tuneFor(this.mods, this.progress.health.maxPips, boss);
     const act = ACT_SPECS[this.progress.act];
-    w.tune.enemyHpMul *= act.enemyHpMul * (ACT_HP_TRIM[this.progress.act] ?? 1) * (this.state.modifiers.includes('plated') ? ARENA_TUNE.platedHpMul : 1);
+    const trim = (ACT_HP_TRIM[this.progress.act] ?? 1) * this.hpRamp();
+    w.tune.enemyHpMul *= act.enemyHpMul * trim * (this.state.modifiers.includes('plated') ? ARENA_TUNE.platedHpMul : 1);
     // The trim is for the rank and file: a boss keeps the hp its act gives it (and so it does the gun's, scaleToGun).
-    w.tune.bossHpMul /= ACT_HP_TRIM[this.progress.act] ?? 1;
+    w.tune.bossHpMul /= trim;
     w.tune.enemyHpMul *= this.gunHpMul;
     w.tune.bossHpMul /= this.gunHpMul;
     w.tune.enemyFireRateMul *= act.enemyFireMul;
@@ -1553,7 +1586,7 @@ export class Run {
     w.tune.burstPips = act.burstPips;
     w.tune.burstWindowS = act.burstWindowS;
     // A boss never lands hits in a quick run: one pip in any BOSS_BURST_WINDOW_S (three hits take 4 s or more).
-    if (this.setup?.boss) { w.tune.burstPips = 1; w.tune.burstWindowS = this.progress.act === 1 ? WARDEN_BURST_WINDOW_S : BOSS_BURST_WINDOW_S; }
+    if (this.setup?.boss) { w.tune.burstPips = 1; w.tune.burstWindowS = this.progress.act === 1 ? WARDEN_BURST_WINDOW_S : this.progress.act === 3 ? CORE_BURST_WINDOW_S : BOSS_BURST_WINDOW_S; }
     w.tune.attackTokens = act.attackTokens;
     w.tune.approachS = act.approachS;
     w.tune.approachMul = act.approachMul;
@@ -1561,6 +1594,8 @@ export class Run {
     w.tune.enemySpeedMul *= act.enemySpeedMul;
     w.tune.bossRestS = act.bossRestS;
     w.tune.bossCalmS = act.bossCalmS;
+    // An act's first two rooms commit one rusher fewer at a time (act II's door is a step, not a wall).
+    if (this.setup && this.setup.node !== 'boss' && this.progress.act > 1 && this.state.step < 2) w.tune.attackTokens = Math.max(1, w.tune.attackTokens - 1);
     if (this.setup && this.setup.node !== 'boss' && isEased(this.progress.act, this.state.step)) {
       w.tune.attackTokens = 1;
       w.tune.enemySpeedMul *= EASE_SPEED_MUL;
@@ -1574,6 +1609,13 @@ export class Run {
 
   /** This room's rank and file hp × (gunHpMul, 1 when the gun is on the curve), for the HUD and checks. */
   gunHpMul = 1;
+  /** TUNE-UPs bought this run (the gun wears a ring for each). */
+  tunes = 0;
+
+  /** The act's hp ramp for this room (ACT_HP_RAMP; 1 in a boss room, whose boss and escorts keep the act's hp). */
+  private hpRamp(): number {
+    return this.setup && this.setup.node !== 'boss' ? actHpRamp(this.progress.act, this.state.step) : 1;
+  }
 
   /**
    * Acts II and III keep up with a stacked gun: when the gun in hand would kill a chaser here in under
@@ -1586,7 +1628,8 @@ export class Run {
     this.gunHpMul = 1;
     if (!(ttk > 0) || !this.setup || this.setup.node === 'boss') return;
     this.applyTune();
-    const chaser = ENEMY_STATS.chaser.hp * (1 + HP_PER_ROOM * (this.setup.scalingRoom - 1)) * worldOf(this.sim).tune.enemyHpMul;
+    // Measured against the act's full hp (before its ramp): an act's first rooms stay a step down for a strong gun too.
+    const chaser = ENEMY_STATS.chaser.hp * (1 + HP_PER_ROOM * (this.setup.scalingRoom - 1)) * worldOf(this.sim).tune.enemyHpMul / this.hpRamp();
     // And late, a chaser outlasts one shot: hp at least GUN_HITS[act] × what one shot (two pellets at most) lands.
     const g = this.sim.recipe;
     const shot = g.projectile.damage * Math.max(1, Math.min(2, g.emitter.count));
@@ -1774,6 +1817,7 @@ export class Run {
     this.loops = 0;
     this.lastObjectiveAt = null;
     this.midHeal = false;
+    this.bossPhaseSeen = 0;
     this.lastArenaAt = null;
     if (notify) this.deps.on?.onRoom?.(this.sim, this.layout);
   }
@@ -1795,11 +1839,14 @@ export class Run {
       kind: r.kind as SpawnKind, count: r.count, atS: r.atS, ...(r.rank ? { rank: r.rank } : {}), ...(r.affix ? { affix: r.affix } : {}),
     }));
     if (setup?.boss) rows.unshift({ kind: 'boss', count: 1, atS: 0 });
-    const surged = this.state.modifiers.includes('swarm') ? (this.progress.act === 1 ? withSwarmSurge(rows, (atS) => ({ kind: 'swarm' as SpawnKind, count: 8, atS }), ACT1_SURGE_PACKS, ACT1_ROOM_UNITS) : withSwarmSurge(rows, (atS) => ({ kind: 'swarm' as SpawnKind, count: 8, atS }))) : rows;
-    this.waves = this.state.modifiers.includes('double') ? doubled(surged, MAX_ROOM_UNITS, LIVE_CAP) : surged;
+    // A twist adds bodies only within the room's own caps (act II's first rooms stay small).
+    const act = this.progress.act;
+    const maxUnits = this.roomUnitCap();
+    const surged = this.state.modifiers.includes('swarm') ? withSwarmSurge(rows, (atS) => ({ kind: 'swarm' as SpawnKind, count: 8, atS }), SURGE_PACKS[act] ?? 1, maxUnits) : rows;
+    this.waves = this.state.modifiers.includes('double') ? doubled(surged, maxUnits, Math.max(this.liveCap(), maxUnits / 2)) : surged;
     this.roomUnits = this.waves.reduce((n, e) => n + (e.kind === 'boss' ? 0 : entryUnits(e)), 0);
     // A boss's summons share the room's unit cap.
-    worldOf(this.sim).tune.summonBudget = Math.max(0, MAX_ROOM_UNITS - this.roomUnits);
+    worldOf(this.sim).tune.summonBudget = Math.max(0, maxUnits - this.roomUnits);
     this.nextWave = 0;
     this.queued = [];
     this.skipS = 0;
@@ -1952,14 +1999,15 @@ export class Run {
    */
   private spawnQueued(): void {
     this.markCarrier();
-    let alive = this.living() + pendingUnits(this.sim);
+    let alive = this.liveLoad();
+    const cap = this.liveCap();
     const { seed, room, modifiers } = this.state;
     const chance = modifiers.includes('elites') ? ELITE_SQUAD_CHANCE : 0;
     const scaling = this.setup?.scalingRoom ?? 1;
     while (this.queued.length > 0) {
       const q = this.queued[0]!;
-      const units = unitsPerSpawn(q.kind);
-      if (alive > 0 && alive + units > LIVE_CAP) break;
+      const units = unitsPerSpawn(q.kind) * liveWeight(q.kind);
+      if (alive > 0 && alive + units > cap + 1e-9) break;
       this.queued.shift();
       const k = this.spawnCount++;
       // A boss arena says where its boss arrives (rooms.ts BOSS_ARENAS).
@@ -2092,6 +2140,25 @@ export class Run {
     return n;
   }
 
+  /** The room's load against liveCap: the living and the arriving, a swarm unit or splitling counting half. */
+  private liveLoad(): number {
+    let n = 0;
+    for (const t of this.sim.targets) if (t.alive && t.kind !== 'dummy') n += liveWeight(kindOf(t));
+    for (const sp of worldOf(this.sim).spawns) n += sp.units * liveWeight(sp.kind);
+    for (const t of this.sim.targets) if (!t.alive && t.variant === 'splitter') n += SPLIT_COUNT * liveWeight('splitling');
+    return n;
+  }
+
+  /** Most enemies alive at once in this room (progress/acts.ts liveCapAt; a swarm unit counts half). */
+  liveCap(): number {
+    return liveCapAt(this.progress.act, this.state.step);
+  }
+
+  /** Most enemies this room sends all told (progress/acts.ts roomUnitsAt). */
+  roomUnitCap(): number {
+    return Math.min(MAX_ROOM_UNITS, roomUnitsAt(this.progress.act, this.state.step));
+  }
+
   /** Opens the text box, unless the range has it (setActive asks again later). */
   private ask(label: string): void {
     if (this.active) this.deps.ask?.(label);
@@ -2117,6 +2184,12 @@ export class Run {
     hud.setDescription(gunDescription(this.sim.recipe, this.state.phase === 'building'));
     this.shownLabel = this.roomLabel();
     hud.setRoom(this.shownLabel);
+  }
+
+  /** A challenge room's opening banner: CHALLENGE and its goal in caps ("STAND ON THE PAD 18 S"); null in other rooms. */
+  challengeBanner(): { label: string; blurb: string } | null {
+    const o = this.state.objective;
+    return o ? { label: 'CHALLENGE', blurb: OBJECTIVES[o.kind].brief(o.goal) } : null;
   }
 
   /** The objective's HUD line, or null. */

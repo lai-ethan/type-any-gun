@@ -29,6 +29,28 @@ export const ROSTER_KINDS: readonly RosterKind[] = ['chaser', 'shooter', 'shield
 export const MAX_ROOM_UNITS = 64;
 /** At most this many alive at once (rooms.ts LIVE_CAP; restated so tests can hold composeRoom to it per wave). */
 export const LIVE_CAP = 40;
+/**
+ * A room's own caps, by act and step (the hard caps above are the ceiling): act I as it was; act II starts a
+ * little above act I's last rooms and grows through the act; act III a little above that. Most alive at once
+ * (a swarm or splitling counts half: liveLoad) and most sent all told (splitlings counted).
+ */
+export const ACT_LIVE_CAP: Readonly<Record<ActNumber, readonly number[]>> = {
+  1: [12, 12, 12, 12, 12, 12],
+  2: [8, 9, 10, 11, 12, 12],
+  3: [11, 12, 13, 14, 14, 14],
+};
+export const ACT_ROOM_UNITS: Readonly<Record<ActNumber, readonly number[]>> = {
+  1: [20, 20, 20, 20, 20, 20],
+  2: [14, 16, 18, 21, 24, 24],
+  3: [22, 24, 26, 28, 30, 30],
+};
+const stepOf = (step: number) => Math.max(0, Math.min(STEPS_PER_ACT, Math.trunc(step)));
+/** Most enemies alive (and arriving) at once in a room at (act, step), a swarm unit or splitling counting half. */
+export const liveCapAt = (act: ActNumber, step: number): number => ACT_LIVE_CAP[act][stepOf(step)]!;
+/** Most enemies a room at (act, step) sends all told (splitlings counted; endless challenges and twists included). */
+export const roomUnitsAt = (act: ActNumber, step: number): number => ACT_ROOM_UNITS[act][stepOf(step)]!;
+/** What one enemy of `kind` weighs against liveCapAt: swarm and splitlings are light (half). */
+export const liveWeight = (kind: string): number => (kind === 'swarm' || kind === 'splitling' ? 0.5 : 1);
 /** Swarm arrive in groups of this many (sim/enemies.ts SWARM_GROUP). */
 export const SWARM_GROUP = 8;
 /** At most this many swarm groups in a room: swarm is texture, not the threat. */
@@ -164,13 +186,15 @@ export const ACT_SPECS: Readonly<Record<ActNumber, ActSpec>> = {
     act: 2, name: 'Act II', roster: { chaser: 14, shooter: 16, shield: 10, swarm: 12, sniper: 10, bomber: 10, splitter: 12, healer: 8, charger: 8 },
     // 22 ≈ act I's last rooms in threat, but with half the bodies.
     // Ranged fire is the act's teacher, so it is spaced (0.8 s between shots across a room) and a little slower.
-    threat0: 19, threatPerStep: 3.5, eliteShare: 0.12, affixChance: 0.3, minibosses: ['bomber', 'shield', 'sniper'], waves: 4, budget0: 240, boss: 'lamplighter',
-    enemyHpMul: 1.35, enemyFireMul: 0.8, enemySpeedMul: 1, burstPips: 2, burstWindowS: 5, attackTokens: 2, approachS: 1.5, approachMul: 0.8, volleyGapS: 1.0, bossRestS: 0.8, bossCalmS: 8,
+    // 12 at step 0 (act I's last rooms were 11 for a fast gun), +3 a step: a ramp through the act, not a wall at its door.
+    threat0: 13, threatPerStep: 4, eliteShare: 0.1, affixChance: 0.3, minibosses: ['bomber', 'shield', 'sniper'], waves: 4, budget0: 240, boss: 'lamplighter', maxSwarm: 2,
+    enemyHpMul: 1.35, enemyFireMul: 0.8, enemySpeedMul: 1, burstPips: 2, burstWindowS: 5, attackTokens: 2, approachS: 1.5, approachMul: 0.8, volleyGapS: 1.0, bossRestS: 0.9, bossCalmS: 8,
   },
   3: {
     act: 3, name: 'Act III', roster: { chaser: 8, shooter: 6, shield: 14, swarm: 12, sniper: 14, bomber: 12, splitter: 10, healer: 10, charger: 14 },
     // 26 at step 0, 38 by step 4: hard because of who comes, under 64 bodies.
-    threat0: 26, threatPerStep: 3.5, eliteShare: 0.18, affixChance: 0.5, minibosses: ['charger', 'healer', 'sniper'], waves: 5, budget0: 400, boss: 'foundry-mind',
+    // 22 at step 0 (act II's last rooms 24), +3.5 a step.
+    threat0: 28, threatPerStep: 4, eliteShare: 0.18, affixChance: 0.5, minibosses: ['charger', 'healer', 'sniper'], waves: 5, budget0: 400, boss: 'foundry-mind', maxSwarm: 2,
     enemyHpMul: 1.75, enemyFireMul: 1.05, enemySpeedMul: 1, burstPips: 2, burstWindowS: 4, attackTokens: 3, approachS: 0.8, approachMul: 0.9, volleyGapS: 0.6, bossRestS: 0.9, bossCalmS: 8,
   },
 };
@@ -265,10 +289,15 @@ export const NODE_THREAT: Readonly<Record<CombatNode, number>> = { fight: 1, eli
 export const ACT1_RISK_THREAT: Readonly<Partial<Record<CombatNode, number>>> = { elite: 0.92, challenge: 0.85 };
 /** Kinds an act I challenge never sends (its endless waves with shields and shooters at once were a wall). */
 export const ACT1_CHALLENGE_SKIP: readonly RosterKind[] = ['shield', 'bomber'];
+/** Act II's challenges skip the same kinds (a pad or a clock to watch is the room's pressure) and send this share of a fight's threat (× NODE_THREAT). */
+export const CHALLENGE_SKIP_ACTS: readonly ActNumber[] = [1, 2];
+export const LATE_CHALLENGE_THREAT: Readonly<Partial<Record<ActNumber, number>>> = { 2: 0.85, 3: 0.9 };
 /** Seconds between waves. */
 export const WAVE_GAP_S = 7;
 /** The Warden's escorts are lighter still (act I's boss is the first one a player meets). */
 export const ACT1_ESCORT_MUL = 0.5;
+/** Acts II and III's boss escorts (× NODE_THREAT.boss): the boss and its own adds are the fight; a plain gun can win it by dodging. */
+export const LATE_ESCORT_MUL: Readonly<Partial<Record<ActNumber, number>>> = { 2: 0.65, 3: 0.6 };
 
 /** The threat points for a room. */
 export function roomThreat(o: ComposeOptions): number {
@@ -276,19 +305,18 @@ export function roomThreat(o: ComposeOptions): number {
   const step = Math.max(0, Math.min(STEPS_PER_ACT, Math.trunc(o.step)));
   const base = (o.act === 1 && step === 1 ? Math.min(SECOND_ROOM_THREAT, a.threat0 + a.threatPerStep) : a.threat0 + a.threatPerStep * step)
     + (STEP_THREAT[o.act]?.[step] ?? 0);
-  const t = base * NODE_THREAT[o.node] * (o.node === 'boss' && o.act === 1 ? ACT1_ESCORT_MUL : 1) * (o.act === 1 ? ACT1_RISK_THREAT[o.node] ?? 1 : 1) * (o.threatMul ?? 1);
+  const t = base * NODE_THREAT[o.node] * (o.node === 'boss' ? (o.act === 1 ? ACT1_ESCORT_MUL : LATE_ESCORT_MUL[o.act] ?? 1) : 1) * (o.act === 1 ? ACT1_RISK_THREAT[o.node] ?? 1 : o.node === 'challenge' ? LATE_CHALLENGE_THREAT[o.act] ?? 1 : 1) * (o.threatMul ?? 1);
   return (isOpener(o) ? Math.min(OPENER_THREAT, t) : t) * (o.gunMul ?? 1);
 }
 
 /**
  * Threat added at (act, step) on top of the act's slope: act I's middle rooms bite a little harder
- * (players there coast), acts II and III's first two rooms ease in from the act before (the old cliffs).
+ * (players there coast), act III's first room eases in from the act before.
  */
 export const STEP_THREAT: Readonly<Partial<Record<ActNumber, Readonly<Partial<Record<number, number>>>>>> = {
   // Act I's middle rooms (where shields and the swarm arrive) a little lighter: a first-time player loses about one health a room.
   1: { 2: -3, 3: -4.5, 4: -5 },
-  2: { 0: -5, 1: -3 },
-  3: { 0: -6, 1: -3 },
+  3: { 0: -2 },
 };
 
 /** Act I's second step is a step up from the opener, not a wall: its base threat (15 by the act's slope) is held to this; node and run multipliers still apply. */
@@ -314,7 +342,7 @@ export const isOpener = (o: Pick<ComposeOptions, 'act' | 'step' | 'node'>): bool
 /**
  * Buys a room with threat points: kinds by the act's roster weight, elites by
  * the act's share, a mini-boss in Elite rooms (and in step-4 Fights from act 2),
- * all under MAX_ROOM_UNITS and MAX_SWARM_GROUPS, then split into waves with no
+ * all under the room's roomUnitsAt (never over MAX_ROOM_UNITS) and MAX_SWARM_GROUPS, then split into waves with no
  * wave over LIVE_CAP. Deterministic for a given rng state.
  */
 export function composeRoom(rng: Rng, o: ComposeOptions): RoomPlan {
@@ -323,6 +351,8 @@ export function composeRoom(rng: Rng, o: ComposeOptions): RoomPlan {
   // The run's first room teaches: plain chasers and shooters, fewer of them, whatever the tier or twist.
   const opener = isOpener(o);
   let budget = roomThreat(o);
+  // The room's own cap on bodies (act II's first rooms send fewer than its last).
+  const maxUnits = Math.min(MAX_ROOM_UNITS, roomUnitsAt(o.act, step));
   const eliteShare = opener ? 0 : Math.min(0.45, spec.eliteShare + 0.01 * step + (o.eliteChanceAdd ?? 0) + (o.node === 'elite' ? 0.1 : 0));
   const affixChance = Math.min(1, spec.affixChance + (o.affixChanceAdd ?? 0));
   type Pick = { kind: RosterKind; rank?: 'elite' | 'miniboss'; affix?: Affix };
@@ -353,13 +383,14 @@ export function composeRoom(rng: Rng, o: ComposeOptions): RoomPlan {
   }
 
   const kinds = ROSTER_KINDS.filter((k) => (spec.roster[k] ?? 0) > 0 && step >= (spec.intro?.[k] ?? 0) && (!opener || OPENER_KINDS.includes(k))
-    && !(o.act === 1 && o.node === 'challenge' && ACT1_CHALLENGE_SKIP.includes(k)));
+    && !(CHALLENGE_SKIP_ACTS.includes(o.act) && o.node === 'challenge' && ACT1_CHALLENGE_SKIP.includes(k)));
   // A boss calls its own adds: its escorts get one swarm group at most.
-  const maxSwarm = o.node === 'boss' ? 1 : spec.maxSwarm ?? MAX_SWARM_GROUPS;
+  // The Warden's escorts send none (its own swarm call is the act's first): a first-time player is not mobbed.
+  const maxSwarm = o.node === 'boss' ? (o.act === 1 ? 0 : 1) : spec.maxSwarm ?? MAX_SWARM_GROUPS;
   for (let guard = 0; guard < 200 && budget > 0.5; guard++) {
     const fits = (k: RosterKind) => {
-      if (k === 'swarm') return swarmGroups < maxSwarm && units + SWARM_GROUP <= MAX_ROOM_UNITS && THREAT.swarm * SWARM_GROUP <= budget + 1;
-      return units + unitsOf(k) <= MAX_ROOM_UNITS && THREAT[k] <= budget + 0.5;
+      if (k === 'swarm') return swarmGroups < maxSwarm && units + SWARM_GROUP <= maxUnits && THREAT.swarm * SWARM_GROUP <= budget + 1;
+      return units + unitsOf(k) <= maxUnits && THREAT[k] <= budget + 0.5;
     };
     const kind = pickWeighted(rng, kinds, (k) => (fits(k) ? spec.roster[k] ?? 0 : 0));
     if (!kind) break;
@@ -376,7 +407,7 @@ export function composeRoom(rng: Rng, o: ComposeOptions): RoomPlan {
     let cost = THREAT[kind];
     if (rng.next() < eliteShare && cost * ELITE_THREAT <= budget + 0.5) { rank = 'elite'; cost *= ELITE_THREAT; }
     const rolled = rank ? rollAffix() : undefined;
-    const affix = rolled && units + unitsOf(kind) + affixUnits(rolled) > MAX_ROOM_UNITS ? undefined : rolled;
+    const affix = rolled && units + unitsOf(kind) + affixUnits(rolled) > maxUnits ? undefined : rolled;
     picks.push(affix ? { kind, rank: 'elite', affix } : rank ? { kind, rank } : { kind });
     units += unitsOf(kind) + affixUnits(affix);
     threat += cost;
@@ -497,7 +528,7 @@ export const BOSSES: readonly BossSpec[] = [
       + '(today rings fire with no wind-up), and the phase-2 swarm call respects maxAlive. Hovers, turns to face the player.',
     phases: [
       { fromHp: 1, patterns: ['warden-ring', 'warden-fan'], onEnter: 'rises from the floor; arena lights come up' },
-      { fromHp: 2 / 3, patterns: ['warden-spiral', 'warden-ring'], adds: { kind: 'swarm', count: 8, everyS: 25, maxAlive: 8 },
+      { fromHp: 2 / 3, patterns: ['warden-spiral', 'warden-ring'], adds: { kind: 'chaser', count: 2, everyS: 30, maxAlive: 2 },
         onEnter: 'BOSS_PHASE_RING burst after a 1 s pause; eye turns amber' },
       { fromHp: 1 / 3, patterns: ['warden-sweep', 'warden-gap-ring'], onEnter: 'BOSS_PHASE_RING burst; eye turns red; music up a step' },
     ],
@@ -545,7 +576,7 @@ export const BOSSES: readonly BossSpec[] = [
   {
     // hpMul 0.68: 1500 × 0.68 × 2.7 (room 18) × 2.6 (act III enemy hp) = 7160, ×1.7 the Lamplighter (it was 0.85: 8951,
     // a 35 s fight at perfect aim with a pistol at the act's budget; now ~28 s).
-    id: 'foundry-mind', name: 'The Foundry Mind', title: 'Heart of the Core', act: 3, hpMul: 0.8, speed: 0, radius: 2.2, arena: 'foundry-caldera',
+    id: 'foundry-mind', name: 'The Foundry Mind', title: 'Heart of the Core', act: 3, hpMul: 0.9, speed: 0, radius: 2.2, arena: 'foundry-caldera',
     weakPoint: 'the core, exposed only while an arm is down or during Overload (crit ×1.5; armored otherwise: 50% less damage)',
     notes: 'A stationary core with two arm turrets (separate targets, 25% of boss hp each). Destroying an arm exposes the core '
       + 'for 6 s and removes that arm’s patterns until the next phase rebuilds it. Phase 3 shrinks the safe floor: the outer '

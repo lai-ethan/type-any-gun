@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  MUTATORS, affixUnits, bossHp, ACTS, ACT_SPECS, AFFIXES, BIOMES, BOSSES, LIVE_CAP, MAX_ROOM_UNITS, MAX_SWARM_GROUPS, ROSTER_KINDS, SPLIT_COUNT, STEPS_PER_ACT, SWARM_GROUP,
+  MUTATORS, affixUnits, bossHp, roomUnitsAt, ACTS, ACT_SPECS, AFFIXES, BIOMES, BOSSES, LIVE_CAP, MAX_ROOM_UNITS, MAX_SWARM_GROUPS, ROSTER_KINDS, SPLIT_COUNT, STEPS_PER_ACT, SWARM_GROUP,
   actBudget, bossFor, bossPhaseAt, composeRoom, roomThreat, scalingRoom, unitsOf, unitsPerWave, type CombatNode, type RoomPlan,
 } from '../../../src/game/progress/acts';
 import { CLAMPS, TELL_MIN_S } from '../../../src/game/progress/mods';
@@ -121,7 +121,7 @@ describe('composeRoom', () => {
       const t = roomThreat({ act, step, node });
       expect(plan.threat).toBeLessThanOrEqual(t + 1.5);
       // Never far under, unless the unit cap stopped it.
-      if (plan.units < MAX_ROOM_UNITS - 3) expect(plan.threat).toBeGreaterThan(t * 0.75 - 1);
+      if (plan.units < Math.min(MAX_ROOM_UNITS, roomUnitsAt(act, step)) - 3) expect(plan.threat).toBeGreaterThan(t * 0.75 - 1);
     }
   });
 

@@ -340,7 +340,10 @@ function afterDraft(p: RunProgress): RunProgress {
   if (!wasBoss) return { ...p, phase: 'map', node: null, cache: null };
   if (p.act === 3) return { ...p, phase: 'won', node: null };
   const act = (p.act + 1) as ActNumber;
-  return { ...p, act, map: mapFor(p, act), path: [], phase: 'map', node: null, cache: null };
+  // Every path meets a workshop: the next act opens at one (its prices), so the scrap a run earned is spent between acts.
+  const next: RunProgress = { ...p, act, map: mapFor(p, act), path: [], node: null, cache: null };
+  const rng = subRng(p.seed, 'workshop', act, -1, p.workshops);
+  return { ...next, phase: 'workshop', workshops: p.workshops + 1, workshop: openWorkshop(rng, act, draftCtx(next), p.mods.priceMul) };
 }
 
 /** Leaves a cache: its draft (if it held one) or back to the map. */

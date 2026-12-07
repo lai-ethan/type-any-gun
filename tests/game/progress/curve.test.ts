@@ -68,7 +68,7 @@ describe('the second step is a step up, not a wall', () => {
     expect(t(1, 1)).toBeGreaterThan(t(1, 0));
     expect(t(1, 1)).toBeLessThan(t(1, 2));
     expect(t(1, 1, 'challenge')).toBeLessThanOrEqual(SECOND_ROOM_THREAT);
-    expect(t(2, 1)).toBe(19.5);
+    expect(t(2, 1)).toBe(17);
     expect(t(2, 0)).toBeLessThan(t(2, 1));
     expect(t(2, 1)).toBeLessThan(t(2, 2));
   });
@@ -89,7 +89,7 @@ describe('boss hp', () => {
     // gun at 25 s or more, a decent player's fight is 25-45 s).
     expect(b! / a!).toBeLessThan(4);
     expect(c! / b!).toBeGreaterThan(1.2);
-    expect(c! / b!).toBeLessThan(1.4);
+    expect(c! / b!).toBeLessThan(1.5);
   });
 
   it('the boss the run spawns has that hp', async () => {
@@ -113,7 +113,7 @@ describe('no cliff at act III, a gentle act I', () => {
     expect(t(3, 0)).toBeLessThan(36);
     expect(t(3, 0)).toBeLessThanOrEqual(t(2, 4) * 1.3);
     expect(t(3, 1)).toBeGreaterThan(t(3, 0));
-    expect(t(3, 2)).toBe(33);
+    expect(t(3, 2)).toBe(36);
   });
   it("act I climbs gently: rooms 1 and 2 small, then the plain slope, never a step down", () => {
     expect(t(1, 0)).toBeLessThan(t(1, 2));

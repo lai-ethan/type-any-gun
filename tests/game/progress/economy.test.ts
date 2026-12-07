@@ -178,6 +178,8 @@ describe('economy sanity (simulated average runs)', () => {
 function buyWhatYouCan(p: RunProgress): RunProgress {
   for (let i = 0; i < 5; i++) {
     try { p = buy(p, { t: 'change' }); } catch { break; }
+    // An EXTRA PICK opens its pick; taking it comes back to the workshop.
+    while (p.phase === 'pick') p = pickTaken(p);
   }
   return leaveWorkshop(p);
 }

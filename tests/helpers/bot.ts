@@ -73,6 +73,16 @@ export interface RoomLog {
   hpMul: number;
   /** Picks taken before the fight. */
   picks: number;
+  /** Most enemies alive at once in this room. */
+  maxAlive: number;
+  /** The room's challenge (objective kind) and whether its goal was met; null outside a challenge. */
+  objective: string | null;
+  objectiveWon: boolean | null;
+  /** A boss room: the boss's hp left when the room ended (0 if it fell). */
+  bossHpLeft: number | null;
+  bossMaxHp: number | null;
+  /** Waves (entries arriving together) the room had in all when it ended (an endless challenge's repeats counted). */
+  waves: number;
 }
 
 export interface BotResult {
@@ -111,6 +121,8 @@ export interface BotResult {
   kills: number;
   /** What took each pip: `hazard`, `contact:<kind>` (an enemy within 3 m), or `fire` (orbs, shells, blasts). */
   hurts: string[];
+  /** Each pip lost: the room it was lost in and the sim time (s) it went. */
+  hurtAt: { room: number; t: number; kind: string }[];
 }
 
 export interface BotOptions {
@@ -127,9 +139,13 @@ export interface BotOptions {
   /** Pool cards (picks.ts ids) taken onto the gun before the first fight, as picks would (a stacked gun). */
   cards?: readonly string[];
   /** Start in this act's room of this type instead of act I's first room (e.g. a boss with a stacked gun). */
-  jump?: { act: 1 | 2 | 3; type: 'fight' | 'elite' | 'boss' };
+  jump?: { act: 1 | 2 | 3; type: 'fight' | 'elite' | 'boss' | 'challenge'; step?: number; objective?: 'survive' | 'noHit' | 'carrier' | 'holdPad' };
   /** On the map (when not hurt), these node types first in act I (to measure challenge and elite rooms). */
   preferAct1?: readonly NodeType[];
+  /** On the map (when not hurt), these node types first in every act. */
+  prefer?: readonly NodeType[];
+  /** False: the bot ignores a challenge's goal (never walks to a pad, does not kite a survive room). */
+  goals?: boolean;
 }
 
 /**
@@ -197,7 +213,7 @@ export async function playRun(gun: string, seed: number, opts: BotOptions = {}):
   const res: BotResult = {
     gun, seed, roomReached: 1, roomCleared: 0, died: false, won: false, act: 1, step: 0, bosses: [], scrapByAct: [0, 0, 0], buysByAct: [0, 0, 0],
     summary: null, maxRoomUnits: 0, maxAlive: 0, rooms: [], simSeconds: 0,
-    maxLiveShots: 0, maxOrbs: 0, promptsKeepFirst: true, error: null, kills: 0, hurts: [],
+    maxLiveShots: 0, maxOrbs: 0, promptsKeepFirst: true, error: null, kills: 0, hurts: [], hurtAt: [],
   };
   let steps = 0;
   let fireWasDown = false;
@@ -230,13 +246,14 @@ export async function playRun(gun: string, seed: number, opts: BotOptions = {}):
     await run.answer(gun);
     for (const e of opts.build ?? []) await run.applyEdit(e);
     for (const id of opts.cards ?? []) await run.debugCard(id);
-    if (opts.jump) run.debugJump(opts.jump.act, opts.jump.type);
+    if (opts.jump) run.debugJump(opts.jump.act, opts.jump.type, opts.jump.step ?? 2, undefined, undefined, opts.jump.objective);
     enter();
     let picks = 0;
     const newLog = (): RoomLog => {
       const g = run.sim.recipe;
       return { room: run.state.room, act: run.state.act, step: run.state.step, kind: run.state.kind, mods: run.state.modifiers.join(','), pipsLost: 0, seconds: 0, cleared: false, pipsAtStart: run.sim.player.pips, maxPips: run.progress.health.maxPips,
-        gunDps: sustainedDps(g), gunHit: g.projectile.damage * Math.max(1, g.emitter.count), gunPulls: pullRate(g.emitter), spawned: 0, hpMul: 0, picks };
+        gunDps: sustainedDps(g), gunHit: g.projectile.damage * Math.max(1, g.emitter.count), gunPulls: pullRate(g.emitter), spawned: 0, hpMul: 0, picks,
+        maxAlive: 0, objective: run.state.objective?.kind ?? null, objectiveWon: null, bossHpLeft: null, bossMaxHp: null, waves: 0 };
     };
     let log: RoomLog = newLog();
     res.rooms.push(log);
@@ -262,6 +279,8 @@ export async function playRun(gun: string, seed: number, opts: BotOptions = {}):
           log.cleared = true;
           res.roomCleared = st.room;
           if (st.kind === 'boss') res.bosses.push(st.act);
+          if (st.objective) log.objectiveWon = st.objective.status === 'won';
+          log.waves = run.waveProgress().of;
         }
         if (opts.stopAfterRooms !== undefined && res.rooms.filter((l) => l.cleared).length >= opts.stopAfterRooms) break;
         if (run.progress.phase === 'pick') {
@@ -271,7 +290,7 @@ export async function playRun(gun: string, seed: number, opts: BotOptions = {}):
           picks++;
           continue;
         }
-        const bought = betweenRooms(run, opts.preferAct1);
+        const bought = betweenRooms(run, opts.preferAct1, opts.prefer);
         if (bought) res.buysByAct[run.progress.act - 1]! += bought;
         scrapSeen = run.progress.scrap;
         if (run.state.phase === 'fighting' && run.state.room !== lastRoom) {
@@ -287,8 +306,11 @@ export async function playRun(gun: string, seed: number, opts: BotOptions = {}):
 
       const sim = run.sim;
       const ob = run.state.objective;
-      const pad = ob && ob.kind === 'holdPad' && ob.status === 'active' ? run.pad : null;
-      const { move, fire, aimYaw, aimPitch } = decide(sim.targets, me, sim, run.layout.solids, yaw, fireWasDown, memo, pad, hands, pitch);
+      const aware = opts.goals !== false;
+      const pad = aware && ob && ob.kind === 'holdPad' && ob.status === 'active' ? run.pad : null;
+      // Challenge aware: a survive room is kited from further off; a carrier is shot first.
+      const goal: Goal = { kite: aware && !!ob && ob.kind === 'survive' && ob.status === 'active', carrier: aware && ob && ob.kind === 'carrier' && ob.status === 'active' ? run.carrier : -1 };
+      const { move, fire, aimYaw, aimPitch } = decide(sim.targets, me, sim, run.layout.solids, yaw, fireWasDown, memo, pad, hands, pitch, goal);
       yaw = aimYaw; pitch = aimPitch;
       move.yaw = yaw; move.pitch = pitch;
       // A boss's told attack: all but the novice walk to where its tell says is safe (they read ground markers).
@@ -320,7 +342,10 @@ export async function playRun(gun: string, seed: number, opts: BotOptions = {}):
           me.vel = [e.vel[0], e.vel[1], e.vel[2]];
         }
       }
-      for (const e of events) if (e.t === 'playerHurt' && !e.absorbed) res.hurts.push(`r${run.state.room}:${hurtCause(sim, me)}`);
+      for (const e of events) if (e.t === 'playerHurt' && !e.absorbed) {
+        res.hurts.push(`r${run.state.room}:${hurtCause(sim, me)}`);
+        res.hurtAt.push({ room: run.state.room, t: sim.time, kind: run.state.kind });
+      }
       for (const e of events) {
         if (e.t !== 'enemySpawn') continue;
         roomUnits++;
@@ -332,7 +357,10 @@ export async function playRun(gun: string, seed: number, opts: BotOptions = {}):
       let alive = 0;
       for (const t of sim.targets) if (t.alive && t.kind !== 'dummy') alive++;
       if (alive > res.maxAlive) res.maxAlive = alive;
+      if (alive > log.maxAlive) log.maxAlive = alive;
       const boss = sim.targets.find((t) => t.alive && t.kind === 'boss');
+      if (boss) { log.bossHpLeft = boss.hp; log.bossMaxHp = boss.maxHp; } else if (log.bossHpLeft !== null) log.bossHpLeft = 0;
+      if (run.state.objective) log.objectiveWon = run.state.objective.status === 'won';
       if (boss && !opts.skill?.novice) {
         if (!bossBot || bossBotFor !== boss.id) { bossBot = new BossBot(bossFor(run.progress.act), PLAYER.speed * 0.9); bossBotFor = boss.id; }
         dodge = bossBot.steer(sim, events, boss.id);
@@ -348,6 +376,8 @@ export async function playRun(gun: string, seed: number, opts: BotOptions = {}):
   } catch (err) {
     res.error = err;
   }
+  const lastLog = res.rooms[res.rooms.length - 1];
+  if (lastLog && !lastLog.cleared) lastLog.waves = run.waveProgress().of;
   if (!res.died && !res.won) {
     res.left = run.sim.targets.filter((t) => t.alive && t.kind !== 'dummy').map((t) => `${kindOf(t)}@${t.pos.map((v) => v.toFixed(1)).join(',')}`);
     res.left.push(`mods ${run.state.modifiers.join(',')} left ${run.enemiesLeft()} phase ${run.state.phase} me@${me.pos.map((v) => v.toFixed(1)).join(',')} layout ${run.layout.name}`);
@@ -377,6 +407,10 @@ function hurtCause(sim: Run['sim'], me: PlayerState): string {
 }
 
 interface Decision { move: MoveInput; fire: FireInput; aimYaw: number; aimPitch: number }
+/** What a challenge asks of the bot: kite (survive: keep further off) and a carrier to shoot first (its target id, or -1). */
+interface Goal { kite: boolean; carrier: number }
+/** A survive room is kited from this far. */
+const KITE_KEEP = 13;
 
 /** Is `t` a shield whose plate faces the bot (shots from here would be blocked)? */
 function shieldFacing(t: Target, me: PlayerState): boolean {
@@ -548,7 +582,7 @@ const HAZARD_MARGIN = 2;
  * One step's input: aim at the nearest enemy in sight (or walk toward the
  * nearest one round whatever hides it), circle away from it, fire, reload, dash.
  */
-function decide(targets: readonly Target[], me: PlayerState, sim: Run['sim'], solids: readonly AABB[], yaw: number, fireWasDown: boolean, memo: Memo, pad: Vec3 | null = null, hands: Hands | null = null, pitch = 0): Decision {
+function decide(targets: readonly Target[], me: PlayerState, sim: Run['sim'], solids: readonly AABB[], yaw: number, fireWasDown: boolean, memo: Memo, pad: Vec3 | null = null, hands: Hands | null = null, pitch = 0, goal: Goal = { kite: false, carrier: -1 }): Decision {
   const enemies = living(targets);
   const eye: Vec3 = [me.pos[0], me.pos[1] + EYE_HEIGHT, me.pos[2]];
   let near: Target | null = null;
@@ -559,7 +593,7 @@ function decide(targets: readonly Target[], me: PlayerState, sim: Run['sim'], so
     const d = Math.hypot(t.pos[0] - me.pos[0], t.pos[2] - me.pos[2]);
     if (d < nearD) { nearD = d; near = t; }
     // A shield facing the bot would block its shots: anything else in sight comes first.
-    const score = d + (shieldFacing(t, me) ? SHIELD_PENALTY : 0);
+    const score = d + (shieldFacing(t, me) ? SHIELD_PENALTY : 0) - (t.id === goal.carrier ? 100 : 0);
     if (score < seenD && clear(eye, [t.pos[0], EYE_HEIGHT, t.pos[2]], solids)) { seenD = score; seen = t; }
   }
   let aimYaw = yaw;
@@ -674,7 +708,7 @@ function decide(targets: readonly Target[], me: PlayerState, sim: Run['sim'], so
     const l = Math.max(1e-9, Math.hypot(me.pos[0] - c.pos[0], me.pos[2] - c.pos[2]));
     const ux = (me.pos[0] - c.pos[0]) / l;
     const uz = (me.pos[2] - c.pos[2]) / l;
-    const away = Math.max(-0.5, Math.min(1.5, ((flank ? FLANK : melee ? MELEE_KEEP : KEEP) - l) / 3));
+    const away = Math.max(-0.5, Math.min(1.5, ((flank ? FLANK : melee ? MELEE_KEEP : goal.kite ? KITE_KEEP : KEEP) - l) / 3));
     wx = -uz * memo.dir + ux * away;
     wz = ux * memo.dir + uz * away;
     if (flank) {
@@ -824,7 +858,7 @@ const HURT_ORDER: readonly NodeType[] = ['rest', 'workshop', 'cache', 'event', '
  * a repair when hurt, then the cheapest perk it can afford; a rest heals when hurt, else
  * fortifies; a cache is left; an event mends when hurt, buys a perk with scrap when whole, else is walked away from. Returns the workshop buys made.
  */
-function betweenRooms(run: Run, prefer?: readonly NodeType[]): number {
+function betweenRooms(run: Run, prefer?: readonly NodeType[], preferAll?: readonly NodeType[]): number {
   const p = run.progress;
   switch (p.phase) {
     case 'draft': run.pickPerk(p.draft!.offers[0]!); return 0;
@@ -835,7 +869,8 @@ function betweenRooms(run: Run, prefer?: readonly NodeType[]): number {
       const hurt = p.health.pips <= p.health.maxPips - 2;
       // With scrap to spend (SHOP_AT a workshop's worth), a workshop first, as a player would.
       const base = hurt ? HURT_ORDER : p.scrap >= SHOP_AT * (1 + 0.3 * (p.act - 1)) ? ['workshop', ...MAP_ORDER.filter((t) => t !== 'workshop')] as NodeType[] : MAP_ORDER;
-      const order = prefer && p.act === 1 ? [...prefer, ...MAP_ORDER.filter((t) => !prefer.includes(t))] : base;
+      const want = preferAll && !hurt ? preferAll : prefer && p.act === 1 ? prefer : null;
+      const order = want ? [...want, ...base.filter((t) => !want.includes(t))] : base;
       const pick = [...choices].sort((a, b) => order.indexOf(a.type) - order.indexOf(b.type))[0]!;
       run.chooseNode(pick.id);
       return 0;

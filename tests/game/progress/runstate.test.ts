@@ -67,6 +67,21 @@ describe('run progress', () => {
     }
   });
 
+  it('every path meets a workshop each act: acts II and III open at one, whatever the map', () => {
+    for (let s = 0; s < 40; s++) {
+      const { log } = play(s * 13 + 5, s);
+      for (const act of [1, 2]) {
+        const i = log.indexOf(`boss ${act}`);
+        // The boss's room and card(s) come first, then the next act's workshop before any node of it.
+        const after = log.slice(i + 1);
+        const firstPick = after.findIndex((l) => l.startsWith('pick '));
+        const shop = after.findIndex((l) => l.startsWith('shelf '));
+        expect(shop, `seed ${s} act ${act}: ${after.slice(0, 6).join(' | ')}`).toBeGreaterThanOrEqual(0);
+        expect(shop, `seed ${s} act ${act}`).toBeLessThan(firstPick);
+      }
+    }
+  });
+
   it('room setup: budget × budgetMul, scaling room, objective only on challenge nodes', () => {
     let p = startRun({ seed: 5 });
     const n = mapChoices(p)[0]!;

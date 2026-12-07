@@ -78,7 +78,7 @@ export const BASE_PRICES = {
   /** One pip: cheap enough to be the common buy, dear enough that Rest matters. */
   heal: 30,
   /** +1 max pip (and fill it): once per visit. */
-  maxPip: 75,
+  maxPip: 60,
   /** Reroll the shelf. */
   reroll: 12,
   /** EXTRA PICK: one more PICK A CHANGE, now (the hook, so priced like a good perk). */
