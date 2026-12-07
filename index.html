@@ -449,6 +449,18 @@
     .scr-node.elite .scr-node-glyph { color: #ff7af0; } .scr-node.challenge .scr-node-glyph { color: #4ad8ff; }
     .scr-node.rest .scr-node-glyph { color: #6aff8a; } .scr-node.workshop .scr-node-glyph { color: #ffd23f; } .scr-node.cache .scr-node-glyph { color: #ffb06a; }
     .scr-node.boss { border-color: #ff4a7a; } .scr-node.boss .scr-node-glyph { color: #ff4a7a; }
+    /* Short windows (1024 × 576): the map's columns tighten so a column of three cards fits above the footer. */
+    @media (max-height: 640px) {
+      .scr-p-map .scr-map { margin-top: 4px; }
+      .scr-p-map .scr-map-col { gap: 5px; }
+      .scr-p-map .scr-node { padding: 4px 6px; }
+      .scr-p-map .scr-node-glyph { font-size: 16px; line-height: 1; }
+      .scr-p-map .scr-node-face { line-height: 1.15; }
+      .scr-p-map .scr-node-risk { margin-top: 2px; }
+      .scr-p-map .scr-node.closed .scr-node-glyph, .scr-p-map .scr-node.done .scr-node-glyph { display: none; }
+      .scr-p-map .scr-legend { display: none; }
+      .scr-p-map .scr-tip { margin: 4px 0; padding-top: 3px; padding-bottom: 3px; }
+    }
     /* Narrow windows: the map's cards tighten to their face (after the card rules above, so these win). */
     @media (max-width: 760px) {
       .scr-node { padding: 16px 1px 5px; min-width: 0; overflow: hidden; }
