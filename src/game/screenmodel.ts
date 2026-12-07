@@ -333,10 +333,13 @@ export interface RestView {
 export function restView(p: RunProgress): RestView {
   const full = p.health.pips >= p.health.maxPips;
   const bothPrice = restBothPrice(p.act, p.mods.priceMul);
+  // The heal says what it will mend (two at most, never more than is missing); at full health it is not offered, and
+  // nor is heal-and-max (it would be +1 max for scrap).
+  const heal = full ? Math.round(p.mods.restHeal) : Math.min(Math.round(p.mods.restHeal), p.health.maxPips - p.health.pips);
   return {
-    heal: Math.round(p.mods.restHeal), pips: p.health.pips, maxPips: p.health.maxPips, scrap: p.scrap, where: whereLine(p),
-    healWhy: full ? 'Full health' : null, primary: full ? 'fortify' : 'heal',
-    bothPrice, bothWhy: bothPrice > p.scrap ? 'Need scrap' : null,
+    heal, pips: p.health.pips, maxPips: p.health.maxPips, scrap: p.scrap, where: whereLine(p),
+    healWhy: full ? 'HEALTH FULL' : null, primary: full ? 'fortify' : 'heal',
+    bothPrice, bothWhy: full ? 'HEALTH FULL' : bothPrice > p.scrap ? 'Need scrap' : null,
   };
 }
 

@@ -138,6 +138,7 @@ describe('scrap has places to go', () => {
     const run = await newRun('pistol');
     run.debugGrant({ scrap: 200 });
     run.debugJump(2, 'rest');
+    run.progress = { ...run.progress, health: { ...run.progress.health, pips: run.progress.health.maxPips - 2 } };
     const v = restView(run.progress);
     expect(v.bothWhy).toBeNull();
     const max = run.progress.health.maxPips;

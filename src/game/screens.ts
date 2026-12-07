@@ -483,11 +483,11 @@ export class Screens {
     this.hintBox(panel, hint);
     this.stats(panel, v.pips, v.maxPips, v.scrap);
     const row = el('div', 'scr-row big');
-    const heal = this.button(`+${v.heal} health`, h.heal, { key: '1', disabled: v.healWhy, cls: v.primary === 'heal' ? 'go' : '' });
-    if (v.healWhy) heal.appendChild(el('span', 'scr-why', ` (${v.healWhy.toLowerCase()})`));
+    // At full health the heal says so and cannot be taken (it would do nothing).
+    const heal = this.button(v.healWhy ?? `+${v.heal} health`, h.heal, { key: '1', disabled: v.healWhy, cls: v.primary === 'heal' ? 'go' : '' });
     row.appendChild(heal);
     row.appendChild(this.button('+1 max health', h.fortify, { key: '2', cls: v.primary === 'fortify' ? 'go' : '' }));
-    if (h.both) {
+    if (h.both && v.healWhy === null) {
       const both = this.button(`Both · ${v.bothPrice} scrap`, h.both, { key: '3', disabled: v.bothWhy });
       both.appendChild(el('span', 'scr-why', ` (+${v.heal} health and +1 max${v.bothWhy ? ` · ${v.bothWhy.toLowerCase()}` : ''})`));
       row.appendChild(both);

@@ -205,7 +205,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
       onBuild: () => { if (mode === 'run') assemble(); },
       onGun: (r) => { if (mode === 'run') showGun(r); },
       onRoom: (sim, layout) => { if (mode === 'run') { view.setBossLook(bossFor(run.progress.act).id); enterSim(sim, layout, true); } },
-      onClearHeal: (n) => hud.arena.toast(n > 0 ? `+${n} HEALTH` : 'HEALTH FULL', 'pip'),
+      onClearHeal: (_n, text) => hud.arena.toast(text, 'pip'),
       onOffers: () => { shownScreen = ''; },
       onDead: (state) => {
         // The card goes into the run-end screen; the cursor comes back for its buttons.

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { clearHealWord } from '../../src/game/run';
 import {
   HOW_TO_PLAY, MAP_LEGEND, SCREEN_HINTS, firstRun, hintSeen, hintsReset, mapView, nodeFace, restView, screenHint, whereLine, workshopView,
   type HintKey,
@@ -110,14 +111,26 @@ function shopRun(scrap: number): RunProgress {
 
 describe('the rest and the workshop', () => {
 
+  it('a clear says what it mended, HEALTH FULL only when health is full', () => {
+    expect(clearHealWord(1, 4, 5)).toBe('+1 HEALTH');
+    expect(clearHealWord(3, 5, 5)).toBe('+3 HEALTH');
+    expect(clearHealWord(0, 5, 5)).toBe('HEALTH FULL');
+    // Nothing mended (a fraction of a pip banked) and not full: never "HEALTH FULL".
+    expect(clearHealWord(0, 3, 5)).toBe('HEALTH 3/5');
+  });
+
   it('at full health the rest says why it will not heal and makes +1 max health the default', () => {
     const p = startRun({ seed: 3 });
     const full = restView({ ...p, health: { ...p.health, pips: p.health.maxPips } });
-    expect(full.healWhy).toBe('Full health');
+    expect(full.healWhy).toBe('HEALTH FULL');
     expect(full.primary).toBe('fortify');
+    // Heal and +1 max at full health would be +1 max for scrap: not offered.
+    expect(full.bothWhy).toBe('HEALTH FULL');
     const hurt = restView({ ...p, health: { ...p.health, pips: p.health.maxPips - 1 } });
     expect(hurt.healWhy).toBeNull();
     expect(hurt.primary).toBe('heal');
+    // One missing: the heal says +1, not the +2 it could mend.
+    expect(hurt.heal).toBe(1);
   });
 
   it('the workshop lists what you can buy first, says it spends scrap, and names the extra pick', () => {

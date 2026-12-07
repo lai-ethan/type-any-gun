@@ -239,6 +239,14 @@ export function floorBoost(before: Recipe, boost: EditBoost, armWith: (b: EditBo
  */
 export const ACT_HP_TRIM: Record<number, number> = { 1: 1, 2: 1.15, 3: 1.4 };
 
+/**
+ * What a clear's heal says, the same on the toast and the pick screen: what it mended ("+1 HEALTH", "+3 HEALTH"
+ * after a boss), HEALTH FULL only when health is full, else where health is ("HEALTH 3/5").
+ */
+export function clearHealWord(healed: number, pips: number, max: number): string {
+  return healed > 0 ? `+${healed} HEALTH` : pips >= max ? 'HEALTH FULL' : `HEALTH ${pips}/${max}`;
+}
+
 /** Kills within this many seconds of the last chain the combo. */
 export const COMBO_WINDOW_S = 3;
 /** Score multiplier for a combo of `n` kills: +10% a kill after the first, at most ×3. */
@@ -306,8 +314,8 @@ export interface RunListener extends GunListener {
   onDead?(state: RunState): void;
   /** Act III's boss fell and its draft is done: the run is won (state.phase is 'won'). */
   onWon?(state: RunState): void;
-  /** A cleared room gave back `pips` health (the clear heal). */
-  onClearHeal?(pips: number): void;
+  /** A cleared room gave back `pips` health (the clear heal); `text` says it (clearHealWord). */
+  onClearHeal?(pips: number, text: string): void;
   /** The open pick's cards are drawn (Run.offers). */
   onOffers?(): void;
 }
@@ -818,11 +826,11 @@ export class Run {
 
   /** The last clear's health: what it mended and where health is now ("+1 HEALTH · 4/5"). */
   lastClear: { healed: number; pips: number; max: number } | null = null;
-  /** The last clear's health line, as the pick screen says it. */
+  /** The last clear's health line, as the pick screen says it ("+1 HEALTH · 4/5"; HEALTH FULL only when it is). */
   clearHealthLine(): string | null {
     const c = this.lastClear;
     if (!c) return null;
-    return c.healed > 0 ? `+${c.healed} HEALTH · ${c.pips}/${c.max}` : c.pips >= c.max ? `HEALTH FULL · ${c.pips}/${c.max}` : `HEALTH ${c.pips}/${c.max}`;
+    return `${clearHealWord(c.healed, c.pips, c.max)} · ${c.pips}/${c.max}`;
   }
 
   /** The open pick's cards; null while they are being drawn or when no pick is open. */
@@ -1989,7 +1997,7 @@ export class Run {
     // One rule, said every clear: +1 health a room (more after a boss), or that health is full.
     const healed = this.progress.health.pips - pipsBefore;
     this.lastClear = { healed, pips: this.progress.health.pips, max: this.progress.health.maxPips };
-    if (this.active) this.deps.on?.onClearHeal?.(healed);
+    if (this.active) this.deps.on?.onClearHeal?.(healed, clearHealWord(healed, this.lastClear.pips, this.lastClear.max));
     // SALVAGE RUSH pays the clear again.
     if (this.state.modifiers.includes('salvage') && this.progress.scrap > scrapBefore) {
       this.progress = earn(this.progress, (this.progress.scrap - scrapBefore) * (ARENA_TUNE.salvageScrapMul - 1));
