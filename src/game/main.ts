@@ -97,6 +97,8 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   // The gun's companions (sim/companions.ts): drones, pets, turrets, orbs, decoys.
   const companions = new CompanionLayer(view.scene);
   const audio = new GunAudio();
+  // A pick's new part snapping onto the gun: one quiet click.
+  gun.onSnap = () => audio.ui('click');
   // Camera feel on top of the player's motion (camfeel.ts): FOV curve, slide drop and roll, landing thump, speed lines.
   const camFeel = new CamFeel();
   const speedLines = new SpeedLines(view.camera);
@@ -1146,6 +1148,12 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
         if (g.xp !== undefined || g.level !== undefined || g.chip !== undefined) { save = grantSave(save, g); persist(); }
         if (g.scrap !== undefined || g.perk !== undefined) run.debugGrant(g);
         shownScreen = '';
+      },
+      async card(id) {
+        debugUsed = true;
+        const ok = await run.debugCard(id);
+        shownScreen = '';
+        return ok;
       },
       async pick(i) {
         await run.offersReady();

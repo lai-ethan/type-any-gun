@@ -30,6 +30,7 @@ import { SwingArcs } from './swingarc';
 import { recipeModel } from './conceptlook';
 import { matterLook, type MatterLook, type MatterView } from './matterlook';
 import * as THREE from 'three';
+import { elementTint } from './gunmats';
 import type { EffectKind, Emitter, Look, Recipe } from '../../recipe/schema';
 import type { AABB, SimEvent, Vec3, Zone } from '../../sim/types';
 import { MAX_ZONES } from '../../sim/effect-handlers';
@@ -503,12 +504,15 @@ export class Fx {
       muzzle.add(this.flash, this.light);
       this.muzzle = muzzle;
     }
-    this.flashMat.color.copy(colorOf(look.secondary)).lerp(colorOf('#ffffff'), 0.45);
-    this.flameMat.color.copy(colorOf(look.secondary)).lerp(colorOf('#ffe0a0'), 0.4);
-    this.light.color.copy(colorOf(look.secondary)).lerp(colorOf('#ffd8a0'), 0.4);
+    // The flash is the newest effect's colour (a freeze pick flashes ice blue, a burn orange), else the look's.
+    const el = elementTint(recipe);
+    const tint = el !== null ? new THREE.Color(el) : colorOf(look.secondary);
+    this.flashMat.color.copy(tint).lerp(colorOf('#ffffff'), el !== null ? 0.2 : 0.45);
+    this.flameMat.color.copy(tint).lerp(colorOf('#ffe0a0'), el !== null ? 0.15 : 0.4);
+    this.light.color.copy(tint).lerp(colorOf('#ffd8a0'), el !== null ? 0.15 : 0.4);
     // Beams barely flash; big kickers flash big.
     this.flashSize = emitter.kind === 'beam' ? 0.07 : 0.1 + 0.26 * emitter.kick + 0.012 * Math.min(8, emitter.count);
-    this.muzzleFx.setGun(muzzle, gunFamily(look, emitter, recipe), colorOf(look.secondary), emitter.kick, emitter.count, emitter.rate,
+    this.muzzleFx.setGun(muzzle, gunFamily(look, emitter, recipe), tint, emitter.kick, emitter.count, emitter.rate,
       look.silent === 1 ? SILENT_FLASH : 1);
     // A silenced gun (look.silent) barely flashes: a wisp at the muzzle, little light.
     if (look.silent === 1) this.flashSize *= SILENT_FLASH;

@@ -39,7 +39,9 @@ export type PartRole = 'mag' | 'slide' | 'snap' | 'thrust' | 'payload'
   /** Body clips (holdfamilies.ts): `bite` is the upper jaw that comes down as the lower `snap` comes up; `butt` is a forehead that rears back and slams forward. */
   | 'bite' | 'butt'
   /** A typed tool's own model (objectmodels.ts) standing in for the gun's body, filling the part's box (guntheme.ts). */
-  | 'object';
+  | 'object'
+  /** What a pick added (modParts): a new one snaps on with a flash when the gun is rebuilt. */
+  | 'mod';
 
 export interface PartSpec {
   shape: PartShape;
@@ -630,46 +632,77 @@ export const FX_PAINT: Readonly<Partial<Record<string, PartPaint>>> = {
   shock: 'fx-shock', ricochet: 'fx-shock', mark: 'fx-shock', blind: 'fx-shock',
   explode: 'fx-blast', corpseExplode: 'fx-blast', split: 'fx-blast', spawn: 'fx-blast', slam: 'fx-blast', push: 'fx-blast', damageBoost: 'fx-blast',
 };
-/** The most element cells and flight fins a gun shows (the newest, so a change past them still shows). */
-export const MOD_CELLS_MAX = 5;
+/** The most element cores, flight fins and charms a gun shows (the newest, so a change past them still shows). */
+export const MOD_CELLS_MAX = 4;
 export const MOD_FINS_MAX = 3;
+export const MOD_CHARMS_MAX = 3;
+
+/** Triggers that make an effect a hit's (an EFFECT card): the rest are rules (a WILD card), drawn as a charm. */
+const HIT_TRIGGERS = new Set(['onHit', 'onExpire', 'onBounce']);
+/** Emitter extras a card adds (a held shield, a rear barrel's twin, desperation…): each hangs a charm. */
+const CHARM_EXTRAS = ['guard', 'desperation', 'critBonus', 'aimAssist', 'bayonet', 'hands'] as const;
 
 /**
- * What the run's changes did to the gun, so it visibly grows over a run: one glowing cell on its left side (the side in view) per
- * effect it carries (in the effect's colour), one fin on top per way its shots fly (homing a dish, bounce a coil,
- * pierce a spike at the muzzle, the rest a swept fin). Built from the gun's existing parts' extent.
+ * What the run's changes did to the gun, big enough to read in first person (the camera sees the gun's top and
+ * its left side, from behind): each effect a glowing core on the top rail in the effect's colour (a glow strip
+ * down the left side in the newest one's), each way its shots fly a fin on top (homing a dish, bounce coils,
+ * pierce a spike at the muzzle, the rest a swept fin), each rule or extra a charm hanging off the left side.
+ * Built from the gun's existing parts' extent; every part has the `mod` role (GunView snaps new ones on).
  */
-export function modParts(parts: readonly PartSpec[], muzzle: readonly [number, number, number], recipe: Partial<Pick<Recipe, 'rules' | 'projectile'>>): PartSpec[] {
+export function modParts(parts: readonly PartSpec[], muzzle: readonly [number, number, number], recipe: Partial<Pick<Recipe, 'rules' | 'projectile' | 'emitter'>>): PartSpec[] {
   if (parts.length === 0) return [];
   let x0 = Infinity, top = -Infinity, bot = Infinity, z0 = Infinity, z1 = -Infinity;
   for (const p of parts) {
     x0 = Math.min(x0, p.pos[0]); top = Math.max(top, p.pos[1]); bot = Math.min(bot, p.pos[1]);
     z0 = Math.min(z0, p.pos[2]); z1 = Math.max(z1, p.pos[2]);
   }
-  const len = Math.max(0.08, z1 - z0);
+  const len = Math.max(0.12, z1 - z0);
   const mid = (top + bot) / 2;
   const out: PartSpec[] = [];
-  const kinds = [...new Set((recipe.rules ?? []).map((r) => r.effect.kind as string))];
-  kinds.slice(-MOD_CELLS_MAX).forEach((k, i) => {
-    const z = z0 + len * (0.35 + 0.14 * i);
+  const mod = (shape: PartShape, size: [number, number, number], pos: [number, number, number], paint: PartPaint, rot: [number, number, number] = [0, 0, 0], spin = 0) =>
+    out.push(part(shape, size, pos, paint, rot, spin, 'mod'));
+  const rules = recipe.rules ?? [];
+  const hitKinds = [...new Set(rules.filter((r) => HIT_TRIGGERS.has(r.trigger) && r.of !== 'arch').map((r) => r.effect.kind as string))];
+  // Effect cores on the top rail, from the rear forward (the rear is nearest the eye: the newest sits there).
+  const cores = hitKinds.slice(-MOD_CELLS_MAX).reverse();
+  const coreR = 0.02, coreL = Math.min(0.075, len / 5);
+  cores.forEach((k, i) => {
+    const z = z1 - len * 0.12 - i * (coreL + 0.012);
     const paint = FX_PAINT[k] ?? 'fx-arcane';
-    // On the gun's left side: the side the player sees (the gun is held on the right).
-    out.push(part('cyl', [0.014, 0.04, 0.014], [x0 - 0.02, mid, z], paint, [HALF_PI, 0, 0]));
-    out.push(part('box', [0.012, 0.016, 0.014], [x0 - 0.008, mid, z], 'dark'));
+    mod('cyl', [coreR, coreL, coreR], [-0.006, top + coreR + 0.006, z], paint, [HALF_PI, 0, 0], 0);
+    mod('cyl', [coreR * 1.15, 0.008, coreR * 1.15], [-0.006, top + coreR + 0.006, z - coreL / 2], 'dark', [HALF_PI, 0, 0]);
+    mod('cyl', [coreR * 1.15, 0.008, coreR * 1.15], [-0.006, top + coreR + 0.006, z + coreL / 2], 'dark', [HALF_PI, 0, 0]);
   });
+  if (cores.length > 0) {
+    // A glow strip down the left side in the newest effect's colour (the whole gun reads as "it burns now").
+    mod('box', [0.006, 0.014, len * 0.72], [x0 - 0.006, mid + 0.004, (z0 + z1) / 2], FX_PAINT[cores[0]!] ?? 'fx-arcane');
+  }
   const flights = (recipe.projectile?.flight ?? []).filter((f) => f !== 'straight');
+  const finTop = top + (cores.length > 0 ? 2 * coreR + 0.01 : 0.004);
   flights.slice(-MOD_FINS_MAX).forEach((f, i) => {
-    const z = z0 + len * (0.25 + 0.2 * i);
+    const z = z1 - len * (0.5 + 0.14 * i);
     if (f === 'homing') {
-      out.push(part('box', [0.004, 0.022, 0.004], [0, top + 0.012, z], 'metal'));
-      out.push(part('ring', [0.012, 0.012, 0.012], [0, top + 0.03, z], 'glow', [HALF_PI * 0.6, 0, 0], 2));
+      mod('box', [0.006, 0.02, 0.006], [0, finTop + 0.01, z], 'metal');
+      mod('ring', [0.022, 0.022, 0.022], [0, finTop + 0.03, z], 'glow', [HALF_PI * 0.6, 0, 0], 2);
+      mod('ball', [0.009, 0.009, 0.009], [0, finTop + 0.03, z], 'glow');
     } else if (f === 'bouncing') {
-      out.push(coil(0.012, [0, top + 0.012, z], 'glow'), coil(0.012, [0, top + 0.022, z], 'glow'));
+      for (let k = 0; k < 3; k++) mod('ring', [0.018, 0.018, 0.018], [0, finTop + 0.014 + k * 0.012, z], 'glow', [HALF_PI, 0, 0], 1.5);
     } else if (f === 'piercing') {
-      out.push(part('cone', [0.006, 0.03, 0.006], [muzzle[0], muzzle[1] + 0.022, muzzle[2] + 0.01], 'glow', [-HALF_PI, 0, 0]));
+      mod('cone', [0.012, 0.07, 0.012], [muzzle[0], muzzle[1] + 0.03, muzzle[2] + 0.02], 'glow', [-HALF_PI, 0, 0]);
     } else {
-      out.push(part('box', [0.004, 0.02, 0.035], [0, top + 0.01, z], 'glow', [0.35, 0, 0]));
+      mod('box', [0.006, 0.034, 0.06], [0, finTop + 0.016, z], 'glow', [0.45, 0, 0]);
     }
+  });
+  // Charms: one per rule that is not a hit's (kills explode, crouch shield…) or a card's extra, hanging off the left side.
+  const ruleKinds = [...new Set(rules.filter((r) => !HIT_TRIGGERS.has(r.trigger) && r.of !== 'arch').map((r) => `${r.trigger}:${r.effect.kind}`))];
+  const extras = CHARM_EXTRAS.filter((k) => { const v = recipe.emitter?.[k]; return typeof v === 'number' && v > (k === 'hands' ? 1 : 0); });
+  const charms = [...ruleKinds.map((k) => FX_PAINT[k.split(':')[1]!] ?? 'fx-arcane'), ...extras.map((): PartPaint => 'glow')].slice(-MOD_CHARMS_MAX);
+  charms.forEach((paint, i) => {
+    // Off the left side, on a short chain from the top of the frame: in view above the hand.
+    const z = z1 - len * (0.38 + 0.12 * i);
+    const hang = mid + 0.01;
+    mod('box', [0.004, 0.03, 0.004], [x0 - 0.022, hang, z], 'metal');
+    mod('ball', [0.024, 0.03, 0.024], [x0 - 0.026, hang - 0.03, z], paint, [0, 0, 0], 1.2);
   });
   return out;
 }
@@ -689,7 +722,7 @@ function rearParts(e: Emitter, bottom: number): PartSpec[] {
  * known: an exploding shot makes a launcher): built by its family (gunfamily.ts).
  * Always at least four parts.
  */
-export function gunLayout(look: Look, emitter: Emitter, recipe?: Pick<Recipe, 'rules'> & Partial<Pick<Recipe, 'projectile'>>, family: GunFamily = gunFamily(look, emitter, recipe)): GunLayout {
+export function gunLayout(look: Look, emitter: Emitter, recipe?: Pick<Recipe, 'rules'> & Partial<Pick<Recipe, 'projectile' | 'emitter'>>, family: GunFamily = gunFamily(look, emitter, recipe)): GunLayout {
   const def = familyDef(family);
   const base = def.layout(emitter, look);
   const melee = family === 'thrown' || family === 'blade' || family === 'hammer' || family === 'saw' || family === 'fist';
@@ -705,7 +738,7 @@ export function gunLayout(look: Look, emitter: Emitter, recipe?: Pick<Recipe, 'r
     base.parts.push(...attachParts(look, emitter, base, def));
   }
   // What the run's changes added (a blade or a bow wears them too; a body does not).
-  if (recipe && !def.hold.gripHidden) base.parts.push(...modParts(base.parts, base.muzzle, recipe));
+  if (recipe && !def.hold.gripHidden) base.parts.push(...modParts(base.parts, base.muzzle, { ...recipe, emitter }));
   return base;
 }
 

@@ -11,7 +11,28 @@ import type { EffectKind, Recipe } from '../../recipe/schema';
 export const ELEMENT_ACCENT: Partial<Record<EffectKind, number>> = {
   freeze: 0x7fe4ff, burn: 0xff7a1a, shock: 0xb48cff, explode: 0xffa030, charm: 0xff70d0, heal: 0x60ff9a, leech: 0xff3a5a,
   pull: 0x9a6aff, push: 0x9ad8ff, slowTime: 0x8ab8ff, mark: 0xff3a5a, gravityFlip: 0x9a6aff, split: 0xff9af0,
+  poison: 0x7cff4a, gasCloud: 0x7cff4a, slowEnemies: 0x7fe4ff, glue: 0xe8e070, zone: 0xff7a1a, corpseExplode: 0xff3a3a,
+  freezeTime: 0x7fe4ff, ricochet: 0xffe84a, blind: 0xf0f0f0, knockDown: 0xffc040, fear: 0xb070ff, shrink: 0x60e0c0,
 };
+
+/** The newest effect's element colour (the last rule with one: a pick's effect recolours the glow and the flash), or null. */
+export function elementTint(recipe: Pick<Recipe, 'rules'> | undefined): number | null {
+  const rules = recipe?.rules ?? [];
+  // A hit's effect leads (the shots' colour); a rule's (kills explode) only when there is none.
+  for (let i = rules.length - 1; i >= 0; i--) {
+    const r = rules[i]!;
+    if (r.of === 'arch' || !['onHit', 'onExpire', 'onBounce'].includes(r.trigger)) continue;
+    const hex = ELEMENT_ACCENT[r.effect.kind];
+    if (hex !== undefined) return hex;
+  }
+  for (let i = rules.length - 1; i >= 0; i--) {
+    const r = rules[i]!;
+    if (r.of === 'arch') continue;
+    const hex = ELEMENT_ACCENT[r.effect.kind];
+    if (hex !== undefined) return hex;
+  }
+  return null;
+}
 
 /** Gunmetal the body colours are pulled toward. */
 export const GUNMETAL = 0x3a3f47;
@@ -23,10 +44,8 @@ const hsl = { h: 0, s: 0, l: 0 };
 
 /** The accent for a gun: its element's colour when a rule has one, else `fallback`, made vivid. */
 export function accentOf(recipe: Pick<Recipe, 'rules'> | undefined, fallback: THREE.Color, out = new THREE.Color()): THREE.Color {
-  for (const r of recipe?.rules ?? []) {
-    const hex = ELEMENT_ACCENT[r.effect.kind];
-    if (hex !== undefined) return out.setHex(hex);
-  }
+  const hex = elementTint(recipe) ?? (recipe?.rules ?? []).map((r) => ELEMENT_ACCENT[r.effect.kind]).find((h) => h !== undefined);
+  if (hex !== undefined && hex !== null) return out.setHex(hex);
   out.copy(fallback).getHSL(hsl);
   return out.setHSL(hsl.h, Math.max(0.7, hsl.s), Math.min(0.7, Math.max(0.55, hsl.l)));
 }

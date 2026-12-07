@@ -123,6 +123,8 @@ export interface Tag {
     grant(g: Grant): void;
     /** Takes card `i` (0-based) of the open PICK A CHANGE; resolves once its cards are drawn and it is taken. */
     pick(i: number): Promise<void>;
+    /** Takes the pool's card `id` (picks.ts PICK_POOL) onto the gun as a pick would; false when it changes nothing. */
+    card(id: string): Promise<boolean>;
     /** Jumps the run to a node of `type` in the current act (a combat room starts; a cache, workshop or rest opens its screen); a challenge takes `objective`. */
     node(type: NodeType, step?: number, objective?: string): void;
     /** Starts act `act`'s boss now (keeps the gun and pips). */

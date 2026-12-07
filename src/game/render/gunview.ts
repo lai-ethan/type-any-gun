@@ -178,7 +178,15 @@ interface Part {
   role: PartSpec['role'];
   /** Rest scale (the theme roles scale from it). */
   baseScale: THREE.Vector3;
+  /** A part a pick just added (modParts): it snaps on with a flash once the gun is together. */
+  fresh?: boolean;
 }
+
+/** A new pick part's snap-on: it lands this long after the rebuild, pops to this scale and settles over MOD_SNAP_S. */
+export const MOD_SNAP_AT_S = 0.55;
+export const MOD_SNAP_S = 0.5;
+export const MOD_SNAP_POP = 1.9;
+const SPARK_GEO = new THREE.IcosahedronGeometry(1, 0);
 
 /** A trap held in the hand: its world model (about 1 m across) at this scale, here in gun space, tilted to show its top. */
 export const HELD_TRAP_SCALE = 0.13;
@@ -442,6 +450,15 @@ export class GunView implements GunDrawer {
   /** The ADS weight now (0..1), for the crosshair and the scope overlay. */
   get ads(): number { return this.adsW; }
 
+  /** The pick parts of the gun last built (null before the first): a part not among them is new. */
+  private modKeys: Set<string> | null = null;
+  /** Seconds since the last build (the snap-on clock). */
+  private sinceBuild = 0;
+  /** The snap-on sparks in flight. */
+  private sparks: { mesh: THREE.Mesh; t: number; at: THREE.Vector3; size: number }[] = [];
+  /** Called once when a new pick part snaps on (main.ts plays a quiet click). */
+  onSnap: (() => void) | null = null;
+
   constructor(camera: THREE.Camera) {
     this.camera = camera;
     this.anchor.position.copy(ANCHOR);
@@ -504,6 +521,9 @@ export class GunView implements GunDrawer {
    */
   build(look: Look, emitter: Emitter, recipe?: Pick<Recipe, 'rules'> & Partial<Pick<Recipe, 'projectile'>>): void {
     this.throwOut();
+    this.sinceBuild = 0;
+    for (const sp of this.sparks) { this.rig.remove(sp.mesh); (sp.mesh.material as THREE.Material).dispose(); }
+    this.sparks = [];
     this.family = gunFamily(look, emitter, recipe);
     this.assembleS = 0;
     this.assembleT = 0;
@@ -662,6 +682,12 @@ export class GunView implements GunDrawer {
         spin: 0, spinAngle: 0, spinAxis: Y_AXIS, phase: rand(0, Math.PI * 2), role: 'payload', baseScale: mesh.scale.clone(),
       });
     }
+    // What a pick added since the last gun: those parts snap on with a spark once the gun is together.
+    const modKey = (spec: PartSpec) => `${spec.shape}|${spec.paint}|${spec.pos.map((v) => v.toFixed(3)).join(',')}`;
+    const mods = new Set(specs.filter((sp) => sp.role === 'mod').map(modKey));
+    const fresh = this.modKeys === null ? new Set<string>() : new Set([...mods].filter((k) => !this.modKeys!.has(k)));
+    specs.forEach((spec, i) => { if (spec.role === 'mod' && fresh.has(modKey(spec))) this.parts[i]!.fresh = true; });
+    this.modKeys = mods;
     this.mats = [...byPaint.values(), ...hues.values()];
     // look.glow ("glowing", "neon"): every painted part lights itself in its own colour, so the gun reads in the dark.
     if (look.glow === 1) {
@@ -796,9 +822,43 @@ export class GunView implements GunDrawer {
     if (this.miscAnim.clip === INSPECT) this.inspectFading = true;
   }
 
+  /** A fresh pick part, once the gun is together: popped big and settled back (MOD_SNAP_POP over MOD_SNAP_S). */
+  private snapOn(part: Part): void {
+    const t = this.sinceBuild - MOD_SNAP_AT_S;
+    if (t < 0) { part.mesh.scale.copy(part.baseScale).multiplyScalar(0.01); return; }
+    if (t > MOD_SNAP_S) { part.fresh = false; part.mesh.scale.copy(part.baseScale); return; }
+    const k = t / MOD_SNAP_S;
+    part.mesh.scale.copy(part.baseScale).multiplyScalar(1 + (MOD_SNAP_POP - 1) * Math.sin(Math.PI * Math.min(1, k * 1.6)) * (1 - k));
+  }
+
+  /** A bright spark burst where a pick part snapped on. */
+  private spark(at: THREE.Vector3, size: number): void {
+    const mesh = new THREE.Mesh(SPARK_GEO, new THREE.MeshBasicMaterial({ color: 0xfff4c8, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending }));
+    mesh.position.copy(at);
+    const s = Math.max(0.012, size * 0.6);
+    mesh.scale.setScalar(s);
+    this.rig.add(mesh);
+    this.sparks.push({ mesh, t: 0, at: at.clone(), size: s });
+  }
+
   update(dt: number, moveSpeed: number, yawRate: number): void {
     if (!(dt > 0)) return;
     this.time += dt;
+    const was = this.sinceBuild;
+    this.sinceBuild += dt;
+    if (was < MOD_SNAP_AT_S && this.sinceBuild >= MOD_SNAP_AT_S && this.parts.some((p) => p.fresh)) {
+      for (const part of this.parts) if (part.fresh) this.spark(part.restPos, Math.max(part.baseScale.x, part.baseScale.y, part.baseScale.z));
+      this.onSnap?.();
+    }
+    for (let i = this.sparks.length - 1; i >= 0; i--) {
+      const sp = this.sparks[i]!;
+      sp.t += dt;
+      const k = sp.t / 0.45;
+      if (k >= 1) { this.rig.remove(sp.mesh); (sp.mesh.material as THREE.Material).dispose(); this.sparks.splice(i, 1); continue; }
+      sp.mesh.scale.setScalar(sp.size * (1 + 3 * k));
+      (sp.mesh.material as THREE.MeshBasicMaterial).opacity = 0.9 * (1 - k);
+      sp.mesh.rotation.y += dt * 9;
+    }
 
     // Sway: the gun lags behind a turn. Bob: a figure-eight from walking.
     const yr = Math.max(-8, Math.min(8, yawRate));
@@ -1040,6 +1100,7 @@ export class GunView implements GunDrawer {
         part.mesh.quaternion.multiply(this.q.setFromEuler(this.e.set(w, w * 0.7, 0)));
         part.mesh.position.y += Math.sin(this.time * 2.3 + part.phase) * 0.01;
       }
+      if (part.fresh) this.snapOn(part);
       if (part.role === 'slide') part.mesh.position.z += Math.min(0.05, Math.max(0, this.slide.x * 0.25) + this.pumpX * 0.045);
       else if (part.role === 'mag') part.mesh.position.y += this.mag.x * 0.3 + this.magX;
       else if (part.role === 'snap' || part.role === 'bite') {

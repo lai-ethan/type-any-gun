@@ -79,9 +79,11 @@ export function shotLook(r: Recipe): ShotLook {
   else if (style === 'meteor') trail = 'fire';
   else if (style === 'bomb' || style === 'nuke') trail = 'fuse';
   else if (style === 'vortex') trail = 'dust';
-  else if (fx.has('burn')) trail = 'fire';
-  else if (fx.has('freeze')) trail = 'frost';
-  else if (fx.has('shock')) trail = 'spark';
+  else {
+    // The newest effect leads (a freeze picked onto a burning gun trails frost now).
+    const TRAIL: Partial<Record<string, ShotTrail>> = { burn: 'fire', zone: 'fire', freeze: 'frost', freezeTime: 'frost', slowEnemies: 'frost', shock: 'spark', ricochet: 'spark' };
+    for (let i = r.rules.length - 1; i >= 0 && trail === 'none'; i--) trail = TRAIL[r.rules[i]!.effect.kind] ?? 'none';
+  }
   return { style, trail };
 }
 
