@@ -609,10 +609,14 @@ export const LEXICON: LexiconEntry[] = [
   { ...projectile(['popcorn', 'pop corn', 'popcorn kernels', 'kernels', 'kernel'], { size: 0.12 },
     { look: colours('#fff4c0', '#e0a030'), addRules: [fx('split', 'onHit', { count: 3 })] }),
     noun: 'Popcorn Popper', concept: 'merge' },
-  { ...projectile(['swarm of bees', 'bee swarm', 'killer bees', 'swarm of hornets', 'swarm of wasps', 'a hive of bees', 'beehive'],
+  { ...projectile(['swarm of bees', 'bee swarm', 'killer bees', 'a hive of bees', 'beehive'],
     { size: 0.08 },
     { emitter: { kind: 'spread', count: 6, spreadDeg: 30 }, look: colours('#ffd21f', '#1a1a1a'),
       addRules: [fx('poison', 'onHit', { power: 0.35, durationS: 2 })] }), noun: 'Bee Swarm', concept: 'merge' },
+  { ...projectile(['swarm of hornets', 'swarm of wasps', 'wasp swarm', 'hornet swarm'],
+    { size: 0.08 },
+    { emitter: { kind: 'spread', count: 6, spreadDeg: 30 }, look: colours('#ffd21f', '#1a1a1a'),
+      addRules: [fx('poison', 'onHit', { power: 0.35, durationS: 2 })] }), noun: 'Wasp Swarm', concept: 'merge' },
   projectile(['smart bullet', 'laser guided', 'missile lock'], { flight: ['homing'], speed: 80 }),
   projectile(['bounc*', 'rubber', 'rubbery', 'springy', 'boing', 'trampoline', 'superball', 'super ball', 'bouncy ball',
     'flubber', 'pogo'], { flight: ['bouncing'] }, { look: { sound: 'thump' } }),
@@ -1077,7 +1081,8 @@ export const LEXICON: LexiconEntry[] = [
   on(['monkey', 'monkeys', 'ape', 'apes', 'chimp', 'baboon'], 'ricochet', 'onHit', {}, { projectile: { flight: ['bouncing'] } }),
   on(['penguin', 'penguins', 'seal', 'seals', 'walrus'], 'freeze', 'onHit', { power: 0.3 }, { look: ICE }),
   ]),
-  on(['angry', 'mad', 'grumpy', 'furious angry', 'rabid', 'feral', 'wild'], 'damageBoost', 'onKill', { power: 0.4 }),
+  // A mood ("angry", "mad") is flavour only (intent.ts MOOD_RE); a beast's rage is a kill boost.
+  on(['rabid', 'feral', 'wild', 'raging'], 'damageBoost', 'onKill', { power: 0.4 }),
 
   // ── Look only ──────────────────────────────────────────────────────────────
   look(['quiet', 'quieter', 'silent', 'silenced', 'suppressed', 'suppressor', 'silencer', 'stealth', 'stealthy', 'ninja', 'assassin', 'sneaky',

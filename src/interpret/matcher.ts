@@ -25,7 +25,8 @@ import { mechanicsOf, meleeBody, onlyFiller as onlyMechanicFiller, plainEffects 
 import { readIntent, type IntentNote } from './intent';
 import { creatureFlight, letLoose, withCritter } from './creatures';
 import { thingColours } from './oneeffect';
-import { shapedAs, withFrame } from './frame';
+import { traceToWords } from './trace';
+import { shapedAs, withFrame, containerAs } from './frame';
 import { describe } from '../recipe/describe';
 
 export { LEXICON, NAMER_WORDS };
@@ -763,9 +764,39 @@ let editLayer: Promise<typeof import('./edits')> | undefined;
  * The concept engine (concepts/) reads what the words MEAN as well; explicit mechanic words still win (concept.ts).
  */
 export async function matchDetailed(text0: string, opts: MatchOptions = {}): Promise<MatchDetail> {
+  const d = await matchTraced(text0, opts);
+  if (typeof text0 !== 'string') return d;
+  // Everything the gun does traces to a typed word (trace.ts): what nothing typed asked for is taken out.
+  // A typo asks as the word it stands for ("homign" → homing, "lazer" → laser): the reader's own corrections.
+  const fixes = (d.readNotes ?? []).flatMap((n) => {
+    const m = /^'?([^']+?)'? → ([a-z][a-z ]*)$/.exec(n) ?? /^(.+?): read as "(.+)" \(a typo\)$/.exec(n);
+    return m && !/\(guess\)|a theme/.test(n) ? [m[2]!] : [];
+  });
+  const traced = traceToWords(d.recipe, fixes.length ? `${text0} ${fixes.join(' ')}` : text0, opts.previous ? normalize(opts.previous) : undefined);
+  if (traced === d.recipe) return d;
+  const recipe = normalize(traced);
+  if (d.recipe.undo) recipe.undo = d.recipe.undo;
+  if (d.recipe.guess) recipe.guess = d.recipe.guess;
+  recipe.description = describe(recipe);
+  return { ...d, recipe };
+}
+
+async function matchTraced(text0: string, opts: MatchOptions = {}): Promise<MatchDetail> {
   if (typeof text0 !== 'string') return matchPlain(text0, opts);
   await loadRealWords();
   // "a gun shaped like a duck", "duck-shaped shotgun": the gun IS the duck and fires as the rest of the words say.
+  // "a jar of wasps", "tornado in a bottle": the container is the gun, and it fires what is in it.
+  const held = opts.previous ? undefined : containerAs(text0);
+  if (held !== undefined) {
+    const d = await matchTraced(held, opts);
+    // Named for what it holds and what holds it ("Wasp Jar", "Thunderstorm Jar"): the shape word and the gun word go.
+    const box = /(\S+)-shaped\b/.exec(held)?.[1] ?? 'jar';
+    const inside = d.recipe.look.name.split(' ').filter((w) => !/-shaped$/i.test(w) && w.toLowerCase() !== box);
+    while (inside.length > 1 && /^(?:gun|blaster|launcher|shooter|cannon)$/i.test(inside.at(-1)!)) inside.pop();
+    const name = [...inside.slice(-2), box.charAt(0).toUpperCase() + box.slice(1)].join(' ');
+    const recipe = { ...d.recipe, look: { ...d.recipe.look, name } };
+    return { ...d, recipe, nestingCue: d.nestingCue || hasNestingCue(text0.toLowerCase()) };
+  }
   const shaped = shapedAs(text0);
   if (shaped) return shapedGun(shaped, opts);
   // "releases cats", "chickens that attack": the creatures land and stay, and chase.

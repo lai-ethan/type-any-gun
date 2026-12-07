@@ -10,6 +10,7 @@ import { creatureSaid } from './creatures';
 import type { Budget } from '../balance/ledger';
 import { knowsWord, matchDetailed, type Embedder, type MatchDetail } from './matcher';
 import { readBack, type ReadSpan } from './readback';
+import { EFFECT_FLIGHTS, unitSaid, unitsOf, wordsOf } from './trace';
 import type { StatKey } from './stats';
 import type { GunModel } from './model';
 import { mergeTags, parseTags, withDescriptions, type TagRead } from './tags';
@@ -197,6 +198,38 @@ function sayObject(o: Outcome, previous: Recipe | undefined): Outcome {
   return done ? { ...o, readback } : o;
 }
 
+/**
+ * Nothing is in the gun without a row naming it: each effect and each flight that is not straight is said on
+ * the row of the words that asked or named it ("RAILGUN · PIERCING"), else on the first row that built something.
+ */
+function sayUnits(o: Outcome, previous: Recipe | undefined): Outcome {
+  if (!o.readback) return o;
+  const r = finish(o.recipe);
+  const had = new Set(previous ? toName(previous) : []);
+  const readback = o.readback.map((x) => ({ ...x }));
+  const built = (x: ReadSpan) => x.status === 'applied' || x.status === 'guess';
+  let changed = false;
+  for (const u of toName(r)) {
+    const { re, say } = unitSaid(u);
+    if (readback.some((x) => re.test(x.became.toUpperCase()))) continue;
+    if (had.has(u) && previous) continue;
+    const words = wordsOf(u);
+    const row = readback.find((x) => built(x) && words?.test(x.text)) ?? readback.find((x) => built(x) && !/^(?:NOT BUILT|FLAVOUR)/.test(x.became));
+    if (!row) continue;
+    const guess = / \(guess\)$/.test(row.became);
+    row.became = `${row.became.replace(/ \(guess\)$/, '')} · ${say}${guess ? ' (guess)' : ''}`;
+    changed = true;
+  }
+  return changed ? { ...o, readback } : o;
+}
+
+/** Every effect unit and every flight that is not straight of `r` (what a row must name). */
+export function toName(r: Recipe): string[] {
+  const out = unitsOf(r);
+  for (const f of r.projectile.flight) if (f !== 'straight' && !EFFECT_FLIGHTS.has(f)) out.push(`flight:${f}`);
+  return out;
+}
+
 async function run(input: unknown, previousInput: unknown, deps: InterpretDeps): Promise<Outcome> {
   const text = cut(typeof input === 'string' ? input.trim() : '', MAX_TEXT);
   const previous = isObj(previousInput) ? finish(previousInput) : undefined;
@@ -234,7 +267,7 @@ export async function interpret(text: string, previous: Recipe | undefined, deps
     const t = cut(typeof text === 'string' ? text.trim() : '', MAX_TEXT);
     if (t !== '') result = await withReadback(result, t, isObj(previous) ? finish(previous) : undefined, d);
     if (t !== '' && isObj(previous)) result = sayReplaced(result, t, finish(previous));
-    if (t !== '') result = sayObject(sayCreature(result), isObj(previous) ? finish(previous) : undefined);
+    if (t !== '') result = sayUnits(sayObject(sayCreature(result), isObj(previous) ? finish(previous) : undefined), isObj(previous) ? finish(previous) : undefined);
     delete result.detail;
   } catch {
     result = { recipe: finish(isObj(previous) ? previous : STARTER), via: 'matcher', coverage: 0, modelMs: null, unreadWords: [], readNotes: [] };

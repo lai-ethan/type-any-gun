@@ -138,6 +138,25 @@ export function objectOf(text: string, thing: string | undefined): string | unde
   return undefined;
 }
 
+/** Things that hold what the gun fires: "a jar of wasps" is a jar that lets wasps out. */
+const CONTAINERS = 'bottles?|jars?|cans?|buckets?|boxe?s?|bags?|sacks?|cups?|teacups?|mugs?|flasks?|vials?|bowls?|pots?|baskets?|crates?';
+const CONTAINER_WORD = new RegExp(`^(?:${CONTAINERS})$`);
+const CONTAINER_OF = new RegExp(`^(.*?)\\b(?:an?\\s+|the\\s+|some\\s+)?(${CONTAINERS})\\s+(?:full\\s+of|of)\\s+(.+)$`);
+const IN_CONTAINER = new RegExp(`^(.+?)\\s+in\\s+(?:an?|the|some)\\s+(${CONTAINERS})\\b(.*)$`);
+
+/**
+ * "a jar of angry wasps", "tornado in a bottle": the gun is the container (drawn as it) and fires what is in it,
+ * said as a shaped gun ("jar-shaped angry wasps gun"). Undefined when no container holds anything.
+ */
+export function containerAs(text: string): string | undefined {
+  const t = text.toLowerCase().trim();
+  const of = CONTAINER_OF.exec(t);
+  if (of && of[3]!.trim() !== '') return `${of[1]!.trim()} ${of[2]!.replace(/xes$/, 'x').replace(/s$/, '')}-shaped ${of[3]!.trim()} gun`.trim();
+  const inn = IN_CONTAINER.exec(t);
+  if (inn) return `${inn[2]!.replace(/xes$/, 'x').replace(/s$/, '')}-shaped ${inn[1]!.trim()} gun${inn[3]}`.trim();
+  return undefined;
+}
+
 const SHAPED_AFTER = /\b(?:shaped|built|made|carved)\s+like\s+(?:an?\s+|the\s+|some\s+)?([a-z]+(?:\s+[a-z]+){0,2})|\bin\s+the\s+shape\s+of\s+(?:an?\s+|the\s+)?([a-z]+(?:\s+[a-z]+){0,2})/;
 const SHAPED_BEFORE = /\b((?:[a-z]+\s+){0,2}[a-z]+)[\s-]+shaped\b/;
 
@@ -147,7 +166,7 @@ const SHAPED_BEFORE = /\b((?:[a-z]+\s+){0,2}[a-z]+)[\s-]+shaped\b/;
  */
 export function shapedAs(text: string): { thing: string; object: string; rest: string; span: [number, number] } | undefined {
   const t = text.toLowerCase();
-  const known = (p: string) => thingOnly(`${p} gun`) === p;
+  const known = (p: string) => thingOnly(`${p} gun`) === p || CONTAINER_WORD.test(p);
   let thing: string | undefined;
   let span: [number, number] | undefined;
   const after = SHAPED_AFTER.exec(t);

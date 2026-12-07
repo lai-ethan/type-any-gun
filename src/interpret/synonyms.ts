@@ -148,7 +148,6 @@ pig: piggy oink
 bear: teddy
 monkey: monke primate
 penguin: pingu
-angry: angy annoyed irritated livid fuming seething
 sword: swordy swordsman
 hammer: hammering bonker
 fist: fisty boxer boxing punchy

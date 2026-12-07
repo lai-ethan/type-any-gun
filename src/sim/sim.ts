@@ -1132,9 +1132,11 @@ export class Sim {
     if (s.recipe.rules.length === 0) return;
     // onMiss: one of the gun's own shots ended without touching anything.
     if (!s.hostile && s.depth === 1 && s.hitIds.length === 0) this.trigger(s.recipe, 'onMiss', pos, s.vel, s.depth, events, undefined, s);
+    // One explosion a shot: a shot that already blew up on a hit (a piercing bolt) does not blow up again where it ends.
+    const r = s.hitIds.length > 0 ? oneBlast(s.recipe) : s.recipe;
     const v = s.vel;
     if (!wall) {
-      this.trigger(s.recipe, 'onExpire', pos, v, s.depth, events, undefined, s);
+      this.trigger(r, 'onExpire', pos, v, s.depth, events, undefined, s);
       return;
     }
     const vn = v[0] * wall[0] + v[1] * wall[1] + v[2] * wall[2];
@@ -1143,6 +1145,20 @@ export class Sim {
     // t = 0): move the point out by the difference too.
     const nudge = WALL_NUDGE + Math.max(0, expireChildRadius(s.recipe) - s.radius);
     const at: Vec3 = [pos[0] + wall[0] * nudge, pos[1] + wall[1] * nudge, pos[2] + wall[2] * nudge];
-    this.trigger(s.recipe, 'onExpire', at, [v[0] - k * wall[0], v[1] - k * wall[1], v[2] - k * wall[2]], s.depth, events, undefined, s);
+    this.trigger(r, 'onExpire', at, [v[0] - k * wall[0], v[1] - k * wall[1], v[2] - k * wall[2]], s.depth, events, undefined, s);
   }
+}
+
+const ONE_BLAST = new WeakMap<Recipe, Recipe>();
+/**
+ * `r` without its onExpire blasts when it also blows up on a hit (explode on hit and on expire is one explosion a
+ * shot: on the hit, or where it lands if it hit nothing). `r` itself when it has no such pair.
+ */
+export function oneBlast(r: Recipe): Recipe {
+  const had = ONE_BLAST.get(r);
+  if (had) return had;
+  const pair = r.rules.some((x) => x.trigger === 'onHit' && x.effect.kind === 'explode') && r.rules.some((x) => x.trigger === 'onExpire' && x.effect.kind === 'explode');
+  const out = pair ? { ...r, rules: r.rules.filter((x) => !(x.trigger === 'onExpire' && x.effect.kind === 'explode')) } : r;
+  ONE_BLAST.set(r, out);
+  return out;
 }

@@ -84,11 +84,12 @@ describe('attacks made with the body', () => {
     expect(kinds(lick)).not.toContain('burn');
   });
 
-  it('a shout the matcher reads only as a scare is still a shout: a sound wave from the mouth that scares and pushes', async () => {
+  // Owner ruling (judge round): one typed word brings one effect: a shout scares; it does not also shove.
+  it('a shout the matcher reads only as a scare is still a shout: a sound wave from the mouth that scares', async () => {
     for (const t of ['shout at them', 'scream at them', 'yell']) {
       const r = await matchRecipe(t);
       expect(r.projectile.shape, t).toBe('wave');
-      expect(kinds(r), t).toEqual(expect.arrayContaining(['fear', 'push']));
+      expect(kinds(r), t).toEqual(['fear']);
       expect(r.look.name, t).not.toMatch(/Gun$/);
     }
     // A shout the matcher reads as more than a scare keeps the matcher's gun.

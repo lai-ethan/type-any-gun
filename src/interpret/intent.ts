@@ -101,6 +101,9 @@ const LOYAL_RE = /\b((?:fires|shoots|launches|throws|spits|lobs|fire|shoot|launc
 const WHISPER_RE = /\b(?:(?:that|which|it)\s+)?whisper(?:s|ing)?\b(?!\s+(?:of|to)\b)/g;
 const SHOULDER_RE = /\b(an?\s+|the\s+|my\s+)?([a-z]+)\s+(?:that\s+)?(?:sits|sitting|perched|riding|rides)?\s*on\s+(?:my|your|the)\s+shoulders?\b/gi;
 
+/** Words of mood: how the gun feels, never what it does (an effect word is not a mood: "scary" scares). */
+export const MOOD_RE = /\b(?:angry|angrier|mad|grumpy|furious|sad|sadder|gloomy|moody|lonely|melancholy|melancholic|depressed|depressing|upset|annoyed|irritated|livid|fuming|seething|angy|cranky|grouchy|sulky|bored|boring|blue\s+(?=mood)|miserable|cheerful|joyful|jolly|merry|chill|calm|serene|peaceful|nostalgic|wistful|anxious|nervous|emo)\b/gi;
+
 const NUMBER_WORD: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, another: 1, an: 1 };
 const BARRELS_RE = /\b(\d|one|two|three|four|five|six|seven|eight|another)\s+(?:more\s+|extra\s+|additional\s+)?barrels?\b/gi;
 
@@ -198,6 +201,13 @@ export function readIntent(text0: string, known: (w: string) => boolean = () => 
     const more = /more|extra|additional|another/i.test(m[0]);
     notes.push({ words: wordsOf(m[0]), note: `${more ? `+${n}` : n} barrels`, kind: "read" });
   }
+
+  // Moods ("an angry thundercloud", "a sad gun"): a feeling is flavour, never a mechanic.
+  t = t.replace(MOOD_RE, (m) => {
+    const w = m.toLowerCase();
+    notes.push({ words: [w], note: `flavour only: "${w}"`, kind: 'flavour' });
+    return ' ';
+  });
 
   // Sounds.
   t = t.replace(SOUND_RE, (m) => {

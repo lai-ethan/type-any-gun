@@ -82,7 +82,9 @@ const fitted = (r: Recipe) => { const f = fitToBudget(r, 100); return cost(f) <=
 // behaviour, so a few more ideas are traced by one fewer property.
 // untraceable 111 → 119: the one-effect ruling (oneeffect.ts) leaves each typed thing a single effect, and for some
 // (an air horn scares, a fire hose trips, a molotov pools) it is not the one the payload's properties trace.
-const CEILING = { plain: 1, untraceable: 119, model: 99, hold: 28 };
+// untraceable 119 → 135: everything the gun does traces to a typed word (interpret/trace.ts): a thing brings no
+// flight unasked (a candy ball no longer pierces, an eagle no longer bounces) and no second effect beside a typed one.
+const CEILING = { plain: 1, untraceable: 135, model: 99, hold: 28 };
 
 describe('300 ideas, end to end', () => {
   it('there are 300', () => expect(IDEAS.length).toBeGreaterThanOrEqual(300));
@@ -121,6 +123,8 @@ describe('2,000 generated prompts (delivery × noun × modifier), end to end', (
     // A handful read as a plain gun on purpose ("heavy baby gun": the matcher's heavy pistol). At most 0.25%.
     // 5 → 6: one intrinsic effect per noun (a red panda or a baby has no obvious behaviour of its own left).
     // 6 → 7: a creature shot flies straight unless homing was typed, so "gun that shoots light harpy eagle" no longer homes.
-    expect(plain.length, plain.join('; ')).toBeLessThanOrEqual(7);
+    // 7 → 10: a thing brings no flight nobody asked for (trace.ts): "crispy bling cannon" no longer pierces,
+    // "drizzly harpy eagle staff" no longer bounces, so a few nouns with no effect of their own are plain.
+    expect(plain.length, plain.join('; ')).toBeLessThanOrEqual(10);
   }, 120_000);
 });

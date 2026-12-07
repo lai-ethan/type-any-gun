@@ -221,6 +221,9 @@ const TRIGGER_WORDS: Record<string, string> = {
 const GLYPH_NOUN = new Map<string, string>();
 for (const [noun, g] of Object.entries(GLYPHS)) if (!GLYPH_NOUN.has(g)) GLYPH_NOUN.set(g, noun);
 
+/** How a flight is said in a row. */
+const FLIGHT_SAID: Record<string, string> = { airdrop: 'FROM THE SKY', phasing: 'THROUGH WALLS', accelerating: 'SPEEDS UP', sliding: 'SLIDES' };
+
 /** A rule's trigger, said after its effect ("EXPLODE ON KILL"); nothing for on hit and always. */
 const whenSaid = (x: Rule): string => {
   if (x.trigger === 'onHit' || x.trigger === 'always') return '';
@@ -260,8 +263,11 @@ export function changeSummary(without: Recipe, full: Recipe): string {
     const name = String(x.effect.kind).replace(/[A-Z]/g, (c) => ` ${c}`).toUpperCase();
     parts.push(`${name}${whenSaid(x)}`);
   }
-  for (const f of b.projectile.flight) if (f !== 'straight' && f !== 'orbiting' && !a.projectile.flight.includes(f)) parts.push(f.toUpperCase());
+  // A swing cuts through by being a swing: a melee weapon's cut-through is not said as a flight.
+  for (const f of b.projectile.flight) if (f !== 'straight' && f !== 'orbiting' && !a.projectile.flight.includes(f) && !(f === 'piercing' && b.emitter.kind === 'melee')) parts.push(FLIGHT_SAID[f] ?? f.toUpperCase());
   if ((b.look.companion ?? '') !== (a.look.companion ?? '') && b.look.companion) parts.push(`${b.look.companion.toUpperCase()} ALLY`);
+  // What it does (its mechanics, shot, effects and flights) is always said; the stats only fill out a short row.
+  const core = parts.length;
   for (const d of statDiff(a, b)) {
     if (d.to === 'new' || d.to === 'gone') continue;
     parts.push(`${d.label} ${d.from} → ${d.to}`.toUpperCase());
@@ -280,7 +286,7 @@ export function changeSummary(without: Recipe, full: Recipe): string {
     if (a.look.body !== b.look.body || (a.look.hold ?? '') !== (b.look.hold ?? '')) parts.push('LOOK');
     else parts.push('SMALL CHANGE');
   }
-  return parts.slice(0, 3).join(' · ');
+  return parts.slice(0, core >= 3 ? Math.min(core, 6) : 3).join(' · ');
 }
 
 /** A note in terse caps ("flavour only: hums a lullaby" → "FLAVOUR ONLY · HUMS A LULLABY"). */

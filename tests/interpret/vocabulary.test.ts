@@ -206,7 +206,8 @@ describe('review findings, each as its own prompt', () => {
   });
 
   it.each([
-    ['angry chickens', 'straight'], ['a cat', 'straight'], ['spaghetti', 'sticky'], ['banana that yells', 'boomerang'],
+    // Owner ruling (judge round): a banana is no boomerang unless a word asks it to come back.
+    ['angry chickens', 'straight'], ['a cat', 'straight'], ['spaghetti', 'sticky'], ['banana that yells', 'straight'],
   ])('%s has a behaviour of its own (%s)', async (text, flight) => {
     const r = await matchRecipe(text);
     expect(r.projectile.flight).toContain(flight);

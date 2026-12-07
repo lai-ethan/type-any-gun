@@ -39,11 +39,12 @@ const SHIELD = /\b(?:riot |tower |kite |round )?shields?\b/;
 /** A shield as an effect on a trigger, or an enemy's shield: not a held shield. */
 const SHIELD_BUFF = /\b(?:reload\w*|kill\w*|dash\w*|jump\w*|land\w*|hurt|damaged|orbs?|orbit\w*|drops?|dropping|pickups?|break\w*|piercing|ignores?|every|each|start|seconds?|secs?|when|whenever|after|before|low|bubble|wave|room|timer)\b|\bshields? (?:me|you|myself|allies|friends)\b|\bon (?:hit|fire|kill|reload)\b/;
 /** A shield the player holds: the shield itself, "with a shield", "riot shield", an energy shield on a gun, one that blocks or reflects. */
-const SHIELD_HELD = /\b(?:with|has|have|having|add|adds|plus|give it|holds?|holding|carry|carries|and) (?:a |an |the |its own )?(?:\w+ )?shields?\b|\b(?:riot|tower|kite|round|energy|force|hard ?light|plasma|glass|wooden|metal|steel|iron) shields?\b|\bshields? (?:that|which) (?:blocks?|reflects?|deflects?|bounces?|stops?)\b|^ *(?:a |an |the )?shields? *$/;
+const SHIELD_HELD = /\b(?:with|has|have|having|add|adds|plus|give it|holds?|holding|carry|carries|and) (?:a |an |the |its own )?(?:\w+ )?shields?\b|\b(?:riot|tower|kite|round|energy|force|hard ?light|plasma|glass|wooden|metal|steel|iron) shields?\b|\bshields? (?:that|which) (?:blocks?|reflects?|deflects?|bounces?|stops?|(?:fires?|shoots?|sends?|hits?) (?:\w+ )?back)\b|^ *(?:a |an |the )?shields? *$/;
 const SHIELD_NOUN = /\b(?:(?:with|and|plus|has|having|add|give it|gets?) )?(?:a |an |the )?shields?\b/g;
-const GUARD_WORDS = /\b(?:that |which |and |to )?(?:blocks?|deflects?|reflects?|bounces?|sends?)(?: (?:back )?(?:enemy )?(?:bullets|shots|attacks|hits|projectiles|damage|fire))?(?: back)?\b/g;
+const GUARD_WORDS = /\b(?:that |which |and |to )?(?:blocks?|deflects?|reflects?|bounces?|sends?|fires?(?= (?:\w+ )?back)|shoots?(?= (?:\w+ )?back)|hits?(?= (?:\w+ )?back))(?: (?:back )?(?:enemy )?(?:bullets|shots|attacks|hits|projectiles|damage|fire))?(?: back)?\b/g;
 const CROUCH = /\b(?:while|when|if) (?:i |you )?(?:am |are |m )?(?:crouch\w*|duck\w*)\b/g;
-const REFLECT = /\b(?:reflect\w*|deflect\w*|sends? (?:\w+ )?back|bounces? (?:\w+ )?back)\b/;
+/** Reflect: "reflects", "sends shots back", "fires back", "shoots back", "hits back". */
+const REFLECT = /\b(?:reflect\w*|deflect\w*|(?:sends?|bounces?|fires?|shoots?|hits?) (?:\w+ )?back)\b/;
 
 function shield(t: string): { rest: string; apply: Apply } | undefined {
   if (!SHIELD.test(t)) return undefined;
