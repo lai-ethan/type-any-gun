@@ -71,7 +71,7 @@ describe('RunMods fold', () => {
     expect(m.startScrap).toBe(40);
     expect(m.enemyHpMul).toBeCloseTo(1.1, 10);
     expect(m.overclocked).toBe(true);
-    expect(m.healOnClear).toBeCloseTo(1 / 3 - 1 / 6 - 1 / 6, 10);
+    expect(m.healOnClear).toBeCloseTo(1 - 1 / 6 - 1 / 6, 10);
   });
 
   it('hooks repeat per stack unless stackAmount, and carry their source', () => {

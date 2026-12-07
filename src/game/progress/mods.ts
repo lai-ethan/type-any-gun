@@ -211,8 +211,8 @@ export const BASE_MODS: Readonly<ModNumbers> = Object.freeze({
   budgetMul: 1, damageMul: 1, fireRateMul: 1, reloadSpeedMul: 1, magazineMul: 1, critMul: 1, spreadMul: 1, shotSpeedMul: 1,
   effectPowerMul: 1, effectRadiusMul: 1, extraChanges: 1,
   scrapMul: 1, startScrap: 0, xpMul: 1, scoreMul: 1, priceMul: 1,
-  // A third of a pip per cleared combat room: three clean rooms buy back one pip.
-  healOnClear: 1 / 3,
+  // A pip back per cleared combat room: a room's damage is forgiven by the next clear, so health measures the room, not the run.
+  healOnClear: 1,
   // An act boss is a milestone: two pips back, not a full refill (pips are the run's tension).
   healOnBoss: 2,
   restHeal: 2,
@@ -255,7 +255,7 @@ export const CLAMPS: Record<ModField, readonly [number, number]> = {
   xpMul: [0.5, 3],
   scoreMul: [0.5, 5],
   priceMul: [0.5, 2],
-  healOnClear: [0, 1],
+  healOnClear: [0, 2],
   healOnBoss: [0, 9],
   restHeal: [0, 9],
   dropChanceMul: [0, 3],

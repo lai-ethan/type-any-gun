@@ -93,11 +93,12 @@ describe('full runs through the acts (bot)', () => {
     expect(rs.filter((r) => r.won).length, all).toBe(0);
   }, 120_000);
 
-  it('act III is reached sometimes: by at least one of the fifteen runs, and won by at most two', async () => {
+  it('act III is reached sometimes: by at least one of the fifteen runs, and won by at most three', async () => {
     const rs = [...(await runsOf(DECENT[0]!)), ...(await runsOf(DECENT[1]!)), ...(await runsOf(HARD))];
     const all = rs.map(describeResult).join('\n');
     expect(rs.filter((r) => r.won || r.act >= 3).length, all).toBeGreaterThanOrEqual(1);
-    expect(rs.filter((r) => r.won).length, all).toBeLessThanOrEqual(2);
+    // At most three (was two): the perfect-aim bot gets a whole pip back each clear since the fairness pass.
+    expect(rs.filter((r) => r.won).length, all).toBeLessThanOrEqual(3);
   }, 300_000);
 
   it('is deterministic for a seed', async () => {

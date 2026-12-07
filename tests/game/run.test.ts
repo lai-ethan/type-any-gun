@@ -31,6 +31,7 @@ interface Rig {
   sims: { layout: Layout; seed: number }[]; phases: Phase[]; rooms: number[];
 }
 
+const heals: number[] = [];
 function rig(opts: { realInterpret?: boolean; realCalibrate?: boolean; interpret?: Interpreter } = {}): Rig {
   const hud = fakeHud();
   const interp = fakeInterpreter();
@@ -45,7 +46,7 @@ function rig(opts: { realInterpret?: boolean; realCalibrate?: boolean; interpret
     interpret: opts.interpret ?? (opts.realInterpret ? interpret : interp.fn),
     calibrate: (r, b) => { budgets.push(b); return opts.realCalibrate ? calibrate(r, b) : r; },
     ask(label) { asks.push(label); },
-    on: { onRoom() { rooms.push(run.state.room); } },
+    on: { onRoom() { rooms.push(run.state.room); }, onClearHeal(n) { heals.push(n); } },
   });
   return { run, hud, interp, budgets, asks, sims, phases: [], rooms };
 }
@@ -459,7 +460,7 @@ describe('Run: rooms from the progression', () => {
 });
 
 describe('Run: pips and death', () => {
-  it('pips carry over between rooms; a clear adds a third of a pip', async () => {
+  it('pips carry over between rooms; a clear heals a whole pip', async () => {
     const r = rig();
     await reach(r, 1);
     r.run.sim.player.pips = 2;
@@ -467,11 +468,13 @@ describe('Run: pips and death', () => {
     clearRoom(r.run);
     const h = r.run.progress.health;
     expect(r.run.sim.player.pips).toBe(h.pips);
-    expect(h.pips).toBe(2);
-    expect(h.patches).toBeCloseTo(1 / 3, 6);
+    expect(h.pips).toBe(3);
+    expect(h.patches).toBeCloseTo(0, 6);
+    // The HUD hears of it (main.ts toasts "+1 HEALTH").
+    expect(heals.at(-1)).toBe(1);
     await next(r.run, 'x');
     expect(r.run.state.room).toBe(2);
-    expect(r.run.sim.player.pips).toBe(2);
+    expect(r.run.sim.player.pips).toBe(3);
   });
 
   it('death at 0 pips sets dead, says where, stops spawning and takes no answer', async () => {

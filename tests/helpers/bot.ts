@@ -20,7 +20,8 @@ import { PAD_RADIUS, Run } from '../../src/game/run';
 import { changesAllowed, eventBlocked, mapChoices, openEvent, priceOf, cannotBuy, PERK_BY_ID, type NodeType } from '../../src/game/progress/index';
 import { motionOf, refillDash, resetMotion, setBody, stepPlayer, syncToSim, PLAYER, type BodyMods, type MoveInput } from '../../src/game/player';
 import { ARENA_BOUNDS } from '../../src/game/rooms';
-import { DT, EYE_HEIGHT } from '../../src/sim/sim';
+import { DT, EYE_HEIGHT, MELEE_REACH_M } from '../../src/sim/sim';
+import { MELEE_LUNGE_M } from '../../src/sim/melee';
 import type { AABB, FireInput, PlayerState, Target, Vec3 } from '../../src/sim/types';
 import { fakeHud, makeSim } from '../game/fakes';
 import { kindOf } from '../../src/sim/enemies';
@@ -38,6 +39,9 @@ const FLANK = 3.5;
 const SHIELD_PENALTY = 12;
 /** Closer than this (centre to centre, xz) the bot backs straight away from the nearest enemy. */
 const BACK_OFF = 2.6;
+/** A melee weapon keeps this close to the nearest enemy, and backs off only when closer than MELEE_BACK_OFF. */
+const MELEE_KEEP = 4;
+const MELEE_BACK_OFF = 2.2;
 /** Stay this far from the arena's walls when circling. */
 const WALL_MARGIN = 3;
 /** The bot pushes the stick this far (0..1): full stick, as a player would. */
@@ -55,6 +59,9 @@ export interface RoomLog {
   /** Sim seconds from the start of the fight to the clear (or death, or the cap). */
   seconds: number;
   cleared: boolean;
+  /** Health when the fight started, and the most it could be. */
+  pipsAtStart: number;
+  maxPips: number;
 }
 
 export interface BotResult {
@@ -99,6 +106,54 @@ export interface BotOptions {
   /** Sim seconds across the whole run at most (default 20 minutes). */
   maxSimS?: number;
   changes?: readonly string[];
+  /** A human-like aim (lag, wobble, reaction time): see Skill. Absent: the perfect aimer. */
+  skill?: Skill;
+  /** Stop (alive) once this many combat rooms have been cleared. */
+  stopAfterRooms?: number;
+}
+
+/**
+ * A decent-but-imperfect player's hands: the view chases the target with a lag (aimTauS, capped
+ * at maxTurnDegS), wobbles by about noiseDeg, takes reactS to pick a new target (and to notice an
+ * orb), fires only while the crosshair is near the target's body, and never uses cover.
+ */
+export interface Skill {
+  reactS: number;
+  aimTauS: number;
+  maxTurnDegS: number;
+  noiseDeg: number;
+  /** Fires while the crosshair is within the target's body plus this much. */
+  fireSlackDeg: number;
+}
+export const DECENT_SKILL: Skill = { reactS: 0.25, aimTauS: 0.09, maxTurnDegS: 540, noiseDeg: 0.7, fireSlackDeg: 0.8 };
+
+/** Per-run state of the imperfect aim (seeded, deterministic). */
+interface Hands {
+  skill: Skill;
+  rng: () => number;
+  target: number;
+  /** Seconds until the next target choice may be made. */
+  thinkS: number;
+  /** The wobble now and the one it drifts toward (yaw, pitch, radians), and seconds to the next draw. */
+  noise: [number, number]; noiseTo: [number, number]; noiseS: number;
+  /** The view without the wobble (radians); null until the first fight step. */
+  baseYaw: number | null; basePitch: number;
+}
+
+function mulberry(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function gauss(rng: () => number): number {
+  const u = Math.max(1e-9, rng());
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * rng());
 }
 
 const living = (targets: readonly Target[]) => targets.filter((t) => t.alive && t.kind !== 'dummy');
@@ -122,6 +177,9 @@ export async function playRun(gun: string, seed: number, opts: BotOptions = {}):
   let yaw = 0;
   let pitch = 0;
   const memo: Memo = { goal: null, age: 0, dir: 1, anchor: [0, 0, 0], hp: 0, check: STUCK_EVERY, lastHp: 0, stall: 0, retreat: 0, padGoal: null, padAge: 0 };
+  const hands: Hands | null = opts.skill
+    ? { skill: opts.skill, rng: mulberry(seed * 7919 + 17), target: -1, thinkS: 0, noise: [0, 0], noiseTo: [0, 0], noiseS: 0, baseYaw: null, basePitch: 0 }
+    : null;
 
   /** The player moves into the room's new sim (main.ts enterSim). */
   const enter = () => {
@@ -132,6 +190,7 @@ export async function playRun(gun: string, seed: number, opts: BotOptions = {}):
     resetMotion(me);
     yaw = 0; pitch = 0;
     memo.goal = null; memo.age = 0; memo.stall = 0; memo.retreat = 0; memo.padGoal = null; memo.padAge = 0;
+    if (hands) { hands.target = -1; hands.thinkS = hands.skill.reactS; hands.baseYaw = null; hands.basePitch = 0; }
   };
 
   let body: BodyMods | null = null;
@@ -140,7 +199,7 @@ export async function playRun(gun: string, seed: number, opts: BotOptions = {}):
     await run.start(seed, 0);
     await run.answer(gun);
     enter();
-    const newLog = (): RoomLog => ({ room: run.state.room, act: run.state.act, step: run.state.step, kind: run.state.kind, mods: run.state.modifiers.join(','), pipsLost: 0, seconds: 0, cleared: false });
+    const newLog = (): RoomLog => ({ room: run.state.room, act: run.state.act, step: run.state.step, kind: run.state.kind, mods: run.state.modifiers.join(','), pipsLost: 0, seconds: 0, cleared: false, pipsAtStart: run.sim.player.pips, maxPips: run.progress.health.maxPips });
     let log: RoomLog = newLog();
     res.rooms.push(log);
     let roomUnits = 0;
@@ -160,6 +219,7 @@ export async function playRun(gun: string, seed: number, opts: BotOptions = {}):
           res.roomCleared = st.room;
           if (st.kind === 'boss') res.bosses.push(st.act);
         }
+        if (opts.stopAfterRooms !== undefined && res.rooms.filter((l) => l.cleared).length >= opts.stopAfterRooms) break;
         // The change list in order (one per clear); any further change this clear is left blank.
         // (A change that changed nothing costs no slot, so "first answer of this clear" is tracked by the clear itself.)
         const first = typedAt !== clearKey(run);
@@ -169,6 +229,7 @@ export async function playRun(gun: string, seed: number, opts: BotOptions = {}):
       }
       if (st.phase === 'between') {
         if (!log.cleared && st.kind === 'boss') { log.cleared = true; res.roomCleared = st.room; res.bosses.push(st.act); }
+        if (opts.stopAfterRooms !== undefined && res.rooms.filter((l) => l.cleared).length >= opts.stopAfterRooms) break;
         const bought = betweenRooms(run);
         if (bought) res.buysByAct[run.progress.act - 1]! += bought;
         scrapSeen = run.progress.scrap;
@@ -186,7 +247,7 @@ export async function playRun(gun: string, seed: number, opts: BotOptions = {}):
       const sim = run.sim;
       const ob = run.state.objective;
       const pad = ob && ob.kind === 'holdPad' && ob.status === 'active' ? run.pad : null;
-      const { move, fire, aimYaw, aimPitch } = decide(sim.targets, me, sim, run.layout.solids, yaw, fireWasDown, memo, pad);
+      const { move, fire, aimYaw, aimPitch } = decide(sim.targets, me, sim, run.layout.solids, yaw, fireWasDown, memo, pad, hands, pitch);
       yaw = aimYaw; pitch = aimPitch;
       move.yaw = yaw; move.pitch = pitch;
       fireWasDown = fire.held;
@@ -415,7 +476,7 @@ const HAZARD_MARGIN = 2;
  * One step's input: aim at the nearest enemy in sight (or walk toward the
  * nearest one round whatever hides it), circle away from it, fire, reload, dash.
  */
-function decide(targets: readonly Target[], me: PlayerState, sim: Run['sim'], solids: readonly AABB[], yaw: number, fireWasDown: boolean, memo: Memo, pad: Vec3 | null = null): Decision {
+function decide(targets: readonly Target[], me: PlayerState, sim: Run['sim'], solids: readonly AABB[], yaw: number, fireWasDown: boolean, memo: Memo, pad: Vec3 | null = null, hands: Hands | null = null, pitch = 0): Decision {
   const enemies = living(targets);
   const eye: Vec3 = [me.pos[0], me.pos[1] + EYE_HEIGHT, me.pos[2]];
   let near: Target | null = null;
@@ -434,14 +495,77 @@ function decide(targets: readonly Target[], me: PlayerState, sim: Run['sim'], so
   // Wanted direction of travel in world xz.
   let wx = 0;
   let wz = 0;
-  const aim = seen ?? near;
-  if (aim) {
+  const melee = sim.recipe.emitter.kind === 'melee';
+  let aim = seen ?? near;
+  /** The imperfect hands: on target (crosshair over its body) this step. */
+  let onTarget = true;
+  if (hands) {
+    // A target is kept while it lives and is in sight; a new one is chosen at most every reactS.
+    hands.thinkS -= DT;
+    const cur = enemies.find((t) => t.id === hands.target);
+    const curOk = !!cur && clear(eye, [cur.pos[0], EYE_HEIGHT, cur.pos[2]], solids);
+    if (!curOk && hands.target !== -1) { hands.target = -1; hands.thinkS = Math.max(hands.thinkS, hands.skill.reactS); }
+    if (hands.thinkS <= 0) {
+      const pick = seen ?? near;
+      if (pick) hands.target = pick.id;
+      hands.thinkS = hands.skill.reactS;
+    }
+    aim = enemies.find((t) => t.id === hands.target) ?? null;
+    const base = hands.baseYaw ?? yaw;
+    let want = base;
+    let wantP = hands.basePitch;
+    if (aim) {
+      const dx = aim.pos[0] - me.pos[0];
+      const dy = aim.pos[1] - (me.pos[1] + EYE_HEIGHT);
+      const dz = aim.pos[2] - me.pos[2];
+      want = Math.atan2(-dx, -dz);
+      wantP = Math.atan2(dy, Math.hypot(dx, dz));
+    }
+    const k = 1 - Math.exp(-DT / hands.skill.aimTauS);
+    const cap = (hands.skill.maxTurnDegS * Math.PI / 180) * DT;
+    let ey = want - base;
+    while (ey > Math.PI) ey -= 2 * Math.PI;
+    while (ey < -Math.PI) ey += 2 * Math.PI;
+    hands.baseYaw = base + Math.max(-cap, Math.min(cap, ey * k));
+    hands.basePitch += Math.max(-cap, Math.min(cap, (wantP - hands.basePitch) * k));
+    // The wobble drifts toward a new draw every 0.15 s.
+    hands.noiseS -= DT;
+    if (hands.noiseS <= 0) {
+      const r = (hands.skill.noiseDeg * Math.PI) / 180;
+      hands.noiseTo = [gauss(hands.rng) * r, gauss(hands.rng) * r * 0.6];
+      hands.noiseS = 0.15;
+    }
+    hands.noise[0] += (hands.noiseTo[0] - hands.noise[0]) * Math.min(1, DT / 0.1);
+    hands.noise[1] += (hands.noiseTo[1] - hands.noise[1]) * Math.min(1, DT / 0.1);
+    aimYaw = hands.baseYaw + hands.noise[0];
+    aimPitch = hands.basePitch + hands.noise[1];
+    if (aim) {
+      // Fires only while the crosshair is over the body (plus a little slack).
+      const dx = aim.pos[0] - me.pos[0];
+      const dy = aim.pos[1] - (me.pos[1] + EYE_HEIGHT);
+      const dz = aim.pos[2] - me.pos[2];
+      const d = Math.max(1e-6, Math.hypot(dx, dy, dz));
+      const cp = Math.cos(aimPitch);
+      const vx = -Math.sin(aimYaw) * cp;
+      const vy = Math.sin(aimPitch);
+      const vz = -Math.cos(aimYaw) * cp;
+      const err = Math.acos(Math.max(-1, Math.min(1, (vx * dx + vy * dy + vz * dz) / d)));
+      const allow = Math.atan(aim.radius / d) + (hands.skill.fireSlackDeg * Math.PI) / 180;
+      onTarget = err <= allow;
+      void pitch;
+    } else onTarget = false;
+  } else if (aim) {
     const dx = aim.pos[0] - me.pos[0];
     const dy = aim.pos[1] - (me.pos[1] + EYE_HEIGHT);
     const dz = aim.pos[2] - me.pos[2];
     // Yaw 0 looks along -z, positive yaw turns left: aim = (-sin yaw, -cos yaw).
     aimYaw = Math.atan2(-dx, -dz);
     aimPitch = Math.atan2(dy, Math.hypot(dx, dz));
+  }
+  // A melee weapon swings only at what it can reach (with the swing's lunge).
+  if (melee && aim) {
+    const d = Math.hypot(aim.pos[0] - me.pos[0], aim.pos[2] - me.pos[2]) - aim.radius;
+    if (d > MELEE_REACH_M + MELEE_LUNGE_M) onTarget = false;
   }
   if (seen) memo.age = 0;
   if (--memo.check <= 0) {
@@ -472,7 +596,7 @@ function decide(targets: readonly Target[], me: PlayerState, sim: Run['sim'], so
     const l = Math.max(1e-9, Math.hypot(me.pos[0] - c.pos[0], me.pos[2] - c.pos[2]));
     const ux = (me.pos[0] - c.pos[0]) / l;
     const uz = (me.pos[2] - c.pos[2]) / l;
-    const away = Math.max(-0.5, Math.min(1.5, ((flank ? FLANK : KEEP) - l) / 3));
+    const away = Math.max(-0.5, Math.min(1.5, ((flank ? FLANK : melee ? MELEE_KEEP : KEEP) - l) / 3));
     wx = -uz * memo.dir + ux * away;
     wz = ux * memo.dir + uz * away;
     if (flank) {
@@ -484,7 +608,7 @@ function decide(targets: readonly Target[], me: PlayerState, sim: Run['sim'], so
       wz += bz / bl;
     }
     // Anything about to touch: back straight off from it first.
-    if (nearD < BACK_OFF) {
+    if (nearD < (melee ? MELEE_BACK_OFF : BACK_OFF)) {
       const k = 3 * (BACK_OFF - nearD);
       wx += ((me.pos[0] - near.pos[0]) / Math.max(1e-9, nearD)) * k;
       wz += ((me.pos[2] - near.pos[2]) / Math.max(1e-9, nearD)) * k;
@@ -518,7 +642,10 @@ function decide(targets: readonly Target[], me: PlayerState, sim: Run['sim'], so
     }
   }
   // Sidestep orbs that would hit within DODGE_S (perpendicular to the orb, away from its line).
+  let incoming = false;
   for (const o of sim.orbs) {
+    // An imperfect player notices an orb only once it has flown for its reaction time.
+    if (hands && o.age < hands.skill.reactS) continue;
     const rx = me.pos[0] - o.pos[0];
     const rz = me.pos[2] - o.pos[2];
     const vx = o.vel[0];
@@ -531,6 +658,7 @@ function decide(targets: readonly Target[], me: PlayerState, sim: Run['sim'], so
     const cz = rz - vz * tc;
     const miss = Math.hypot(cx, cz);
     if (miss > 1.2) continue;
+    incoming = true;
     const vl = Math.sqrt(v2);
     // Away from the orb's line; straight across it if dead on.
     let px = cx;
@@ -579,13 +707,15 @@ function decide(targets: readonly Target[], me: PlayerState, sim: Run['sim'], so
   const e = sim.recipe.emitter;
   // A charge gun fires on release: let go for one step once it is full.
   const release = e.kind === 'charge' && fireWasDown && sim.chargeLeft <= 1e-9;
-  const held = aim !== null && !release;
+  const held = aim !== null && !release && onTarget;
   const fire: FireInput = {
     held,
     pressed: held && !fireWasDown,
     reload: sim.ammo === 0 && sim.reloadLeft === 0,
   };
-  const move: MoveInput = { fwd: fwd * MOVE_SCALE, right: right * MOVE_SCALE, jump: false, dash: nearD < DASH_NEAR, yaw: aimYaw, pitch: aimPitch };
+  // A held shield comes up (crouch) when an orb is about to hit, or a melee enemy close by is winding up.
+  const guard = (e.guard ?? 0) > 0 && (incoming || enemies.some((t) => t.ai?.act === 1 && Math.hypot(t.pos[0] - me.pos[0], t.pos[2] - me.pos[2]) < 6));
+  const move: MoveInput = { fwd: fwd * MOVE_SCALE, right: right * MOVE_SCALE, jump: false, dash: nearD < DASH_NEAR, yaw: aimYaw, pitch: aimPitch, ...(guard ? { crouch: true } : {}) };
   return { move, fire, aimYaw, aimPitch };
 }
 

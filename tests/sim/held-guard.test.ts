@@ -1,13 +1,12 @@
 // A held shield (Emitter.guard): raised by holding aim (or crouching), it stops enemy orbs and bites
-// from the front, takes GUARD_HITS blocks and breaks, re-arms after SHIELD_REARM_S, and a gun that has
+// from the front, takes GUARD_HITS blocks and breaks, re-arms after GUARD_REARM_S, and a gun that has
 // one keeps shooting. A reflecting shield sends the orbs it stops back at the enemies.
 
 import { describe, expect, it } from 'vitest';
 import { STARTER, normalize, type Recipe } from '../../src/recipe/schema';
 import { DT, EYE_HEIGHT, Sim } from '../../src/sim/sim';
 import { hitPlayer } from '../../src/sim/enemies';
-import { SHIELD_REARM_S } from '../../src/sim/effect-handlers';
-import { GUARD_HITS } from '../../src/sim/guard';
+import { GUARD_HITS, GUARD_REARM_S } from '../../src/sim/guard';
 import type { FireInput, SimEvent } from '../../src/sim/types';
 
 const AIM: FireInput = { held: false, pressed: false, reload: false, ads: true };
@@ -82,7 +81,11 @@ describe('a held shield', () => {
     orbFrom(s, [0, -1]);
     run(s, AIM, 30);
     expect(s.player.pips).toBe(4);
-    run(s, AIM, Math.ceil(SHIELD_REARM_S / DT));
+    expect(s.shieldRearmS).toBeLessThanOrEqual(GUARD_REARM_S);
+    expect(s.shieldRearmS).toBeGreaterThan(GUARD_REARM_S - 1.5);
+    run(s, AIM, Math.floor((s.shieldRearmS - 0.2) / DT));
+    expect(s.guardUp).toBe(false);
+    run(s, AIM, Math.ceil(0.2 / DT) + 2);
     expect(s.guardUp).toBe(true);
     expect(s.guardHits).toBe(GUARD_HITS);
   });
@@ -99,6 +102,14 @@ describe('a held shield', () => {
   it('a gun with a shield keeps shooting while it is raised', () => {
     const s = sim(gun(1));
     const ev = run(s, AIM_FIRE, 30);
+    expect(s.guardUp).toBe(true);
+    expect(ev.filter((e) => e.t === 'fire').length).toBeGreaterThan(1);
+  });
+
+  it('crouched with the shield up, the gun still fires (X with a shield)', () => {
+    const s = sim(gun(1));
+    s.player.motion = { dashed: false, jumped: false, landed: false, slid: false, sliding: false, speed: 0, crouching: true };
+    const ev = run(s, { held: true, pressed: false, reload: false }, 30);
     expect(s.guardUp).toBe(true);
     expect(ev.filter((e) => e.t === 'fire').length).toBeGreaterThan(1);
   });

@@ -254,6 +254,8 @@ export interface RunListener extends GunListener {
   onDead?(state: RunState): void;
   /** Act III's boss fell and its draft is done: the run is won (state.phase is 'won'). */
   onWon?(state: RunState): void;
+  /** A cleared room gave back `pips` health (the clear heal). */
+  onClearHeal?(pips: number): void;
 }
 
 export interface RunDeps {
@@ -1082,6 +1084,10 @@ export class Run {
     if (this.setup && isOpener({ act: this.progress.act, step: this.state.step, node: this.setup.node })) w.tune.enemyFireRateMul *= OPENER_FIRE_MUL;
     w.tune.burstPips = act.burstPips;
     w.tune.burstWindowS = act.burstWindowS;
+    w.tune.attackTokens = act.attackTokens;
+    w.tune.approachS = act.approachS;
+    w.tune.approachMul = act.approachMul;
+    w.tune.volleyGapS = act.volleyGapS;
     if (this.state.modifiers.includes('overcharged')) w.tune.dropChanceMul *= ARENA_TUNE.overchargedDropMul;
     w.tune.summonBudget = budget;
     // The act's boss runs from its spec (sim/bosses.ts): every attack telegraphed.
@@ -1469,7 +1475,9 @@ export class Run {
     }
     this.progress = setPips(this.progress, this.sim.player.pips);
     const scrapBefore = this.progress.scrap;
+    const pipsBefore = this.progress.health.pips;
     this.progress = clearRoom(this.progress, objectiveWon === undefined ? { clean } : { clean, objectiveWon });
+    if (this.progress.health.pips > pipsBefore && this.active) this.deps.on?.onClearHeal?.(this.progress.health.pips - pipsBefore);
     // SALVAGE RUSH pays the clear again.
     if (this.state.modifiers.includes('salvage') && this.progress.scrap > scrapBefore) {
       this.progress = earn(this.progress, (this.progress.scrap - scrapBefore) * (ARENA_TUNE.salvageScrapMul - 1));

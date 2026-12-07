@@ -93,6 +93,15 @@ export interface EnemyAI {
   cooldownS?: number;
   /** The room's last one or two (the run sets it): it commits, closing to short range and moving faster (RUSH_*). */
   rush?: boolean;
+  /**
+   * Attack tokens (enemies.ts assignTokens): a melee rusher holding one may make its attack run (lunge,
+   * dash, bite); one without holds off at range, circling, until a token comes free. undefined: no cap.
+   */
+  token?: boolean;
+  /** Seconds after a landed bite before it may take a token again (the others get their turn). */
+  tokenRestS?: number;
+  /** Seconds since it arrived (the act's slow first approach: RunTune.approachS). */
+  aliveS?: number;
   /** warding affix: seconds until it wards its allies again. */
   wardS?: number;
   /**

@@ -104,12 +104,23 @@ export interface RunTune {
    */
   burstPips: number;
   burstWindowS: number;
+  /**
+   * Attack tokens: at most this many melee rushers (chasers, chargers, splitters, shields; swarm and
+   * splitlings count half) may be in their attack run at once; the rest hold off at range. Infinity = no cap.
+   */
+  attackTokens: number;
+  /** A new arrival moves at approachMul of its speed for its first approachS seconds (a slow first approach). */
+  approachS: number;
+  approachMul: number;
+  /** Seconds at least between any two ranged enemy shots (shooters' orbs, bombers' shells) across the room; 0 = no gap. */
+  volleyGapS: number;
 }
 
 export const NEUTRAL_TUNE: Readonly<RunTune> = Object.freeze({
   maxPips: 5, damageMul: 1, fireRateMul: 1, reloadSpeedMul: 1, magazineMul: 1, critMul: 1, spreadMul: 1, shotSpeedMul: 1,
   effectPowerMul: 1, effectRadiusMul: 1, enemyHpMul: 1, bossHpMul: 1, enemySpeedMul: 1, enemyFireRateMul: 1, orbSpeedMul: 1,
   telegraphMul: 1, dropChanceMul: 1, summonBudget: Infinity, burstPips: 0, burstWindowS: 0,
+  attackTokens: Infinity, approachS: 0, approachMul: 1, volleyGapS: 0,
 });
 
 /** No wind-up is ever shorter than this, whatever the tune (the progression layer's accessibility floor). */
@@ -132,6 +143,8 @@ export interface World {
   feed: FeedItem[];
   /** sim.time of the last 'hazard' notice per hazard kind (enemies.ts HAZARD_NOTICE_S). */
   hazardNoticeAt: Partial<Record<string, number>>;
+  /** sim.time of the last ranged enemy shot (shooter orb or bomber shell): RunTune.volleyGapS spaces them. */
+  volleyAt: number;
   mods: SimMods;
   /** The room's boss program (bosses.ts); null: the built-in Warden patterns (stepBoss). The run sets it. */
   bossProgram: BossProgram | null;
@@ -176,7 +189,7 @@ export function worldOf(sim: Sim): World {
   if (!w) {
     w = {
       tune: { ...NEUTRAL_TUNE },
-      hazards: [], drops: [], blasts: [], spawns: [], telegraphs: [], feed: [], hazardNoticeAt: {},
+      hazards: [], drops: [], blasts: [], spawns: [], telegraphs: [], feed: [], hazardNoticeAt: {}, volleyAt: -Infinity,
       mods: { enemySpeed: 1, explosive: false, lift: 0, harmless: false, dropChance: 1 },
       spikesUp: false, spent: new Set(), handled: new Set(), due: [], tellPool: [], tellTo: [],
       // Its own stream, so enemy choices never shift the gun's spread draws.

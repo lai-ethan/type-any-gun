@@ -61,14 +61,16 @@ describe('room 1 is a gentle opener', () => {
 });
 
 describe('the second step is a step up, not a wall', () => {
-  it('act I step 1 sits between the opener and step 2; other acts and steps are untouched', () => {
+  it('act I step 1 sits between the opener and step 2; act II eases in over its first two steps', () => {
     const t = (act: 1 | 2, step: number, node: 'fight' | 'challenge' = 'fight') => roomThreat({ act, step, node, threatMul: 1 });
     expect(t(1, 0)).toBe(OPENER_THREAT);
     expect(t(1, 1)).toBe(SECOND_ROOM_THREAT);
     expect(t(1, 1)).toBeGreaterThan(t(1, 0));
     expect(t(1, 1)).toBeLessThan(t(1, 2));
     expect(t(1, 1, 'challenge')).toBeLessThanOrEqual(SECOND_ROOM_THREAT);
-    expect(t(2, 1)).toBe(29);
+    expect(t(2, 1)).toBe(26);
+    expect(t(2, 0)).toBeLessThan(t(2, 1));
+    expect(t(2, 1)).toBeLessThan(t(2, 2));
   });
 });
 

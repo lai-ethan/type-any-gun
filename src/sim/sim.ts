@@ -160,6 +160,8 @@ export class Sim {
   guardUp = false;
   guardHits = GUARD_HITS;
   guardRegen = 0;
+  /** Sim time of the last block that cost the shield a point (guard.ts GUARD_MERGE_S). */
+  guardLastAt = -Infinity;
   /** `leech`: fraction of a pip earned so far (damage × power / 500). */
   leechCredit = 0;
   /** `slowTime`: seconds left at timeScale 0.3. */

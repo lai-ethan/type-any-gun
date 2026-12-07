@@ -1,20 +1,25 @@
 // A held shield (Emitter.guard): raised while the player holds aim (FireInput.ads) or crouches, it
 // stops what reaches the player from the front: enemy orbs, hostile shots and contact hits (a
 // chaser's bite is pushed back off it). Each stop costs one of GUARD_HITS; the last one breaks it,
-// and a broken shield stays down for SHIELD_REARM_S, then comes back whole. Lowered, it regains a
+// and a broken shield stays down for GUARD_REARM_S, then comes back whole. Lowered, it regains a
 // point every GUARD_REGEN_S. guard 2 (reflects) sends each orb it stops back at the enemies as the
 // player's own shot. Hits from behind or the side get through: the shield is a plate, not a bubble.
+// The gun still fires while it is raised (crouch to hold it up and shoot over it). Blocks within
+// GUARD_MERGE_S of each other (a volley) cost one point, and a broken plate re-arms in GUARD_REARM_S.
 //
 // Sim.guardUp, guardHits and the 'guard' event are what the renderer reads (gunview's raised plate,
 // its cracks and the block flash).
 
 import { normalize, STARTER, type Recipe } from '../recipe/schema';
-import { SHIELD_REARM_S } from './effect-handlers';
 import { DT, EYE_HEIGHT, type Sim } from './sim';
 import { isEnemyTarget, type SimEvent, type Vec3 } from './types';
 
 /** Blocks a raised shield takes before it breaks. */
-export const GUARD_HITS = 3;
+export const GUARD_HITS = 5;
+/** A broken shield stays down this long, then comes back whole. */
+export const GUARD_REARM_S = 3;
+/** Blocks this close together (a volley, a triple shot) cost one point between them. */
+export const GUARD_MERGE_S = 0.2;
 /** The plate stands this far out in front of the body: orbs stop on it, short of the player. */
 export const GUARD_PLATE_M = 0.5;
 /** Half-angle of the front the raised shield covers (horizontal, from the aim). */
@@ -72,7 +77,10 @@ export function guardFaces(sim: Sim, from: Vec3): boolean {
  * reflecting shield: the orb comes back as the player's shot.
  */
 export function guardBlock(sim: Sim, at: Vec3, events: SimEvent[], vel?: Vec3): void {
-  sim.guardHits = Math.max(0, sim.guardHits - 1);
+  if (!(sim.time - sim.guardLastAt < GUARD_MERGE_S - EPS)) {
+    sim.guardHits = Math.max(0, sim.guardHits - 1);
+    sim.guardLastAt = sim.time;
+  }
   const pos: Vec3 = [at[0], at[1], at[2]];
   const broke = sim.guardHits === 0;
   const reflect = vel !== undefined && (sim.recipe.emitter.guard ?? 0) >= 2;
@@ -81,7 +89,7 @@ export function guardBlock(sim: Sim, at: Vec3, events: SimEvent[], vel?: Vec3): 
   if (reflect) reflectOrb(sim, at, vel!, events);
   if (broke) {
     sim.guardUp = false;
-    sim.shieldRearmS = SHIELD_REARM_S;
+    sim.shieldRearmS = GUARD_REARM_S;
     sim.trigger(sim.recipe, 'onShieldBreak', sim.muzzlePos(), sim.player.aim, 1, events);
   }
 }

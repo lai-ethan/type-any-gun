@@ -195,7 +195,7 @@ export const MAX_ORBS = 96;
 export const AIM_HEIGHT = 1.0;
 /** Chasers within LUNGE_RANGE stop for LUNGE_TELL_S (the tell), then lunge at LUNGE_MUL × speed for LUNGE_S. */
 export const LUNGE_RANGE = 6;
-export const LUNGE_TELL_S = 0.4;
+export const LUNGE_TELL_S = 0.5;
 export const LUNGE_S = 0.35;
 export const LUNGE_MUL = 3;
 export const LUNGE_COOLDOWN_S = 1.6;
@@ -281,7 +281,7 @@ export const CONTACT_SLACK = 0.1;
  * at its feet); a lunge or a dash already told (ACT_GO) lands on touch.
  */
 export const CONTACT_WINDUP_S: Record<SpawnKind, number> = {
-  chaser: 0.4, shooter: 0.4, shield: 0.45, swarm: 0.5, boss: 0.4, bomber: 0.4, sniper: 0.4, splitter: 0.4, splitling: 0.4, charger: 0.4, healer: 0.4,
+  chaser: 0.4, shooter: 0.4, shield: 0.7, swarm: 0.5, boss: 0.4, bomber: 0.4, sniper: 0.4, splitter: 0.4, splitling: 0.4, charger: 0.4, healer: 0.4,
 };
 /** After a contact hit an enemy waits this long (enemy seconds) before it may wind up again. */
 export const ATTACK_COOLDOWN_S = 1.2;
@@ -321,6 +321,56 @@ export function staggerHit(t: Target, damage: number, dir: Vec3): void {
       t.vel[0] += (dir[0] / l) * HEAVY_SHOVE * k;
       t.vel[2] += (dir[2] / l) * HEAVY_SHOVE * k;
     }
+  }
+}
+
+/**
+ * Attack tokens (RunTune.attackTokens). Melee rushers without one hold off TOKEN_HOLD_M from the
+ * player (circling) instead of making their attack run. A holder keeps its token while within
+ * TOKEN_KEEP_M; after a bite lands it gives the token up and rests TOKEN_REST_S before taking one again.
+ */
+export const TOKEN_HOLD_M = 7.5;
+export const TOKEN_KEEP_M = 11;
+export const TOKEN_REST_S = 1.5;
+/** What a rusher costs in tokens (swarm and splitlings half). Others never need one. */
+export function tokenCost(kind: SpawnKind): number {
+  switch (kind) {
+    case 'chaser': case 'charger': case 'splitter': case 'shield': return 1;
+    case 'swarm': case 'splitling': return 0.5;
+    default: return 0;
+  }
+}
+
+/**
+ * Hands out the attack tokens for this step: holders still within TOKEN_KEEP_M keep theirs, then the
+ * nearest rushers take what is left. Bosses, mini-bosses, the room's last rushers (ai.rush), charmed
+ * and scared enemies are never held back (token left undefined).
+ */
+function assignTokens(sim: Sim, cap: number): void {
+  const p = focus.pos;
+  const cand: { t: Target; d: number; cost: number }[] = [];
+  for (const t of sim.targets) {
+    const ai = t.ai;
+    if (!ai || !t.alive || t.kind === 'dummy') continue;
+    const kind = kindOf(t);
+    const cost = tokenCost(kind);
+    if (cost <= 0 || t.rank === 'miniboss' || ai.rush || t.status.charm! > 0 || t.status.fear! > 0) { ai.token = undefined; continue; }
+    if ((ai.tokenRestS ?? 0) > 0) ai.tokenRestS = Math.max(0, ai.tokenRestS! - DT * sim.timeScale);
+    cand.push({ t, d: Math.hypot(t.pos[0] - p[0], t.pos[2] - p[2]), cost });
+  }
+  let used = 0;
+  // Committed ones first (mid lunge or dash, or already holding and close), then by distance.
+  for (const c of cand) {
+    const ai = c.t.ai!;
+    const busy = ai.act === ACT_TELL || ai.act === ACT_GO;
+    if ((busy || (ai.token === true && c.d <= TOKEN_KEEP_M)) && used + c.cost <= cap + EPS) { ai.token = true; used += c.cost; }
+    else ai.token = false;
+  }
+  cand.sort((a, b) => a.d - b.d || a.t.id - b.t.id);
+  for (const c of cand) {
+    const ai = c.t.ai!;
+    if (ai.token || (ai.tokenRestS ?? 0) > 0) continue;
+    if (used + c.cost <= cap + EPS) { ai.token = true; used += c.cost; }
   }
 }
 
@@ -602,6 +652,8 @@ export function stepEnemies(sim: Sim, events: SimEvent[]): void {
 
   if (enemies > 0) {
     refreshNav(sim, w);
+    const cap = w.tune.attackTokens;
+    if (cap < Infinity) assignTokens(sim, cap);
     const n = targets.length;
     for (let i = 0; i < n; i++) {
       const t = targets[i]!;
@@ -812,7 +864,11 @@ function stepEnemy(sim: Sim, w: World, t: Target, edt: number, events: SimEvent[
   const uz = d > EPS ? pdz / d : 0;
   let stagger = 1;
   if (t.staggerS !== undefined && t.staggerS > 0) { t.staggerS = Math.max(0, t.staggerS - dt); stagger = HIT_STAGGER_SLOW; }
-  const speed = ENEMY_STATS[kind].speed * (ai.speedMul ?? 1) * (ai.enraged ? LAST_STAND_SPEED : ai.rush ? RUSH_SPEED : 1) * w.mods.enemySpeed * statusSpeed(sim, t) * stagger;
+  ai.aliveS = (ai.aliveS ?? 0) + dt;
+  const approach = ai.aliveS < w.tune.approachS && !ai.rush && kind !== 'boss' ? w.tune.approachMul : 1;
+  const speed = ENEMY_STATS[kind].speed * (ai.speedMul ?? 1) * (ai.enraged ? LAST_STAND_SPEED : ai.rush ? RUSH_SPEED : 1) * w.mods.enemySpeed * statusSpeed(sim, t) * stagger * approach;
+  // No attack token (assignTokens): it holds off at range, circling, and starts no attack run.
+  const waiting = ai.token === false && ai.act !== ACT_TELL && ai.act !== ACT_GO;
   if ((ai.cooldownS ?? 0) > 0) ai.cooldownS = Math.max(0, ai.cooldownS! - dt);
   const fireMul = ai.fireMul ?? 1;
   // First notice of the player (in sight within ALERT_RANGE_M, or close): one 'alert' for audio and the renderer.
@@ -867,6 +923,16 @@ function stepEnemy(sim: Sim, w: World, t: Target, edt: number, events: SimEvent[
       if (od > t.radius + other.radius && od > EPS) { wx = ox / od; wz = oz / od; }
       if (od > EPS) { fx = ox / od; fz = oz / od; }
     }
+  } else if (waiting) {
+    // Waiting its turn: keep TOKEN_HOLD_M off (a little more for swarm's ring), circling; walk in when out of sight.
+    const seen = canSee(sim, t);
+    const hold = TOKEN_HOLD_M;
+    if (!seen || d > hold + 3) goToPlayer();
+    else if (d < hold) { wx = -ux; wz = -uz; strafe(0.6); }
+    else strafe(0.7);
+    sp = speed * 0.8;
+    if (ai.act === ACT_DAZED) { ai.actS! -= dt; if (ai.actS! <= 0) ai.act = ACT_IDLE; }
+    if (kind === 'chaser' || kind === 'charger' || kind === 'splitter') ai.fireS = Math.max(ai.fireS, 0.6);
   } else {
     switch (kind) {
       case 'chaser': {
@@ -937,7 +1003,8 @@ function stepEnemy(sim: Sim, w: World, t: Target, edt: number, events: SimEvent[
         ai.fireS -= dt;
         if (ai.fireS <= EPS) {
           // Never point-blank: a shot from this close could not be read or dodged (it backs off first).
-          if (seen && d >= SHOOTER_POINT_BLANK) {
+          if (seen && d >= SHOOTER_POINT_BLANK && volleyOpen(sim, w)) {
+            w.volleyAt = sim.time;
             ai.fireS += SHOOTER_FIRE_S / fireMul;
             fireAimed(sim, t, ORB_SPEED, ORB_RADIUS, SHOOTER_LEAD, t.rank ? 3 : 1, 0.12, events);
           } else ai.fireS = 0.3;
@@ -948,7 +1015,7 @@ function stepEnemy(sim: Sim, w: World, t: Target, edt: number, events: SimEvent[
         band(BOMBER_MIN, BOMBER_MAX, d <= BOMBER_MAX + 2);
         ai.fireS -= dt;
         if (ai.fireS <= EPS) {
-          if (d <= BOMBER_MAX + 4 && !blinded(sim)) { ai.fireS += BOMBER_FIRE_S / fireMul; lob(sim, t, events); }
+          if (d <= BOMBER_MAX + 4 && !blinded(sim) && volleyOpen(sim, w)) { w.volleyAt = sim.time; ai.fireS += BOMBER_FIRE_S / fireMul; lob(sim, t, events); }
           else ai.fireS = 0.5;
         }
         break;
@@ -1069,12 +1136,14 @@ function stepEnemy(sim: Sim, w: World, t: Target, edt: number, events: SimEvent[
   // A lunge or a dash (already told) lands on touch; any other touch winds up first, and not again
   // until its cooldown (after a hit, or a melee stagger) has run out.
   const going = ai.act === ACT_GO;
-  if (!touchesPlayer(sim, t) || ((ai.cooldownS ?? 0) > 0 && !going)) ai.contactS = 0;
+  if (waiting || !touchesPlayer(sim, t) || ((ai.cooldownS ?? 0) > 0 && !going)) ai.contactS = 0;
   else {
     ai.contactS += dt;
     if (ai.contactS >= (going ? 0 : CONTACT_WINDUP_S[kind]) - EPS && hitPlayer(sim, events, t.pos)) {
       ai.contactS = 0;
       ai.cooldownS = ATTACK_COOLDOWN_S;
+      // A bite landed: its token goes back, and it waits a moment before it may take one again.
+      if (ai.token === true) { ai.token = false; ai.tokenRestS = TOKEN_REST_S; }
       if (active(sim, 'thorns')) {
         const tp = buffPower(sim, 'thorns');
         dealDamage(sim, t, THORNS_DAMAGE[0] + (THORNS_DAMAGE[1] - THORNS_DAMAGE[0]) * tp, events, true);
@@ -1084,6 +1153,11 @@ function stepEnemy(sim: Sim, w: World, t: Target, edt: number, events: SimEvent[
       knockBack(sim, t, ai);
     }
   }
+}
+
+/** True when the room's ranged fire may shoot again (RunTune.volleyGapS since the last shot). */
+function volleyOpen(sim: Sim, w: World): boolean {
+  return sim.time - w.volleyAt >= w.tune.volleyGapS - EPS;
 }
 
 /** Invisible: nobody sees the player (a decoy is seen wherever it stands). */

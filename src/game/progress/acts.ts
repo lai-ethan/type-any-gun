@@ -123,6 +123,17 @@ export interface ActSpec {
    */
   burstPips: number;
   burstWindowS: number;
+  /** Swarm groups a room may have at most (MAX_SWARM_GROUPS when absent). */
+  maxSwarm?: number;
+  /** Later waves are bigger: wave i weighs 1 + waveRamp × i (0 or absent: even waves). */
+  waveRamp?: number;
+  /** Melee rushers in their attack run at once at most (sim RunTune.attackTokens); the rest hold off at range. */
+  attackTokens: number;
+  /** New arrivals move at approachMul of their speed for their first approachS seconds (sim RunTune). */
+  approachS: number;
+  approachMul: number;
+  /** Seconds at least between two ranged enemy shots in a room (sim RunTune.volleyGapS). */
+  volleyGapS: number;
 }
 
 export const ACT_SPECS: Readonly<Record<ActNumber, ActSpec>> = {
@@ -130,22 +141,29 @@ export const ACT_SPECS: Readonly<Record<ActNumber, ActSpec>> = {
     act: 1, name: 'Act I', roster: { chaser: 30, shooter: 20, swarm: 18, splitter: 10, charger: 8, bomber: 6, shield: 8 },
     // 12 threat ≈ 7 chasers and two shooters (the old room 1); 24 by step 4.
     threat0: 12, threatPerStep: 3, eliteShare: 0.05, affixChance: 0, minibosses: ['shield', 'charger'], waves: 3, budget0: 100, boss: 'warden',
-    // The first room is chasers and shooters; swarm and the rest a step or two after (shields need flanking: step 2).
-    intro: { swarm: 1, splitter: 1, charger: 1, shield: 2, bomber: 2 }, enemyHpMul: 1, enemyFireMul: 1,
+    // The first room is chasers and shooters; the rest a step or two after (shields need flanking: step 3).
+    // Swarm from step 2 and one group a room at most: the second room is a step up, never 25 bodies at once.
+    intro: { swarm: 2, splitter: 1, charger: 1, shield: 3, bomber: 2 }, enemyHpMul: 1, enemyFireMul: 1, maxSwarm: 1,
+    // The first wave is the smallest: a starting gun meets a few, then more.
+    waveRamp: 0.6,
     // Act I never takes most of the health bar in a couple of seconds: two pips in any 4 s at most.
     burstPips: 2, burstWindowS: 4,
+    // Two rushers commit at a time; a new arrival walks in for its first 2.5 s (a slow gun has time to reload).
+    attackTokens: 2, approachS: 2.5, approachMul: 0.6,
+    // Ranged fire is spaced: at most one orb or shell a second across the room, so it can be read and dodged.
+    volleyGapS: 1.0,
   },
   2: {
     act: 2, name: 'Act II', roster: { chaser: 12, shooter: 16, shield: 14, swarm: 12, sniper: 12, bomber: 12, splitter: 12, healer: 8, charger: 8 },
     // 26 ≈ today's rooms 5–6 in threat, but with half the bodies.
     threat0: 26, threatPerStep: 3, eliteShare: 0.12, affixChance: 0.3, minibosses: ['bomber', 'shield', 'sniper'], waves: 4, budget0: 200, boss: 'lamplighter',
-    enemyHpMul: 2, enemyFireMul: 1.2, burstPips: 0, burstWindowS: 0,
+    enemyHpMul: 1.7, enemyFireMul: 1.2, burstPips: 2, burstWindowS: 3, attackTokens: 3, approachS: 1.5, approachMul: 0.8, volleyGapS: 0.35,
   },
   3: {
     act: 3, name: 'Act III', roster: { chaser: 8, shooter: 6, shield: 14, swarm: 12, sniper: 14, bomber: 12, splitter: 10, healer: 10, charger: 14 },
     // 36 at step 0, 48 by step 4: hard because of who comes, under 64 bodies.
     threat0: 36, threatPerStep: 3, eliteShare: 0.18, affixChance: 0.5, minibosses: ['charger', 'healer', 'sniper'], waves: 5, budget0: 320, boss: 'foundry-mind',
-    enemyHpMul: 2.6, enemyFireMul: 1.35, burstPips: 0, burstWindowS: 0,
+    enemyHpMul: 2.6, enemyFireMul: 1.35, burstPips: 0, burstWindowS: 0, attackTokens: 4, approachS: 0, approachMul: 1, volleyGapS: 0.2,
   },
 };
 
@@ -245,10 +263,11 @@ export function roomThreat(o: ComposeOptions): number {
 
 /**
  * Threat added at (act, step) on top of the act's slope: act I's middle rooms bite a little harder
- * (players there coast), act III's first two rooms ease in from act II's level (the old cliff).
+ * (players there coast), acts II and III's first two rooms ease in from the act before (the old cliffs).
  */
 export const STEP_THREAT: Readonly<Partial<Record<ActNumber, Readonly<Partial<Record<number, number>>>>>> = {
   1: { 2: 2, 3: 2 },
+  2: { 0: -5, 1: -3 },
   3: { 0: -6, 1: -3 },
 };
 
@@ -307,7 +326,7 @@ export function composeRoom(rng: Rng, o: ComposeOptions): RoomPlan {
 
   const kinds = ROSTER_KINDS.filter((k) => (spec.roster[k] ?? 0) > 0 && step >= (spec.intro?.[k] ?? 0) && (!opener || OPENER_KINDS.includes(k)));
   // A boss calls its own adds: its escorts get one swarm group at most.
-  const maxSwarm = o.node === 'boss' ? 1 : MAX_SWARM_GROUPS;
+  const maxSwarm = o.node === 'boss' ? 1 : spec.maxSwarm ?? MAX_SWARM_GROUPS;
   for (let guard = 0; guard < 200 && budget > 0.5; guard++) {
     const fits = (k: RosterKind) => {
       if (k === 'swarm') return swarmGroups < maxSwarm && units + SWARM_GROUP <= MAX_ROOM_UNITS && THREAT.swarm * SWARM_GROUP <= budget + 1;
@@ -342,7 +361,17 @@ export function composeRoom(rng: Rng, o: ComposeOptions): RoomPlan {
   // The run's first room ramps: chasers (melee, slow to land a hit) open it, the shooters come after.
   if (opener) rest.sort((a, b) => (a.kind === 'chaser' ? 0 : 1) - (b.kind === 'chaser' ? 0 : 1));
   const waves: Pick[][] = Array.from({ length: nWaves }, () => []);
-  rest.forEach((p, i) => waves[Math.min(nWaves - 1, Math.floor((i * nWaves) / Math.max(1, rest.length)))]!.push(p));
+  // Wave i takes a share 1 + ramp × i of the picks (even with no ramp).
+  const ramp = spec.waveRamp ?? 0;
+  const weights = Array.from({ length: nWaves }, (_, i) => 1 + ramp * i);
+  const total = weights.reduce((a, b) => a + b, 0);
+  const waveOf = (i: number): number => {
+    const u = ((i + 0.5) / Math.max(1, rest.length)) * total;
+    let acc = 0;
+    for (let k = 0; k < nWaves; k++) { acc += weights[k]!; if (u < acc) return k; }
+    return nWaves - 1;
+  };
+  rest.forEach((p, i) => waves[ramp > 0 ? waveOf(i) : Math.min(nWaves - 1, Math.floor((i * nWaves) / Math.max(1, rest.length)))]!.push(p));
   for (const m of mini) waves[nWaves - 1]!.push(m);
 
   const rows: SpawnRow[] = [];
@@ -450,9 +479,9 @@ export const BOSSES: readonly BossSpec[] = [
     ],
   },
   {
-    // hpMul 0.68: 1500 × 0.68 × 2.1 (room 12) × 2 (act II enemy hp) = 4284, ×1.9 the Warden (it was 0.79: 4977, a
+    // hpMul 0.8: 1500 × 0.8 × 2.1 (room 12) × 1.7 (act II enemy hp) = 4284, ×1.9 the Warden (it was 0.79 at ×2: 4977, a
     // 29 s fight at perfect aim with a pistol at the act's budget, ~45 s for a player; now ~25 s / ~38 s).
-    id: 'lamplighter', name: 'The Lamplighter', title: 'Tender of the Works', act: 2, hpMul: 0.68, speed: 4, radius: 1.3, arena: 'lamplighter-bastion',
+    id: 'lamplighter', name: 'The Lamplighter', title: 'Tender of the Works', act: 2, hpMul: 0.8, speed: 4, radius: 1.3, arena: 'lamplighter-bastion',
     weakPoint: 'the lantern it carries (crit ×1.5; hitting it during Lantern Toss staggers it for 1.5 s)',
     notes: 'A walking boss that controls space with fire. It moves between the arena’s quadrants, leaves burning trails, '
       + 'and lobs mortars whose landing circles are drawn first. Burning ground uses the existing hazard tiles (lava kind, '

@@ -80,7 +80,10 @@ describe('arena modifiers', () => {
   it('PLATED: enemies have 30% more hp', async () => {
     const a = await freshRun(); a.debugJump(1, 'fight', 2, undefined, []); tick(a, 120);
     const b = await freshRun(); b.debugJump(1, 'fight', 2, undefined, ['plated']); tick(b, 120);
-    const hp = (r: Run) => enemies(r).find((t) => kindOf(t) === 'chaser')?.maxHp;
+    // A kind both rooms have up (act I's first wave is small: not always a chaser).
+    const kind = enemies(a).map(kindOf).find((k) => enemies(b).some((t) => kindOf(t) === k));
+    expect(kind).toBeDefined();
+    const hp = (r: Run) => enemies(r).find((t) => kindOf(t) === kind)?.maxHp;
     expect(hp(b)! / hp(a)!).toBeCloseTo(ARENA_TUNE.platedHpMul, 5);
   });
 

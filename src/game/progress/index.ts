@@ -172,8 +172,8 @@
  *      b) draft screen while the change builds (step 11).
  *      c) map (step 4), or after a boss the next act's map (the run's banner:
  *         "Act II — The Works"), or after act III's boss: the win screen.
- *    Cleared rooms heal patches (healOnClear) inside clearRoom: show "+⅓ pip"
- *    on the pips row as a partial pip.
+ *    Cleared rooms heal patches (healOnClear, a whole pip at base) inside
+ *    clearRoom: the HUD toasts "+1 HEALTH"; a fraction left over shows as a partial pip.
  *
  * 11. Draft screen (NEW): progress.draft.offers as 3 (or 4) cards: name,
  *    rarity colour, blurb, category icon, "BUILD" ribbon for perk.defining,

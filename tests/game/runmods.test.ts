@@ -353,7 +353,9 @@ describe('RunMods: economy and run flow', () => {
     run.sim.player.pips = 3;
     worldOf(run.sim).mods.dropChance = 0;
     clear(run);
-    expect(run.progress.health.patches).toBeCloseTo(0.5, 6);
+    // A whole pip a clear, and the medkit's sixth banked on top.
+    expect(run.progress.health.pips).toBe(4);
+    expect(run.progress.health.patches).toBeCloseTo(1 / 6, 6);
     expect(healAfterClear({ pips: 3, maxPips: 5, patches: 0.5 }, { healOnClear: 0.5 }).pips).toBe(4);
   });
   field('healOnBoss', 'a boss heals that many pips', async () => {

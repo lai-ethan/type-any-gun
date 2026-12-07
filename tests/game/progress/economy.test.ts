@@ -69,13 +69,13 @@ describe('workshop', () => {
 });
 
 describe('health', () => {
-  it('a third of a pip per clear: three clears heal one', () => {
+  it('a whole pip per clear', () => {
     let h = H(2);
-    for (let i = 0; i < 2; i++) h = healAfterClear(h, BASE_MODS);
-    expect(h.pips).toBe(2);
     h = healAfterClear(h, BASE_MODS);
     expect(h.pips).toBe(3);
     expect(h.patches).toBeCloseTo(0, 9);
+    h = healAfterClear(h, BASE_MODS);
+    expect(h.pips).toBe(4);
   });
 
   it('patches cap at one pip while full', () => {
@@ -83,8 +83,10 @@ describe('health', () => {
     for (let i = 0; i < 10; i++) h = healAfterClear(h, BASE_MODS);
     expect(h.pips).toBe(5);
     expect(h.patches).toBeLessThanOrEqual(1);
-    h = healAfterClear({ ...h, pips: 3 }, BASE_MODS);
+    // The banked pip pays out with the next clear's own.
+    h = healAfterClear({ ...h, pips: 2 }, BASE_MODS);
     expect(h.pips).toBe(4);
+    expect(h.patches).toBeCloseTo(0, 9);
   });
 
   it('boss heals two, rest heals two or fortifies', () => {
