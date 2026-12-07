@@ -28,6 +28,14 @@ import {
   type BudgetPanel, type ShownCallout, type CrossShape, type FeedTone, type ScreenPoint, type ToastTone,
 } from './hudmodel';
 
+/** An arrow's x kept off the dash bar (bottom centre, DASH_CLEAR_PX either side, DASH_BAND_PX up from the bottom). */
+export const DASH_CLEAR_PX = 120;
+export const DASH_BAND_PX = 110;
+export function arrowClearOfDash(x: number, y: number, w: number, h: number): number {
+  if (y < h - DASH_BAND_PX || Math.abs(x - w / 2) >= DASH_CLEAR_PX) return x;
+  return Math.round(w / 2 + (x < w / 2 ? -1 : 1) * DASH_CLEAR_PX);
+}
+
 export interface Hud {
   /** Opens the text box with `label` and resolves with what was typed, trimmed ('' for an empty Enter; null when cancelled with Escape). */
   askForGun(label: string): Promise<string | null>;
@@ -807,8 +815,11 @@ export function createHud(root: HTMLElement): GameHud {
         const on = !!p && !p.onScreen;
         if (on !== s.on) { s.on = on; el.hidden = !on; }
         if (!on || !p) continue;
-        const x = Math.round((p.x * 0.5 + 0.5) * w);
+        let x = Math.round((p.x * 0.5 + 0.5) * w);
         const y = Math.round((0.5 - p.y * 0.5) * h);
+        // Behind the player the arrow would sit on the dash bar (bottom centre): it moves out to the bar's side.
+        const clear = arrowClearOfDash(x, y, w, h);
+        x = clear;
         const a = Math.round(-p.angle * 50) / 50;
         if (x === s.x && y === s.y && a === s.a) continue;
         s.x = x; s.y = y; s.a = a;

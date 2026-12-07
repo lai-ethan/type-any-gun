@@ -957,7 +957,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     const carrier = ob && ob.status === 'active' && run.carrier >= 0 ? sim.targets.find((t) => t.id === run.carrier && t.alive) : undefined;
     om.carrier = carrier ? carrier.pos : null;
     beacons.begin();
-    if (om.pad) beacons.add(om.pad, 0x6ad8ff, PAD_RADIUS, om.on);
+    if (om.pad) beacons.add(om.pad, 0x6ad8ff, PAD_RADIUS, om.on, true);
     if (mode === 'run' && run.spring) beacons.add(run.spring, 0x5aff9a, ARENA_TUNE.springRadiusM);
     beacons.end(dt);
     // No effect, nor a pile of them, may blind the player (glare.ts).
