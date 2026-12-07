@@ -96,7 +96,7 @@ export const BOSS_OVERFLOW_SHARE = 0.4;
 /** Damage `dmg` as a boss `tg` takes it at `time` (see BOSS_MIN_FIGHT_S); anything else takes it whole. */
 export function bossCap(tg: Target, dmg: number, time: number): number {
   if (tg.kind !== 'boss' || !(dmg > 0) || !(tg.maxHp > 0)) return dmg;
-  const rate = tg.maxHp / BOSS_MIN_FIGHT_S;
+  const rate = tg.maxHp / (tg.capFightS ?? BOSS_MIN_FIGHT_S);
   const dt = Math.max(0, time - (tg.capAt ?? time));
   const refill = (left: number | undefined, r: number): number => {
     const cap = r * BOSS_CAP_BURST_S;

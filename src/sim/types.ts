@@ -41,6 +41,8 @@ export interface Target {
   capLeft?: number;
   capOverLeft?: number;
   capAt?: number;
+  /** This boss's shortest fight for a stacked gun (bossCap), when not BOSS_MIN_FIGHT_S (the later acts' bosses last longer). */
+  capFightS?: number;
 }
 
 /** Elite affixes (the progression layer's acts.ts AFFIXES describe them). */
