@@ -125,8 +125,18 @@ export interface Skill {
   noiseDeg: number;
   /** Fires while the crosshair is within the target's body plus this much. */
   fireSlackDeg: number;
+  /**
+   * A first-time player's feet: only strafes (left/right, flipping every few seconds; never backs off, flanks a
+   * shield or sidesteps an orb), dashes rarely (about once in `dashEveryS` seconds while something is close).
+   */
+  novice?: { dashEveryS: number; flipS: number };
 }
 export const DECENT_SKILL: Skill = { reactS: 0.25, aimTauS: 0.09, maxTurnDegS: 540, noiseDeg: 0.7, fireSlackDeg: 0.8 };
+/**
+ * A first-time player ("face the nearest enemy, fire, strafe, dash sometimes"): slower to react and turn, a wider
+ * wobble, only strafes, rarely dashes, never uses cover, does not dodge orbs.
+ */
+export const NOVICE_SKILL: Skill = { reactS: 0.45, aimTauS: 0.16, maxTurnDegS: 360, noiseDeg: 1.6, fireSlackDeg: 1.2, novice: { dashEveryS: 6, flipS: 2.5 } };
 
 /** Per-run state of the imperfect aim (seeded, deterministic). */
 interface Hands {
@@ -456,6 +466,8 @@ interface Memo {
   lastHp: number; stall: number; retreat: number;
   /** The way to an Uplink pad, re-routed every ROUTE_EVERY steps. */
   padGoal: Vec3 | null; padAge: number;
+  /** A novice's seconds until it flips its strafe. */
+  flipS?: number;
 }
 /**
  * No damage done for STALL_S (say, a shield on a crate with its plate to the
@@ -589,6 +601,12 @@ function decide(targets: readonly Target[], me: PlayerState, sim: Run['sim'], so
     const l = Math.max(1e-9, nearD);
     wx = (me.pos[0] - near.pos[0]) / l;
     wz = (me.pos[2] - near.pos[2]) / l;
+  } else if (seen && near && hands?.skill.novice) {
+    // A novice strafes across its view (no backing off, no flanking), flipping now and then.
+    memo.flipS = (memo.flipS ?? hands.skill.novice.flipS) - DT;
+    if (memo.flipS <= 0) { memo.dir = -memo.dir; memo.flipS = hands.skill.novice.flipS * (0.6 + 0.8 * hands.rng()); }
+    wx = Math.cos(aimYaw) * memo.dir;
+    wz = -Math.sin(aimYaw) * memo.dir;
   } else if (seen && near) {
     // Circle the nearest enemy (tangent), leaning away when closer than KEEP and in when
     // further; a facing shield is circled close (FLANK), where the bot turns faster than it.
@@ -645,8 +663,8 @@ function decide(targets: readonly Target[], me: PlayerState, sim: Run['sim'], so
   // Sidestep orbs that would hit within DODGE_S (perpendicular to the orb, away from its line).
   let incoming = false;
   for (const o of sim.orbs) {
-    // An imperfect player notices an orb only once it has flown for its reaction time.
-    if (hands && o.age < hands.skill.reactS) continue;
+    // An imperfect player notices an orb only once it has flown for its reaction time; a novice never sidesteps.
+    if (hands && (hands.skill.novice || o.age < hands.skill.reactS)) continue;
     const rx = me.pos[0] - o.pos[0];
     const rz = me.pos[2] - o.pos[2];
     const vx = o.vel[0];
@@ -725,7 +743,7 @@ function decide(targets: readonly Target[], me: PlayerState, sim: Run['sim'], so
   };
   // A held shield comes up (crouch) when an orb is about to hit, or a melee enemy close by is winding up.
   const guard = (e.guard ?? 0) > 0 && (incoming || enemies.some((t) => t.ai?.act === 1 && Math.hypot(t.pos[0] - me.pos[0], t.pos[2] - me.pos[2]) < 6));
-  const move: MoveInput = { fwd: fwd * MOVE_SCALE, right: right * MOVE_SCALE, jump: false, dash: nearD < DASH_NEAR, yaw: aimYaw, pitch: aimPitch, ...(guard ? { crouch: true } : {}) };
+  const move: MoveInput = { fwd: fwd * MOVE_SCALE, right: right * MOVE_SCALE, jump: false, dash: nearD < DASH_NEAR && (!hands?.skill.novice || hands.rng() < DT / hands.skill.novice.dashEveryS), yaw: aimYaw, pitch: aimPitch, ...(guard ? { crouch: true } : {}) };
   return { move, fire, aimYaw, aimPitch };
 }
 

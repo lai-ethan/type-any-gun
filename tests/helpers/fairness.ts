@@ -2,7 +2,7 @@
 // the first three rooms of act I, each act's rooms, and the bosses. Shared by the fairness
 // test and by anyone who wants the full table (FAIRNESS_REPORT=1 prints it).
 
-import { DECENT_SKILL, playRun, type BotResult, type RoomLog } from './bot';
+import { DECENT_SKILL, NOVICE_SKILL, playRun, type BotResult, type RoomLog, type Skill } from './bot';
 
 /** Plain guns a new player types first: each must be able to get through act I's opening rooms. */
 export const PLAIN_GUNS: readonly string[] = ['pistol', 'pump shotgun', 'bolt action sniper', 'katana', 'pistol with a shield'];
@@ -49,10 +49,35 @@ export function tabulate(gun: string, rs: readonly BotResult[]): Row {
   };
 }
 
-export async function imperfectRuns(gun: string, seeds: readonly number[], stopAfterRooms?: number): Promise<BotResult[]> {
+/** The 14 start guns the balance tables are measured over. */
+export const TABLE_GUNS: readonly string[] = ['pistol', 'revolver', 'smg', 'assault rifle', 'pump shotgun', 'bolt action sniper', 'rocket launcher',
+  'minigun', 'bow', 'crossbow', 'laser beam', 'katana', 'shotgun that fires bees', 'pistol with a shield'];
+
+async function runsWith(skill: Skill, gun: string, seeds: readonly number[], stopAfterRooms?: number): Promise<BotResult[]> {
   const out: BotResult[] = [];
-  for (const seed of seeds) out.push(await playRun(gun, seed, { maxSimS: 40 * 60, skill: DECENT_SKILL, ...(stopAfterRooms ? { stopAfterRooms } : {}) }));
+  for (const seed of seeds) out.push(await playRun(gun, seed, { maxSimS: 40 * 60, skill, ...(stopAfterRooms ? { stopAfterRooms } : {}) }));
   return out;
+}
+
+/** Runs by the decent-but-imperfect bot (DECENT_SKILL). */
+export function imperfectRuns(gun: string, seeds: readonly number[], stopAfterRooms?: number): Promise<BotResult[]> {
+  return runsWith(DECENT_SKILL, gun, seeds, stopAfterRooms);
+}
+
+/** Runs by the first-time player (NOVICE_SKILL: slow hands, strafes only, rarely dashes). */
+export function noviceRuns(gun: string, seeds: readonly number[], stopAfterRooms?: number): Promise<BotResult[]> {
+  return runsWith(NOVICE_SKILL, gun, seeds, stopAfterRooms);
+}
+
+/** A novice's act I milestones over runs: rooms 1-2 survived, act I boss reached, act I boss beaten, whole runs won. */
+export function noviceMilestones(rs: readonly BotResult[]): { firstTwo: number; bossReached: number; bossBeaten: number; won: number; runs: number } {
+  return {
+    runs: rs.length,
+    firstTwo: rs.filter((r) => r.won || r.rooms.some((l) => l.act > 1 || l.step >= 2)).length,
+    bossReached: rs.filter((r) => r.rooms.some((l) => l.act > 1 || (l.act === 1 && l.kind === 'boss'))).length,
+    bossBeaten: rs.filter((r) => r.bosses.includes(1)).length,
+    won: rs.filter((r) => r.won).length,
+  };
 }
 
 export function formatRows(rows: readonly Row[]): string {
