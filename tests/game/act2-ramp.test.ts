@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'vitest';
 import {
-  ACT_SPECS, STEPS_PER_ACT, composeRoom, liveCapAt, makeRng, roomThreat, roomUnitsAt, type ActNumber,
+  ACT_SPECS, MAX_ROOM_UNITS, STEPS_PER_ACT, composeRoom, liveCapAt, makeRng, roomThreat, roomUnitsAt, type ActNumber,
 } from '../../src/game/progress/index';
 import { actHpRamp } from '../../src/game/run';
 import { DECENT_SKILL, NOVICE_SKILL, playRun, type BotResult, type Skill } from '../helpers/bot';
@@ -24,8 +24,10 @@ describe('act II ramp (plans)', () => {
     for (let s = 0; s <= STEPS_PER_ACT; s++) {
       expect(liveCapAt(2, s)).toBeLessThanOrEqual(12);
       expect(liveCapAt(3, s)).toBeLessThanOrEqual(14);
-      expect(roomUnitsAt(2, s)).toBeLessThanOrEqual(24);
-      expect(roomUnitsAt(3, s)).toBeLessThanOrEqual(30);
+      // Rooms are longer now (more waves, the judge's round: a run was 5-6 minutes): a room sends about four times
+      // what it keeps alive, never more than MAX_ROOM_UNITS.
+      expect(roomUnitsAt(2, s)).toBeLessThanOrEqual(Math.min(MAX_ROOM_UNITS, 4 * liveCapAt(2, s)));
+      expect(roomUnitsAt(3, s)).toBeLessThanOrEqual(Math.min(MAX_ROOM_UNITS, 4.5 * liveCapAt(3, s)));
     }
     expect(liveCapAt(2, 0)).toBeLessThan(liveCapAt(2, 4));
     for (const act of [2, 3] as const) for (let s = 0; s < STEPS_PER_ACT; s++) for (const node of ['fight', 'elite', 'challenge'] as const) {

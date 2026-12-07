@@ -960,7 +960,7 @@ function betweenRooms(run: Run, prefer?: readonly NodeType[], preferAll?: readon
       const can = (b: Parameters<Run['buy']>[0]) => { const q = run.progress; return q.workshop !== null && Number.isFinite(priceOf(q.workshop, b)) && cannotBuy(q.workshop, b, q.scrap, q.health.pips, q.health.maxPips) === null; };
       // A typical player: mends while hurt, takes +1 max health, then spends the rest on the gun (a TUNE-UP, an
       // EXTRA PICK, which opens a pick and comes back here) while it can, two of each a visit at most.
-      // Two or more missing: a FULL REPAIR when it can (one buy for the lot), else heal one at a time.
+      // Two or more missing: a FULL HEAL when it can (one buy for the lot), else heal one at a time.
       if (run.progress.health.pips <= run.progress.health.maxPips - 2 && can({ t: 'fullHeal' })) { run.buy({ t: 'fullHeal' }); buys++; }
       while (run.progress.health.pips < run.progress.health.maxPips && can({ t: 'heal' })) { run.buy({ t: 'heal' }); buys++; }
       if (can({ t: 'maxPip' })) { run.buy({ t: 'maxPip' }); buys++; }

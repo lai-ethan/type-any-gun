@@ -135,7 +135,7 @@ describe('scrap has places to go', () => {
     expect(again.price).toBeGreaterThan(tune.price);
   });
 
-  it('more sinks: a FULL REPAIR (two or more missing, once a visit), a RARE PICK of wild and frame cards, a paid reroll on any pick, and scrap left at the end turns into score', async () => {
+  it('more sinks: a FULL HEAL (two or more missing, once a visit), a RARE PICK of wild and frame cards, a paid reroll on any pick, and scrap left at the end turns into score', async () => {
     const run = await newRun('pistol');
     run.debugGrant({ scrap: 1000 });
     run.debugJump(1, 'workshop');

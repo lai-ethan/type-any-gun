@@ -174,6 +174,11 @@ export interface Shot {
   dead: boolean;
   /** Per-shot effect state, created by the first effect that needs it (grow, ricochet). */
   fx: ShotFx | null;
+  /**
+   * The pull it left with, shared by every shot of one multi-shot pull (a spread's pellets): how many area effects its
+   * hits and expiries have set off (effects.ts VOLLEY_AREA_MAX).
+   */
+  volley?: { area: number };
 }
 
 export interface ShotFx {

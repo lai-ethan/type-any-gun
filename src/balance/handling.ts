@@ -101,3 +101,25 @@ export const ACT1_CHASER_HP = 34;
 export const SPRAY_HITS = 3;
 /** A spray gun's share of act I's threat. */
 export const SPRAY_THREAT = 0.85;
+
+/**
+ * The classes that fell behind on the room-clear table (the judge's round: 36 start guns, a decent player): a thrown
+ * shot arcs and misses at range, a stream reaches a few metres, a harpoon draws long, a blade walks into every fight
+ * and few picks feed it later. Each is lifted after calibration by its CLASS_LIFT (a blade by MELEE_LIFT in acts II and
+ * III), so the slowest class clears about as fast as the rest. Never lowers anything.
+ */
+export const CLASS_LIFT: Readonly<Partial<Record<string, { damage: number; speed?: number }>>> = {
+  thrown: { damage: 1.3, speed: 1.25 }, stream: { damage: 1.25 }, harpoon: { damage: 1.3 },
+  /** A plain thrown shot (a stone, a ball: no blast to forgive a miss). */
+  rock: { damage: 1.6, speed: 1.3 },
+};
+/** A blade's damage by act (it walks up to every enemy, and few picks feed it). */
+export const MELEE_LIFT: Readonly<Record<number, number>> = { 1: 1.1, 2: 1.4, 3: 1.5 };
+
+export function classLift(r: Recipe, act = 1): Recipe {
+  const e = r.emitter;
+  const rock = e.kind === 'thrown' && !r.rules.some((x) => x.effect.kind === 'explode');
+  const lift = e.kind === 'melee' ? { damage: MELEE_LIFT[act] ?? 1 } : CLASS_LIFT[r.cls === 'harpoon' ? 'harpoon' : rock ? 'rock' : e.kind];
+  if (!lift || (lift.damage <= 1 && (lift.speed ?? 1) <= 1)) return r;
+  return { ...r, projectile: { ...r.projectile, damage: r.projectile.damage * lift.damage, speed: r.projectile.speed * (lift.speed ?? 1) } };
+}

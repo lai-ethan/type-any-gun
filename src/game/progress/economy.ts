@@ -88,7 +88,7 @@ export const BASE_PRICES = {
   perk: { common: 40, rare: 60, epic: 90, legendary: 150 } as Readonly<Record<Rarity, number>>,
   /** RARE PICK: an EXTRA PICK of WILD and FRAME cards (the run-changing ones), once a visit. */
   rarePick: 70,
-  /** FULL REPAIR: back to full health, once a visit, when two or more are missing (dearer than one heal, cheaper than three). */
+  /** FULL HEAL: back to full health, once a visit, when two or more are missing (dearer than one heal, cheaper than three). */
   fullHeal: 70,
   /** A REROLL on any PICK A CHANGE once its free rerolls are spent (× the act's prices; ×1.5 each time on the same screen). */
   pickReroll: 15,
@@ -138,7 +138,7 @@ export interface Workshop {
   picks?: number;
   /** TUNE-UPs bought here. */
   tunes?: number;
-  /** FULL REPAIRs bought here (one a visit). */
+  /** FULL HEALs bought here (one a visit). */
   fullHeals?: number;
   /** RARE PICKs bought here (one a visit). */
   rare?: number;
@@ -148,7 +148,7 @@ export interface Workshop {
 export function pickRerollScrap(act: ActNumber, paid: number, priceMul = 1): number {
   return Math.max(1, Math.round(BASE_PRICES.pickReroll * (1 + PRICE_PER_ACT * (act - 1)) * priceMul * 1.5 ** Math.max(0, paid)));
 }
-/** The most a FULL REPAIR may be bought at one visit. */
+/** The most a FULL HEAL may be bought at one visit. */
 export const FULL_HEALS_PER_VISIT = 1;
 
 /** A workshop's stock: the shelf is a draft with +1 luck (shops lean rarer than room drafts). */

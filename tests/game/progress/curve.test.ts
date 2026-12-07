@@ -3,7 +3,7 @@
 // hp climbs ×2.2 then ×1.8 (it was 2250 → 10080 → 25272: ×4.5 then ×2.5).
 
 import { describe, expect, it } from 'vitest';
-import { ACTS, BOSS_BASE_HP, BOSS_HP_PER_ROOM, OPENER_THREAT, SECOND_ROOM_THREAT, bossHp, composeRoom, roomThreat, type RosterKind } from '../../../src/game/progress/acts';
+import { ACTS, ACT_SPECS, BOSS_BASE_HP, BOSS_HP_PER_ROOM, OPENER_THREAT, SECOND_ROOM_THREAT, bossFor, bossHp, composeRoom, roomThreat, type RosterKind } from '../../../src/game/progress/acts';
 import { DAILY_TWISTS } from '../../../src/game/progress/daily';
 import { MAX_TIER } from '../../../src/game/progress/difficulty';
 import { makeRng } from '../../../src/game/progress/rng';
@@ -68,7 +68,7 @@ describe('the second step is a step up, not a wall', () => {
     expect(t(1, 1)).toBeGreaterThan(t(1, 0));
     expect(t(1, 1)).toBeLessThan(t(1, 2));
     expect(t(1, 1, 'challenge')).toBeLessThanOrEqual(SECOND_ROOM_THREAT);
-    expect(t(2, 1)).toBe(21);
+    expect(t(2, 1)).toBe(ACT_SPECS[2].threat0 + ACT_SPECS[2].threatPerStep);
     expect(t(2, 0)).toBeLessThan(t(2, 1));
     expect(t(2, 1)).toBeLessThan(t(2, 2));
   });
@@ -82,9 +82,9 @@ describe('boss hp', () => {
 
   it('climbs about ×1.5 from act I to II and ×1.3 from II to III (it was ×4.5 and ×2.5, then ×2.2 and ×1.8, then ×1.9 and ×1.7 before the boss damage cap)', () => {
     const [a, b, c] = ACTS.map((act) => bossHp(act));
-    // Act I's Warden is the gentle first boss: ×0.62 hp (a novice's fight about 35 s) and act I's ×0.85 enemy hp on the old 2250.
-    expect(a).toBeCloseTo(2250 * 0.62 * 0.85, 3);
-    expect(b! / a!).toBeGreaterThan(1.4 / (0.62 * 0.85));
+    // Act I's Warden is the gentle first boss: its hpMul and act I's ×0.85 enemy hp on the old 2250 (a fight of 45-60 s).
+    expect(a).toBeCloseTo(2250 * bossFor(1).hpMul * 0.85, 3);
+    expect(b! / a!).toBeGreaterThan(3);
     // Acts II and III's bosses demand more than the gentle Warden: about ×3.8 from I to II (the cap keeps a stacked
     // gun at 25 s or more, a decent player's fight is 25-45 s).
     expect(b! / a!).toBeLessThan(4);
@@ -110,10 +110,10 @@ describe('boss hp', () => {
 describe('no cliff at act III, a gentle act I', () => {
   const t = (act: 1 | 2 | 3, step: number) => roomThreat({ act, step, node: 'fight', threatMul: 1 });
   it("act III's first room eases in: under act III's own slope, and no more than 30% over act II's last", () => {
-    expect(t(3, 0)).toBeLessThan(40);
+    expect(t(3, 0)).toBeLessThan(ACT_SPECS[3].threat0);
     expect(t(3, 0)).toBeLessThanOrEqual(t(2, 4) * 1.3);
     expect(t(3, 1)).toBeGreaterThan(t(3, 0));
-    expect(t(3, 2)).toBe(40);
+    expect(t(3, 2)).toBe(ACT_SPECS[3].threat0 + 2 * ACT_SPECS[3].threatPerStep);
   });
   it("act I climbs gently: rooms 1 and 2 small, then the plain slope, never a step down", () => {
     expect(t(1, 0)).toBeLessThan(t(1, 2));

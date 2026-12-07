@@ -204,7 +204,7 @@ describe('enemies: chaser and the player', () => {
     }
     expect(hurts).toBe(0);
     // Held for the full wind-up, it does hit.
-    for (let i = 0; i < 30; i++) { sw.pos[0] = 0; sw.pos[2] = -gap; sw.vel[0] = 0; sw.vel[2] = 0; hurts += count(s.step(IDLE), 'playerHurt'); }
+    for (let i = 0; i < Math.ceil(CONTACT_WINDUP_S.swarm / DT) + 5; i++) { sw.pos[0] = 0; sw.pos[2] = -gap; sw.vel[0] = 0; sw.vel[2] = 0; hurts += count(s.step(IDLE), 'playerHurt'); }
     expect(hurts).toBe(1);
   });
 
@@ -276,8 +276,9 @@ describe('enemies: shooter and hostile orbs', () => {
     spawnEnemy(s, 'shooter', [0, 0, -15], 1);
     const ev = run(s, 60 * 6);
     const fires = count(ev, 'enemyFire');
-    expect(fires).toBeGreaterThanOrEqual(2);
-    expect(fires).toBeLessThanOrEqual(3);
+    // The first shot 1-2 s in, then one every SHOOTER_FIRE_S.
+    expect(fires).toBeGreaterThanOrEqual(1 + Math.floor((6 - 2) / SHOOTER_FIRE_S));
+    expect(fires).toBeLessThanOrEqual(1 + Math.ceil((6 - 1) / SHOOTER_FIRE_S));
     expect(ORB_SPEED).toBe(12);
     expect(ORB_RADIUS).toBe(0.3);
     const s2 = sim();

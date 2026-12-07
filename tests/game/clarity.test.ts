@@ -137,7 +137,7 @@ describe('the rest and the workshop', () => {
     const v = workshopView(shopRun(60))!;
     expect(v.sub).toMatch(/scrap/i);
     const kinds = v.items.map((i) => (i.buy.t === 'perk' ? 'perk' : i.key));
-    expect(kinds.filter((k) => k !== 'perk')).toEqual(['heal', 'maxPip', 'change', 'tune', 'reroll']);
+    expect(kinds.filter((k) => k !== 'perk')).toEqual(['heal', 'fullHeal', 'maxPip', 'change', 'rarePick', 'tune', 'reroll']);
     expect(kinds.lastIndexOf('perk')).toBeLessThan(kinds.indexOf('heal'));
     expect(v.items.find((i) => i.key === 'change')!.label).toBe('EXTRA PICK');
   });

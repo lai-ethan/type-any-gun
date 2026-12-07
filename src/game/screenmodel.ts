@@ -316,7 +316,7 @@ export function workshopView(p: RunProgress): WorkshopView | null {
   });
   const services: ShopItem[] = [
     item('heal', { t: 'heal' }, 'Heal', `+1 HEALTH · ${w.healsLeft} LEFT`),
-    item('fullHeal', { t: 'fullHeal' }, 'FULL REPAIR', 'BACK TO FULL HEALTH · ONCE'),
+    item('fullHeal', { t: 'fullHeal' }, 'FULL HEAL', 'BACK TO FULL HEALTH · ONCE'),
     item('maxPip', { t: 'maxPip' }, 'Max health', '+1 MAX HEALTH'),
     item('change', { t: 'change' }, 'EXTRA PICK', CHANGE_BLURB),
     item('rarePick', { t: 'rarePick' }, 'RARE PICK', 'WILD AND FRAME CARDS · ONCE'),

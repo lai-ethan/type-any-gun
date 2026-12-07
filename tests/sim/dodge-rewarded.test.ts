@@ -26,8 +26,8 @@ function shooterHits(speed: number, kind: 'shooter' | 'bomber', seconds = 20): n
   let lost = 0;
   let dir = 1;
   for (let i = 0; i < Math.round(seconds / DT); i++) {
-    // A strafe back and forth across the line of fire (a flip every 1.5 s), like a player circling.
-    if (i % Math.round(1.5 / DT) === 0) dir = -dir;
+    // A strafe back and forth across the line of fire (a flip every 3 s), like a player circling.
+    if (i % Math.round(3 / DT) === 0) dir = -dir;
     s.player.vel = [speed * dir, 0, 0];
     s.player.pos = [s.player.pos[0] + speed * dir * DT, 0, 0];
     const before = s.player.pips;

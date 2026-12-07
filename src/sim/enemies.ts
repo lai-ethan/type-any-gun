@@ -181,6 +181,11 @@ export const SHOOTER_POINT_BLANK = 3.5;
 export const RUSH_MIN = 4;
 export const RUSH_MAX = 8;
 export const SHOOTER_STRAFE = 0.7;
+/**
+ * A ranged enemy facing a player with a blade backs off only inside this (m): it holds its ground and keeps shooting,
+ * so a blade can close on it (it used to keep 8-40 m and a sword chased shooters round the room for minutes).
+ */
+export const BLADE_BAND_MIN = 4;
 export const SHOOTER_FIRE_S = 1.2;
 /** The last this many seconds before a shooter's orb, it shows a wind-up ring (world telegraph 'lunge'). */
 export const SHOOTER_TELL_S = 0.45;
@@ -915,8 +920,9 @@ function stepEnemy(sim: Sim, w: World, t: Target, edt: number, events: SimEvent[
 
   const goToPlayer = () => { seek(sim, w, t, pl[0], pl[2], dir2, pl[1], events); wx = dir2[0]; wz = dir2[1]; };
   const strafe = (s: number) => { wx += -uz * ai.strafe * s; wz += ux * ai.strafe * s; };
-  /** Keep between lo and hi from the player; walk to it when out of sight. */
-  const band = (lo: number, hi: number, seen: boolean) => {
+  /** Keep between lo and hi from the player; walk to it when out of sight. Against a blade it stands its ground (BLADE_BAND_MIN). */
+  const band = (lo0: number, hi: number, seen: boolean) => {
+    const lo = sim.recipe.emitter.kind === 'melee' ? Math.min(lo0, BLADE_BAND_MIN) : lo0;
     if (!seen || d > hi) goToPlayer();
     else if (d < lo) { wx = -ux; wz = -uz; strafe(0.5); }
     else strafe(SHOOTER_STRAFE);

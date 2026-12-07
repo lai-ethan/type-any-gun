@@ -784,6 +784,8 @@ export class Sim {
     const first = this.pullStarts;
     this.pullStarts = false;
     let lead: Shot | undefined;
+    // One pull's pellets share a count of the area effects they set off (effects.ts VOLLEY_AREA_MAX).
+    const volley = n > 1 ? { area: 0 } : undefined;
     for (let i = 0; i < n; i++) {
       if ((e.ring ?? 0) > 0 && n > 1) {
         // A ring: the shots leave evenly all the way around, level with the aim.
@@ -791,6 +793,7 @@ export class Sim {
         this.dir[0] = Math.sin(yaw); this.dir[1] = 0; this.dir[2] = Math.cos(yaw);
       } else this.spreadDir(aim, spread, this.dir);
       const shot = this.spawnShot(r, muzzle, this.dir, 1, false, events, i, n);
+      if (volley) shot.volley = volley;
       shot.damage *= hurt * this.drawMul;
       // A sniper's round goes through: one heavy shot clears a line.
       if (r.cls === 'sniper') shot.flightFlags |= FLIGHT_PIERCING;

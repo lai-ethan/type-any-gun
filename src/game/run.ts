@@ -34,7 +34,7 @@ import type { Sim } from '../sim/sim';
 import type { EnemyRank, SimEvent, Target, Vec3 } from '../sim/types';
 import { bossBrain } from '../sim/bosses';
 import { BOSS_MIN_FIGHT_S } from '../sim/effect-handlers';
-import { gunThreat, handlingFloor } from '../balance/handling';
+import { classLift, gunThreat, handlingFloor } from '../balance/handling';
 import { NEUTRAL_TUNE, PICKUP_KINDS, addDrop, worldOf, type DropKind, type RunTune } from '../sim/world';
 import { armFor, type Calibrator } from './arm';
 import { BUDGET_TOTAL, type Budget } from '../balance/ledger';
@@ -1708,7 +1708,8 @@ export class Run {
 
   private armAt(r: Recipe, edits: number, pins: Pins, boost: EditBoost = this.boost): Recipe {
     // The handling floor (balance/handling.ts): a slow gun pulls often enough for a room of one-hit enemies.
-    return normalize(handlingFloor(boosted(applyPins(armFor(r, this.roomBudget() * tuningMul(edits), this.deps.calibrate), pins), boost)));
+    // The class lift (balance/handling.ts classLift): the classes that clear slowest are raised after calibration.
+    return normalize(classLift(handlingFloor(boosted(applyPins(armFor(r, this.roomBudget() * tuningMul(edits), this.deps.calibrate), pins), boost)), this.progress.act));
   }
 
   /** The current room's power budget (act × step × budgetMul), before tuning. */

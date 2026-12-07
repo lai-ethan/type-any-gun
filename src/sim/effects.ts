@@ -16,6 +16,7 @@
 //   - Shot count is capped by Sim.makeRoom before any shots are added.
 
 import { LIMITS, type Recipe, type Rule, type Trigger } from '../recipe/schema';
+import { EFFECTS } from '../recipe/parts';
 import { active, maxPips, stepBuffs } from './buffs';
 import { FLOAT_LIFT, SHRINK_SCALE, SLOW_TIME_SCALE, dealDamage, runEffect, targetDamageTaken } from './effect-handlers';
 import { BIG_SCALE, CRITTER_SCALE } from './extra-effects';
@@ -60,6 +61,8 @@ export const ON_KILL_STREAK: Trigger = 'onKillStreak';
 const OWN_N = new Set<string>([ON_KILL_STREAK]);
 
 const EPS = 1e-9;
+/** Area effects (EffectPart.area: blasts, zones, clouds) one multi-shot pull's pellets may set off between them. */
+export const VOLLEY_AREA_MAX = 3;
 
 // Chain budget. Dispatch is synchronous, so module state is safe: `nest` is 0
 // between originating events.
@@ -98,6 +101,13 @@ function dispatch(sim: Sim, recipe: Recipe, trigger: Trigger, ctx: TriggerCtx, e
       const kind = rule.effect.kind;
       if ((kind === 'spawn' || kind === 'split' || kind === 'shatter') && ctx.depth >= LIMITS.maxDepth) continue;
       if (!nth(sim, rule)) continue;
+      // A spread's pellets set off at most VOLLEY_AREA_MAX area effects a pull between them (eight exploding bees are
+      // not eight blasts on the same crowd): a stack of multiplying area effects on a shotgun has diminishing returns.
+      const v = ctx.shot?.volley;
+      if (v && (trigger === 'onHit' || trigger === 'onExpire') && EFFECTS[kind]?.area) {
+        if (v.area >= VOLLEY_AREA_MAX) continue;
+        v.area++;
+      }
       if (budget <= 0) return;
       budget--;
       runEffect(sim, recipe, rule.effect, ctx, events);

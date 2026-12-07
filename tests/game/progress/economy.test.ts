@@ -154,7 +154,9 @@ describe('economy sanity (simulated average runs)', () => {
     for (let a = 0; a < 3; a++) {
       // Act I's lighter elite and challenge rooms pay a little less: 1.9 there.
       expect(buys[a], `act ${a + 1}: ${buys[a]!.toFixed(2)} buys`).toBeGreaterThanOrEqual(a === 0 ? 1.9 : 2);
-      expect(buys[a], `act ${a + 1}: ${buys[a]!.toFixed(2)} buys`).toBeLessThanOrEqual(4.5);
+      // Rooms send about twice the enemies they did (more waves), so kills pay more; the workshop has more to sell
+      // (FULL HEAL, RARE PICK) and scrap left at the end turns into score: up to five and a half buys an act.
+      expect(buys[a], `act ${a + 1}: ${buys[a]!.toFixed(2)} buys`).toBeLessThanOrEqual(5.5);
     }
   });
 
