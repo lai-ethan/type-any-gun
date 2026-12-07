@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BOSSES } from '../../src/game/progress/acts';
 import { PLAYER } from '../../src/game/player';
-import { PHASE_BURST, bossBrain, phaseFor, type BossProgram } from '../../src/sim/bosses';
+import { BOSS_TELL_MIN_S, PHASE_BURST, bossBrain, phaseFor, type BossProgram } from '../../src/sim/bosses';
 import { spawnEnemy } from '../../src/sim/enemies';
 import { dealDamage } from '../../src/sim/effect-handlers';
 import { DT, Sim } from '../../src/sim/sim';
@@ -43,16 +43,17 @@ describe('data-driven bosses (sim/bosses.ts)', () => {
             if (i % 60 === 0 && i > 0) boss.hp = Math.max(1, boss.hp - boss.maxHp * 0.012);
             for (const e of s.step(IDLE)) {
               if (e.t === 'bossTell') {
-                expect(e.leftS).toBeGreaterThanOrEqual(TELL_MIN_S - 1e-9);
+                // A boss's tell is never under BOSS_TELL_MIN_S (0.6 s), however short the run makes tells.
+                expect(e.leftS).toBeGreaterThanOrEqual(BOSS_TELL_MIN_S - 1e-9);
                 const def = spec.patterns.find((p) => p.id === e.pattern) ?? PHASE_BURST;
-                expect(e.leftS).toBeCloseTo(Math.max(TELL_MIN_S, Math.min(def.tellS, def.tellS * mul)), 6);
+                expect(e.leftS).toBeCloseTo(Math.max(BOSS_TELL_MIN_S, TELL_MIN_S, Math.min(def.tellS, def.tellS * mul)), 6);
                 told.set(e.pattern, s.time);
               }
               if (e.t === 'bossAttack') {
                 const at = told.get(e.pattern);
                 expect(at, e.pattern).toBeDefined();
                 const def = spec.patterns.find((p) => p.id === e.pattern) ?? PHASE_BURST;
-                expect(s.time - at!).toBeGreaterThanOrEqual(Math.max(TELL_MIN_S, def.tellS * mul) - DT - 1e-9);
+                expect(s.time - at!).toBeGreaterThanOrEqual(Math.max(BOSS_TELL_MIN_S, TELL_MIN_S, def.tellS * mul) - DT - 1e-9);
                 told.delete(e.pattern);
                 attacks++;
                 seen.add(e.pattern);

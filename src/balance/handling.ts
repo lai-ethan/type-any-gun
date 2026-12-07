@@ -49,9 +49,12 @@ export const SLOW_PULLS = 2;
 
 /** `r` with a slow single-shot gun's shot widened to SLOW_SHOT_SIZE. */
 function shotFloor(r: Recipe): Recipe {
-  if (pullFloor(r) <= 0 || isWide(r) || pullRate(r.emitter) >= SLOW_PULLS || r.projectile.size >= SLOW_SHOT_SIZE) return r;
-  return { ...r, projectile: { ...r.projectile, size: SLOW_SHOT_SIZE } };
+  const want = r.emitter.kind === 'charge' ? CHARGED_SHOT_SIZE : SLOW_SHOT_SIZE;
+  if (pullFloor(r) <= 0 || isWide(r) || pullRate(r.emitter) >= SLOW_PULLS || r.projectile.size >= want) return r;
+  return { ...r, projectile: { ...r.projectile, size: want } };
 }
+/** A charged shot (it fires when the charge fills, wherever the crosshair is) is wider still, m. */
+export const CHARGED_SHOT_SIZE = 0.5;
 
 function pullsFloor(r: Recipe): Recipe {
   const want = pullFloor(r);

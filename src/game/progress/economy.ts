@@ -78,7 +78,7 @@ export const BASE_PRICES = {
   /** One pip: cheap enough to be the common buy, dear enough that Rest matters. */
   heal: 30,
   /** +1 max pip (and fill it): once per visit. */
-  maxPip: 60,
+  maxPip: 75,
   /** Reroll the shelf. */
   reroll: 12,
   /** EXTRA PICK: one more PICK A CHANGE, now (the hook, so priced like a good perk). */
@@ -90,10 +90,16 @@ export const BASE_PRICES = {
 /** Prices grow 40% an act (a little faster than income's 30%: the late heavy rosters pay more per room). */
 export const PRICE_PER_ACT = 0.3;
 /** Pips a workshop sells per visit. */
-export const HEALS_PER_VISIT = 3;
+export const HEALS_PER_VISIT = 2;
 /** A TUNE-UP: the gun's first effect × this (its power), or its damage × TUNE_DAMAGE_MUL when it has none. */
 export const TUNE_EFFECT_MUL = 1.3;
 export const TUNE_DAMAGE_MUL = 1.15;
+/** Effects a TUNE-UP strengthens, best first: the ones that deal damage (a slow-time or a magnet is left as it is). */
+export const TUNE_KINDS: readonly string[] = ['explode', 'burn', 'shock', 'poison', 'zone', 'gasCloud', 'corpseExplode', 'split', 'ricochet', 'summonTurret', 'summonDrone', 'summonPet', 'summonOrbs', 'rampDamage', 'damageBoost', 'mark'];
+/** The effect a TUNE-UP strengthens on a gun with `effects` (its tags), or undefined: then the gun's damage. */
+export function tuneTarget(effects: readonly string[] | undefined): string | undefined {
+  return TUNE_KINDS.find((k) => effects?.includes(k));
+}
 /** Each TUNE-UP or EXTRA PICK bought at a workshop costs this much more than the one before it there. */
 export const REPEAT_PRICE_MUL = 1.3;
 /** Perks on the shelf. */

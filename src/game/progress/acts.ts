@@ -158,20 +158,20 @@ export const ACT_SPECS: Readonly<Record<ActNumber, ActSpec>> = {
     // Ranged fire is spaced: at most one orb or shell a second across the room, so it can be read and dodged.
     volleyGapS: 1.0,
     // The Warden teaches: a real lull between attacks, and its first 10 s are slow and clearly told.
-    bossRestS: 2.6, bossCalmS: 10,
+    bossRestS: 2.2, bossCalmS: 10,
   },
   2: {
     act: 2, name: 'Act II', roster: { chaser: 14, shooter: 16, shield: 10, swarm: 12, sniper: 10, bomber: 10, splitter: 12, healer: 8, charger: 8 },
     // 22 ≈ act I's last rooms in threat, but with half the bodies.
     // Ranged fire is the act's teacher, so it is spaced (0.8 s between shots across a room) and a little slower.
-    threat0: 18, threatPerStep: 3, eliteShare: 0.12, affixChance: 0.3, minibosses: ['bomber', 'shield', 'sniper'], waves: 4, budget0: 240, boss: 'lamplighter',
-    enemyHpMul: 1.35, enemyFireMul: 0.8, enemySpeedMul: 1, burstPips: 1, burstWindowS: 3, attackTokens: 2, approachS: 1.5, approachMul: 0.8, volleyGapS: 1.0, bossRestS: 1.2, bossCalmS: 8,
+    threat0: 19, threatPerStep: 3, eliteShare: 0.12, affixChance: 0.3, minibosses: ['bomber', 'shield', 'sniper'], waves: 4, budget0: 240, boss: 'lamplighter',
+    enemyHpMul: 1.35, enemyFireMul: 0.8, enemySpeedMul: 1, burstPips: 2, burstWindowS: 5, attackTokens: 2, approachS: 1.5, approachMul: 0.8, volleyGapS: 1.0, bossRestS: 0.8, bossCalmS: 8,
   },
   3: {
     act: 3, name: 'Act III', roster: { chaser: 8, shooter: 6, shield: 14, swarm: 12, sniper: 14, bomber: 12, splitter: 10, healer: 10, charger: 14 },
     // 26 at step 0, 38 by step 4: hard because of who comes, under 64 bodies.
-    threat0: 23, threatPerStep: 3, eliteShare: 0.18, affixChance: 0.5, minibosses: ['charger', 'healer', 'sniper'], waves: 5, budget0: 400, boss: 'foundry-mind',
-    enemyHpMul: 1.6, enemyFireMul: 0.95, enemySpeedMul: 1, burstPips: 1, burstWindowS: 2.5, attackTokens: 3, approachS: 0.8, approachMul: 0.9, volleyGapS: 0.6, bossRestS: 1.1, bossCalmS: 8,
+    threat0: 26, threatPerStep: 3.5, eliteShare: 0.18, affixChance: 0.5, minibosses: ['charger', 'healer', 'sniper'], waves: 5, budget0: 400, boss: 'foundry-mind',
+    enemyHpMul: 1.6, enemyFireMul: 1.05, enemySpeedMul: 1, burstPips: 2, burstWindowS: 4, attackTokens: 3, approachS: 0.8, approachMul: 0.9, volleyGapS: 0.6, bossRestS: 0.9, bossCalmS: 8,
   },
 };
 

@@ -1047,7 +1047,9 @@ function stepEnemy(sim: Sim, w: World, t: Target, edt: number, events: SimEvent[
       }
       case 'healer': {
         const ally = neediest(sim, t);
-        if (d < HEALER_FLEE) { wx = -ux; wz = -uz; strafe(0.6); }
+        // The room's last ones stop running (a pair of healers mending each other at the walls never ends a room).
+        if (ai.rush) band(8, 12, canSee(sim, t));
+        else if (d < HEALER_FLEE) { wx = -ux; wz = -uz; strafe(0.6); }
         else if (ally) {
           const ax = ally.pos[0] - pos[0];
           const az = ally.pos[2] - pos[2];

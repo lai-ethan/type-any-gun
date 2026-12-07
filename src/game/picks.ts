@@ -328,8 +328,9 @@ export const PICK_POOL: readonly PickOption[] = [
     gun: withFlight('sliding'), fits: (r) => flies(r) && !hasFlight(r, 'sliding', 'orbiting', 'airdrop', 'bouncing', 'homing', 'boomerang') },
   { id: 'cluster', title: 'CLUSTER SHOTS', rule: 'At the end of its flight a shot bursts into four', say: 'SHOTS BURST INTO 4 AT THE END', cat: 'flight',
     gun: withRules(rule('onExpire', 'split', { power: 0.5, count: 4 })), fits: (r) => room(r) && flies(r) && !hasEffect(r, 'split', 'spawn') && !hasTrigger(r, 'onExpire') },
-  { id: 'bounce-blast', title: 'BOUNCE BLAST', rule: 'A shot bursts each time it bounces', say: (c) => `EACH BOUNCE BLASTS · ${num(newRule(c, 'explode')?.effect.radius ?? 2.5)} M`, cat: 'flight',
-    gun: withRules(rule('onBounce', 'explode', { power: 0.4, radius: 2.5 })), fits: (r) => room(r) && hasFlight(r, 'bouncing', 'sliding') && !hasTrigger(r, 'onBounce') },
+  { id: 'bounce-blast', title: 'BOUNCE BLAST', rule: 'Shots bounce off walls and burst at each bounce', say: (c) => `SHOTS BOUNCE · EACH BLASTS ${num(newRule(c, 'explode')?.effect.radius ?? 2.5)} M`, cat: 'flight',
+    units: ['flight:bouncing'], gun: (r) => withRules(rule('onBounce', 'explode', { power: 0.4, radius: 2.5 }))(hasFlight(r, 'bouncing', 'sliding') ? r : withFlight('bouncing')(r)),
+    fits: (r) => room(r) && flies(r) && !hasTrigger(r, 'onBounce') && !hasFlight(r, 'orbiting', 'homing', 'boomerang') },
   { id: 'blink', title: 'BLINK ON DASH', rule: 'A dash blinks you a few metres forward', say: effectLine('blink'), units: ['blink'], cat: 'flight', gun: withRules(rule('onDash', 'blink')),
     fits: (r) => room(r) && !hasEffect(r, 'blink') },
 

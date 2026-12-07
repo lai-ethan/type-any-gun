@@ -68,7 +68,7 @@ describe('the second step is a step up, not a wall', () => {
     expect(t(1, 1)).toBeGreaterThan(t(1, 0));
     expect(t(1, 1)).toBeLessThan(t(1, 2));
     expect(t(1, 1, 'challenge')).toBeLessThanOrEqual(SECOND_ROOM_THREAT);
-    expect(t(2, 1)).toBe(18);
+    expect(t(2, 1)).toBe(19);
     expect(t(2, 0)).toBeLessThan(t(2, 1));
     expect(t(2, 1)).toBeLessThan(t(2, 2));
   });
@@ -112,7 +112,7 @@ describe('no cliff at act III, a gentle act I', () => {
     expect(t(3, 0)).toBeLessThan(36);
     expect(t(3, 0)).toBeLessThanOrEqual(t(2, 4) * 1.3);
     expect(t(3, 1)).toBeGreaterThan(t(3, 0));
-    expect(t(3, 2)).toBe(29);
+    expect(t(3, 2)).toBe(33);
   });
   it("act I climbs gently: rooms 1 and 2 small, then the plain slope, never a step down", () => {
     expect(t(1, 0)).toBeLessThan(t(1, 2));

@@ -64,7 +64,7 @@ describe('workshop', () => {
     expect(cannotBuy(w, { t: 'perk', id: 'nope', rarity: 'common' }, 999, 3, 5)).toBe('not on the shelf');
     expect(cannotBuy(w, { t: 'heal' }, 999, 3, 5)).toBeNull();
     expect(priceOf({ ...w, rerolls: 2 }, { t: 'reroll' })).toBeGreaterThan(priceOf(w, { t: 'reroll' }));
-    expect(HEALS_PER_VISIT).toBe(3);
+    expect(HEALS_PER_VISIT).toBe(2);
   });
 });
 

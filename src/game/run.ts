@@ -61,7 +61,7 @@ import {
   startRun, stepObjective, tally, buy as buyP, bossNext, composeRoom, subRng, generateActMap, nodeById, applyDelta, clampMods, grantPerk,
   type ActNumber, type GunTags, type ObjectiveEvent, type ObjectiveKind, type ObjectiveState, type RestChoice, type RoomSetup, type RunMods, type RunProgress,
   type RunStart, type RunSummary, type TallyEvent, type WorkshopBuy, type NodeType, type ModDelta,
-  ARENA_TUNE, AFFIXES, CURSES, OPENER_FIRE_MUL, isOpener, isEased, waveGroups, EASE_SPEED_MUL, EASE_APPROACH_S, objectiveScrap, chooseEvent as chooseEventP, curseLine, hashSeed, lavaTideState, LAVA_WARN_S, withSwarmSurge, ACT1_SURGE_PACKS, ACT1_ROOM_UNITS, TUNE_EFFECT_MUL, TUNE_DAMAGE_MUL,
+  ARENA_TUNE, AFFIXES, CURSES, OPENER_FIRE_MUL, isOpener, isEased, waveGroups, EASE_SPEED_MUL, EASE_APPROACH_S, objectiveScrap, chooseEvent as chooseEventP, curseLine, hashSeed, lavaTideState, LAVA_WARN_S, withSwarmSurge, ACT1_SURGE_PACKS, ACT1_ROOM_UNITS, TUNE_EFFECT_MUL, TUNE_DAMAGE_MUL, tuneTarget,
 } from './progress/index';
 import {
   ARENA_BOUNDS, LIVE_CAP, actModifiers, doubled, entryUnits, hash01, layoutNamed, pickSpawn, spawnCalls, unitsPerSpawn, LAYOUTS,
@@ -261,10 +261,10 @@ export const ACT1_LOOP_THREAT = 0.3;
 export const GUN_TTK_S: Readonly<Record<number, number>> = { 1: 0, 2: 0.5, 3: 0.6 };
 /** The most scaleToGun multiplies enemy hp by. */
 export const GUN_HP_MUL_MAX = 3;
-/** In a boss room at most one pip goes in any this many seconds (the burst grace): no three hits in 4 s. */
-export const BOSS_BURST_WINDOW_S = 2.5;
-/** The Warden (act I's boss, a first-time player's first) is gentler still: one pip in any 3.5 s. */
-export const WARDEN_BURST_WINDOW_S = 3.5;
+/** In a boss room at most one pip goes in any this many seconds (the burst grace): three hits take 4 s or more. */
+export const BOSS_BURST_WINDOW_S = 2.1;
+/** The Warden (act I's boss, a first-time player's first) is gentler still: one pip in any 2.5 s. */
+export const WARDEN_BURST_WINDOW_S = 2.5;
 /** An act I challenge drops one health pickup by the player when its clock is half run. */
 export const ACT1_CHALLENGE_HEAL_AT = 0.5;
 /** A boss arena's free health pickup lies this far from the player's start. */
@@ -554,7 +554,6 @@ function capName(words: readonly string[], noun: number, fresh: readonly string[
 /** Effects that read as one idea on a card ("FREEZE" brings freeze and a slow). */
 const IDEA_OF: Partial<Record<EffectKind, string>> = { freezeTime: 'freeze', slowEnemies: 'freeze', glue: 'freeze', corpseExplode: 'explode', gasCloud: 'poison', zone: 'burn' };
 
-/** A card perk's rows: what its numbers do to the gun and the body ("HEALTH 5 → 4"), else its blurb's fragments. */
 /** A perk card's rows: what the perk changes on this gun, else the card's own numbers. */
 function perkCardRows(o: PickOption, rows: { text: string; better: boolean }[], gun: Recipe): { text: string; better: boolean }[] {
   if (rows.length > 0 || !o.numbers) return rows;
@@ -562,6 +561,7 @@ function perkCardRows(o: PickOption, rows: { text: string; better: boolean }[], 
   return o.numbers({ before: g, after: g }).slice(0, 3).map((text) => ({ text, better: true }));
 }
 
+/** A card perk's rows: what its numbers do to the gun and the body ("HEALTH 5 → 4"), else its blurb's fragments. */
 function perkRows(id: string, armed: Recipe, maxPips: number, mods: RunMods): { text: string; better: boolean }[] {
   const perk = PERK_BY_ID.get(id);
   if (!perk) return [];
@@ -1089,7 +1089,7 @@ export class Run {
     }
     // A shape that would keep everything but still hit softer (the floor at its cap) is not offered.
     if (o.cat === 'shape' && o.edit !== undefined && (shapeLoses(this.typed, armed) !== '' || shapeLoses(normalize(before), normalize(armed)) !== ''
-      || (!trade && sustainedDps(armed) < sustainedDps(before) * 0.99))) return null;
+      || (!trade && sustainedDps(armed) < sustainedDps(before) * 0.999))) return null;
     let diff = withDps(normalize(before), normalize(armed), [...statDiff(before, armed), ...lostFlights(normalize(before), normalize(armed))]);
     // The rows say what the card is about (and the damage it gained), never a stat that only moved with the budget.
     if (!trade && o.cat !== 'shape' && o.cat !== 'held') {
@@ -1109,6 +1109,10 @@ export class Run {
       if (rows.length < SHAPE_ROWS_MIN) return null;
     } else if (o.cat === 'more' && o.numbers) {
       rows = [...o.numbers(ctx).map((text) => ({ text, better: true })), ...rows].slice(0, 3);
+    } else if (o.cat === 'more' && rows.length === 0) {
+      // A MORE card whose stat is at its limit gave its budget elsewhere (the fire rate): it says the damage a second.
+      const a = sustainedDps(ctx.before), b = sustainedDps(ctx.after);
+      if (b > a * 1.01) rows = [{ text: `DAMAGE/S ${Math.round(a)} → ${Math.round(b)}`, better: true }];
     } else if (o.cat === 'effect' || o.cat === 'flight' || o.cat === 'wild') {
       // A behaviour card's rows are its own numbers (radius, damage, duration...), never a stat the budget moved.
       const own = o.numbers ? o.numbers(ctx) : ownRows(ctx);
@@ -1148,11 +1152,11 @@ export class Run {
   }
 
   /**
-   * A TUNE-UP bought: the gun's first effect hits TUNE_EFFECT_MUL harder (its power, through the run's edit boost),
+   * A TUNE-UP bought: the gun's best damaging effect (tuneTarget) hits TUNE_EFFECT_MUL harder (its power, through the run's edit boost),
    * or with no effect its damage TUNE_DAMAGE_MUL. The gun in hand is armed again at once.
    */
   private tuneUp(): void {
-    const kind = this.progress.gun?.effects[0] as EffectKind | undefined;
+    const kind = tuneTarget(this.progress.gun?.effects) as EffectKind | undefined;
     this.boost = kind
       ? { ...this.boost, effects: { ...this.boost.effects, [kind]: (this.boost.effects[kind] ?? 1) * TUNE_EFFECT_MUL } }
       : { ...this.boost, damage: this.boost.damage * TUNE_DAMAGE_MUL };
@@ -1529,7 +1533,7 @@ export class Run {
     if (this.setup && isOpener({ act: this.progress.act, step: this.state.step, node: this.setup.node })) w.tune.enemyFireRateMul *= OPENER_FIRE_MUL;
     w.tune.burstPips = act.burstPips;
     w.tune.burstWindowS = act.burstWindowS;
-    // A boss never lands hits in a quick run: one pip in any BOSS_BURST_WINDOW_S (three hits take 5 s or more).
+    // A boss never lands hits in a quick run: one pip in any BOSS_BURST_WINDOW_S (three hits take 4 s or more).
     if (this.setup?.boss) { w.tune.burstPips = 1; w.tune.burstWindowS = this.progress.act === 1 ? WARDEN_BURST_WINDOW_S : BOSS_BURST_WINDOW_S; }
     w.tune.attackTokens = act.attackTokens;
     w.tune.approachS = act.approachS;

@@ -5,7 +5,7 @@
 
 import {
   ACT_SPECS, ARENA_MODIFIERS, BIOME_BY_ID, CHALLENGES, CHIPS, EMPTY_DRAFT_SCRAP, NODE_INFO, OBJECTIVES, PERK_BY_ID, START_BONUSES, STEPS_PER_ACT, TIERS, UNLOCK_TRACK,
-  bossFor, bossNext, cannotBuy, curseLine, restBothPrice, TUNE_EFFECT_MUL, TUNE_DAMAGE_MUL, waveGroups, rollArenaModifiers, roomSetup, dailyBoard, nextUnlock, nodeRisk, currentPrompt, dailySpec, mapChoices, nextUnlockOf, priceOf, profileOf, twistsUpTo, validateLoadout,
+  bossFor, bossNext, cannotBuy, curseLine, restBothPrice, tuneTarget, TUNE_EFFECT_MUL, TUNE_DAMAGE_MUL, waveGroups, rollArenaModifiers, roomSetup, dailyBoard, nextUnlock, nodeRisk, currentPrompt, dailySpec, mapChoices, nextUnlockOf, priceOf, profileOf, twistsUpTo, validateLoadout,
   type MapNode, type NodeType, type Rarity, type RevealStep, type DailyBoardView, type RunProgress, type RunReport, type RunSummary, type SaveData, type TutorialContext, type WorkshopBuy,
 } from './progress/index';
 
@@ -312,7 +312,7 @@ export function workshopView(p: RunProgress): WorkshopView | null {
     item('heal', { t: 'heal' }, 'Heal', `+1 HEALTH · ${w.healsLeft} LEFT`),
     item('maxPip', { t: 'maxPip' }, 'Max health', '+1 MAX HEALTH'),
     item('change', { t: 'change' }, 'EXTRA PICK', CHANGE_BLURB),
-    item('tune', { t: 'tune' }, 'TUNE-UP', tuneBlurb(p.gun?.effects[0])),
+    item('tune', { t: 'tune' }, 'TUNE-UP', tuneBlurb(tuneTarget(p.gun?.effects))),
     item('reroll', { t: 'reroll' }, 'New perks', 'SWAP THE PERKS ON SALE'),
   ];
   // What can be bought now comes first (each group keeps its order).

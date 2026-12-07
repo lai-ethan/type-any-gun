@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { GUN_THREAT_MIN, PULL_FLOOR, PULL_FLOOR_WIDE, SLOW_SHOT_SIZE, gunThreat, handlingFloor, isWide } from '../../src/balance/handling';
 import { pullRate, sustainedDps } from '../../src/balance/budget';
-import { ACT1_ROOM_UNITS, ACT1_SURGE_PACKS, ACT_SPECS, BOSSES, GAMBLE_MIN_HELD, HEALS_PER_VISIT, MAX_ROOM_UNITS, SWARM_GROUP, composeRoom, makeRng, roomSetup, optionBlocked, optionTerms, EVENT_BY_ID, roomThreat, withSwarmSurge } from '../../src/game/progress/index';
+import { ACT1_ROOM_UNITS, ACT1_SURGE_PACKS, ACT_SPECS, BOSSES, GAMBLE_MIN_HELD, HEALS_PER_VISIT, MAX_ROOM_UNITS, SWARM_GROUP, composeRoom, makeRng, roomSetup, tuneTarget, optionBlocked, optionTerms, EVENT_BY_ID, roomThreat, withSwarmSurge } from '../../src/game/progress/index';
 import { BOSS_BURST_WINDOW_S, GUN_HP_MUL_MAX, Run } from '../../src/game/run';
 import { BOSS_TELL_MIN_S } from '../../src/sim/bosses';
 import { hitPlayer } from '../../src/sim/enemies';
@@ -121,6 +121,9 @@ describe('scrap has places to go', () => {
     expect(run.progress.workshop!.healsLeft).toBe(HEALS_PER_VISIT);
     const tune = v.items.find((i) => i.key === 'tune')!;
     expect(tune.blurb).toMatch(/^BURN \+30% POWER$/);
+    // A tune-up strengthens a damaging effect; a gun with none hits harder.
+    expect(tuneTarget(['slowTime', 'burn'])).toBe('burn');
+    expect(tuneTarget(['slowTime'])).toBeUndefined();
     const power = () => Math.max(...run.sim.recipe.rules.filter((x) => x.effect.kind === 'burn').map((x) => x.effect.power));
     const before = power();
     run.buy({ t: 'tune' });
