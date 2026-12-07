@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import {
   Run, clipPrompts, compactPrompts, gunDescription, promptLines, tuneFor, type Interpreter, type Phase,
 } from '../../src/game/run';
-import { MIN_SPAWN_DIST, LAYOUTS, layoutNamed, type Layout } from '../../src/game/rooms';
+import { MIN_SPAWN_DIST, LAYOUTS, entryUnits, layoutNamed, type Layout } from '../../src/game/rooms';
 import { ACT_HP_TRIM, EARLY_GAP_S, SPAWN_TELL_S } from '../../src/game/run';
 import { ACT_SPECS, LIVE_CAP, OPENER_FIRE_MUL, MAX_ROOM_UNITS, STEPS_PER_ACT, bossFor, roomSetup } from '../../src/game/progress/index';
 import { BOUNTY_SCORE, LAST_STAND_S, kindOf, shieldBlocks, spawnEnemy } from '../../src/sim/enemies';
@@ -56,7 +56,8 @@ const enemies = (s: Sim): Target[] => s.targets.filter((t) => t.alive && t.kind 
 const ofKind = (s: Sim, kind: string) => enemies(s).filter((t) => kindOf(t) === kind);
 /** Steps for a telegraphed spawn to arrive. */
 const ARRIVE = Math.ceil(SPAWN_TELL_S / DT) + 2;
-const units = (run: Run) => run.roomWaves().reduce((n, e) => n + (e.kind === 'boss' ? 0 : e.count * (e.kind === 'splitter' ? 3 : 1)), 0);
+// A splitter counts its splitlings, and so does a splitting elite (rooms.ts entryUnits).
+const units = (run: Run) => run.roomWaves().reduce((n, e) => n + (e.kind === 'boss' ? 0 : entryUnits(e)), 0);
 /** The node's layout as the run loads it. */
 const nodeLayout = (run: Run) => layoutNamed(roomSetup(run.progress).layout ?? bossFor(run.progress.act).arena) ?? LAYOUTS[0]!;
 
