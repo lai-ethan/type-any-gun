@@ -11,8 +11,11 @@
 //   more    a number up (+1 barrel, magazine, fire rate, reload, range, bigger shots, damage);
 //   shape   "make it a X": a different weapon or thing related to the current one (what was earned stays);
 //   wild    a one-line rule with a catch or a twist (crouch shield, kills explode, glass rounds, the old perks).
-// Act I offers mostly more, effect and held; wild and shape come more in acts II–III and after elites, and an
-// elite or boss clear always offers a wild card.
+// Every act mixes all five (seeded per screen); shape and wild grow in acts II–III, an elite or boss clear always
+// offers a wild card, and every second screen has a shape or a wild card. Across screens (the run's pick history):
+// no card that was passed over comes back within DECLINE_SCREENS screens, a stat card stacks at most STACK_MAX
+// times and never on the screen right after it was taken, and while two or more ideas are held back a screen
+// offers two of them.
 //
 // Pure: no DOM, no clock; the randomness is the run seed's (progress/rng.ts).
 
@@ -97,6 +100,29 @@ function creatureUp(r: Recipe): Recipe {
   };
 }
 
+/** The words a barrel count reads as at the front of a name. */
+const BARREL_WORD: Readonly<Record<number, string>> = { 2: 'Twin', 3: 'Triple', 4: 'Quad' };
+
+/**
+ * +1 BARREL: one more shot every pull, drawn as one more barrel on the gun (Look.barrels), the shots fanned a
+ * little so each one reads; a single-shot gun's name says how many ("Twin Revolver").
+ */
+export function addBarrel(r: Recipe): Recipe {
+  const count = Math.min(12, r.emitter.count + 1);
+  const shown = Math.min(8, Math.max(r.look.barrels ?? 1, count));
+  let name = r.look.name;
+  const word = BARREL_WORD[count];
+  if (word && count === shown) {
+    const bare = name.replace(/^(?:Twin|Triple|Quad|Double)\s+/i, '');
+    if (`${word} ${bare}`.length <= 28) name = `${word} ${bare}`;
+  }
+  return {
+    ...r,
+    emitter: { ...r.emitter, count, spreadDeg: Math.max(r.emitter.spreadDeg, Math.min(12, 2 + count)) },
+    look: { ...r.look, barrels: shown, name },
+  };
+}
+
 /** A shape-shift: "make it a X", offered from the guns it is related to. */
 const shape = (to: string, from: (r: Recipe) => boolean, rule_: string, o: Partial<PickOption> = {}): PickOption => ({
   id: `shape-${to.replace(/\s+/g, '-')}`, title: `MAKE IT A ${to.toUpperCase()}`, rule: rule_, say: rule_.toUpperCase(), cat: 'shape', edit: `make it a ${to}`,
@@ -160,7 +186,7 @@ export const PICK_POOL: readonly PickOption[] = [
     fits: (r) => room(r) && !hasEffect(r, 'blink') },
 
   // ---------------------------------------------------------------- more
-  { id: 'barrel', title: '+1 BARREL', rule: 'One more shot every pull', say: 'ONE MORE SHOT EVERY PULL', cat: 'more', edit: 'one more barrel',
+  { id: 'barrel', title: '+1 BARREL', rule: 'One more barrel: one more shot every pull', say: (c) => `${c.after.emitter.count} SHOTS EVERY PULL`, cat: 'more', gun: addBarrel,
     fits: (r) => flies(r) && r.emitter.count < 12, weight: 1.3 },
   { id: 'mag', title: 'BIGGER MAG', rule: 'Twice the rounds before a reload', say: 'MORE ROUNDS BEFORE A RELOAD', cat: 'more', edit: 'bigger magazine', fits: (r) => notMelee(r) && r.emitter.magazine < 100 },
   { id: 'rate', title: 'FASTER FIRE', rule: 'Fires faster', say: (c) => (c.after.emitter.kind === 'melee' ? 'MORE SWINGS EVERY SECOND' : 'MORE SHOTS EVERY SECOND'), cat: 'more', edit: 'fires faster', fits: (r) => r.emitter.rate < 15, weight: 1.2 },
@@ -275,6 +301,33 @@ export interface OfferContext {
   held: readonly HeldIdea[];
   /** Cards to offer (3, or 4 with a chip). */
   cards?: number;
+  /** The run's earlier pick screens, oldest first: the card ids shown and the one taken (null: none, a reroll). */
+  history?: readonly PickScreen[];
+}
+
+/** One PICK A CHANGE screen as it went: the cards it showed and the one taken. */
+export interface PickScreen { offered: readonly string[]; taken: string | null }
+
+/** A card shown and passed over is not offered again for this many screens (a held-back idea always comes back). */
+export const DECLINE_SCREENS = 3;
+/** How many times a stat card may be taken in a run (one not listed: STACK_DEFAULT). */
+export const STACK_MAX: Readonly<Record<string, number>> = { mag: 2, reload: 2, range: 2, big: 2, spread: 2, barrel: 3, rate: 3, damage: 3, crit: 2, 'shape-creature': 2 };
+export const STACK_DEFAULT = 2;
+/** The id a held-back idea's card carries (stable while the list of held ideas changes). */
+export const heldId = (h: HeldIdea): string => `held:${h.text}`;
+
+/** Why a card cannot be offered on this screen given the run's pick history ('' when it can). */
+export function historyBlock(id: string, history: readonly PickScreen[]): string {
+  if (id.startsWith('held:')) return '';
+  const n = history.length;
+  for (let k = Math.max(0, n - DECLINE_SCREENS); k < n; k++) {
+    const h = history[k]!;
+    if (h.offered.includes(id) && h.taken !== id) return 'declined';
+  }
+  if (n > 0 && history[n - 1]!.taken === id) return 'just taken';
+  const taken = history.filter((h) => h.taken === id).length;
+  if (taken >= (STACK_MAX[id] ?? STACK_DEFAULT)) return 'stacked';
+  return '';
 }
 
 /** A card candidate: a pool option, or a held-back idea. */
@@ -282,9 +335,9 @@ export type PickCandidate = { cat: Exclude<PickCategory, 'held'>; option: PickOp
 
 /** Category weights per act (held is not drawn: it is always offered while ideas remain). */
 export const CATEGORY_WEIGHTS: Readonly<Record<number, Readonly<Record<Exclude<PickCategory, 'held'>, number>>>> = {
-  1: { more: 40, effect: 35, flight: 15, shape: 5, wild: 5 },
-  2: { more: 24, effect: 24, flight: 20, shape: 14, wild: 18 },
-  3: { more: 20, effect: 20, flight: 18, shape: 16, wild: 26 },
+  1: { more: 22, effect: 24, flight: 16, shape: 19, wild: 19 },
+  2: { more: 18, effect: 20, flight: 18, shape: 20, wild: 24 },
+  3: { more: 16, effect: 18, flight: 16, shape: 22, wild: 28 },
 };
 
 /** The option is offered for this gun and run (its act, its fit, a perk stack left). */
@@ -303,14 +356,28 @@ export function offerable(o: PickOption, gun: Recipe, act: number, perks: Readon
  * boss). The run tries each category's candidates in order and keeps the first that changes the gun, until it
  * has `cards` cards; a category with nothing that applies gives way to the next.
  */
-export function offerPlan(ctx: OfferContext): { order: PickCategory[]; candidates: Record<PickCategory, PickCandidate[]> } {
-  const rng = makeRng(hashSeed(ctx.seed, 'pick', ctx.act, ctx.step, ctx.source, ctx.draws));
+export interface OfferPlan {
+  order: PickCategory[];
+  candidates: Record<PickCategory, PickCandidate[]>;
+  /** Held-back ideas to show as cards on this screen (two while two or more remain). */
+  heldCards: number;
+  /** This screen must show a shape or a wild card: when the first of them has none that applies, the other is tried next. */
+  oddOne: boolean;
+}
+
+export function offerPlan(ctx: OfferContext): OfferPlan {
+  const history = ctx.history ?? [];
+  const screen = history.length;
+  const rng = makeRng(hashSeed(ctx.seed, 'pick', ctx.act, ctx.step, ctx.source, ctx.draws, screen));
   const act = Math.max(1, Math.min(3, ctx.act));
   const weights = { ...CATEGORY_WEIGHTS[act]! };
   const order: PickCategory[] = [];
   if (ctx.held.length > 0) order.push('held');
   const wildFirst = ctx.source === 'elite' || ctx.source === 'boss';
+  // Every second screen (and every elite or boss clear) brings a shape or a wild card near the front.
+  const oddOne = wildFirst || screen % 2 === 1;
   if (wildFirst) order.push('wild');
+  else if (oddOne) order.push(rng.next() < 0.5 ? 'shape' : 'wild');
   const rest = (Object.keys(weights) as Exclude<PickCategory, 'held'>[]).filter((c) => !order.includes(c));
   while (rest.length > 0) {
     const c = pickWeighted(rng, rest, (k) => weights[k])!;
@@ -322,10 +389,11 @@ export function offerPlan(ctx: OfferContext): { order: PickCategory[]; candidate
   // A held-back idea comes as its own YOURS card: the pool does not offer it again.
   const heldUnits = new Set(ctx.held.flatMap((h) => h.units));
   for (const cat of ['effect', 'flight', 'more', 'shape', 'wild'] as const) {
-    const opts = PICK_POOL.filter((o) => o.cat === cat && offerable(o, ctx.gun, act, ctx.perks) && !(o.units ?? []).some((u) => heldUnits.has(u)));
+    const opts = PICK_POOL.filter((o) => o.cat === cat && offerable(o, ctx.gun, act, ctx.perks) && !(o.units ?? []).some((u) => heldUnits.has(u))
+      && historyBlock(o.id, history) === '');
     // A weighted shuffle: each option keyed by u^(1/w).
     const keyed = opts.map((o) => ({ o, k: Math.pow(rng.next(), 1 / Math.max(0.05, o.weight ?? 1)) })).sort((a, b) => b.k - a.k);
     candidates[cat] = keyed.map(({ o }) => ({ cat, option: o }));
   }
-  return { order, candidates };
+  return { order, candidates, heldCards: Math.min(ctx.held.length, ctx.held.length >= 2 ? 2 : 1), oddOne };
 }

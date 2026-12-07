@@ -15,16 +15,23 @@ import { boundsFor } from '../balance/classes';
 import { CHARGE_DAMAGE_MAX, LIMITS, UNDO_DEPTH, normalize, type Recipe } from '../recipe/schema';
 import type { StatKey } from '../interpret/stats';
 
-/** Budget each edit (a PICK A CHANGE card, a range edit) grants, a share of the gun's budget: one card a clear is all a run gains now the perk draft is gone, so each counts. */
-export const TUNING_STEP = 0.15;
+/**
+ * Budget each of the first TUNING_EARLY edits (a PICK A CHANGE card, a range edit) grants, a share of the gun's budget:
+ * one card a clear is all a run gains now the perk draft is gone, so each lands as a step a player feels (+25%).
+ */
+export const TUNING_STEP = 0.25;
+export const TUNING_EARLY = 4;
+/** Each later edit grants this much. */
+export const TUNING_LATE_STEP = 0.12;
 /** The most tuning a run (or a range gun) can bank. */
-export const TUNING_MAX = 1.5;
+export const TUNING_MAX = 1.6;
 /** The longest charge a typed time is honoured to, s. */
 export const TYPED_CHARGE_MAX_S = 5;
 
 /** Budget multiplier after `edits` edits. */
 export function tuningMul(edits: number): number {
-  return 1 + Math.min(TUNING_MAX, TUNING_STEP * Math.max(0, edits));
+  const n = Math.max(0, edits);
+  return 1 + Math.min(TUNING_MAX, TUNING_STEP * Math.min(n, TUNING_EARLY) + TUNING_LATE_STEP * Math.max(0, n - TUNING_EARLY));
 }
 
 /** A stat the player asked for: interpret()'s `asked` (stats.ts StatOp's stat, factor and set). */

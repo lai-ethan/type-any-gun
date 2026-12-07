@@ -106,7 +106,7 @@ describe('drawing an offer', () => {
     }
   });
 
-  it('act I leans on more and effect cards; acts II and III bring more wild and shape cards', async () => {
+  it('shape and wild cards come often in every act, and more of them later', async () => {
     const gun = await gunOf('pistol');
     const share = (act: number) => {
       const n: Record<string, number> = {};
@@ -114,7 +114,8 @@ describe('drawing an offer', () => {
       return n;
     };
     const one = share(1), three = share(3);
-    expect((one.more ?? 0) + (one.effect ?? 0)).toBeGreaterThan((one.wild ?? 0) + (one.shape ?? 0) + (one.flight ?? 0));
+    const all = (n: Record<string, number>) => Object.values(n).reduce((x, y) => x + y, 0);
+    expect(((one.wild ?? 0) + (one.shape ?? 0)) / all(one)).toBeGreaterThan(0.3);
     expect((three.wild ?? 0) + (three.shape ?? 0)).toBeGreaterThan((one.wild ?? 0) + (one.shape ?? 0));
     expect(CATEGORY_WEIGHTS[1]!.wild).toBeLessThan(CATEGORY_WEIGHTS[3]!.wild);
   });
@@ -173,6 +174,29 @@ describe('PICK A CHANGE in a run', () => {
     run.pick(i);
     expect(run.sim.recipe.projectile.flight).toContain('bouncing');
     expect(run.heldBack).toEqual([]);
+  });
+});
+
+describe('rerolls from an event', () => {
+  it('the Wandering Tinkerer\'s +2 rerolls are there on the next pick screen', async () => {
+    const run = new Run({ hud: fakeHud(), interpretDeps: {}, makeSim });
+    await run.start(3, 0);
+    await run.answer('pistol');
+    run.debugJump(1, 'event', 2);
+    run.progress = { ...run.progress, event: 'tinkerer' };
+    const before = run.progress.rerolls;
+    run.chooseEvent(0);
+    expect(run.progress.rerolls).toBe(before + 2);
+    // Through a room to its pick: the rerolls are still there and the screen offers them free.
+    const p = run.progress;
+    expect(p.phase).toBe('map');
+    run.progress = { ...run.progress, phase: 'pick', pick: { source: 'room', step: 3, draws: 0, left: 1 } };
+    (run as unknown as { drawCards(): void }).drawCards();
+    await run.offersReady();
+    expect(run.pickRerollCost()).toBe(0);
+    run.rerollPick();
+    expect(run.progress.rerolls).toBe(before + 1);
+    expect(run.pickRerollCost()).toBe(0);
   });
 });
 

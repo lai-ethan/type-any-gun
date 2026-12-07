@@ -11,7 +11,7 @@ import {
 } from '../sim/effect-handlers';
 import { BLINK_M, FEAR_S } from '../sim/extra-effects';
 import { DOWN_S, GLUE_S, POISON_STACKS } from '../sim/matter';
-import { MAX_BOUNCES, ORBIT_RADIUS, PIERCE_MAX } from '../sim/flight';
+import { MAX_BOUNCES, ORBIT_RADIUS, PIERCE_MAX, PLAYER_HOMING_TURN_DEG_PER_S } from '../sim/flight';
 import type { HeldIdea } from '../interpret/startcap';
 
 /** The most characters a card's line may take (it sits on one line of a card a third of the screen wide). */
@@ -130,7 +130,7 @@ export function effectSay(kind: EffectKind, rule?: Rule): string {
 /** How a flight changes the shots. */
 export function flightSay(f: Flight, after?: Recipe): string {
   switch (f) {
-    case 'homing': return 'SHOTS BEND TOWARD ENEMIES AHEAD';
+    case 'homing': return `SHOTS CURVE ${PLAYER_HOMING_TURN_DEG_PER_S}°/S TO ENEMIES AHEAD`;
     case 'bouncing': return `SHOTS BOUNCE OFF WALLS ×${after?.projectile.bounces ?? MAX_BOUNCES}`;
     case 'piercing': return `SHOTS PASS THROUGH ${PIERCE_MAX} ENEMIES`;
     case 'boomerang': return 'SHOTS FLY OUT AND COME BACK';

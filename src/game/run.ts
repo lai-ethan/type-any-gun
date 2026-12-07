@@ -40,7 +40,10 @@ import { BURST_S, burstDamage, sustainedDps } from '../balance/budget';
 import { applyPins, ledgerAt, nextLedger, pinsAfter, tuningMul, typedChargeS, type Pins } from './gunbudget';
 import { capStartGun, type HeldIdea } from '../interpret/startcap';
 import type { ReadSpan } from '../interpret/readback';
-import { offerPlan, type PickCandidate, type PickCategory, type PickOption } from './picks';
+import { MAX_CHARS, MAX_WORDS } from '../interpret/name';
+import { gunFamily } from './render/gunfamily';
+import './render/gunframes';
+import { heldId, offerPlan, type PickCandidate, type PickCategory, type PickOption, type PickScreen } from './picks';
 import { heldSay, sayOf } from './picksay';
 import { changeRows, lostFlights, withDps } from './gundiff';
 import { statDiff } from '../balance/ledger';
@@ -56,7 +59,7 @@ import {
   startRun, stepObjective, tally, buy as buyP, bossNext, composeRoom, subRng, generateActMap, nodeById, applyDelta, clampMods, grantPerk,
   type ActNumber, type GunTags, type ObjectiveEvent, type ObjectiveKind, type ObjectiveState, type RestChoice, type RoomSetup, type RunMods, type RunProgress,
   type RunStart, type RunSummary, type TallyEvent, type WorkshopBuy, type NodeType, type ModDelta,
-  ARENA_TUNE, AFFIXES, CURSES, OPENER_FIRE_MUL, isOpener, objectiveScrap, chooseEvent as chooseEventP, curseLine, hashSeed, lavaTideState, LAVA_WARN_S, withSwarmSurge,
+  ARENA_TUNE, AFFIXES, CURSES, OPENER_FIRE_MUL, isOpener, isEased, waveGroups, EASE_SPEED_MUL, EASE_APPROACH_S, objectiveScrap, chooseEvent as chooseEventP, curseLine, hashSeed, lavaTideState, LAVA_WARN_S, withSwarmSurge,
 } from './progress/index';
 import {
   ARENA_BOUNDS, LIVE_CAP, actModifiers, doubled, entryUnits, hash01, layoutNamed, pickSpawn, spawnCalls, unitsPerSpawn, LAYOUTS,
@@ -199,7 +202,7 @@ function bestPower(r: Recipe): Map<EffectKind, number> {
  * `before`'s sustained dps and burst, and every effect both have at least its power before. Damage first; what
  * damage cannot reach under its limit comes from the fire rate. `boost` itself when nothing was short.
  */
-export function floorBoost(before: Recipe, boost: EditBoost, armWith: (b: EditBoost) => Recipe): { boost: EditBoost; recipe: Recipe } {
+export function floorBoost(before: Recipe, boost: EditBoost, armWith: (b: EditBoost) => Recipe, growth = 1): { boost: EditBoost; recipe: Recipe } {
   let b = boost;
   let r = armWith(b);
   for (let i = 0; i < 6; i++) {
@@ -212,7 +215,7 @@ export function floorBoost(before: Recipe, boost: EditBoost, armWith: (b: EditBo
       effects[k] = (effects[k] ?? 1) * (w / now) * 1.0001;
       changed = true;
     }
-    const need = Math.max(sustainedDps(before) / Math.max(1e-9, sustainedDps(r)), burstDamage(before) / Math.max(1e-9, burstDamage(r)));
+    const need = Math.max((sustainedDps(before) * growth) / Math.max(1e-9, sustainedDps(r)), burstDamage(before) / Math.max(1e-9, burstDamage(r)));
     let damage = b.damage;
     let rate = b.rate ?? 1;
     if (need > 1 + 1e-9 && r.projectile.damage > 0) {
@@ -248,6 +251,10 @@ export const CLEAR_POINTS = 250;
 export const PICKUP_POINTS = 50;
 /** Pickups a room places on its ledges: 1 to this many, hashed from the seed and room. */
 export const PLACED_PICKUPS_MAX = 3;
+/** An endless room's repeats are this light in act I (× its threat; 0.6 from act II): a first act's challenge never piles up. */
+export const ACT1_LOOP_THREAT = 0.35;
+/** A boss arena's free health pickup lies this far from the player's start. */
+export const BOSS_PIP_M = 5;
 /** Banked pickups come back this far from the player's start. */
 export const BANKED_RING_M = 3;
 /** When the room is empty, the next wave entry comes this long after (if it was due later). */
@@ -451,6 +458,73 @@ const plainResult = (recipe: Recipe, readback?: ReadSpan[]): InterpretResult =>
 
 const sameGun = (a: Recipe, b: Recipe) => JSON.stringify(normalize(a)) === JSON.stringify(normalize(b));
 
+/** What a planned card adds, as idea keys: its new effects and flights, its held idea's units, its own id. */
+function cardIdeas(c: PlannedCard): string[] {
+  const out = new Set<string>([`id:${c.id.replace(/^held:/, '')}`, `title:${c.title.replace(/^MAKE IT A /, '')}`]);
+  const had = new Set(c.before.rules.map((r) => r.effect.kind));
+  for (const r of c.armed.rules) if (!had.has(r.effect.kind)) out.add(`fx:${IDEA_OF[r.effect.kind] ?? r.effect.kind}`);
+  const flew = new Set(c.before.projectile.flight);
+  for (const f of c.armed.projectile.flight) if (f !== 'straight' && !flew.has(f)) out.add(`flight:${f}`);
+  return [...out];
+}
+/** Same firing (kind and class): the gun's numbers carry over. */
+const sameFrame = (a: Recipe, b: Recipe) => a.emitter.kind === b.emitter.kind && (a.cls ?? '') === (b.cls ?? '');
+/** HARDER HITS: the shot's damage × this on top of the card's budget (at the same fire rate). */
+export const HARDER_HITS_MUL = 1.3;
+/** The stat rows (gundiff labels) a stat card is about. */
+const CARD_ABOUT: Readonly<Record<string, readonly string[]>> = {
+  barrel: ['shots', 'spread'], mag: ['mag'], rate: ['rate'], reload: ['reload'], range: ['range'], big: ['size'], spread: ['spread'],
+  crit: ['crit'], scope: ['zoom'], damage: [],
+};
+const ASKED_LABEL: Partial<Record<string, string>> = { rate: 'rate', magazine: 'mag', reload: 'reload', count: 'shots', spread: 'spread', range: 'range', size: 'size' };
+/** What a card is about: its own stats, and the stats its words asked for. */
+function aboutOf(o: PickOption, asked: readonly { stat: string }[]): Set<string> {
+  const out = new Set<string>(CARD_ABOUT[o.id] ?? []);
+  for (const a of asked) { const l = ASKED_LABEL[a.stat]; if (l) out.add(l); }
+  return out;
+}
+
+/** First words of two-word weapon nouns ("Grenade Launcher"): part of the noun a shape card replaces. */
+const NOUN_HEAD = new Set(['grenade', 'rocket', 'assault', 'sniper', 'nail', 'water', 'laser', 'bolt', 'pump', 'double', 'harpoon', 'flare', 'machine', 'hand', 'heavy']);
+/**
+ * The gun's name after a card: the card's own words in front, and the words the gun had kept (a pick never
+ * renames away what was picked before). A shape card replaces the noun. Within the name's cap (MAX_WORDS,
+ * MAX_CHARS), the oldest kept words go first; the card's own words and the noun stay.
+ */
+export function keptName(before: string, after: string, shape: boolean): string {
+  const bw = before.split(/\s+/).filter(Boolean), aw = after.split(/\s+/).filter(Boolean);
+  const low = (w: string) => w.toLowerCase();
+  const inB = new Set(bw.map(low)), inA = new Set(aw.map(low));
+  const added = aw.filter((w) => !inB.has(low(w)));
+  if (added.length === 0 && bw.every((w) => inA.has(low(w)))) return after;
+  let ws: string[];
+  let noun: number;
+  if (shape) {
+    const cut = bw.length >= 2 && NOUN_HEAD.has(low(bw[bw.length - 2]!)) ? 2 : 1;
+    const adj = bw.slice(0, -cut).filter((w) => !inA.has(low(w)));
+    ws = [...adj, ...aw];
+    noun = Math.min(aw.length, 2);
+    if (aw.length >= 2 && !NOUN_HEAD.has(low(aw[aw.length - 2]!))) noun = 1;
+    // The card's own words are its noun (and any word it read in front).
+    for (const w of aw) if (!added.includes(w)) added.push(w);
+  } else {
+    ws = [...added, ...bw];
+    noun = bw.length >= 2 && NOUN_HEAD.has(low(bw[bw.length - 2]!)) ? 2 : 1;
+  }
+  const fits = (x: string[]) => x.length <= MAX_WORDS && x.join(' ').length <= MAX_CHARS;
+  while (!fits(ws)) {
+    // The kept word nearest the noun is the oldest: it goes first.
+    let k = -1;
+    for (let i = ws.length - noun - 1; i >= 0; i--) if (!added.includes(ws[i]!)) { k = i; break; }
+    if (k < 0) return after;
+    ws.splice(k, 1);
+  }
+  return ws.join(' ');
+}
+
+/** Effects that read as one idea on a card ("FREEZE" brings freeze and a slow). */
+const IDEA_OF: Partial<Record<EffectKind, string>> = { freezeTime: 'freeze', slowEnemies: 'freeze', glue: 'freeze', corpseExplode: 'explode', gasCloud: 'poison', zone: 'burn' };
+
 /** A card perk's rows: what its numbers do to the gun and the body ("HEALTH 5 → 4"), else its blurb's fragments. */
 function perkRows(id: string, armed: Recipe, maxPips: number, mods: RunMods): { text: string; better: boolean }[] {
   const perk = PERK_BY_ID.get(id);
@@ -498,6 +572,8 @@ export class Run {
   private boost: EditBoost = NO_BOOST;
   /** Ideas typed at the start that the start cap held back (startcap.ts), in typed order: offered as picks later. */
   heldBack: HeldIdea[] = [];
+  /** The run's PICK A CHANGE screens so far (cards shown, the one taken): a passed-over card rests, a stat card stacks a few times. */
+  pickHistory: PickScreen[] = [];
   /** The open pick's cards (null while they are drawn, or with no pick open), and what they were drawn for. */
   private cards: PlannedCard[] | null = null;
   private cardsKey = '';
@@ -567,6 +643,7 @@ export class Run {
     this.pins = {};
     this.boost = NO_BOOST;
     this.heldBack = [];
+    this.pickHistory = [];
     this.cards = null;
     this.cardsKey = '';
     if (this.active) this.deps.hud.setBudget(null);
@@ -720,6 +797,7 @@ export class Run {
     if (this.state.phase !== 'between' || this.progress.phase !== 'pick') throw new Error('no pick open');
     const card = this.cards?.[i];
     if (!card) throw new Error(this.cards ? `no card ${i}` : 'the cards are still being drawn');
+    this.pickHistory.push({ offered: this.cards!.map((c) => c.id), taken: card.id });
     this.cards = null;
     this.commitCard(card);
     this.progressStep(() => pickTaken(this.progress));
@@ -781,7 +859,9 @@ export class Run {
   /** Rerolls the open pick's cards (a free reroll, or scrap at a workshop's EXTRA PICK). */
   rerollPick(): void {
     const before = this.progress.scrap;
+    const shown = this.cards?.map((c) => c.id) ?? [];
     this.progressStep(() => rerollPickP(this.progress));
+    if (shown.length > 0) this.pickHistory.push({ offered: shown, taken: null });
     if (this.progress.scrap < before) this.tally({ t: 'scrap', delta: this.progress.scrap - before, held: this.progress.scrap });
   }
 
@@ -806,16 +886,39 @@ export class Run {
     const k = p.pick!;
     const plan = offerPlan({
       seed: p.seed, act: p.act, step: k.step, source: k.source, draws: k.draws, gun: this.typed, perks: p.perks, held: this.heldBack,
+      history: this.pickHistory,
     });
     const want = pickCards(p);
     const out: PlannedCard[] = [];
-    for (const cat of plan.order) {
+    // What each card on the screen adds (its effects, flights, idea): two cards for one idea never share a screen.
+    const ideas = new Set<string>();
+    const order = [...plan.order];
+    let oddDone = !plan.oddOne;
+    for (let i = 0; i < order.length; i++) {
+      const cat = order[i]!;
       if (out.length >= want) break;
+      const n = cat === 'held' ? plan.heldCards : 1;
+      let got = 0;
       let tries = 0;
       for (const c of plan.candidates[cat]) {
+        if (got >= n || out.length >= want) break;
         if (tries++ >= TRIES_PER_CATEGORY) break;
         const card = await this.planCard(c);
-        if (card) { out.push(card); break; }
+        if (!card) continue;
+        const its = cardIdeas(card);
+        if (its.some((x) => ideas.has(x))) continue;
+        for (const x of its) ideas.add(x);
+        out.push(card);
+        got++;
+      }
+      if (cat === 'shape' || cat === 'wild') {
+        if (got > 0) oddDone = true;
+        else if (!oddDone) {
+          // The screen's shape-or-wild card: the other kind comes next.
+          const other = cat === 'shape' ? 'wild' : 'shape';
+          const at = order.indexOf(other, i + 1);
+          if (at > i + 1) { order.splice(at, 1); order.splice(i + 1, 0, other); }
+        }
       }
     }
     return out;
@@ -830,7 +933,7 @@ export class Run {
       else if (h.extra !== undefined) tries.push({ gun: (r) => ({ ...r, emitter: { ...r.emitter, [h.extra!]: h.extra === 'hands' ? 2 : 1 } }) });
       else tries.push({ edit: h.text }, { edit: `it also ${h.text}` });
       for (const t of tries) {
-        const card = await this.planChange({ id: `held-${c.index}`, title: h.say, rule: h.text, say: (x) => heldSay(h, x), cat: 'held', ...t }, false);
+        const card = await this.planChange({ id: heldId(h), title: h.say, rule: h.text, say: (x) => heldSay(h, x), cat: 'held', ...t }, false);
         if (card) return { ...card, held: c.index };
       }
       return null;
@@ -857,10 +960,27 @@ export class Run {
       result = plainResult(typed, [{ text: o.title, start: 0, end: o.title.length, status: 'applied', became: o.title }]);
     } else return null;
     if (sameGun(result.recipe, this.typed)) return null;
+    // A card's name keeps what was picked before (keptName); a typed edit (applyEdit) reads as the range reads it.
+    const named = o.id === 'typed' ? result.recipe.look.name : keptName(this.typed.look.name, result.recipe.look.name, o.cat === 'shape');
+    // A kept word that names a thing ("Bowling") would draw that thing: a shape card draws its own shape.
+    const drawsAs = (name: string) => gunFamily({ ...result.recipe.look, name }, result.recipe.emitter, result.recipe);
+    if (named !== result.recipe.look.name && (o.cat !== 'shape' || drawsAs(named) === drawsAs(result.recipe.look.name))) result = { ...result, recipe: normalize({ ...result.recipe, look: { ...result.recipe.look, name: named } }) };
     const edits = this.edits + 1;
     const first = this.armAt(result.recipe, edits, this.pins);
-    const pins = pinsAfter(this.pins, before, first, result.asked ?? []);
+    let pins = pinsAfter(this.pins, before, first, result.asked ?? []);
     let boost = this.boost;
+    // A card is about what it names: the gun's other numbers (fire rate, magazine, reload) stay where they were and
+    // its share of the new budget goes to damage. HARDER HITS hits harder at the same fire rate.
+    if (!trade && o.cat !== 'shape' && sameFrame(before, first)) {
+      const about = aboutOf(o, result.asked ?? []);
+      const b = normalize(before).emitter;
+      const keep: Pins = { ...pins };
+      if (!about.has('rate') && (keep.rate === undefined || o.id === 'damage')) keep.rate = b.rate;
+      if (!about.has('mag') && keep.magazine === undefined) keep.magazine = b.magazine;
+      if (!about.has('reload') && keep.reloadS === undefined) keep.reloadS = b.reloadS;
+      pins = keep;
+      if (o.id === 'damage') boost = { ...boost, damage: Math.min(EDIT_BOOST_MAX, boost.damage * HARDER_HITS_MUL) };
+    }
     let armed = this.armAt(result.recipe, edits, pins, boost);
     // A change never makes the gun feel weaker: what it added is not paid for out of the shot's punch or the
     // effects it had (editBoost, effectBoost), and the hard floor keeps dps, burst and every kept effect.
@@ -874,9 +994,16 @@ export class Run {
     }
     if (!trade) {
       const typedNow = result.recipe;
-      ({ boost, recipe: armed } = floorBoost(before, boost, (b) => this.armAt(typedNow, edits, pins, b)));
+      // The card's budget is felt: dps grows with it even when the shot's damage is at its limit (then the rate gives).
+      const growth = o.cat === 'more' || o.cat === 'held' ? 1 + (tuningMul(edits) / tuningMul(edits - 1) - 1) * 0.8 : 1;
+      ({ boost, recipe: armed } = floorBoost(before, boost, (b) => this.armAt(typedNow, edits, pins, b), growth));
     }
-    const diff = withDps(normalize(before), normalize(armed), [...statDiff(before, armed), ...lostFlights(normalize(before), normalize(armed))]);
+    let diff = withDps(normalize(before), normalize(armed), [...statDiff(before, armed), ...lostFlights(normalize(before), normalize(armed))]);
+    // The rows say what the card is about (and the damage it gained), never a stat that only moved with the budget.
+    if (!trade && o.cat !== 'shape' && o.cat !== 'held') {
+      const about = aboutOf(o, result.asked ?? []);
+      diff = diff.filter((d) => d.label === 'damage' || d.label === 'dps' || about.has(d.label) || d.to === 'new' || d.to === 'gone');
+    }
     // "+ BURN" rows say again what the card's line says: the card keeps the numbers that moved.
     const all = changeRows(diff, 5).filter((r) => !/^\+ /.test(r.text));
     const rows = kept(all).slice(0, 4);
@@ -1150,7 +1277,7 @@ export class Run {
     if (left <= 0 || !this.setup) return;
     this.loops++;
     const rng = subRng(this.progress.seed, 'endless', this.progress.act, this.state.step, this.loops);
-    const plan = composeRoom(rng, { act: this.progress.act, step: this.state.step, node: 'challenge', threatMul: this.mods.threatMul * 0.6 });
+    const plan = composeRoom(rng, { act: this.progress.act, step: this.state.step, node: 'challenge', threatMul: this.mods.threatMul * (this.progress.act === 1 ? ACT1_LOOP_THREAT : 0.6) });
     const at = this.fightClock() + 2;
     let budget = left;
     for (const r of plan.rows) {
@@ -1197,9 +1324,9 @@ export class Run {
     return n;
   }
 
-  /** Wave entries due so far and in all (the HUD's wave counter). */
+  /** Waves (entries arriving together) due so far and in all (the HUD's wave counter; the map card counts the same). */
   waveProgress(): { due: number; of: number } {
-    return { due: this.nextWave, of: this.waves.length };
+    return { due: waveGroups(this.waves.slice(0, this.nextWave)), of: waveGroups(this.waves) };
   }
 
   /** The current room's waves (a copy), for checks. */
@@ -1271,6 +1398,14 @@ export class Run {
     w.tune.approachS = act.approachS;
     w.tune.approachMul = act.approachMul;
     w.tune.volleyGapS = act.volleyGapS;
+    w.tune.enemySpeedMul *= act.enemySpeedMul;
+    w.tune.bossRestS = act.bossRestS;
+    w.tune.bossCalmS = act.bossCalmS;
+    if (this.setup && this.setup.node !== 'boss' && isEased(this.progress.act, this.state.step)) {
+      w.tune.attackTokens = 1;
+      w.tune.enemySpeedMul *= EASE_SPEED_MUL;
+      w.tune.approachS = Math.max(w.tune.approachS, EASE_APPROACH_S);
+    }
     if (this.state.modifiers.includes('overcharged')) w.tune.dropChanceMul *= ARENA_TUNE.overchargedDropMul;
     w.tune.summonBudget = budget;
     // The act's boss runs from its spec (sim/bosses.ts): every attack telegraphed.
@@ -1456,6 +1591,17 @@ export class Run {
     if (notify) this.deps.on?.onRoom?.(this.sim, this.layout);
   }
 
+  /** Where a boss arena's free health waits: a clear spot about BOSS_PIP_M to the side of the player's start. */
+  private bossPipSpot(): Vec3 {
+    const st = this.layout.playerStart;
+    for (const a of [Math.PI / 2, -Math.PI / 2, Math.PI, 0, Math.PI / 4, -Math.PI / 4]) {
+      const x = st[0] + Math.cos(a) * BOSS_PIP_M, z = st[2] + Math.sin(a) * BOSS_PIP_M;
+      const blocked = this.layout.solids.some((b) => x > b.min[0] - 0.8 && x < b.max[0] + 0.8 && z > b.min[2] - 0.8 && z < b.max[2] + 0.8);
+      if (!blocked && x > ARENA_BOUNDS.min[0] + 2 && x < ARENA_BOUNDS.max[0] - 2 && z > ARENA_BOUNDS.min[2] + 2 && z < ARENA_BOUNDS.max[2] - 2) return [x, 0.5, z];
+    }
+    return [st[0], 0.5, st[2]];
+  }
+
   private startFight(): void {
     const setup = this.setup;
     const rows: WaveEntry[] = (setup?.plan.rows ?? []).map((r) => ({
@@ -1481,6 +1627,8 @@ export class Run {
       addDrop(worldOf(this.sim), k, [at[0] + Math.cos(a) * BANKED_RING_M, 0.5, at[2] + Math.sin(a) * BANKED_RING_M], true);
     });
     perks.banked = [];
+    // A boss arena holds one free health pickup, to the side of the start.
+    if (setup?.boss) addDrop(worldOf(this.sim), 'pip', this.bossPipSpot(), true);
     // Start shield charges (RunMods.startShield): each absorbs one hit.
     buffsOf(this.sim).armor += Math.max(0, Math.round(this.mods.startShield));
     if (setup?.objective) {

@@ -91,6 +91,8 @@ export function boundsFor(typed: Recipe): Partial<Record<'magazine' | 'reloadS' 
     // A drawback typed on top (a tiny magazine, a slow reload) still widens the range: it is paid back in damage.
     if (out.magazine && e.magazine < out.magazine[0]) out.magazine = [e.magazine, out.magazine[1]];
     if (out.reloadS && e.reloadS > out.reloadS[1]) out.reloadS = [out.reloadS[0], e.reloadS];
+    // So does a barrel added on top (+1 BARREL on a revolver fires two).
+    if (out.count && (typed.look.barrels ?? 1) > 1 && e.count > out.count[1]) out.count = [out.count[0], e.count];
   }
   if (e.kind === 'charge') out.chargeS = [LIMITS.chargeS[0], Math.max(CHARGE_AUTO_S, e.chargeS)];
   return out;

@@ -108,6 +108,11 @@ export function gunViewScale(scale: number | undefined): number {
 const ARM_PAINT: Record<PartSpec['paint'], number> = {
   dark: 0x1c1f24, secondary: 0x4a5462, primary: 0x323944, glow: 0x55606e, metal: 0x6a717c, white: 0xf2efe4,
   main: 0x323944, accent: 0x4a5462, detail: 0x6a717c, black: 0x111114, bread: 0xd8a050,
+  'fx-fire': 0x55606e, 'fx-frost': 0x55606e, 'fx-toxic': 0x55606e, 'fx-shock': 0x55606e, 'fx-blast': 0x55606e, 'fx-arcane': 0x55606e,
+};
+/** The element cells' colours (gunparts.ts modParts). */
+const FX_COLOR: Readonly<Record<string, number>> = {
+  'fx-fire': 0xff6a1e, 'fx-frost': 0x6ad8ff, 'fx-toxic': 0x7cff4a, 'fx-shock': 0xffe84a, 'fx-blast': 0xff3a3a, 'fx-arcane': 0xc46aff,
 };
 /** How each finish takes light: roughness, metalness, and an emissive share of the colour. */
 const FINISH_MAT: Record<Finish, { rough: number; metal: number; glow: number }> = {
@@ -545,6 +550,8 @@ export class GunView implements GunDrawer {
         case 'white': return new THREE.MeshStandardMaterial({ color: 0xf4f1e6, emissive: 0x2a2822, flatShading: true, roughness: 0.3, metalness: 0 });
         case 'black': return new THREE.MeshStandardMaterial({ color: 0x141418, flatShading: true, roughness: 0.4, metalness: 0.1 });
         case 'bread': return new THREE.MeshStandardMaterial({ color: 0xd8a050, emissive: 0x3a2008, flatShading: true, roughness: 0.95, metalness: 0 });
+        case 'fx-fire': case 'fx-frost': case 'fx-toxic': case 'fx-shock': case 'fx-blast': case 'fx-arcane':
+          return new THREE.MeshStandardMaterial({ color: FX_COLOR[paint], emissive: FX_COLOR[paint], emissiveIntensity: 1.1, flatShading: true, roughness: 0.4 });
         case 'main': case 'accent': case 'detail': {
           const c = tc[paint === 'main' ? 0 : paint === 'accent' ? 1 : 2]!;
           return new THREE.MeshStandardMaterial({

@@ -20,7 +20,9 @@ export type PartPaint = 'primary' | 'secondary' | 'glow' | 'dark' | 'metal' | 'w
   /** The payload's own colours (guntheme.ts): main, accent, detail, as they are (not toned to gunmetal); black for pupils and stripes. */
   | 'main' | 'accent' | 'detail' | 'black'
   /** Toasted bread (a toaster's slices). */
-  | 'bread';
+  | 'bread'
+  /** A change's element, glowing in its own colour (modParts: a fire, frost, toxic, shock, blast or arcane cell). */
+  | 'fx-fire' | 'fx-frost' | 'fx-toxic' | 'fx-shock' | 'fx-blast' | 'fx-arcane';
 /**
  * What a part does in the animations: `mag` drops out and back in on reload;
  * `slide` snaps back on each shot; `snap` jumps up and forward on each shot (a jaw biting);
@@ -620,6 +622,58 @@ export function barrelGridAt(n: number, x: number, y: number, gap: number): [num
   return out.map(([px, py]) => [px - best[0] + x, py - best[1] + y]);
 }
 
+/** The colour family each effect's cell glows in (modParts). */
+export const FX_PAINT: Readonly<Partial<Record<string, PartPaint>>> = {
+  burn: 'fx-fire', zone: 'fx-fire', rateBoost: 'fx-fire',
+  freeze: 'fx-frost', freezeTime: 'fx-frost', slowEnemies: 'fx-frost', glue: 'fx-frost', slowTime: 'fx-frost',
+  poison: 'fx-toxic', gasCloud: 'fx-toxic', leech: 'fx-toxic', heal: 'fx-toxic',
+  shock: 'fx-shock', ricochet: 'fx-shock', mark: 'fx-shock', blind: 'fx-shock',
+  explode: 'fx-blast', corpseExplode: 'fx-blast', split: 'fx-blast', spawn: 'fx-blast', slam: 'fx-blast', push: 'fx-blast', damageBoost: 'fx-blast',
+};
+/** The most element cells and flight fins a gun shows (the newest, so a change past them still shows). */
+export const MOD_CELLS_MAX = 5;
+export const MOD_FINS_MAX = 3;
+
+/**
+ * What the run's changes did to the gun, so it visibly grows over a run: one glowing cell on its left side (the side in view) per
+ * effect it carries (in the effect's colour), one fin on top per way its shots fly (homing a dish, bounce a coil,
+ * pierce a spike at the muzzle, the rest a swept fin). Built from the gun's existing parts' extent.
+ */
+export function modParts(parts: readonly PartSpec[], muzzle: readonly [number, number, number], recipe: Partial<Pick<Recipe, 'rules' | 'projectile'>>): PartSpec[] {
+  if (parts.length === 0) return [];
+  let x0 = Infinity, top = -Infinity, bot = Infinity, z0 = Infinity, z1 = -Infinity;
+  for (const p of parts) {
+    x0 = Math.min(x0, p.pos[0]); top = Math.max(top, p.pos[1]); bot = Math.min(bot, p.pos[1]);
+    z0 = Math.min(z0, p.pos[2]); z1 = Math.max(z1, p.pos[2]);
+  }
+  const len = Math.max(0.08, z1 - z0);
+  const mid = (top + bot) / 2;
+  const out: PartSpec[] = [];
+  const kinds = [...new Set((recipe.rules ?? []).map((r) => r.effect.kind as string))];
+  kinds.slice(-MOD_CELLS_MAX).forEach((k, i) => {
+    const z = z0 + len * (0.35 + 0.14 * i);
+    const paint = FX_PAINT[k] ?? 'fx-arcane';
+    // On the gun's left side: the side the player sees (the gun is held on the right).
+    out.push(part('cyl', [0.014, 0.04, 0.014], [x0 - 0.02, mid, z], paint, [HALF_PI, 0, 0]));
+    out.push(part('box', [0.012, 0.016, 0.014], [x0 - 0.008, mid, z], 'dark'));
+  });
+  const flights = (recipe.projectile?.flight ?? []).filter((f) => f !== 'straight');
+  flights.slice(-MOD_FINS_MAX).forEach((f, i) => {
+    const z = z0 + len * (0.25 + 0.2 * i);
+    if (f === 'homing') {
+      out.push(part('box', [0.004, 0.022, 0.004], [0, top + 0.012, z], 'metal'));
+      out.push(part('ring', [0.012, 0.012, 0.012], [0, top + 0.03, z], 'glow', [HALF_PI * 0.6, 0, 0], 2));
+    } else if (f === 'bouncing') {
+      out.push(coil(0.012, [0, top + 0.012, z], 'glow'), coil(0.012, [0, top + 0.022, z], 'glow'));
+    } else if (f === 'piercing') {
+      out.push(part('cone', [0.006, 0.03, 0.006], [muzzle[0], muzzle[1] + 0.022, muzzle[2] + 0.01], 'glow', [-HALF_PI, 0, 0]));
+    } else {
+      out.push(part('box', [0.004, 0.02, 0.035], [0, top + 0.01, z], 'glow', [0.35, 0, 0]));
+    }
+  });
+  return out;
+}
+
 /** The rear twin (emitter.rear): a short reversed barrel under the gun with a glowing ring, pointing back past the hand. */
 function rearParts(e: Emitter, bottom: number): PartSpec[] {
   if (!(e.rear && e.rear > 0)) return [];
@@ -635,7 +689,7 @@ function rearParts(e: Emitter, bottom: number): PartSpec[] {
  * known: an exploding shot makes a launcher): built by its family (gunfamily.ts).
  * Always at least four parts.
  */
-export function gunLayout(look: Look, emitter: Emitter, recipe?: Pick<Recipe, 'rules'>, family: GunFamily = gunFamily(look, emitter, recipe)): GunLayout {
+export function gunLayout(look: Look, emitter: Emitter, recipe?: Pick<Recipe, 'rules'> & Partial<Pick<Recipe, 'projectile'>>, family: GunFamily = gunFamily(look, emitter, recipe)): GunLayout {
   const def = familyDef(family);
   const base = def.layout(emitter, look);
   const melee = family === 'thrown' || family === 'blade' || family === 'hammer' || family === 'saw' || family === 'fist';
@@ -650,6 +704,8 @@ export function gunLayout(look: Look, emitter: Emitter, recipe?: Pick<Recipe, 'r
     base.parts.push(...scopeParts(scoped, scoped === emitter ? top : Math.min(top, 0.05), base.muzzle[2]), ...rearParts(emitter, Math.max(bottom, -0.06)));
     base.parts.push(...attachParts(look, emitter, base, def));
   }
+  // What the run's changes added (a blade or a bow wears them too; a body does not).
+  if (recipe && !def.hold.gripHidden) base.parts.push(...modParts(base.parts, base.muzzle, recipe));
   return base;
 }
 
