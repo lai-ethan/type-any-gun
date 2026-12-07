@@ -31,7 +31,9 @@ describe('boss arenas', () => {
 
   it('the Warden fights among pillars, the Lamplighter among braziers, the Foundry Mind behind lava', () => {
     const col = layoutNamed('warden-coliseum')!;
-    expect(col.solids.filter((b) => b.max[1] >= 5 && b.max[0] - b.min[0] <= 3).length).toBeGreaterThanOrEqual(8);
+    // Six tall pillars and two low ones between the gate and the Warden (so it is in view as the fight starts).
+    expect(col.solids.filter((b) => b.max[1] >= 5 && b.max[0] - b.min[0] <= 3).length).toBeGreaterThanOrEqual(6);
+    expect(col.solids.filter((b) => b.max[1] < 2.5 && b.max[1] > 1 && b.max[0] - b.min[0] <= 2.1 && b.max[2] - b.min[2] <= 2.1).length).toBeGreaterThanOrEqual(2);
     const bas = layoutNamed('lamplighter-bastion')!;
     expect((bas.dress ?? []).filter((d) => d.kind === 'brazier').length).toBe(4);
     expect((bas.dress ?? []).filter((d) => d.kind === 'lamppost').length).toBeGreaterThanOrEqual(4);

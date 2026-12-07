@@ -334,6 +334,8 @@ export const LAYOUTS: readonly Layout[] = [
 
 // ---------------------------------------------------------------- boss arenas
 
+/** The Warden's two front pillars (between the player's start and the boss): low cover, not a wall in the way. */
+export const WARDEN_LOW_PILLAR_M = 1.8;
 /** Points round a circle of radius r (n of them, starting at angle a0). */
 const around = (n: number, r: number, a0 = 0): [number, number][] =>
   Array.from({ length: n }, (_, i) => { const a = a0 + (i / n) * Math.PI * 2; return [Math.round(Math.cos(a) * r * 100) / 100, Math.round(Math.sin(a) * r * 100) / 100]; });
@@ -351,8 +353,9 @@ const around = (n: number, r: number, a0 = 0): [number, number][] =>
  */
 export const BOSS_ARENAS: readonly Layout[] = [
   layout('warden-coliseum', [
-    // Eight pillars round the sand (6 m, 2 m square).
-    ...around(8, 13, Math.PI / 8).map(([x, z]) => block(x, z, 2, 2, 6)),
+    // Eight pillars round the sand (6 m, 2 m square); the two between the gate and the Warden are low (1.8 m) so
+    // the boss is in plain view as the fight starts.
+    ...around(8, 13, Math.PI / 8).map(([x, z]) => block(x, z, 2, 2, z > 8 ? WARDEN_LOW_PILLAR_M : 6)),
     // Stands: two tiers along each wall, gaps at the middles for the gates.
     ...spin4([box(-25, 25.5, -6, 30, STEP_H), box(-25, 27.6, -6, 30, 2 * STEP_H), box(6, 25.5, 25, 30, STEP_H), box(6, 27.6, 25, 30, 2 * STEP_H)]),
     // The royal box over the north gate: a 2.1 m balcony with steps either side.
@@ -361,7 +364,7 @@ export const BOSS_ARENAS: readonly Layout[] = [
     bossSpawn: [0, 0, -6],
     landmark: { kind: 'gate', at: [0, -28.25], size: [8, 3.5], h: 3 * STEP_H },
     dress: [
-      ...around(8, 13, Math.PI / 8).map(([x, z]): Dress => ({ kind: 'banner', at: [x, z], y: 6 })),
+      ...around(8, 13, Math.PI / 8).filter(([, z]) => z <= 8).map(([x, z]): Dress => ({ kind: 'banner', at: [x, z], y: 6 })),
       ...[-18, -12, 12, 18].flatMap((x): Dress[] => [{ kind: 'seat', at: [x, 27.5] }, { kind: 'seat', at: [x, -27.5] }]),
     ],
   }),
