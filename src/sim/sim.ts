@@ -110,9 +110,9 @@ export const MELEE_PARRY_DEG = 70;
 export const SWING_GUARD_S = 0.5;
 
 /** A bow (Recipe.cls 'bow') let go before full draw looses an arrow this strong at no draw (full at full draw). */
-export const BOW_TAP_MUL = 0.4;
+export const BOW_TAP_MUL = 0.25;
 /** The least draw, seconds, that looses a tap arrow. */
-export const BOW_TAP_MIN_S = 0.12;
+export const BOW_TAP_MIN_S = 0.3;
 
 /** Downward acceleration of a shot of this recipe, m/s². */
 export function shotGravity(r: Recipe): number {
@@ -649,7 +649,7 @@ export class Sim {
         if (this.chargeLeft <= EPS && ready && e.chargeS <= CHARGE_AUTO_S + EPS) {
           this.charging = false;
           this.chargeLeft = e.chargeS;
-          this.drawPull(bow ? 'full' : null, events);
+          this.pull(events);
           fired = true;
         }
       } else if (!down && this.charging) {
@@ -657,11 +657,11 @@ export class Sim {
         const drawn = e.chargeS - this.chargeLeft;
         this.charging = false;
         this.chargeLeft = e.chargeS;
-        if (full && ready) { this.drawPull(bow ? 'full' : null, events); fired = true; }
+        if (full && ready) { this.pull(events); fired = true; }
         else if (bow && ready && drawn >= BOW_TAP_MIN_S - EPS) {
           // A bow let go early looses a lighter arrow (a quick tap for small things): its strength grows with the draw.
           this.drawMul = BOW_TAP_MUL + (1 - BOW_TAP_MUL) * Math.min(1, drawn / Math.max(EPS, e.chargeS));
-          this.drawPull('tap', events);
+          this.tapPull(events);
           fired = true;
         }
       }
@@ -693,14 +693,12 @@ export class Sim {
     return false;
   }
 
-  /** A bow's draw as the arrows leave: a full draw pierces, a tap is lighter (drawMul); 1 and no pierce otherwise. */
+  /** A bow's tap as its arrows leave: the share of full damage they carry (1 otherwise). */
   private drawMul = 1;
-  private fullDraw = false;
 
-  /** A charge gun's pull: a bow's full draw pierces (BOW_FULL_PIERCES), a tap carries drawMul. */
-  private drawPull(draw: 'full' | 'tap' | null, events: SimEvent[]): void {
-    this.fullDraw = draw === 'full';
-    try { this.pull(events); } finally { this.fullDraw = false; this.drawMul = 1; }
+  /** A bow's early release: one pull whose arrows carry drawMul. */
+  private tapPull(events: SimEvent[]): void {
+    try { this.pull(events); } finally { this.drawMul = 1; }
   }
 
   /** One trigger pull: spends a round, fires (or starts a burst), owes self-damage, reloads when empty. */
@@ -794,8 +792,8 @@ export class Sim {
       } else this.spreadDir(aim, spread, this.dir);
       const shot = this.spawnShot(r, muzzle, this.dir, 1, false, events, i, n);
       shot.damage *= hurt * this.drawMul;
-      // A bow's full draw and a sniper's round go through: one heavy shot clears a line.
-      if (this.fullDraw || r.cls === 'sniper') shot.flightFlags |= FLIGHT_PIERCING;
+      // A sniper's round goes through: one heavy shot clears a line.
+      if (r.cls === 'sniper') shot.flightFlags |= FLIGHT_PIERCING;
       if (e.trap) layTrap(this, shot, i, n, events);
       if (fast !== 1) { shot.vel[0] *= fast; shot.vel[1] *= fast; shot.vel[2] *= fast; }
       lead ??= shot;

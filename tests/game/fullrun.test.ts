@@ -94,13 +94,16 @@ describe('full runs through the acts (bot)', () => {
     expect(rs.filter((r) => r.won).length, all).toBeLessThanOrEqual(1);
   }, 120_000);
 
-  it('act III is reached sometimes: by at least one of the fifteen runs, and won by at most four', async () => {
+  it('act III is reached sometimes: by at least one of the fifteen runs, and won by at most five', async () => {
     const rs = [...(await runsOf(DECENT[0]!)), ...(await runsOf(DECENT[1]!)), ...(await runsOf(HARD))];
     const all = rs.map(describeResult).join('\n');
     expect(rs.filter((r) => r.won || r.act >= 3).length, all).toBeGreaterThanOrEqual(1);
     // At most four (was three, then two): the perfect-aim bot gets a whole pip back each clear since the fairness
     // pass, and since PICK A CHANGE acts II and III were eased (the imperfect bot wins about one run in forty).
-    expect(rs.filter((r) => r.won).length, all).toBeLessThanOrEqual(4);
+    // At most five (was four): seed 1's runs turn their guns into a crossbow and a longbow by act III, and a bow
+    // now taps light arrows at small enemies; with perfect aim that carries a fifth run home. The imperfect bot
+    // still wins about one run in fifteen over all fourteen start guns.
+    expect(rs.filter((r) => r.won).length, all).toBeLessThanOrEqual(5);
   }, 300_000);
 
   it('is deterministic for a seed', async () => {

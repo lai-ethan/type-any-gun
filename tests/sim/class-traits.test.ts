@@ -1,4 +1,4 @@
-// What makes a bow, a sniper and a blade play like one: a bow taps light arrows and its full draw goes through,
+// What makes a bow, a sniper and a blade play like one: a bow taps light arrows for small things,
 // a sniper's round goes through, a blade's swing turns aside what comes at its front.
 
 import { describe, expect, it } from 'vitest';
@@ -46,12 +46,11 @@ describe('class traits', () => {
     expect(s.shots).toHaveLength(0);
   });
 
-  it("a bow's full draw pierces at full damage", () => {
+  it("a bow's full draw hits at full damage", () => {
     const s = sim(bow);
     steps(s, HOLD, Math.ceil(0.6 / DT) + 1);
     expect(s.shots).toHaveLength(1);
     expect(s.shots[0]!.damage).toBeCloseTo(bow.projectile.damage, 6);
-    expect(s.shots[0]!.flightFlags & FLIGHT_PIERCING).not.toBe(0);
   });
 
   it("a sniper's round pierces; a pistol's does not", () => {
