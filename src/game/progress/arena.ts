@@ -15,7 +15,7 @@ export type ArenaModifier =
 
 export interface ArenaModifierSpec {
   id: ArenaModifier;
-  /** HUD name (upper case) and one line. */
+  /** HUD name and one line of what it does (and how to deal with it), both upper case. */
   label: string;
   blurb: string;
   /** The first act it rolls in. */
@@ -30,19 +30,19 @@ const m = (id: ArenaModifier, label: string, blurb: string, minAct: ActNumber, w
   ({ id, label, blurb, minAct, weight, leans });
 
 export const ARENA_MODIFIERS: Readonly<Record<ArenaModifier, ArenaModifierSpec>> = {
-  darkness: m('darkness', 'BLACKOUT', 'Lights out', 1, 8, 'harder'),
-  double: m('double', 'DOUBLE TROUBLE', '2× enemies', 2, 6, 'harder'),
-  explosive: m('explosive', 'VOLATILE', 'Enemies explode on death', 1, 8, 'mixed'),
-  swift: m('swift', 'OVERCLOCKED', 'Enemies move faster', 1, 8, 'harder'),
-  elites: m('elites', 'ELITE SQUAD', 'More elites', 2, 6, 'harder'),
-  barrels: m('barrels', 'POWDER KEG', 'Explosive barrels', 1, 9, 'mixed'),
-  overcharged: m('overcharged', 'OVERCHARGED', '2× pickups', 1, 8, 'easier'),
-  salvage: m('salvage', 'SALVAGE RUSH', '2× scrap', 1, 8, 'easier'),
-  plated: m('plated', 'PLATED', 'Enemies +30% health', 1, 7, 'harder'),
-  swarm: m('swarm', 'SWARM SURGE', '+1 swarm each wave', 1, 7, 'harder'),
-  spring: m('spring', 'MENDING SPRING', 'Stand in the spring to heal', 1, 7, 'easier'),
-  lavaTide: m('lavaTide', 'LAVA TIDE', 'Lava rises', 2, 6, 'harder'),
-  warded: m('warded', 'WARDED', 'Enemies block 1 hit', 2, 6, 'harder'),
+  darkness: m('darkness', 'BLACKOUT', 'LIGHTS OUT · ENEMIES HARD TO SEE', 1, 8, 'harder'),
+  double: m('double', 'DOUBLE TROUBLE', '2× ENEMIES · KEEP MOVING', 2, 6, 'harder'),
+  explosive: m('explosive', 'VOLATILE', 'ENEMIES BLOW UP · KILL THEM AT RANGE', 1, 8, 'mixed'),
+  swift: m('swift', 'OVERCLOCKED', 'ENEMIES 25% FASTER · BACK UP', 1, 8, 'harder'),
+  elites: m('elites', 'ELITE SQUAD', 'MORE ELITE ENEMIES', 2, 6, 'harder'),
+  barrels: m('barrels', 'POWDER KEG', 'BARRELS EXPLODE · SHOOT THEM NEAR ENEMIES', 1, 9, 'mixed'),
+  overcharged: m('overcharged', 'OVERCHARGED', '2× PICKUPS', 1, 8, 'easier'),
+  salvage: m('salvage', 'SALVAGE RUSH', '2× SCRAP', 1, 8, 'easier'),
+  plated: m('plated', 'PLATED', 'ENEMIES +30% HEALTH', 1, 7, 'harder'),
+  swarm: m('swarm', 'SWARM SURGE', '+1 SWARM EACH WAVE', 1, 7, 'harder'),
+  spring: m('spring', 'MENDING SPRING', 'STAND IN THE SPRING TO HEAL', 1, 7, 'easier'),
+  lavaTide: m('lavaTide', 'LAVA TIDE', 'LAVA CREEPS IN FROM THE WALLS · STAY CENTRE', 2, 6, 'harder'),
+  warded: m('warded', 'WARDED', 'ENEMIES BLOCK 1 HIT EACH', 2, 6, 'harder'),
 };
 export const ARENA_MODIFIER_IDS = Object.keys(ARENA_MODIFIERS) as ArenaModifier[];
 

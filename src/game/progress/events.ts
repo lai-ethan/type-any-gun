@@ -6,7 +6,7 @@
 // Pure data.
 
 import type { ActNumber } from './acts';
-import type { CurseId } from './curses';
+import { CURSES, type CurseId } from './curses';
 import type { Rarity } from './perks';
 import { hashSeed, makeRng } from './rng';
 
@@ -107,4 +107,38 @@ export function optionBlocked(o: EventOption, act: ActNumber, held: { pips: numb
 /** The option's label with the act's scrap numbers ("Pay 46 scrap …" in act II). */
 export function optionLabel(o: EventOption, act: ActNumber): string {
   return act === 1 ? o.label : o.label.replace(/(\d+) scrap/g, (_, n: string) => `${eventScrap(Number(n), act)} scrap`);
+}
+
+/** What taking an option gives and what it takes, in terse caps (the event screen's two lines). */
+export interface OptionTerms { gets: string[]; costs: string[] }
+
+const DRAFT_SAY: Record<Rarity, string> = { common: 'A PERK', rare: 'RARE+ PERK', epic: 'EPIC+ PERK', legendary: 'LEGENDARY PERK' };
+
+/**
+ * Option `o`'s trade spelled out from its data (never its label): every gain, every cost, a curse by its
+ * name, what it does and for how many fights. A bet names its stake from `scrapHeld`. Leaving gets nothing.
+ */
+export function optionTerms(o: EventOption, act: ActNumber, scrapHeld = 0): OptionTerms {
+  const g = o.gain, c = o.cost;
+  const gets: string[] = [], costs: string[] = [];
+  if (g.gamble) {
+    const stake = Math.floor(scrapHeld * g.gamble.share);
+    const pct = Math.round(g.gamble.chance * 100);
+    gets.push(`${pct}%: +${stake} SCRAP`);
+    costs.push(`${100 - pct}%: −${stake} SCRAP`);
+  }
+  if (g.draft) gets.push(DRAFT_SAY[g.draft]);
+  if (g.scrap) gets.push(`+${eventScrap(g.scrap, act)} SCRAP`);
+  if (g.heal) gets.push(`+${g.heal} HEALTH`);
+  if (g.healFull) gets.push('FULL HEALTH');
+  if (g.maxPip) gets.push(`+${g.maxPip} MAX HEALTH`);
+  if (g.extraPicks) gets.push(`+${g.extraPicks} PICK${g.extraPicks === 1 ? '' : 'S'}`);
+  if (g.rerolls) gets.push(`+${g.rerolls} REROLL${g.rerolls === 1 ? '' : 'S'}`);
+  if (c.pips) costs.push(`−${c.pips} HEALTH`);
+  if (c.scrap) costs.push(`−${eventScrap(c.scrap, act)} SCRAP`);
+  if (c.curse) {
+    const k = CURSES[c.curse.id];
+    costs.push(`${k.name.toUpperCase()}: ${k.blurb} · ${c.curse.rooms} FIGHT${c.curse.rooms === 1 ? '' : 'S'}`);
+  }
+  return { gets, costs };
 }

@@ -659,13 +659,13 @@ export function plainWords(text: string): string {
 
 /**
  * What the run shows beyond the basics (health, ammo, enemies left, the gun). On a first run (no run finished yet)
- * all of it waits: the score, the combo chain and its callouts, the score popping out of kills, and the room
- * twists printed on the map cards (the room still announces its own when the fight starts).
+ * all of it waits: the score, the combo chain and its callouts, the score popping out of kills. A room's twists are
+ * never held back: what can hurt you is on its map card from the first run.
  */
-export interface Extras { score: boolean; combo: boolean; scorePops: boolean; comboCallouts: boolean; mapTwists: boolean }
+export interface Extras { score: boolean; combo: boolean; scorePops: boolean; comboCallouts: boolean }
 export function extrasShown(firstRun: boolean): Extras {
   const on = !firstRun;
-  return { score: on, combo: on, scorePops: on, comboCallouts: on, mapTwists: on };
+  return { score: on, combo: on, scorePops: on, comboCallouts: on };
 }
 
 /** The first fight's controls card: shown this long (seconds of fighting), then it gets out of the way. */
@@ -746,8 +746,8 @@ export interface BannerItem { label: string; blurb: string; boss?: boolean }
 
 /** How long each banner card holds: the boss's intro longer, the rest shorter the more there are. */
 export function bannerHoldS(item: BannerItem, count: number): number {
-  if (item.boss) return 2.4;
-  return Math.max(1.1, 1.7 - 0.15 * Math.max(0, count - 1));
+  if (item.boss) return 2.8;
+  return Math.max(1.6, 2.5 - 0.3 * Math.max(0, count - 1));
 }
 
 /**

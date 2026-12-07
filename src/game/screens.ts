@@ -13,7 +13,7 @@
 // (main.ts) handler.
 
 import type { ChallengeView, DraftView, HangarView, MapNodeView, MapView, PerkCard, RestView, RunEndView, ShopItem, WorkshopView } from './screenmodel';
-import { CONTROLS, HOW_TO_PLAY, MAP_LEGEND, cacheReveal, countUp, depthText, perkCardMeta } from './screenmodel';
+import { CONTROLS, HOW_TO_PLAY, MAP_LEGEND, cacheReveal, countUp, depthText, perkCardMeta, runNews } from './screenmodel';
 import type { EventView } from './eventview';
 import type { BudgetPanel } from './hudmodel';
 import { budgetNodes } from './hud';
@@ -367,7 +367,9 @@ export class Screens {
     const row = el('div', 'scr-row big');
     v.options.forEach((o, i) => {
       const last = i === v.options.length - 1;
-      const b = this.button(o.label, () => choose(i), { key: String(i + 1), disabled: o.why, back: last });
+      // What it gives (the button's words), then what it takes, each cost on its own line in the cost colour.
+      const b = this.button(o.gets.length ? o.gets.join(' · ') : o.label.toUpperCase(), () => choose(i), { key: String(i + 1), disabled: o.why, back: last, cls: 'scr-trade' });
+      for (const c of o.costs) b.appendChild(el('div', 'scr-trade-cost', c));
       if (o.why) b.appendChild(el('span', 'scr-why', ` (${o.why})`));
       row.appendChild(b);
       if (last) this.keys.Escape = () => { this.sound.back(); choose(i); };
@@ -598,16 +600,19 @@ export class Screens {
     track.appendChild(fill);
     bar.appendChild(track);
     const next = el('div', 'scr-next', v.nextUnlock ? `Next · ${v.nextUnlock}` : '');
+    // The XP lines side by side (wrapping), so the unlocks below still fit a short window.
+    const xl = el('div', 'scr-xplines');
+    xp.appendChild(xl);
     if (v.reveal.length === 0) {
-      for (const l of v.xp.lines) xp.appendChild(el('div', 'scr-line', `${l.label} · +${l.xp}`));
-      if (v.xp.challengeXp) xp.appendChild(el('div', 'scr-line', `Achievements · +${v.xp.challengeXp}`));
+      for (const l of v.xp.lines) xl.appendChild(el('div', 'scr-line', `${l.label} · +${l.xp}`));
+      if (v.xp.challengeXp) xl.appendChild(el('div', 'scr-line', `Achievements · +${v.xp.challengeXp}`));
       fill.style.width = pctOf(v.level.into, v.level.need);
       xp.append(bar, next);
     } else {
       // The level-up reveal: each XP line appears and moves the bar; a level crossed fills it, pops the level and starts it again.
       const lines = v.reveal.map((st) => {
         const d = el('div', 'scr-line scr-reveal', `${st.label} · +${st.xp}`);
-        xp.appendChild(d);
+        xl.appendChild(d);
         return d;
       });
       xp.append(bar, next);
@@ -650,15 +655,18 @@ export class Screens {
       this.revealTimer = setTimeout(step, 350);
     }
     cols.appendChild(xp);
-    const news = el('div', 'scr-box');
-    const items: string[] = [];
-    for (const u of v.levelUps) items.push(`LEVEL ${u.level}${u.unlocks.length ? ` · ${u.unlocks.join(', ')}` : ''}`);
-    for (const c of v.challenges) items.push(`${c.name} · +${c.xp} XP${c.reward ? ` · ${c.reward}` : ''}`);
-    if (v.newTier) items.push(v.newTier);
-    if (v.dailyRank) items.push(v.dailyRank);
-    if (items.length) {
+    // What the run opened, kept to a few lines that fit: the levels crossed, the things unlocked as chips, the rest counted.
+    const nv = runNews(v);
+    if (nv.lines.length || nv.unlocks.length) {
+      const news = el('div', 'scr-box scr-news');
       news.appendChild(el('div', 'scr-box-title', 'Unlocked'));
-      for (const t of items) news.appendChild(el('div', 'scr-line hot', t));
+      for (const t of nv.lines) news.appendChild(el('div', 'scr-line hot', t));
+      if (nv.unlocks.length) {
+        const chips = el('div', 'scr-news-chips');
+        for (const u of nv.unlocks) chips.appendChild(el('span', 'scr-news-chip', u));
+        news.appendChild(chips);
+      }
+      if (nv.more > 0) news.appendChild(el('div', 'scr-line dim', `+${nv.more} MORE · IN THE HANGAR`));
       cols.appendChild(news);
     }
     panel.appendChild(cols);

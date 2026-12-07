@@ -163,7 +163,8 @@ export function objectiveLine(s: ObjectiveState, reward?: number | null): string
     case 'survive': return `SURVIVE ${left}s`;
     case 'noHit': return 'Untouched: do not get hit';
     case 'carrier': return `KILL THE CARRIER ${left}s`;
-    case 'holdPad': return `HOLD THE PAD ${Math.floor((100 * s.progress) / s.goal)}%${s.onPad ? '' : ' · GET ON IT'}`;
+    // Seconds still to stand on it (they drain back off it), and where to go when off it.
+    case 'holdPad': return s.onPad ? `HOLD THE PAD · ${left} S` : `STAND ON THE PAD · ${left} S LEFT`;
     case 'headhunter': return `WEAK-POINT KILLS ${s.progress}/${s.goal}`;
     case 'combo': return `COMBO ${s.progress}/${s.goal}`;
     case 'speedrun': return `CLEAR IN ${left}s`;

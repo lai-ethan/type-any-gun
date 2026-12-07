@@ -148,8 +148,8 @@ export interface ArenaHud {
   centreBusy(): boolean;
   /** A hit came from `angle` (radians, 0 ahead, π/2 right; hudmodel.hurtAngle). */
   hurt(angle: number): void;
-  /** Arrows for the first `n` of `points` (off-screen ones only); screen size in px. */
-  arrows(points: readonly ScreenPoint[], n: number, w: number, h: number, boss?: boolean): void;
+  /** Arrows for the first `n` of `points` (off-screen ones only); screen size in px. `pad`: the challenge pad's point, its own cyan arrow. */
+  arrows(points: readonly ScreenPoint[], n: number, w: number, h: number, boss?: boolean, pad?: ScreenPoint | null): void;
   /**
    * The room's banner cards (the boss's intro, its modifiers, elite mutators) one at a time, each for a moment
    * (hudmodel.BannerQueue), under the boss bar; the modifiers then stay as a small line in the top-left block.
@@ -369,6 +369,9 @@ export function createHud(root: HTMLElement): GameHud {
   const arrowLayer = div(root, 'hud-arrows');
   const arrowEls = Array.from({ length: ARROWS }, () => { const a = div(arrowLayer, 'hud-arrow'); a.hidden = true; return a; });
   const arrowShown = Array.from({ length: ARROWS }, () => ({ on: false, x: NaN, y: NaN, a: NaN }));
+  const padArrowEl = div(arrowLayer, 'hud-arrow pad');
+  padArrowEl.hidden = true;
+  const padArrowShown = { on: false, x: NaN, y: NaN, a: NaN };
   const toasts = div(root, 'hud-toasts');
   const mods = div(root, 'hud-mods');
   mods.hidden = true;
@@ -793,13 +796,14 @@ export function createHud(root: HTMLElement): GameHud {
       w.style.transform = `rotate(${angle.toFixed(3)}rad)`;
       w.animate([{ opacity: 1 }, { opacity: 1, offset: 0.3 }, { opacity: 0 }], { duration: 900, easing: 'ease-in' });
     },
-    arrows(points, n, w, h, boss = false) {
+    arrows(points, n, w, h, boss = false, pad = null) {
       // The first arrow is the boss's when there is one: bigger and brighter (index.html .hud-arrow.boss).
       arrowEls[0]!.classList.toggle('boss', boss);
-      for (let i = 0; i < ARROWS; i++) {
-        const el = arrowEls[i]!;
-        const s = arrowShown[i]!;
-        const p = i < n ? points[i] : undefined;
+      for (let i = 0; i <= ARROWS; i++) {
+        // The last element is the challenge pad's arrow (cyan), shown while the pad is off screen.
+        const el = i < ARROWS ? arrowEls[i]! : padArrowEl;
+        const s = i < ARROWS ? arrowShown[i]! : padArrowShown;
+        const p = i < ARROWS ? (i < n ? points[i] : undefined) : pad ?? undefined;
         const on = !!p && !p.onScreen;
         if (on !== s.on) { s.on = on; el.hidden = !on; }
         if (!on || !p) continue;
@@ -826,6 +830,7 @@ export function createHud(root: HTMLElement): GameHud {
       text(roomMods, '');
       roomMods.hidden = true;
       for (let i = 0; i < ARROWS; i++) { arrowEls[i]!.hidden = true; arrowShown[i]!.on = false; }
+      padArrowEl.hidden = true; padArrowShown.on = false;
       for (const w of wedges) w.getAnimations().forEach((a) => a.cancel());
     },
   };

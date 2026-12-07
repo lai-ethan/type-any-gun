@@ -695,7 +695,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
       case 'map': screens.map(mapView(p), {
         pick: (id) => { run.chooseNode(id); learn('nodeChosen'); after(); },
         boss: () => { run.enterBoss(); after(); },
-      }, hint('map'), !extras.mapTwists); return;
+      }, hint('map')); return;
       case 'workshop': {
         const v = workshopView(p);
         if (v) screens.workshop(v, {
@@ -837,8 +837,16 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
         screenPoint(arrowPts[n++]!, eyeAt, yaw, pitch, enemyPos, view.camera.fov, aspect);
       }
     }
-    hud.arena.arrows(arrowPts, n, window.innerWidth, window.innerHeight, boss !== undefined);
+    // A pad to hold, off the player's feet: its own arrow while it is off screen.
+    const ob = mode === 'run' && !dead() ? run.state.objective : null;
+    let pad: ScreenPoint | null = null;
+    if (ob && ob.status === 'active' && ob.kind === 'holdPad' && !ob.onPad && run.pad) {
+      enemyPos[0] = run.pad[0]!; enemyPos[1] = (run.pad[1] ?? 0) + 0.5; enemyPos[2] = run.pad[2]!;
+      pad = screenPoint(padPt, eyeAt, yaw, pitch, enemyPos, view.camera.fov, aspect);
+    }
+    hud.arena.arrows(arrowPts, n, window.innerWidth, window.innerHeight, boss !== undefined, pad);
   }
+  const padPt: ScreenPoint = { onScreen: true, x: 0, y: 0, angle: 0, dist: 0 };
 
   /** Charge gun being held: 0..1 of the way to full; 0 otherwise. */
   function chargeFraction(): number {

@@ -472,3 +472,20 @@ export function runEndView(report: RunReport, summary: RunSummary): RunEndView {
 export function tutorialLine(save: SaveData, context: TutorialContext): string | null {
   return currentPrompt(new Set(save.tutorial), context)?.text ?? null;
 }
+
+/** The run-end "Unlocked" box, kept short enough to fit: at most NEWS_LINES lines and NEWS_UNLOCKS chips; `more` counts the rest. */
+export const NEWS_LINES = 3;
+export const NEWS_UNLOCKS = 6;
+export interface RunNews { lines: string[]; unlocks: string[]; more: number }
+export function runNews(v: Pick<RunEndView, 'levelUps' | 'challenges' | 'newTier' | 'dailyRank'>): RunNews {
+  const lines: string[] = [];
+  const ups = v.levelUps;
+  if (ups.length === 1) lines.push(`LEVEL ${ups[0]!.level}`);
+  else if (ups.length > 1) lines.push(`LEVEL ${ups[0]!.level} → ${ups[ups.length - 1]!.level}`);
+  if (v.newTier) lines.push(v.newTier);
+  if (v.dailyRank) lines.push(v.dailyRank);
+  for (const c of v.challenges) lines.push(`${c.name.toUpperCase()} · +${c.xp} XP`);
+  const unlocks = [...ups.flatMap((u) => u.unlocks), ...v.challenges.flatMap((c) => (c.reward ? [c.reward] : []))];
+  const more = Math.max(0, lines.length - NEWS_LINES) + Math.max(0, unlocks.length - NEWS_UNLOCKS);
+  return { lines: lines.slice(0, NEWS_LINES), unlocks: unlocks.slice(0, NEWS_UNLOCKS), more };
+}
