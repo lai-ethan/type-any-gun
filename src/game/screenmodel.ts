@@ -5,7 +5,7 @@
 
 import {
   ACT_SPECS, ARENA_MODIFIERS, BIOME_BY_ID, CHALLENGES, CHIPS, EMPTY_DRAFT_SCRAP, NODE_INFO, OBJECTIVES, PERK_BY_ID, START_BONUSES, STEPS_PER_ACT, TIERS, UNLOCK_TRACK,
-  bossFor, bossNext, cannotBuy, waveGroups, rollArenaModifiers, roomSetup, dailyBoard, nextUnlock, nodeRisk, currentPrompt, dailySpec, mapChoices, nextUnlockOf, priceOf, profileOf, twistsUpTo, validateLoadout,
+  bossFor, bossNext, cannotBuy, curseLine, restBothPrice, TUNE_EFFECT_MUL, TUNE_DAMAGE_MUL, waveGroups, rollArenaModifiers, roomSetup, dailyBoard, nextUnlock, nodeRisk, currentPrompt, dailySpec, mapChoices, nextUnlockOf, priceOf, profileOf, twistsUpTo, validateLoadout,
   type MapNode, type NodeType, type Rarity, type RevealStep, type DailyBoardView, type RunProgress, type RunReport, type RunSummary, type SaveData, type TutorialContext, type WorkshopBuy,
 } from './progress/index';
 
@@ -175,6 +175,8 @@ export interface MapView {
   pips: number; maxPips: number; scrap: number; perks: string;
   /** Where the run is (whereLine). */
   where: string;
+  /** The curses on the run, each with its trade and the fights it still lasts (curseLine), or ''. */
+  curses: string;
 }
 
 export function mapView(p: RunProgress): MapView {
@@ -219,7 +221,7 @@ export function mapView(p: RunProgress): MapView {
     act: p.act, title: `Act ${ROMAN[p.act]} · ${biome?.name ?? ACT_SPECS[p.act].name}`, biome: biome?.name ?? p.map.biome, biomeBlurb: biome?.blurb ?? '',
     steps: p.map.steps.map((row) => row.map(view)),
     boss: { name: b.name, title: b.title, next: bossNext(p) },
-    pips: p.health.pips, maxPips: p.health.maxPips, scrap: p.scrap, perks: perksLine(p.perks), where: whereLine(p),
+    pips: p.health.pips, maxPips: p.health.maxPips, scrap: p.scrap, perks: perksLine(p.perks), where: whereLine(p), curses: curseLine(p.curses),
   };
 }
 
@@ -292,6 +294,10 @@ export interface WorkshopView {
 export const WORKSHOP_SUB = 'Spend scrap';
 /** The Workshop's extra pick, said where it is sold. */
 export const CHANGE_BLURB = 'PICK 1 OF 3 NOW';
+/** What a TUNE-UP does to the gun whose first effect is `effect` ("BURN +30% POWER", or "+15% DAMAGE" with none). */
+export function tuneBlurb(effect: string | undefined): string {
+  return effect ? `${effect.replace(/([a-z])([A-Z])/g, '$1 $2').toUpperCase()} +${Math.round((TUNE_EFFECT_MUL - 1) * 100)}% POWER` : `+${Math.round((TUNE_DAMAGE_MUL - 1) * 100)}% DAMAGE`;
+}
 export function workshopView(p: RunProgress): WorkshopView | null {
   const w = p.workshop;
   if (!w) return null;
@@ -306,6 +312,7 @@ export function workshopView(p: RunProgress): WorkshopView | null {
     item('heal', { t: 'heal' }, 'Heal', `+1 HEALTH · ${w.healsLeft} LEFT`),
     item('maxPip', { t: 'maxPip' }, 'Max health', '+1 MAX HEALTH'),
     item('change', { t: 'change' }, 'EXTRA PICK', CHANGE_BLURB),
+    item('tune', { t: 'tune' }, 'TUNE-UP', tuneBlurb(p.gun?.effects[0])),
     item('reroll', { t: 'reroll' }, 'New perks', 'SWAP THE PERKS ON SALE'),
   ];
   // What can be bought now comes first (each group keeps its order).
@@ -319,12 +326,17 @@ export interface RestView {
   healWhy: string | null;
   /** The option Enter takes: heal when it helps, else +1 max health. */
   primary: 'heal' | 'fortify';
+  /** The paid third choice (heal and +1 max): its price, and why it cannot be bought now (or null). */
+  bothPrice: number;
+  bothWhy: string | null;
 }
 export function restView(p: RunProgress): RestView {
   const full = p.health.pips >= p.health.maxPips;
+  const bothPrice = restBothPrice(p.act, p.mods.priceMul);
   return {
     heal: Math.round(p.mods.restHeal), pips: p.health.pips, maxPips: p.health.maxPips, scrap: p.scrap, where: whereLine(p),
     healWhy: full ? 'Full health' : null, primary: full ? 'fortify' : 'heal',
+    bothPrice, bothWhy: bothPrice > p.scrap ? 'Need scrap' : null,
   };
 }
 

@@ -282,7 +282,7 @@ export class Screens {
     const panel = this.open_('map', true);
     this.head(panel, v.title, v.biomeBlurb, v.where);
     this.hintBox(panel, hint);
-    this.stats(panel, v.pips, v.maxPips, v.scrap, v.perks ? `Perks: ${v.perks}` : '');
+    this.stats(panel, v.pips, v.maxPips, v.scrap, [v.curses ? `☠ ${v.curses}` : '', v.perks ? `Perks: ${v.perks}` : ''].filter(Boolean).join(' · '));
     const grid = el('div', 'scr-map');
     let n = 0;
     const picks: (() => void)[] = [];
@@ -477,7 +477,7 @@ export class Screens {
     this.keys.Escape = this.keys.Enter!;
   }
 
-  rest(v: RestView, h: { heal(): void; fortify(): void }, hint: ScreenHint | null = null): void {
+  rest(v: RestView, h: { heal(): void; fortify(): void; both?(): void }, hint: ScreenHint | null = null): void {
     const panel = this.open_('rest');
     this.head(panel, 'Rest', 'No fight', v.where);
     this.hintBox(panel, hint);
@@ -487,9 +487,14 @@ export class Screens {
     if (v.healWhy) heal.appendChild(el('span', 'scr-why', ` (${v.healWhy.toLowerCase()})`));
     row.appendChild(heal);
     row.appendChild(this.button('+1 max health', h.fortify, { key: '2', cls: v.primary === 'fortify' ? 'go' : '' }));
+    if (h.both) {
+      const both = this.button(`Both · ${v.bothPrice} scrap`, h.both, { key: '3', disabled: v.bothWhy });
+      both.appendChild(el('span', 'scr-why', ` (+${v.heal} health and +1 max${v.bothWhy ? ` · ${v.bothWhy.toLowerCase()}` : ''})`));
+      row.appendChild(both);
+    }
     panel.appendChild(row);
     this.keys.Enter = v.primary === 'heal' ? this.keys['1']! : this.keys['2']!;
-    this.footer(panel, '1 or 2', null, null);
+    this.footer(panel, h.both ? '1, 2 or 3' : '1 or 2', null, null);
   }
 
   /** The cache: the crate opens, its scrap counts up, then the perk inside shows (screenmodel.cacheReveal); the button goes on to the pick. */

@@ -50,6 +50,8 @@ export const BOSS_REST_S = 0.7;
 /** In a boss's calm opening (RunTune.bossCalmS): its rests last this many times longer, its tells this many. */
 export const BOSS_CALM_REST = 2.5;
 export const BOSS_CALM_TELL = 1.4;
+/** A boss attack is told at least this long, whatever shortens tells (a tier, a curse): its marker can be read and left. */
+export const BOSS_TELL_MIN_S = 0.6;
 /** The lull after an attack, and the tell's length, for this boss now (its calm opening stretches both). */
 const calmNow = (sim: Sim, b: BossBrain) => sim.time - b.bornS < worldOf(sim).tune.bossCalmS;
 const restOf = (sim: Sim, b: BossBrain) => (worldOf(sim).tune.bossRestS || BOSS_REST_S) * (calmNow(sim, b) ? BOSS_CALM_REST : 1);
@@ -198,7 +200,7 @@ function startTell(sim: Sim, w: World, t: Target, b: BossBrain, p: BossPatternDe
   const pl = sim.player.pos;
   b.state = 'tell';
   b.pattern = p;
-  b.leftS = tellOf(w.tune, p.tellS) * (calmNow(sim, b) ? BOSS_CALM_TELL : 1);
+  b.leftS = Math.max(BOSS_TELL_MIN_S, tellOf(w.tune, p.tellS) * (calmNow(sim, b) ? BOSS_CALM_TELL : 1));
   b.ox = t.pos[0]; b.oz = t.pos[2]; b.oy = t.pos[1];
   b.aim = Math.atan2(pl[0] - b.ox, pl[2] - b.oz);
   b.tx = pl[0]; b.tz = pl[2];

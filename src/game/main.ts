@@ -708,7 +708,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
         run.showBudget('hold');
         return;
       }
-      case 'rest': screens.rest(restView(p), { heal: () => { run.rest('heal'); after(); }, fortify: () => { run.rest('fortify'); after(); } }, hint('rest')); return;
+      case 'rest': screens.rest(restView(p), { heal: () => { run.rest('heal'); after(); }, fortify: () => { run.rest('fortify'); after(); }, both: () => { run.rest('both'); after(); } }, hint('rest')); return;
       case 'cache': { const v = cacheView(p); if (v) screens.cache(v, { leave: () => { run.leaveCache(); after(); } }, hint('cache')); return; }
       case 'event': {
         const v = eventView(p);

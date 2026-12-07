@@ -27,13 +27,14 @@
 import { interpret as interpretText, type InterpretDeps, type InterpretResult } from '../interpret/index';
 import { CHARGE_MIN_S, LIMITS, STARTER, damageLimits, normalize, type EffectKind, type Recipe } from '../recipe/schema';
 import { statLine } from '../recipe/statline';
-import { deathsPending, endFight, kindOf, LAST_STAND_S, pendingUnits, queueSpawn, setupRoom, type SpawnKind } from '../sim/enemies';
+import { ENEMY_STATS, HP_PER_ROOM, deathsPending, endFight, kindOf, LAST_STAND_S, pendingUnits, queueSpawn, setupRoom, type SpawnKind } from '../sim/enemies';
 import { buffsOf, perksOf, power } from '../sim/buffs';
 import { clearCompanions } from '../sim/companions';
 import type { Sim } from '../sim/sim';
 import type { EnemyRank, SimEvent, Target, Vec3 } from '../sim/types';
 import { bossBrain } from '../sim/bosses';
 import { BOSS_MIN_FIGHT_S } from '../sim/effect-handlers';
+import { gunThreat, handlingFloor } from '../balance/handling';
 import { NEUTRAL_TUNE, PICKUP_KINDS, addDrop, worldOf, type DropKind, type RunTune } from '../sim/world';
 import { armFor, type Calibrator } from './arm';
 import { BUDGET_TOTAL, type Budget } from '../balance/ledger';
@@ -44,8 +45,8 @@ import type { ReadSpan } from '../interpret/readback';
 import { MAX_CHARS, MAX_WORDS } from '../interpret/name';
 import { gunFamily } from './render/gunfamily';
 import './render/gunframes';
-import { PICK_BY_ID, carryTyped, heldId, offerPlan, shapeLoses, type PickCandidate, type PickCategory, type PickOption, type PickScreen } from './picks';
-import { heldSay, sayOf } from './picksay';
+import { PICK_BY_ID, SHAPE_ROWS_MIN, carryTyped, familyOf, grantsBudget, heldId, offerPlan, shapeLoses, shapeRows, type PickCandidate, type PickCategory, type PickOption, type PickScreen } from './picks';
+import { heldSay, ownRows, sayOf } from './picksay';
 import { changeRows, lostFlights, withDps } from './gundiff';
 import { statDiff } from '../balance/ledger';
 import { budgetPanel } from './hudmodel';
@@ -60,7 +61,7 @@ import {
   startRun, stepObjective, tally, buy as buyP, bossNext, composeRoom, subRng, generateActMap, nodeById, applyDelta, clampMods, grantPerk,
   type ActNumber, type GunTags, type ObjectiveEvent, type ObjectiveKind, type ObjectiveState, type RestChoice, type RoomSetup, type RunMods, type RunProgress,
   type RunStart, type RunSummary, type TallyEvent, type WorkshopBuy, type NodeType, type ModDelta,
-  ARENA_TUNE, AFFIXES, CURSES, OPENER_FIRE_MUL, isOpener, isEased, waveGroups, EASE_SPEED_MUL, EASE_APPROACH_S, objectiveScrap, chooseEvent as chooseEventP, curseLine, hashSeed, lavaTideState, LAVA_WARN_S, withSwarmSurge,
+  ARENA_TUNE, AFFIXES, CURSES, OPENER_FIRE_MUL, isOpener, isEased, waveGroups, EASE_SPEED_MUL, EASE_APPROACH_S, objectiveScrap, chooseEvent as chooseEventP, curseLine, hashSeed, lavaTideState, LAVA_WARN_S, withSwarmSurge, ACT1_SURGE_PACKS, ACT1_ROOM_UNITS, TUNE_EFFECT_MUL, TUNE_DAMAGE_MUL,
 } from './progress/index';
 import {
   ARENA_BOUNDS, LIVE_CAP, actModifiers, doubled, entryUnits, hash01, layoutNamed, pickSpawn, spawnCalls, unitsPerSpawn, LAYOUTS,
@@ -256,6 +257,14 @@ export const PLACED_PICKUPS_MAX = 3;
 /** Acts II and III's bosses hold out longer against a stacked gun (× BOSS_MIN_FIGHT_S): they must demand more of a run. */
 export const BOSS_FIGHT_MUL: Readonly<Record<number, number>> = { 1: 1, 2: 1.2, 3: 1.8 };
 export const ACT1_LOOP_THREAT = 0.3;
+/** Acts II and III: a chaser takes at least this long to kill with the gun's sustained fire (Run.scaleToGun); 0 = off. */
+export const GUN_TTK_S: Readonly<Record<number, number>> = { 1: 0, 2: 0.5, 3: 0.6 };
+/** The most scaleToGun multiplies enemy hp by. */
+export const GUN_HP_MUL_MAX = 3;
+/** In a boss room at most one pip goes in any this many seconds (the burst grace): no three hits in 4 s. */
+export const BOSS_BURST_WINDOW_S = 2.5;
+/** The Warden (act I's boss, a first-time player's first) is gentler still: one pip in any 3.5 s. */
+export const WARDEN_BURST_WINDOW_S = 3.5;
 /** An act I challenge drops one health pickup by the player when its clock is half run. */
 export const ACT1_CHALLENGE_HEAL_AT = 0.5;
 /** A boss arena's free health pickup lies this far from the player's start. */
@@ -546,6 +555,13 @@ function capName(words: readonly string[], noun: number, fresh: readonly string[
 const IDEA_OF: Partial<Record<EffectKind, string>> = { freezeTime: 'freeze', slowEnemies: 'freeze', glue: 'freeze', corpseExplode: 'explode', gasCloud: 'poison', zone: 'burn' };
 
 /** A card perk's rows: what its numbers do to the gun and the body ("HEALTH 5 → 4"), else its blurb's fragments. */
+/** A perk card's rows: what the perk changes on this gun, else the card's own numbers. */
+function perkCardRows(o: PickOption, rows: { text: string; better: boolean }[], gun: Recipe): { text: string; better: boolean }[] {
+  if (rows.length > 0 || !o.numbers) return rows;
+  const g = normalize(gun);
+  return o.numbers({ before: g, after: g }).slice(0, 3).map((text) => ({ text, better: true }));
+}
+
 function perkRows(id: string, armed: Recipe, maxPips: number, mods: RunMods): { text: string; better: boolean }[] {
   const perk = PERK_BY_ID.get(id);
   if (!perk) return [];
@@ -785,7 +801,9 @@ export class Run {
     this.gunTyped = true;
     this.sim.setRecipe(recipe);
     this.state.recipe = this.sim.recipe;
-    this.progress = setGun(this.progress, gunTags(this.typed));
+    this.progress = setGun(this.progress, { ...gunTags(this.typed), threat: gunThreat(this.sim.recipe) });
+    // The first room's plan was drawn before the gun: it is drawn again for the gun's tempo.
+    if (this.setup && (this.progress.phase === 'room' || this.progress.phase === 'boss')) this.setup = { ...this.setup, plan: roomSetup(this.progress).plan };
     this.refreshMods();
     this.deps.on?.onGun?.(this.sim.recipe);
     this.startFight();
@@ -877,15 +895,16 @@ export class Run {
       this.syncHealth();
       this.tally({ t: 'perk', id: card.perk });
     } else {
+      const granted = card.edits > this.edits;
       this.edits = card.edits;
       this.pins = card.pins;
       this.boost = card.boost;
       this.ledger = nextLedger(this.ledger, card.result.budget, this.ledger !== null, BUDGET_TOTAL * tuningMul(card.edits), card.result.replaced ?? []);
-      this.shown = { result: card.result, text: card.title, before: card.before, after: card.armed, tuning: tuningMul(card.edits) - tuningMul(card.edits - 1) };
+      this.shown = { result: card.result, text: card.title, before: card.before, after: card.armed, tuning: granted ? tuningMul(card.edits) - tuningMul(card.edits - 1) : 0 };
       this.typed = card.typed;
       this.sim.setRecipe(card.armed);
       this.state.recipe = this.sim.recipe;
-      this.progress = setGun(this.progress, gunTags(this.typed));
+      this.progress = setGun(this.progress, { ...gunTags(this.typed), threat: gunThreat(this.sim.recipe) });
     }
     if (card.held !== undefined) this.heldBack = this.heldBack.filter((_, k) => k !== card.held);
     this.state.prompts.push(card.title);
@@ -935,6 +954,7 @@ export class Run {
     const ideas = new Set<string>();
     const order = [...plan.order];
     let oddDone = !plan.oddOne;
+    const worn = (c: PickCandidate) => c.cat !== 'held' && plan.worn.has(familyOf(c.option));
     for (let i = 0; i < order.length; i++) {
       const cat = order[i]!;
       if (out.length >= want) break;
@@ -943,6 +963,7 @@ export class Run {
       let tries = 0;
       for (const c of plan.candidates[cat]) {
         if (got >= n || out.length >= want) break;
+        if (worn(c)) break;
         if (tries++ >= TRIES_PER_CATEGORY) break;
         const card = await this.planCard(c);
         if (!card) continue;
@@ -960,6 +981,23 @@ export class Run {
           const at = order.indexOf(other, i + 1);
           if (at > i + 1) { order.splice(at, 1); order.splice(i + 1, 0, other); }
         }
+      }
+    }
+    // The pool is worn thin for this gun: a family shown twice already may fill what is left.
+    for (const cat of order) {
+      if (out.length >= want) break;
+      if (out.some((c) => c.cat === cat)) continue;
+      let tries = 0;
+      for (const c of plan.candidates[cat]) {
+        if (!worn(c)) continue;
+        if (tries++ >= TRIES_PER_CATEGORY) break;
+        const card = await this.planCard(c);
+        if (!card) continue;
+        const its = cardIdeas(card);
+        if (its.some((x) => ideas.has(x))) continue;
+        for (const x of its) ideas.add(x);
+        out.push(card);
+        break;
       }
     }
     return out;
@@ -989,7 +1027,7 @@ export class Run {
     // A trade's cost has its own line: its rows keep the stats it raises.
     const kept = (rows: PickCard['rows']) => (o.cost || trade ? rows.filter((r) => r.better) : rows);
     if (o.perk) {
-      return { ...base, say: sayOf(o.say, { before, after: before }), rows: kept(perkRows(o.perk, before, this.progress.health.maxPips, this.mods)), result: plainResult(this.typed), typed: this.typed, armed: before, before,
+      return { ...base, say: sayOf(o.say, { before, after: before }), rows: perkCardRows(o, kept(perkRows(o.perk, before, this.progress.health.maxPips, this.mods)), before), result: plainResult(this.typed), typed: this.typed, armed: before, before,
         pins: this.pins, boost: this.boost, edits: this.edits, perk: o.perk };
     }
     let result: InterpretResult;
@@ -1012,10 +1050,14 @@ export class Run {
     // A kept word that names a thing ("Bowling") would draw that thing: a shape card draws its own shape.
     const drawsAs = (name: string) => gunFamily({ ...result.recipe.look, name }, result.recipe.emitter, result.recipe);
     if (named !== result.recipe.look.name && (o.cat !== 'shape' || drawsAs(named) === drawsAs(result.recipe.look.name))) result = { ...result, recipe: normalize({ ...result.recipe, look: { ...result.recipe.look, name: named } }) };
-    const edits = this.edits + 1;
+    // Only a card about the gun's numbers (MORE, a held idea, a shape) grants the budget step (tuningMul): an effect,
+    // flight or wild card adds what it says and nothing else (a blink never brings a damage bump with it).
+    const edits = this.edits + (grantsBudget(o) ? 1 : 0);
     const first = this.armAt(result.recipe, edits, this.pins);
     let pins = pinsAfter(this.pins, before, first, result.asked ?? []);
-    let boost = this.boost;
+    // A new frame starts its damage and rate hand-backs afresh (the floor below gives back what it needs): a fire-rate
+    // hand-back earned by a capped sniper round would make a rocket launcher fire ten times a second.
+    let boost: EditBoost = o.cat === 'shape' ? { damage: 1, effects: this.boost.effects } : this.boost;
     // A card is about what it names: the gun's other numbers (fire rate, magazine, reload) stay where they were and
     // its share of the new budget goes to damage. HARDER HITS hits harder at the same fire rate.
     if (!trade && o.cat !== 'shape' && sameFrame(before, first)) {
@@ -1042,11 +1084,12 @@ export class Run {
     if (!trade) {
       const typedNow = result.recipe;
       // The card's budget is felt: dps grows with it even when the shot's damage is at its limit (then the rate gives).
-      const growth = o.cat === 'more' || o.cat === 'held' ? 1 + (tuningMul(edits) / tuningMul(edits - 1) - 1) * 0.8 : 1;
+      const growth = (o.cat === 'more' || o.cat === 'held') && edits > this.edits ? 1 + (tuningMul(edits) / tuningMul(edits - 1) - 1) * 0.8 : 1;
       ({ boost, recipe: armed } = floorBoost(before, boost, (b) => this.armAt(typedNow, edits, pins, b), growth));
     }
     // A shape that would keep everything but still hit softer (the floor at its cap) is not offered.
-    if (o.cat === 'shape' && o.edit !== undefined && (shapeLoses(this.typed, armed) !== '' || (!trade && sustainedDps(armed) < sustainedDps(before) * 0.99))) return null;
+    if (o.cat === 'shape' && o.edit !== undefined && (shapeLoses(this.typed, armed) !== '' || shapeLoses(normalize(before), normalize(armed)) !== ''
+      || (!trade && sustainedDps(armed) < sustainedDps(before) * 0.99))) return null;
     let diff = withDps(normalize(before), normalize(armed), [...statDiff(before, armed), ...lostFlights(normalize(before), normalize(armed))]);
     // The rows say what the card is about (and the damage it gained), never a stat that only moved with the budget.
     if (!trade && o.cat !== 'shape' && o.cat !== 'held') {
@@ -1058,7 +1101,19 @@ export class Run {
     }
     // "+ BURN" rows say again what the card's line says: the card keeps the numbers that moved.
     const all = changeRows(diff, 5).filter((r) => !/^\+ /.test(r.text));
-    const rows = kept(all).slice(0, 4);
+    const ctx = { before: normalize(before), after: normalize(armed) };
+    let rows = kept(all).slice(0, 4);
+    if (o.cat === 'shape' && o.edit !== undefined) {
+      // A shape says how the new frame plays differently (rate, damage a shot, magazine, spread, blast), or is not offered.
+      rows = shapeRows(ctx.before, ctx.after);
+      if (rows.length < SHAPE_ROWS_MIN) return null;
+    } else if (o.cat === 'more' && o.numbers) {
+      rows = [...o.numbers(ctx).map((text) => ({ text, better: true })), ...rows].slice(0, 3);
+    } else if (o.cat === 'effect' || o.cat === 'flight' || o.cat === 'wild') {
+      // A behaviour card's rows are its own numbers (radius, damage, duration...), never a stat the budget moved.
+      const own = o.numbers ? o.numbers(ctx) : ownRows(ctx);
+      rows = own.map((text) => ({ text, better: true })).slice(0, 3);
+    }
     // A trade with no fixed cost says what it lowered on this gun (nothing lowered: no cost line).
     const lowered = all.filter((r) => !r.better).map((r) => r.text).join(' · ');
     const cost = o.cost ?? (trade && lowered ? lowered : undefined);
@@ -1088,7 +1143,22 @@ export class Run {
   buy(b: WorkshopBuy): void {
     const before = this.progress.scrap;
     this.progressStep(() => buyP(this.progress, b));
+    if (b.t === 'tune') this.tuneUp();
     this.tally({ t: 'scrap', delta: this.progress.scrap - before, held: this.progress.scrap });
+  }
+
+  /**
+   * A TUNE-UP bought: the gun's first effect hits TUNE_EFFECT_MUL harder (its power, through the run's edit boost),
+   * or with no effect its damage TUNE_DAMAGE_MUL. The gun in hand is armed again at once.
+   */
+  private tuneUp(): void {
+    const kind = this.progress.gun?.effects[0] as EffectKind | undefined;
+    this.boost = kind
+      ? { ...this.boost, effects: { ...this.boost.effects, [kind]: (this.boost.effects[kind] ?? 1) * TUNE_EFFECT_MUL } }
+      : { ...this.boost, damage: this.boost.damage * TUNE_DAMAGE_MUL };
+    this.sim.setRecipe(this.arm(this.typed));
+    this.state.recipe = this.sim.recipe;
+    this.deps.on?.onGun?.(this.sim.recipe);
   }
   leaveWorkshop(): void { this.progressStep(() => leaveWorkshopP(this.progress)); }
   rest(choice: RestChoice): void { this.progressStep(() => restAt(this.progress, choice)); }
@@ -1335,7 +1405,8 @@ export class Run {
   private midHeal = false;
 
   private appendLoop(): void {
-    const left = MAX_ROOM_UNITS - this.roomUnits;
+    const cap = this.progress.act === 1 ? ACT1_ROOM_UNITS : MAX_ROOM_UNITS;
+    const left = cap - this.roomUnits;
     if (left <= 0 || !this.setup) return;
     this.loops++;
     const rng = subRng(this.progress.seed, 'endless', this.progress.act, this.state.step, this.loops);
@@ -1351,7 +1422,7 @@ export class Run {
       const count = r.kind === 'swarm' ? n * 8 : n;
       this.waves.push({ kind: r.kind as SpawnKind, count, atS: at + r.atS, ...(r.rank ? { rank: r.rank } : {}), ...(r.affix ? { affix: r.affix } : {}) });
     }
-    this.roomUnits = MAX_ROOM_UNITS - budget;
+    this.roomUnits = cap - budget;
   }
 
   /** A room-ending objective was won: what is left leaves the room (no score), then it clears. */
@@ -1450,12 +1521,16 @@ export class Run {
     w.tune = tuneFor(this.mods, this.progress.health.maxPips, boss);
     const act = ACT_SPECS[this.progress.act];
     w.tune.enemyHpMul *= act.enemyHpMul * (ACT_HP_TRIM[this.progress.act] ?? 1) * (this.state.modifiers.includes('plated') ? ARENA_TUNE.platedHpMul : 1);
-    // The trim is for the rank and file: a boss keeps the hp its act gives it.
+    // The trim is for the rank and file: a boss keeps the hp its act gives it (and so it does the gun's, scaleToGun).
     w.tune.bossHpMul /= ACT_HP_TRIM[this.progress.act] ?? 1;
+    w.tune.enemyHpMul *= this.gunHpMul;
+    w.tune.bossHpMul /= this.gunHpMul;
     w.tune.enemyFireRateMul *= act.enemyFireMul;
     if (this.setup && isOpener({ act: this.progress.act, step: this.state.step, node: this.setup.node })) w.tune.enemyFireRateMul *= OPENER_FIRE_MUL;
     w.tune.burstPips = act.burstPips;
     w.tune.burstWindowS = act.burstWindowS;
+    // A boss never lands hits in a quick run: one pip in any BOSS_BURST_WINDOW_S (three hits take 5 s or more).
+    if (this.setup?.boss) { w.tune.burstPips = 1; w.tune.burstWindowS = this.progress.act === 1 ? WARDEN_BURST_WINDOW_S : BOSS_BURST_WINDOW_S; }
     w.tune.attackTokens = act.attackTokens;
     w.tune.approachS = act.approachS;
     w.tune.approachMul = act.approachMul;
@@ -1474,6 +1549,25 @@ export class Run {
     w.bossProgram = this.setup?.boss ? bossFor(this.progress.act) : null;
   }
 
+  /** This room's rank and file hp × (gunHpMul, 1 when the gun is on the curve), for the HUD and checks. */
+  gunHpMul = 1;
+
+  /**
+   * Acts II and III keep up with a stacked gun: when the gun in hand would kill a chaser here in under
+   * GUN_TTK_S[act] seconds of its sustained fire, the room's enemies (not its boss) get hp until it takes that long,
+   * at most GUN_HP_MUL_MAX times. A gun on the run's curve meets the room as it was; a 13-pick gun meets enemies that
+   * take two to five hits, not one.
+   */
+  private scaleToGun(): void {
+    const ttk = GUN_TTK_S[this.progress.act] ?? 0;
+    this.gunHpMul = 1;
+    if (!(ttk > 0) || !this.setup || this.setup.node === 'boss') return;
+    this.applyTune();
+    const chaser = ENEMY_STATS.chaser.hp * (1 + HP_PER_ROOM * (this.setup.scalingRoom - 1)) * worldOf(this.sim).tune.enemyHpMul;
+    this.gunHpMul = Math.max(1, Math.min(GUN_HP_MUL_MAX, (sustainedDps(this.sim.recipe) * ttk) / Math.max(1e-6, chaser)));
+    this.applyTune();
+  }
+
   /** The sim's pips follow the progression's health (a rest, a repair, a heal at a clear). */
   private syncHealth(): void {
     if (!this.sim) return;
@@ -1487,7 +1581,8 @@ export class Run {
   }
 
   private armAt(r: Recipe, edits: number, pins: Pins, boost: EditBoost = this.boost): Recipe {
-    return boosted(applyPins(armFor(r, this.roomBudget() * tuningMul(edits), this.deps.calibrate), pins), boost);
+    // The handling floor (balance/handling.ts): a slow gun pulls often enough for a room of one-hit enemies.
+    return normalize(handlingFloor(boosted(applyPins(armFor(r, this.roomBudget() * tuningMul(edits), this.deps.calibrate), pins), boost)));
   }
 
   /** The current room's power budget (act × step × budgetMul), before tuning. */
@@ -1593,6 +1688,7 @@ export class Run {
     this.sim.setRecipe(this.gunTyped ? recipe : normalize(STARTER));
     this.state.recipe = this.sim.recipe;
     if (this.gunTyped) {
+      this.scaleToGun();
       this.deps.on?.onGun?.(this.sim.recipe);
       this.startFight();
     } else {
@@ -1605,6 +1701,7 @@ export class Run {
 
   /** A new sim on `layout`: the player at the start, pips, perks and tune carried over. */
   private loadRoom(layout: Layout, mods: RoomModifier[], notify: boolean): void {
+    this.gunHpMul = 1;
     const perks = this.sim && this.state.room > 1 ? perksOf(this.sim) : undefined;
     this.layout = layout;
     this.sim = this.deps.makeSim(this.layout, this.state.seed + this.state.room + 100 * this.progress.act);
@@ -1671,7 +1768,7 @@ export class Run {
       kind: r.kind as SpawnKind, count: r.count, atS: r.atS, ...(r.rank ? { rank: r.rank } : {}), ...(r.affix ? { affix: r.affix } : {}),
     }));
     if (setup?.boss) rows.unshift({ kind: 'boss', count: 1, atS: 0 });
-    const surged = this.state.modifiers.includes('swarm') ? withSwarmSurge(rows, (atS) => ({ kind: 'swarm' as SpawnKind, count: 8, atS })) : rows;
+    const surged = this.state.modifiers.includes('swarm') ? (this.progress.act === 1 ? withSwarmSurge(rows, (atS) => ({ kind: 'swarm' as SpawnKind, count: 8, atS }), ACT1_SURGE_PACKS, ACT1_ROOM_UNITS) : withSwarmSurge(rows, (atS) => ({ kind: 'swarm' as SpawnKind, count: 8, atS }))) : rows;
     this.waves = this.state.modifiers.includes('double') ? doubled(surged, MAX_ROOM_UNITS, LIVE_CAP) : surged;
     this.roomUnits = this.waves.reduce((n, e) => n + (e.kind === 'boss' ? 0 : entryUnits(e)), 0);
     // A boss's summons share the room's unit cap.
