@@ -109,11 +109,16 @@ export function canonCounts(text: string): { text: string; fixes: CountFix[] } {
     if (n === undefined || n < 1) continue;
     const typed = m[0];
     // "double barrel" is the double-barrel shotgun's own name (and reads as 2 barrels on any other gun).
-    if (/^double[\s-]+barrel/i.test(typed)) continue;
+    // "double barrel" is the double-barrel shotgun's own name (alone, or before "shotgun") and two barrels on a gun;
+    // before another thing ("dubble barrel umbrella") it is two barrels of that thing.
+    const after = text.slice(m.index! + typed.length);
+    const shotgunName = /^\s*(?:shot\s*guns?\b|$|[,.;!?])/i.test(after);
+    const gunNext = /^\s+(?:pistols?|revolvers?|rifles?|smgs?|snipers?|cannons?|launchers?|crossbows?|blasters?|guns?|uzis?|miniguns?)\b/i.test(after);
+    if (/^double[\s-]+barrel/i.test(typed) && (shotgunName || gunNext)) continue;
     // Digits ("7 barrels") the reader reads as they are (intent.ts).
     const p0 = m[1]!.toLowerCase();
     if (/^\d+$/.test(p0)) continue;
-    if (/^(?:dubble|duble|doubel|doble)[\s-]+barrel/i.test(typed)) {
+    if (/^(?:dubble|duble|doubel|doble)[\s-]+barrel/i.test(typed) && (shotgunName || gunNext)) {
       const w = /^[a-z]+/i.exec(typed)![0];
       add({ start: m.index!, end: m.index! + w.length, to: 'double' });
       continue;

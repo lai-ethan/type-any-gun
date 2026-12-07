@@ -67,7 +67,7 @@ const OBJECT_NOUNS: readonly (readonly [RegExp, string])[] = [
   [/\bvacuum(?:\s+cleaner)?s?\b|\bhoovers?\b|\bleaf\s+blowers?\b|\bdust\s*busters?\b/, 'vacuum'],
   [/\bmirrors?\b|\blooking\s+glass\b/, 'mirror'],
   [/\bumbrellas?\b|\bparasols?\b/, 'umbrella'],
-  [/\bguitars?\b|\bbanjos?\b|\bukuleles?\b/, 'guitar'],
+  [/\bguitars?\b/, 'guitar'], [/\bbanjos?\b/, 'banjo'], [/\bukuleles?\b|\bukes?\b/, 'ukulele'], [/\bviolins?\b|\bfiddles?\b/, 'violin'],
   [/\bhair\s*dryers?\b|\bhair\s*driers?\b|\bblow\s*dryers?\b/, 'hair dryer'],
   [/\bteapots?\b|\bkettles?\b/, 'teapot'],
   [/\btrumpets?\b|\btubas?\b|\bsaxophones?\b|\bhorns?\b(?=\s+(?:gun|cannon|blaster))/, 'trumpet'],

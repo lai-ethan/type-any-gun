@@ -414,8 +414,11 @@ export async function readBack(text: string, previous: Recipe | undefined, full:
   const madeUp = new Map<string, boolean>();
   for (const n of notes) { const m = /^'(.+)' is made up: (colour only|not built)$/.exec(n); if (m) madeUp.set(m[1]!.toLowerCase(), m[2] === 'colour only'); }
   const intentDone = new Set<IntentNote>();
+  /** Spans read as part of the one before ("cannon" of "laser cannon"). */
+  const joinedSpans = new Set<(typeof spans)[number]>();
   const phraseEnd = new Map<IntentNote, number>();
   for (const s of spans) {
+    if (joinedSpans.has(s)) continue;
     const typed = text.slice(s.start, s.end);
     const iws = flatten(typed).replace(/'/g, '').trim().split(/\s+/);
     const intentAny = s.stat !== COND ? intentOf(iws) : undefined;
@@ -515,8 +518,13 @@ export async function readBack(text: string, previous: Recipe | undefined, full:
       continue;
     }
     if (isArch && !base && !previous) {
-      base = { words: typed, became: `BASE ${words.toUpperCase()}` };
-      out.push({ text: typed, start: s.start, end: s.end, status: 'applied', became: `BASE GUN · ${words.toUpperCase()}`, kind: 'damage' });
+      // "laser cannon": a launcher word right after the weapon is the same base, one row ("BASE GUN · LASER CANNON").
+      const joined = nextSpan !== undefined && /^[\s-]{0,2}$/.test(text.slice(s.end, nextSpan.start)) && DELIVERY_HEAD.test(nextWords) && archWord(nextWords);
+      const typed2 = joined ? text.slice(s.start, nextSpan!.end) : typed;
+      const words2 = joined ? flatten(typed2).replace(/'/g, '').trim() : words;
+      base = { words: typed2, became: `BASE ${words2.toUpperCase()}` };
+      out.push({ text: typed2, start: s.start, end: joined ? nextSpan!.end : s.end, status: 'applied', became: `BASE GUN · ${words2.toUpperCase()}`, kind: 'damage' });
+      if (joined) joinedSpans.add(nextSpan!);
       continue;
     }
     if (changed && STRUCTURE.has(words)) {

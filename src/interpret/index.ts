@@ -384,7 +384,7 @@ function headName(o: Outcome, text: string, previous: Recipe | undefined): Outco
   if (previous || !o.readback || withoutRename(text) !== text) return o;
   let name = o.recipe.look.name.replace(NAME_QUALITY, '').split(' ').filter((w) => !NAME_FILLER.test(w)).join(' ').trim() || o.recipe.look.name;
   const rows = [...o.readback].sort((a, b) => a.start - b.start);
-  const baseAt = rows.findIndex((x) => /^BASE GUN · /.test(x.became) || /THE GUN ITSELF/.test(x.became));
+  const baseAt = rows.findIndex((x) => /^BASE GUN · /.test(x.became) || /THE GUN ITSELF|-SHAPED GUN\b/.test(x.became));
   if (baseAt >= 0) {
     const base = rows[baseAt]!;
     const said = (base.read ?? base.text).toLowerCase().trim();
@@ -402,6 +402,14 @@ function headName(o: Outcome, text: string, previous: Recipe | undefined): Outco
       const w = titled((prev.read ?? prev.text).toLowerCase().trim());
       if (!name.toLowerCase().includes(w.toLowerCase())) name = `${w} ${name}`.split(' ').slice(-4).join(' ');
     }
+  }
+  // No weapon named and the gun fires a typed thing the name lost ("a dozen tiny penguins" → not "Freezing Gun").
+  const thing = o.recipe.projectile.thing;
+  if (baseAt < 0 && thing && /^[a-z ]+$/.test(thing) && text.toLowerCase().includes(thing.split(' ')[0]!) && !name.toLowerCase().includes(thing.split(' ').at(-1)!)) {
+    const ws = name.split(' ');
+    const head = NAME_GENERIC.test(ws.at(-1)!) ? ws.at(-1)! : 'Gun';
+    const mods = ws.filter((w) => !NAME_GENERIC.test(w)).slice(-1);
+    name = [...mods, titled(thing), head].join(' ');
   }
   // A gun that IS a thing is named for it, not for what it fires ("Frozen Trombone", "Twin Banjo").
   const obj = o.recipe.look.object;

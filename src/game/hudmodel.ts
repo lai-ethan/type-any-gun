@@ -674,7 +674,7 @@ export function freeSaid(words: string, became: string, r?: Recipe | null): stri
   const up = became.toUpperCase().replace(/ \(GUESS\)$/, '');
   const did = /^RECOIL [\d.]+ → 0$/.test(up) || /^RECOIL .* → 0\b/.test(up) ? 'STEADY' : didSaid(up, r, words);
   const w = words.toUpperCase().replace(/\s+/g, ' ').trim();
-  return did === '' || did === w ? w : did.startsWith(`${w} `) && /\d/.test(w) ? did : `${w} · ${did}`;
+  return did === '' || did === w ? w : (did.startsWith(`${w} `) && /\d/.test(w)) || did.startsWith(`${w} · `) ? did : `${w} · ${did}`;
 }
 
 /**
