@@ -170,12 +170,20 @@ export interface Skill {
    * shield or sidesteps an orb), dashes rarely (about once in `dashEveryS` seconds while something is close).
    */
   novice?: { dashEveryS: number; flipS: number };
+  /**
+   * A player who never dodges: aims and shoots like `DECENT_SKILL`, walks straight at what it shoots until it is
+   * within `standM` (a melee weapon: within reach) and then stands still. Never strafes, circles, backs off, dashes,
+   * sidesteps an orb or reads a boss's tell (it still walks round cover and keeps off lava).
+   */
+  noDodge?: { standM: number };
 }
 export const DECENT_SKILL: Skill = { reactS: 0.25, aimTauS: 0.09, maxTurnDegS: 540, noiseDeg: 0.7, fireSlackDeg: 0.8 };
 /**
  * A first-time player ("face the nearest enemy, fire, strafe, dash sometimes"): slower to react and turn, a wider
  * wobble, only strafes, rarely dashes, never uses cover, does not dodge orbs.
  */
+/** The player that does not dodge at all (the judge's "a bot that never dodged" check): good aim, still feet. */
+export const NO_DODGE_SKILL: Skill = { reactS: 0.25, aimTauS: 0.09, maxTurnDegS: 540, noiseDeg: 0.7, fireSlackDeg: 0.8, noDodge: { standM: 7 } };
 export const NOVICE_SKILL: Skill = { reactS: 0.45, aimTauS: 0.16, maxTurnDegS: 360, noiseDeg: 1.6, fireSlackDeg: 1.2, novice: { dashEveryS: 6, flipS: 2.5 } };
 
 /** Per-run state of the imperfect aim (seeded, deterministic). */
@@ -368,7 +376,7 @@ export async function playRun(gun: string, seed: number, opts: BotOptions = {}):
       const boss = sim.targets.find((t) => t.alive && t.kind === 'boss');
       if (boss) { log.bossHpLeft = boss.hp; log.bossMaxHp = boss.maxHp; } else if (log.bossHpLeft !== null) log.bossHpLeft = 0;
       if (run.state.objective) log.objectiveWon = run.state.objective.status === 'won';
-      if (boss && !opts.skill?.novice) {
+      if (boss && !opts.skill?.novice && !opts.skill?.noDodge) {
         if (!bossBot || bossBotFor !== boss.id) { bossBot = new BossBot(bossFor(run.progress.act), PLAYER.speed * 0.9); bossBotFor = boss.id; }
         dodge = bossBot.steer(sim, events, boss.id);
       } else dodge = null;
@@ -695,7 +703,25 @@ function decide(targets: readonly Target[], me: PlayerState, sim: Run['sim'], so
   memo.stall = hpNow < memo.lastHp - 1e-9 ? 0 : memo.stall + 1;
   memo.lastHp = hpNow;
   if (memo.stall * DT >= STALL_S) { memo.stall = 0; memo.retreat = Math.round(RETREAT_S / DT); }
-  if (memo.retreat > 0 && near) {
+  const still = hands?.skill.noDodge;
+  if (still) {
+    // Never dodges: walks straight at what it aims at (round cover when out of sight), stands once close enough.
+    memo.retreat = 0;
+    const c = aim ?? near;
+    if (c && seen) {
+      const l = Math.max(1e-9, Math.hypot(c.pos[0] - me.pos[0], c.pos[2] - me.pos[2]));
+      const stand = melee ? MELEE_REACH_M + c.radius * 0.5 : still.standM;
+      if (l > stand) { wx = (c.pos[0] - me.pos[0]) / l; wz = (c.pos[2] - me.pos[2]) / l; }
+    } else if (near) {
+      if (memo.goal === null || memo.age <= 0) {
+        memo.goal = routeToward(eye, [near.pos[0], EYE_HEIGHT, near.pos[2]], solids, worldOf(sim).hazards) ?? [0, 0, 0];
+        memo.age = ROUTE_EVERY;
+      }
+      memo.age--;
+      wx = memo.goal[0] - me.pos[0];
+      wz = memo.goal[2] - me.pos[2];
+    }
+  } else if (memo.retreat > 0 && near) {
     // Stalled: walk straight away from the nearest enemy (the walls turn it).
     memo.retreat--;
     const l = Math.max(1e-9, nearD);
@@ -765,7 +791,7 @@ function decide(targets: readonly Target[], me: PlayerState, sim: Run['sim'], so
   let incoming = false;
   for (const o of sim.orbs) {
     // An imperfect player notices an orb only once it has flown for its reaction time; a novice never sidesteps.
-    if (hands && (hands.skill.novice || o.age < hands.skill.reactS)) continue;
+    if (hands && (hands.skill.novice || hands.skill.noDodge || o.age < hands.skill.reactS)) continue;
     const rx = me.pos[0] - o.pos[0];
     const rz = me.pos[2] - o.pos[2];
     const vx = o.vel[0];
@@ -844,7 +870,7 @@ function decide(targets: readonly Target[], me: PlayerState, sim: Run['sim'], so
   };
   // A held shield comes up (crouch) when an orb is about to hit, or a melee enemy close by is winding up.
   const guard = (e.guard ?? 0) > 0 && (incoming || enemies.some((t) => t.ai?.act === 1 && Math.hypot(t.pos[0] - me.pos[0], t.pos[2] - me.pos[2]) < 6));
-  const move: MoveInput = { fwd: fwd * MOVE_SCALE, right: right * MOVE_SCALE, jump: false, dash: nearD < DASH_NEAR && (!hands?.skill.novice || hands.rng() < DT / hands.skill.novice.dashEveryS), yaw: aimYaw, pitch: aimPitch, ...(guard ? { crouch: true } : {}) };
+  const move: MoveInput = { fwd: fwd * MOVE_SCALE, right: right * MOVE_SCALE, jump: false, dash: !still && nearD < DASH_NEAR && (!hands?.skill.novice || hands.rng() < DT / hands.skill.novice.dashEveryS), yaw: aimYaw, pitch: aimPitch, ...(guard ? { crouch: true } : {}) };
   return { move, fire, aimYaw, aimPitch };
 }
 
