@@ -929,7 +929,7 @@ export function describeResult(r: BotResult): string {
 // A workshop comes late unless the bot holds SHOP_AT (a sensible player brings enough for about two buys).
 const MAP_ORDER: readonly NodeType[] = ['fight', 'cache', 'event', 'elite', 'challenge', 'workshop', 'rest'];
 /** Scrap (act I; × the act's prices later) at which the bot goes shopping when a workshop is on offer. */
-const SHOP_AT = 90;
+const SHOP_AT = 70;
 const HURT_ORDER: readonly NodeType[] = ['rest', 'workshop', 'cache', 'event', 'fight', 'challenge', 'elite'];
 
 /**
@@ -973,13 +973,14 @@ function betweenRooms(run: Run, prefer?: readonly NodeType[], preferAll?: readon
       const shelf = q.workshop!.shelf.filter((id) => !(q.workshop!.sold ?? []).includes(id)).map((id) => ({ id, rarity: PERK_BY_ID.get(id)!.rarity }))
         .map((x) => ({ ...x, price: priceOf(q.workshop!, { t: 'perk', id: x.id, rarity: x.rarity }) }))
         .sort((a, b) => a.price - b.price);
-      // The cheapest perks it can afford (in act III, the last shop before the end, as many as it can: scrap left is
-      // only score).
+      // The cheapest perks it can afford, two at most (in act III, the last shop before the end, as many as it can:
+      // scrap left is only score).
+      let perks = 0;
       for (const x of shelf) {
         if (cannotBuy(q.workshop!, { t: 'perk', id: x.id, rarity: x.rarity }, run.progress.scrap, q.health.pips, q.health.maxPips)) continue;
         run.buy({ t: 'perk', id: x.id, rarity: x.rarity });
         buys++;
-        if (run.progress.act < 3) break;
+        if (++perks >= 2 && run.progress.act < 3) break;
       }
       run.leaveWorkshop();
       return buys;
