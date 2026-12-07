@@ -7,14 +7,15 @@
 import type { EffectKind, Flight, Recipe, Rule, Trigger } from '../recipe/schema';
 import {
   BOOST_S, BURN_DPS, BURN_S, CHARM_PER_POWER_S, EXPLODE_DAMAGE, LEECH_DAMAGE_PER_PIP, FREEZE_BASE_S, FREEZE_PER_POWER_S, MARK_BONUS, MARK_S, SHIELD_S, SHOCK_CHAINS,
-  SHOCK_CHAINS_MAX, SHRINK_DAMAGE_TAKEN, SPLIT_MAX, SPLIT_MIN, ZONE_DPS,
+  SHOCK_CHAINS_MAX, SHRINK_DAMAGE_TAKEN, SPLIT_MAX, SPLIT_MIN, ZONE_DPS, SHOCK_DAMAGE_FRACTION, SHOCK_RANGE, HEAL_COOLDOWN_S, SHIELD_REARM_S, SHRINK_S,
+  PUSH_SPEED, SLOW_TIME_PER_POWER_S, SLOW_TIME_SCALE, SPLIT_DAMAGE_TOTAL, RICOCHET_RANGE,
 } from '../sim/effect-handlers';
-import { BLINK_M, FEAR_S } from '../sim/extra-effects';
-import { CORPSE_DAMAGE, MAGNET_RADIUS, SLOW_FRACTION } from '../sim/enemies';
-import { COMPANION_DAMAGE, DRONE_EVERY_S, PET_DPS, TURRET_EVERY_S } from '../sim/companions';
+import { BLINK_M, FEAR_S, FREEZE_TIME_S, INVULN_S } from '../sim/extra-effects';
+import { CORPSE_DAMAGE, MAGNET_RADIUS, SLOW_FRACTION, THORNS_DAMAGE } from '../sim/enemies';
+import { COMPANION_DAMAGE, DRONE_EVERY_S, DRONE_RANGE, LIFE_PER_DURATION, ORB_COUNT, ORB_DPS, ORB_RADIUS_M, PET_DPS, TURRET_EVERY_S } from '../sim/companions';
 import { RAMP_MAX } from '../sim/buffs';
-import { CHOKE_DPS, DOWN_S, GLUE_S, POISON_STACKS } from '../sim/matter';
-import { ACCEL_MAX, MAX_BOUNCES, ORBIT_RADIUS, PIERCE_MAX, PLAYER_HOMING_TURN_DEG_PER_S } from '../sim/flight';
+import { CHOKE_DPS, DOWN_S, GLUE_S, GLUE_STACKS, POISON_DPS, POISON_STACKS, SLAM_STUN_S } from '../sim/matter';
+import { ACCEL_MAX, MAX_BOUNCES, ORBIT_RADIUS, PIERCE_MAX, PLAYER_HOMING_TURN_DEG_PER_S, SLIDE_BOUNCES, SLIDE_KNOCK } from '../sim/flight';
 import type { HeldIdea } from '../interpret/startcap';
 import { GUARD_HITS } from '../sim/guard';
 
@@ -129,6 +130,97 @@ export function effectSay(kind: EffectKind, rule?: Rule): string {
   if (when && /^HIT ENEMIES /.test(core)) return fit(`${when} · ${core.replace(/^HIT /, '')}`);
   if (when && kind !== 'blink') return fit(`${when} · ${core}`);
   return fit(core);
+}
+
+/** A card's number rows are this short (they sit under the card's line, two or three of them). */
+export const ROW_MAX = 22;
+
+/**
+ * The numbers of an effect, as a card's rows ("BLAST 20 DMG", "RADIUS 3 M", "LASTS 3 S"): the sim's own constants
+ * with the rule's power, radius, count and duration. Empty for an effect with no number to say.
+ */
+export function effectRows(kind: EffectKind, rule?: Rule): string[] {
+  const e = rule?.effect;
+  const p = e?.power ?? 0.5;
+  const r = `RADIUS ${num(e?.radius ?? 3)} M`;
+  const d = e && e.durationS > 0 ? e.durationS : 2;
+  const lasting = rule !== undefined && LASTING.has(rule.trigger);
+  const rows = ((): string[] => {
+    switch (kind) {
+      case 'burn': return [`BURN ${num(BURN_DPS * p)} DMG/S`, `LASTS ${BURN_S} S`];
+      case 'freeze': return [`FROZEN ${num(FREEZE_BASE_S + FREEZE_PER_POWER_S * p)} S`];
+      case 'freezeTime': return [`TIME STOPS ${num(lerp(FREEZE_TIME_S, p))} S`];
+      case 'poison': return [`POISON ${num(POISON_DPS * p)} DMG/S`, `STACKS ×${POISON_STACKS}`];
+      case 'shock': return [`ARCS TO ${Math.min(SHOCK_CHAINS_MAX, Math.max(SHOCK_CHAINS, Math.round(e?.count ?? 1)))}`, `ARC ${pct(SHOCK_DAMAGE_FRACTION)} OF HIT`, `REACH ${SHOCK_RANGE} M`];
+      case 'explode': return [`BLAST ${num(EXPLODE_DAMAGE * p)} DMG`, r];
+      case 'slowEnemies': return [`SLOW ${pct(SLOW_FRACTION * Math.min(1, Math.max(0.3, p)))}`, `LASTS ${num(d)} S`];
+      case 'pull': return [r, `PULL ${num(PUSH_SPEED * p)} M/S`];
+      case 'push': return [r, `SHOVE ${num(PUSH_SPEED * p)} M/S`];
+      case 'mark': return [`+${pct(MARK_BONUS * p)} DMG TAKEN`, `LASTS ${MARK_S} S`];
+      case 'leech': return [`+1 HP / ${LEECH_DAMAGE_PER_PIP} DMG`];
+      case 'blind': return [`BLIND ${num(d)} S`];
+      case 'knockDown': return [`DOWN ${num(lerp(DOWN_S, p))} S`];
+      case 'glue': return [`STUCK ${GLUE_S} S`, `STACKS ×${GLUE_STACKS}`];
+      case 'shrink': return [`+${pct(SHRINK_DAMAGE_TAKEN - 1)} DMG TAKEN`, `LASTS ${SHRINK_S} S`];
+      case 'fear': return [`FLEE ${num(lerp(FEAR_S, p))} S`];
+      case 'gasCloud': return [`GAS ${num(CHOKE_DPS * p)} DMG/S`, r];
+      case 'zone': return [`FIRE ${num(ZONE_DPS * p)} DMG/S`, r, `LASTS ${num(d)} S`];
+      case 'charm': return [`ALLY ${num(CHARM_PER_POWER_S * p)} S`];
+      case 'corpseExplode': return [`BLAST ${num(CORPSE_DAMAGE * (0.5 + p))} DMG`];
+      case 'split': return [`${Math.min(SPLIT_MAX, Math.max(SPLIT_MIN, Math.round(e?.count ?? 2)))} SHOTS`, `${pct(SPLIT_DAMAGE_TOTAL)} DMG SHARED`];
+      case 'ricochet': return [`HOPS ${Math.max(1, Math.round(e?.count ?? 1))}`, `REACH ${RICOCHET_RANGE} M`];
+      case 'blink': return [`BLINK ${num(lerp(BLINK_M, p))} M`];
+      case 'shield': return [`SHIELD ${SHIELD_S} S`, `REARM ${SHIELD_REARM_S} S`];
+      case 'heal': return ['+1 HEALTH', `COOLDOWN ${HEAL_COOLDOWN_S} S`];
+      case 'summonPet': return [`BITES ${num(lerp(PET_DPS, p))} DMG/S`, `STAYS ${num(d * LIFE_PER_DURATION)} S`];
+      case 'summonTurret': return [`${num(lerp(COMPANION_DAMAGE, p))} DMG A SHOT`, `${num(1 / TURRET_EVERY_S)} SHOTS/S`, `STAYS ${num(d * LIFE_PER_DURATION)} S`];
+      case 'summonDrone': return [`${num(lerp(COMPANION_DAMAGE, p))} DMG A SHOT`, `REACH ${DRONE_RANGE} M`, `STAYS ${num(d * LIFE_PER_DURATION)} S`];
+      case 'summonOrbs': return [`${ORB_COUNT} ORBS · ${num(lerp(ORB_DPS, p))} DMG/S`, `RADIUS ${ORB_RADIUS_M} M`, `STAYS ${num(d * LIFE_PER_DURATION)} S`];
+      case 'summonDecoy': return [`STAYS ${num(d * LIFE_PER_DURATION)} S`];
+      case 'magnet': return [`REACH ${MAGNET_RADIUS} M`];
+      case 'damageBoost': return lasting ? [`+${pct(p)} DAMAGE`] : [`+${pct(p)} DAMAGE`, `LASTS ${BOOST_S} S`];
+      case 'rateBoost': return lasting ? [`+${pct(p)} FIRE RATE`] : [`+${pct(p)} FIRE RATE`, `LASTS ${BOOST_S} S`];
+      case 'rampDamage': return [`UP TO ×${RAMP_MAX} DMG`];
+      case 'ammoRefill': return [`+${pct(Math.min(1, p))} OF A MAG`];
+      case 'slam': return [r, `STUN ${SLAM_STUN_S} S`];
+      case 'slowTime': return [`SLOW TIME ${num(SLOW_TIME_PER_POWER_S * p)} S`, `WORLD ${pct(SLOW_TIME_SCALE)} SPEED`];
+      case 'thorns': return [`THORNS ${num(lerp(THORNS_DAMAGE, p))} DMG`];
+      case 'invulnerable': return [`SAFE ${num(lerp(INVULN_S, p))} S`];
+      default: return [];
+    }
+  })();
+  const n = rule?.n;
+  if (rule?.trigger === 'onTimer' && rule.everyS > 0) rows.push(`EVERY ${num(rule.everyS)} S`);
+  else if (n && n > 1 && (rule!.trigger === 'onKill' || rule!.trigger === 'everyNthShot' || rule!.trigger === 'onKillStreak')) rows.push(`EVERY ${n}${rule!.trigger === 'everyNthShot' ? ' SHOTS' : ' KILLS'}`);
+  return rows.map((x) => x.slice(0, ROW_MAX));
+}
+
+/** The numbers of a flight, as card rows. */
+export function flightRows(f: Flight, after?: Recipe): string[] {
+  switch (f) {
+    case 'homing': return [`TURN ${PLAYER_HOMING_TURN_DEG_PER_S}°/S`];
+    case 'bouncing': return [`BOUNCES ×${after?.projectile.bounces ?? MAX_BOUNCES}`];
+    case 'piercing': return [`THROUGH ${PIERCE_MAX} ENEMIES`];
+    case 'boomerang': return ['HITS ×2 A THROW'];
+    case 'orbiting': return [`RADIUS ${ORBIT_RADIUS} M`];
+    case 'accelerating': return [`SPEED UP TO ×${ACCEL_MAX}`];
+    case 'airdrop': return ['DROPS ON TARGET'];
+    case 'phasing': return ['THROUGH ALL COVER'];
+    case 'sliding': return [`REBOUNDS ×${SLIDE_BOUNCES}`, `KNOCK DOWN ${num(lerp(DOWN_S, SLIDE_KNOCK))} S`];
+    default: return [];
+  }
+}
+
+/**
+ * A card's own numbers, from the gun before and after it (each rule and flight it added, said by effectRows and
+ * flightRows), at most three rows. Never a number that only moved with the run's budget.
+ */
+export function ownRows(c: SayCtx, max = 3): string[] {
+  const fresh = c.after.rules.filter((r) => !c.before.rules.some((b) => sameRule(b, r)));
+  const out: string[] = [];
+  for (const r of fresh) out.push(...effectRows(r.effect.kind, r));
+  for (const f of c.after.projectile.flight) if (f !== 'straight' && !c.before.projectile.flight.includes(f)) out.push(...flightRows(f, c.after));
+  return [...new Set(out)].slice(0, max);
 }
 
 /** How a flight changes the shots. */
