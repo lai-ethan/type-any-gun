@@ -420,13 +420,17 @@ function headName(o: Outcome, text: string, previous: Recipe | undefined): Outco
   if (!o.recipe.look.companion) name = name.replace(/\bCaller$/, 'Launcher');
   let readback = o.readback;
   // A theme ("monday", "regret"): a plain gun, the word its look only.
+  let budget = o.budget;
   if (o.recipe.guess && baseAt < 0 && name.split(' ').length === 1 && !NAME_GENERIC.test(name)) {
+    const word = name.toUpperCase();
     name = `${name} Gun`;
     readback = readback.map((x) => (/ LOOK \(guess\)$/.test(x.became) ? { ...x, became: x.became.replace(/ LOOK \(guess\)$/, ' · LOOK ONLY (guess)') } : x));
+    // The base row says it too: a plain gun with the word's look ("MONDAY · LOOK ONLY").
+    if (budget) budget = { ...budget, items: budget.items.map((it) => (it.base ? { ...it, became: `${word} · LOOK ONLY` } : it)) };
   }
-  if (name === o.recipe.look.name && readback === o.readback) return o;
+  if (name === o.recipe.look.name && readback === o.readback && budget === o.budget) return o;
   const recipe = { ...o.recipe, look: { ...o.recipe.look, name } };
-  return { ...o, readback, recipe: { ...recipe, description: describe(recipe) } };
+  return { ...o, readback, ...(budget ? { budget } : {}), recipe: { ...recipe, description: describe(recipe) } };
 }
 
 /** "glass cannon": a cannon of glass, named and said as typed ("Glass Cannon", "GLASS LOOK · LOOK ONLY"). */

@@ -37,5 +37,8 @@ describe('more hand-made things', () => {
     expect(t.derived).toBe(true);
     const m = gunTheme({ ...STARTER, look: look({ name: 'Monday Gun' }), typed: 'monday' });
     expect(m.derived).toBe(true);
+    // A theme's glyph shots (look only) keep the gun the default one.
+    const g = gunTheme({ ...STARTER, guess: '"monday"', projectile: { ...STARTER.projectile, shape: 'glyph', glyph: '📅' }, look: look({ name: 'Monday Gun' }), typed: 'monday' } as Parameters<typeof gunTheme>[0]);
+    expect(g.derived).toBe(true);
   });
 });

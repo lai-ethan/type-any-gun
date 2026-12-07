@@ -344,7 +344,9 @@ export function gunTheme(input: ThemeInput): GunTheme {
   // A plain gun named only "Gun" ("xyzzy blorp", "Monday Gun") that fires nothing of its own is the default gun,
   // tinted: a made-up or an abstract word is never a thing (the owner).
   const payload = !!(r.projectile?.thing || r.projectile?.model || (r.projectile?.shape === 'glyph' && r.projectile.glyph) || r.look.object);
-  const plainNamed = /(?:^|\s)gun$/i.test(name.trim()) && !payload;
+  // A theme's glyph shots ("monday": a guess, look only) do not make the gun a thing either.
+  const themed = typeof (r as { guess?: unknown }).guess === 'string' && !r.projectile?.thing && !r.projectile?.model && !r.look.object;
+  const plainNamed = /(?:^|\s)gun$/i.test(name.trim()) && (!payload || themed);
   const thing = !own && !hinted && typedThing(r) && !plainNamed;
   // Anything else with no descriptor (a made-up word) is invented from its name: still a thing, never a stock gun.
   const desc = own ?? (hinted || (!thing && (weapon || plain)) ? derivedDesc(r) : inventedDesc(r));
