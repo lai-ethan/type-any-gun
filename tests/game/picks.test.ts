@@ -178,6 +178,34 @@ describe('PICK A CHANGE in a run', () => {
   });
 });
 
+describe('YOU TYPED cards', () => {
+  it('say their own numbers and at most the damage row, never a stat that only moved with the budget', async () => {
+    for (const typed of ['burning shotgun that explodes and splits', 'fire pistol that explodes, bounces, splits and blinks']) {
+      const run = new Run({ hud: fakeHud(), interpretDeps: {}, makeSim });
+      await run.start(5, 0);
+      await run.answer(typed);
+      const seen: string[] = [];
+      for (let k = 0; k < 6 && run.heldBack.length > 0; k++) {
+        run.progress = { ...run.progress, phase: 'pick', pick: { source: 'room', step: 0, draws: 0, left: 1 } };
+        (run.state as { phase: string }).phase = 'between';
+        (run as unknown as { drawCards(): void }).drawCards();
+        const cards = (await run.offersReady())!;
+        const i = cards.findIndex((c) => c.cat === 'held');
+        if (i < 0) break;
+        const rows = cards[i]!.rows.map((r) => r.text);
+        seen.push(`${cards[i]!.title}: ${rows.join(' ; ')}`);
+        // No row from another effect or a stat the pick did not touch (the judge saw BURN on EXPLODES, RELOAD on SPLIT).
+        for (const r of rows) expect(r, seen.join('\n')).not.toMatch(/^(BURN|RELOAD|MAG|FIRE RATE|RANGE|SPREAD)\b/);
+        expect(rows.filter((r) => /^DAMAGE/.test(r)).length, seen.join('\n')).toBeLessThanOrEqual(1);
+        // Every held card says at least two numbers (its own, or its own and the damage).
+        expect(rows.length, seen.join('\n')).toBeGreaterThanOrEqual(2);
+        run.pick(i);
+      }
+      expect(seen.length).toBeGreaterThan(0);
+    }
+  }, 120_000);
+});
+
 describe('rerolls from an event', () => {
   it('the Wandering Tinkerer\'s +2 rerolls are there on the next pick screen', async () => {
     const run = new Run({ hud: fakeHud(), interpretDeps: {}, makeSim });

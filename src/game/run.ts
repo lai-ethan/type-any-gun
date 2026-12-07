@@ -1120,9 +1120,14 @@ export class Run {
       const own = o.numbers ? o.numbers(ctx) : ownRows(ctx);
       rows = own.map((text) => ({ text, better: true })).slice(0, 3);
     } else if (o.cat === 'held') {
-      // A typed idea says its own numbers first; the damage it gained with the pick follows.
+      // A typed idea says its own numbers, then at most the damage it gained with the pick: never a stat that only
+      // moved with the budget (a reload, another effect's burn). With no numbers of its own it says what it is about.
       const own = ownRows(ctx).map((text) => ({ text, better: true }));
-      rows = [...own, ...rows.filter((r) => !own.some((x) => x.text === r.text))].slice(0, 3);
+      const about = aboutOf(o, result.asked ?? []);
+      const pool = own.length > 0 ? diff.filter((d) => d.label === 'damage' || d.label === 'dps')
+        : diff.filter((d) => d.label === 'damage' || d.label === 'dps' || about.has(d.label) || d.to === 'new');
+      const rest = kept(changeRows(pool, 5).filter((r) => !/^\+ /.test(r.text))).filter((r) => r.better && !own.some((x) => x.text === r.text));
+      rows = [...own, ...rest.slice(0, own.length > 0 ? 1 : 3)].slice(0, 3);
     }
     // A trade with no fixed cost says what it lowered on this gun (nothing lowered: no cost line).
     const lowered = all.filter((r) => !r.better).map((r) => r.text).join(' · ');
