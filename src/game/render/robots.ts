@@ -1108,6 +1108,9 @@ export class RobotLayer {
     for (const o of r.outlines) o.mesh.visible = on;
   }
 
+  /** How busy the screen is (feel.ts clutter01): from 0.15 every enemy is outlined. */
+  busy01 = 0;
+
   /** The outline colour for the room (theme.enemyOutline). */
   setOutlineColor(hex: number): void {
     OUTLINE_MAT.color.setHex(hex);
@@ -1433,9 +1436,11 @@ export class RobotLayer {
     const camDist = surface + tg.radius;
     // Far away: an outline a few pixels thick (shells grown by a fixed screen width) and a glow lift.
     const far = enemyFar01(camDist);
-    this.showOutline(r, far > 0 && !this.dark);
+    // A busy screen (the gun's own effects piling up): every enemy wears its outline, near ones too, so it stays readable.
+    const ring = Math.max(far, this.busy01 > 0.15 ? Math.min(1, this.busy01 + 0.2) : 0);
+    this.showOutline(r, ring > 0 && !this.dark);
     if (r.outlined) {
-      const ot = (outlineMetres(camDist) * Math.min(1, far * 3)) / Math.max(0.05, scale);
+      const ot = (Math.max(outlineMetres(camDist), this.busy01 > 0.15 ? 0.03 : 0) * Math.min(1, ring * 3)) / Math.max(0.05, scale);
       for (const o of r.outlines) o.mesh.scale.set(1 + (2 * ot) / o.w, 1 + (2 * ot) / o.h, 1 + (2 * ot) / o.d);
     }
     r.far = far;

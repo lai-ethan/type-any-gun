@@ -10,8 +10,8 @@ import * as THREE from 'three';
 import { screenSizeClamp } from './feel';
 
 /** Spark particles (additive). Smoke has its own, smaller pool. */
-export const SPARKS = 2000;
-export const SMOKE = 600;
+export const SPARKS = 1200;
+export const SMOKE = 400;
 export const CHUNKS = 320;
 /** A spark or smoke puff is never drawn taller than this fraction of the view. */
 export const MAX_POINT_FRAC = 0.045;
@@ -78,6 +78,8 @@ export class Particles {
   private live = 0;
   /** Floor height: particles never sink below it. */
   floorY = 0;
+  /** New particles live this share of their life (feel.ts effectLife: a busy screen keeps fewer at once). */
+  lifeMul = 1;
 
   constructor(scene: THREE.Scene, cap: number, smoke: boolean) {
     this.cap = cap;
@@ -132,7 +134,8 @@ export class Particles {
     this.pos[i3] = x; this.pos[i3 + 1] = y; this.pos[i3 + 2] = z;
     this.vel[i3] = vx; this.vel[i3 + 1] = vy; this.vel[i3 + 2] = vz;
     this.col[i3] = c.r; this.col[i3 + 1] = c.g; this.col[i3 + 2] = c.b;
-    this.life[i] = life; this.maxLife[i] = life;
+    const l = life * this.lifeMul;
+    this.life[i] = l; this.maxLife[i] = l;
     this.size0[i] = size;
     this.size1[i] = size * grow;
     this.size[i] = size;

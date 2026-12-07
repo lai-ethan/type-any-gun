@@ -202,6 +202,32 @@ export function outlineMetres(dist: number): number {
   return Math.max(0.012, Math.max(0, dist) * OUTLINE_RAD);
 }
 
+// ---------------------------------------------------------------- clutter
+
+/**
+ * How busy the screen is, 0..1, from the player's own live shots: nothing under CLUTTER_FROM, full from CLUTTER_FULL
+ * (a stacked minigun with barrels and splits keeps 150+ in the air). Effects thin out with it so enemies stay readable.
+ */
+export const CLUTTER_FROM = 24;
+export const CLUTTER_FULL = 140;
+export function clutter01(playerShots: number): number {
+  const n = Number.isFinite(playerShots) ? playerShots : 0;
+  if (n <= CLUTTER_FROM) return 0;
+  return Math.min(1, (n - CLUTTER_FROM) / (CLUTTER_FULL - CLUTTER_FROM));
+}
+/** Own-shot trails (their particles a frame, their ribbon's length) × this at clutter `c`: at full clutter about a third. */
+export function trailScale(c: number): number {
+  return 1 - 0.65 * Math.max(0, Math.min(1, c));
+}
+/** Own-shot ribbons are this much thinner at clutter `c`. */
+export function trailWidth(c: number): number {
+  return 1 - 0.5 * Math.max(0, Math.min(1, c));
+}
+/** Sparks and smoke live this share of their life at clutter `c` (fewer on screen at once). */
+export function effectLife(c: number): number {
+  return 1 - 0.5 * Math.max(0, Math.min(1, c));
+}
+
 // ---------------------------------------------------------------- hits and kills
 
 /** Hit marker size (multiplier of its base size) for a hit of `damage`: 1 for a scratch, up to 1.8 for a big hit. */

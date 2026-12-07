@@ -34,6 +34,7 @@ import { accelHeat, accelStreak, bounceGlow, airdropMarker, fallSeconds, floorBe
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { colorOf, type ShotDrawer } from './scene';
 import { sharedFx, type SharedFx } from './particles';
+import { trailScale, trailWidth } from './feel';
 import { shotLookOf, type ShotLook } from './shotstyle';
 import { BLEND_M, beamLength, endOnWidth, muzzleBlend, nearScale } from './muzzleblend';
 import { FLIGHT_BOOMERANG, FLIGHT_BOUNCING, FLIGHT_HOMING, FLIGHT_ORBITING, FLIGHT_PIERCING, FLIGHT_STICKY } from '../../sim/flight';
@@ -291,6 +292,8 @@ export class ShotLayer implements ShotDrawer {
   private readonly fx: SharedFx;
   private frame = 0;
   private budget = 0;
+  /** How busy the screen is (feel.ts clutter01, set each frame): own-shot trails thin and shorten with it. */
+  clutter = 0;
 
   // Per-shot muzzle gap (muzzleblend.ts), by shot id & (SLOTS - 1): the id held, the gap, and
   // the barrel point the shot left from (its tracer runs back to it while the gap closes).
@@ -477,7 +480,7 @@ export class ShotLayer implements ShotDrawer {
     this.flipLive = !this.flipLive;
     this.nLivePrev = this.nLive;
     this.nLive = 0;
-    this.budget = TRAIL_BUDGET;
+    this.budget = Math.round(TRAIL_BUDGET * trailScale(this.clutter));
     this.time = performance.now() / 1000;
 
     let nTraps = 0;
@@ -711,6 +714,9 @@ export class ShotLayer implements ShotDrawer {
         const fast = !beam && !s.hostile && speed >= FAST_TRACER;
         const travelled = speed * s.age;
         let len = Math.min(travelled, beam ? beamLength(speed, r.emitter.rate) : fast ? Math.min(9, speed * 0.085) + rad : Math.min(5, speed * 0.06) + rad);
+        // A busy screen: the gun's own tracers shorten (feel.ts trailScale), so a hail of them does not bury the enemies.
+        const busy = !s.hostile && !beam ? this.clutter : 0;
+        if (busy > 0) len = Math.max(rad * 2, len * trailScale(busy));
         if (fromGun && (beam || travelled < 2 * BLEND_M)) {
           this.back.set(this.birth[this.slot * 3]! - this.p.x, this.birth[this.slot * 3 + 1]! - this.p.y, this.birth[this.slot * 3 + 2]! - this.p.z);
           const toBarrel = this.back.length();
@@ -739,9 +745,10 @@ export class ShotLayer implements ShotDrawer {
           this.m.compose(this.p, this.q, this.sc);
           const bg = bounceGlow(bn, this.time - this.bounceAt[k]!);
           this.put(this.tracerCore, this.white.setRGB(1, 1, 0.92).lerp(beam ? color : second, (beam ? 0.45 : fast ? 0.15 : 0.3) * (1 - bg.white)));
-          this.sc.set(w * 3 * (bn > 0 ? 1.2 : 1), w * 3 * (bn > 0 ? 1.2 : 1), len * 1.1);
+          const gw = w * 3 * (bn > 0 ? 1.2 : 1) * trailWidth(busy);
+          this.sc.set(gw, gw, len * 1.1);
           this.m.compose(this.p, this.q, this.sc);
-          this.put(this.tracerGlow, this.white.copy(beam ? color : second).multiplyScalar((fast ? 1.8 : 1) * bg.gain));
+          this.put(this.tracerGlow, this.white.copy(beam ? color : second).multiplyScalar((fast ? 1.8 : 1) * bg.gain * (1 - 0.45 * busy)));
           if (beam) {
             // The beam's sheath: a wide faint skin round the core, breathing.
             const sw = w * (5 + Math.sin(this.time * 18 + s.id));
@@ -1033,7 +1040,8 @@ export class ShotLayer implements ShotDrawer {
     const n = this.history.count(k);
     if (n < 1 || speed < 0.5) return;
     const tc = model?.trail && model.trail !== 'p' ? this.trailC.copy(colorOf(model.trail)) : this.trailC.copy(color).lerp(this.white.setRGB(1, 1, 1), 0.25);
-    const w0 = Math.max(0.02, rad * 0.45);
+    const w0 = Math.max(0.015, rad * 0.45 * trailWidth(this.clutter));
+    const maxM = TRAIL_MAX_M * trailScale(this.clutter);
     let px = this.p.x, py = this.p.y, pz = this.p.z;
     let total = 0;
     for (let i = 0; i < n && this.nRibbon < RIBBON_CAP; i++) {
@@ -1041,7 +1049,7 @@ export class ShotLayer implements ShotDrawer {
       const dx = this.pt[0]! - px, dy = this.pt[1]! - py, dz = this.pt[2]! - pz;
       const len = Math.sqrt(dx * dx + dy * dy + dz * dz);
       if (len < 1e-3) continue;
-      const use = Math.min(len, TRAIL_MAX_M - total);
+      const use = Math.min(len, maxM - total);
       if (use <= 0) break;
       total += use;
       const f = 1 - i / TRAIL_POINTS;

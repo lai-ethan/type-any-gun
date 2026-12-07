@@ -22,6 +22,7 @@ import { isBossRoom, type Layout } from '../rooms';
 import type { World } from '../../sim/world';
 import { MarksLayer } from './marks';
 import { sharedFx, type SharedFx } from './particles';
+import { effectLife } from './feel';
 import { RobotLayer } from './robots';
 import { enemyOutline, layoutSeed, roomTheme, themeFor, type RoomTheme } from './theme';
 import { animateDress, buildDress, type DressBuild } from './arenadress';
@@ -209,10 +210,15 @@ function bullseye(): THREE.CanvasTexture {
   return t;
 }
 
-/** Hostile orbs: a hot core in a spiky spinning shell, trailing sparks; unlike any player shot. */
+/**
+ * Hostile orbs: a hot core in a spiky spinning shell, trailing sparks; unlike any player shot. They draw over every
+ * effect (after the sparks, smoke and the gun's tracers) inside a dark rim, so an orb reads in the busiest fight.
+ */
+export const ORB_RENDER_ORDER = 20;
 class OrbLayer {
   private readonly core: THREE.InstancedMesh;
   private readonly shell: THREE.InstancedMesh;
+  private readonly rim: THREE.InstancedMesh;
   private readonly m = new THREE.Matrix4();
   private readonly v = new THREE.Vector3();
   private readonly s = new THREE.Vector3();
@@ -227,13 +233,23 @@ class OrbLayer {
 
   constructor(scene: THREE.Scene) {
     this.fx = sharedFx(scene);
-    this.core = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.6, 1), new THREE.MeshBasicMaterial({ color: 0xffe8f2 }), MAX_ORBS);
+    // Transparent (drawn in the late pass, after the sparks), but fully opaque to look at.
+    this.core = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.6, 1), new THREE.MeshBasicMaterial({ color: 0xffe8f2, transparent: true, opacity: 1, depthWrite: false }), MAX_ORBS);
     this.shell = new THREE.InstancedMesh(
       new THREE.OctahedronGeometry(1.15, 0),
-      new THREE.MeshBasicMaterial({ color: 0xff1f6a, transparent: true, opacity: 0.7, blending: THREE.AdditiveBlending, depthWrite: false }),
+      new THREE.MeshBasicMaterial({ color: 0xff1f6a, transparent: true, opacity: 0.85, depthWrite: false }),
       MAX_ORBS,
     );
-    for (const mesh of [this.core, this.shell]) {
+    // A dark rim behind the shell (back faces of a larger ball): the orb's outline against bright effects.
+    this.rim = new THREE.InstancedMesh(
+      new THREE.IcosahedronGeometry(1.45, 1),
+      new THREE.MeshBasicMaterial({ color: 0x1a0008, transparent: true, opacity: 0.85, depthWrite: false, side: THREE.BackSide }),
+      MAX_ORBS,
+    );
+    this.rim.renderOrder = ORB_RENDER_ORDER;
+    this.shell.renderOrder = ORB_RENDER_ORDER + 1;
+    this.core.renderOrder = ORB_RENDER_ORDER + 2;
+    for (const mesh of [this.rim, this.shell, this.core]) {
       mesh.count = 0;
       mesh.frustumCulled = false;
       scene.add(mesh);
@@ -253,14 +269,18 @@ class OrbLayer {
       this.q.setFromEuler(this.e.set(this.time * 3 + o.id, this.time * 5, 0));
       this.m.compose(this.v.set(o.pos[0], o.pos[1], o.pos[2]), this.q, this.s.set(r, r, r));
       this.shell.setMatrixAt(i, this.m);
+      this.m.makeScale(o.radius * this.glow, o.radius * this.glow, o.radius * this.glow).setPosition(o.pos[0], o.pos[1], o.pos[2]);
+      this.rim.setMatrixAt(i, this.m);
       if (dt > 0 && (this.frame + o.id) % 3 === 0) {
         this.fx.sparks.spawn(o.pos[0], o.pos[1], o.pos[2], 0, 0, 0, this.c, 0.22, o.radius * 0.9, 0, 0, 0.1);
       }
     }
     this.core.count = n;
     this.shell.count = n;
+    this.rim.count = n;
     this.core.instanceMatrix.needsUpdate = true;
     this.shell.instanceMatrix.needsUpdate = true;
+    this.rim.instanceMatrix.needsUpdate = true;
   }
 }
 
@@ -617,6 +637,14 @@ export class GameScene {
     this.camera.position.set(eye[0], eye[1], eye[2]);
     this.camera.rotation.set(pitch, yaw, roll);
     this.camera.updateMatrixWorld(true);
+  }
+
+  /** How busy the screen is (feel.ts clutter01): enemies wear their outlines, sparks and smoke live shorter. */
+  setClutter(c: number): void {
+    this.targets.robots.busy01 = c;
+    const fx = sharedFx(this.scene);
+    fx.sparks.lifeMul = effectLife(c);
+    fx.smoke.lifeMul = effectLife(c);
   }
 
   render(eye: [number, number, number], yaw: number, pitch: number, targets: Target[], dt: number, orbs: Orb[] = [], roll = 0,

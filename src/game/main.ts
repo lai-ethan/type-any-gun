@@ -55,7 +55,7 @@ import {
 import { debugSpawn, grantSave, overrideInput, resetSaveData, type DebugInput, type Mode } from './tag';
 import { Audio as GunAudio } from './render/audio';
 import { Fx } from './render/fx';
-import { MultiKill, hitMarkerScale, multiKillName } from './render/feel';
+import { MultiKill, clutter01, hitMarkerScale, multiKillName } from './render/feel';
 import { GunView, viewKey } from './render/gunview';
 import { setPlayerTyped } from './render/guntheme';
 import { CONTROLS_CARD_S, FIGHT_HINT_S, bossLabel, extrasShown, gunNote, type BannerItem } from './hudmodel';
@@ -947,6 +947,12 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     view.pose(eye, yaw, pitch, camFeel.roll);
     gun.muzzle.getWorldPosition(muzzleW);
     shots.setSolids(active().layout.solids);
+    // A busy screen thins the gun's own effects and outlines every enemy (feel.ts clutter01).
+    let own = 0;
+    for (const s of sim.shots) if (!s.dead && !s.hostile) own++;
+    const busy = clutter01(own);
+    shots.clutter = busy;
+    view.setClutter(busy);
     shots.sync(sim.shots, eyeW.set(eye[0], eye[1], eye[2]), muzzleW);
     companions.sync(companionsOf(sim), dt * fx.timeScale);
     // The challenge's world markers: the pad, the carrier.
