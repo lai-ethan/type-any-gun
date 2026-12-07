@@ -4,7 +4,7 @@
 // stay on the map while they last.
 
 import { describe, expect, it } from 'vitest';
-import { GUN_THREAT_MIN, PULL_FLOOR, PULL_FLOOR_WIDE, SLOW_SHOT_SIZE, gunThreat, handlingFloor, isWide } from '../../src/balance/handling';
+import { GUN_THREAT_MIN, SPRAY_THREAT, PULL_FLOOR, PULL_FLOOR_WIDE, SLOW_SHOT_SIZE, gunThreat, handlingFloor, isWide } from '../../src/balance/handling';
 import { pullRate, sustainedDps } from '../../src/balance/budget';
 import { ACT1_ROOM_UNITS, ACT1_SURGE_PACKS, ACT_SPECS, BOSSES, GAMBLE_MIN_HELD, HEALS_PER_VISIT, MAX_ROOM_UNITS, SWARM_GROUP, composeRoom, makeRng, roomSetup, tuneTarget, optionBlocked, optionTerms, EVENT_BY_ID, roomThreat, withSwarmSurge } from '../../src/game/progress/index';
 import { BOSS_BURST_WINDOW_S, GUN_HP_MUL_MAX, Run } from '../../src/game/run';
@@ -38,7 +38,9 @@ describe('start guns in act I', () => {
   });
 
   it('a pistol, a smg and a shotgun meet the full act I room; a railgun, a bow and a musket a lighter one', async () => {
-    for (const g of ['pistol', 'smg', 'minigun']) expect(gunThreat((await newRun(g)).sim.recipe), g).toBe(1);
+    expect(gunThreat((await newRun('pistol')).sim.recipe)).toBe(1);
+    // A spray of light rounds (three hits or more a chaser) meets a little less.
+    for (const g of ['smg', 'minigun']) expect(gunThreat((await newRun(g)).sim.recipe), g).toBe(SPRAY_THREAT);
     expect(gunThreat((await newRun('pump shotgun')).sim.recipe)).toBeGreaterThan(0.95);
     for (const g of ['railgun', 'bow', 'crossbow']) {
       const t = gunThreat((await newRun(g)).sim.recipe);

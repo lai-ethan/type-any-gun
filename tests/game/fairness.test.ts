@@ -21,7 +21,9 @@ describe('act I fairness (imperfect bot)', () => {
     const rooms = all.flatMap((r) => r.rooms.filter((l) => l.act === 1 && l.step <= 2));
     const lost = rooms.reduce((a, l) => a + l.pipsLost, 0) / rooms.length;
     expect(lost, lines).toBeLessThanOrEqual(1.5);
-    expect(lost, lines).toBeGreaterThan(0.15); // not trivial
+    // Not nothing (a decent player is grazed now and then); since the judge's round act I is sized for a first-time
+    // player, who loses about one health a room there (tests/game/startgun-parity.test.ts and the round's tables).
+    expect(lost, lines).toBeGreaterThan(0.05);
   }, 600_000);
 });
 
