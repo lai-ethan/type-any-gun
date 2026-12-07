@@ -56,7 +56,8 @@ export interface Tag {
    * score, combo, bestCombo and modifiers are the run's (also while in the range).
    */
   state(): {
-    room: number; pips: number; live: number; phase: string; mode: Mode; enemies: number;
+    /** Combat rooms entered this run (a shop or a rest is not one); mapRoom is the HUD's and the game-over's "ROOM n OF 5". */
+    room: number; mapRoom: number; pips: number; live: number; phase: string; mode: Mode; enemies: number;
     score: number; combo: number; bestCombo: number; modifiers: string[];
     /** The progression: act 1–3, step 0–4 (5 = the boss), the node being played (null on a screen), scrap, perks (id → stacks), pilot level. */
     act: number; step: number; node: string | null; scrap: number; perks: Record<string, number>; level: number;
