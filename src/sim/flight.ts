@@ -53,10 +53,19 @@ export const SLIDE_KNOCK = 0.6;
 /** A sound wave shoves what it sweeps along its travel at this share of PUSH_SPEED. */
 export const WAVE_PUSH = 0.6;
 
-/** Homing looks for targets within this many metres of the shot. */
+/** Homing looks for targets within this many metres of the shot (an enemy's shot: of the player). */
 export const HOMING_RANGE = 25;
-/** Homing turns at most this fast, degrees per second. */
+/** Homing turns at most this fast, degrees per second (an enemy's shot). */
 export const HOMING_TURN_DEG_PER_S = 180;
+/**
+ * The player's homing is a gentle assist, not a seeker: it only bends toward an enemy within
+ * PLAYER_HOMING_RANGE m that is inside a cone of PLAYER_HOMING_CONE_DEG either side of where the shot is
+ * flying now, turning at most PLAYER_HOMING_TURN_DEG_PER_S. No U-turns: an enemy that leaves the cone is let
+ * go (the target is chosen afresh each step), so a shot fired well off its target still misses.
+ */
+export const PLAYER_HOMING_RANGE = 12;
+export const PLAYER_HOMING_CONE_DEG = 25;
+export const PLAYER_HOMING_TURN_DEG_PER_S = 90;
 // (Per-step values are computed inside functions: sim.ts imports this module, so
 // its constants such as DT are not yet defined while this module's top level runs.)
 /** Bounces before the next solid contact expires the shot. */
@@ -538,22 +547,25 @@ function steerReturn(sim: Sim, s: Shot, events: SimEvent[]): ShotFate {
   return 'keep';
 }
 
-/** Turns the velocity toward the homing target by at most HOMING_TURN_DEG_PER_S × DT, keeping speed. */
+/** Turns the velocity toward the homing target by at most the turn rate × DT (the player's is gentler), keeping speed. */
 function steerHoming(sim: Sim, s: Shot): void {
   const to = scratchTo;
   if (!homingTarget(sim, s, to)) return;
-  rotateToward(s.vel, to, (HOMING_TURN_DEG_PER_S * Math.PI / 180) * DT);
+  const turn = s.hostile ? HOMING_TURN_DEG_PER_S : PLAYER_HOMING_TURN_DEG_PER_S;
+  rotateToward(s.vel, to, (turn * Math.PI / 180) * DT);
 }
 
 /**
- * Unit direction from the shot to its homing target, into `out`: the nearest
- * living enemy target (no barrels) within HOMING_RANGE, or the player's eye for hostile shots.
- * False when there is none (or it is at the shot's centre).
+ * Unit direction from the shot to its homing target, into `out`: the nearest living enemy target (no
+ * barrels) within PLAYER_HOMING_RANGE and inside the cone ahead of the shot (PLAYER_HOMING_CONE_DEG), or
+ * the player's eye for hostile shots (within HOMING_RANGE). False when there is none (or it is at the shot's centre).
  */
 function homingTarget(sim: Sim, s: Shot, out: Vec3): boolean {
   const sp = s.pos;
-  const range2 = HOMING_RANGE * HOMING_RANGE;
+  const range2 = (s.hostile ? HOMING_RANGE : PLAYER_HOMING_RANGE) ** 2;
   let best = Infinity;
+  const vs = Math.hypot(s.vel[0], s.vel[1], s.vel[2]);
+  const cosCone = Math.cos((PLAYER_HOMING_CONE_DEG * Math.PI) / 180);
   if (s.hostile) {
     const p = sim.player.pos;
     out[0] = p[0] - sp[0]; out[1] = p[1] + EYE_HEIGHT - sp[1]; out[2] = p[2] - sp[2];
@@ -569,6 +581,8 @@ function homingTarget(sim: Sim, s: Shot, out: Vec3): boolean {
       const dy = tg.pos[1] - sp[1];
       const dz = tg.pos[2] - sp[2];
       const d2 = dx * dx + dy * dy + dz * dz;
+      // Only ahead of the shot: the angle between its flight and the enemy within the cone.
+      if (vs > EPS && d2 > EPS && (dx * s.vel[0] + dy * s.vel[1] + dz * s.vel[2]) / (vs * Math.sqrt(d2)) < cosCone) continue;
       if (d2 <= range2 && d2 < best) {
         best = d2;
         out[0] = dx; out[1] = dy; out[2] = dz;

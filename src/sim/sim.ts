@@ -21,7 +21,7 @@ import { AKIMBO_RATE, CHARGE_AUTO_S, LIMITS, STARTER, normalize, type Recipe, ty
 import { GROW_DAMAGE, active, maxPips, power } from './buffs';
 import { stepCompanions } from './companions';
 import { sweepSphereAABBInto, sweepSphereExit, sweepSphereSphere } from './collide';
-import { MAX_PIPS, dealDamage } from './effect-handlers';
+import { MAX_PIPS, bossCap, dealDamage } from './effect-handlers';
 import { afterStep, fireTrigger, stepStatuses, targetDamageTaken } from './effects';
 import { ARMORED_TAKEN, PLAYER_INVULN_S, blockShot, critMultiplier, headHit, headZone, hitPlayer, shieldBlocks, shotNoise, staggerEnemy, staggerHit, stepEnemies, sweepPlayerShot } from './enemies';
 import {
@@ -545,7 +545,7 @@ export class Sim {
     const tune = tuneOf(this);
     const critMul = crit ? critMultiplier(tg) * tune.critMul * (1 + (s.recipe.emitter.critBonus ?? 0) * CRIT_BONUS_SHARE) : 1;
     const damage = s.damage * (s.hostile ? 1 : this.damageBoostMult * this.playerDamageMult() * tune.damageMul) * targetDamageTaken(tg) * critMul;
-    const dealt = tg.affix === 'armored' && !crit ? damage * ARMORED_TAKEN : damage;
+    const dealt = bossCap(tg, tg.affix === 'armored' && !crit ? damage * ARMORED_TAKEN : damage, this.time);
     tg.hp -= dealt;
     tg.hurtAt = this.time;
     if (!s.hostile) staggerHit(tg, dealt, s.vel);

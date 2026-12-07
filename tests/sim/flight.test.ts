@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { STARTER, normalize, type Flight, type Recipe } from '../../src/recipe/schema';
 import { DT, EYE_HEIGHT, GRAVITY, Sim, type SimConfig } from '../../src/sim/sim';
-import { BOOMERANG_HOME_LIFE, HOMING_TURN_DEG_PER_S, MAX_BOUNCES, ORBIT_BELOW_EYE, ORBIT_RADIUS, PIERCE_MAX, orbitRate } from '../../src/sim/flight';
+import { BOOMERANG_HOME_LIFE, HOMING_TURN_DEG_PER_S, MAX_BOUNCES, PLAYER_HOMING_CONE_DEG, PLAYER_HOMING_RANGE, PLAYER_HOMING_TURN_DEG_PER_S, ORBIT_BELOW_EYE, ORBIT_RADIUS, PIERCE_MAX, orbitRate } from '../../src/sim/flight';
 import type { FireInput, SimEvent, Vec3 } from '../../src/sim/types';
 
 const PRESS: FireInput = { held: true, pressed: true, reload: false };
@@ -58,11 +58,11 @@ function allFinite(s: Sim): boolean {
   return s.shots.every((sh) => [...sh.pos, ...sh.vel].every(Number.isFinite));
 }
 
-const HOMING_TURN_RAD_PER_STEP = (Math.PI / 180) * 3; // 180°/s at 60 steps/s
+const HOMING_TURN_RAD_PER_STEP = (Math.PI / 180) * 1.5; // the player's 90°/s at 60 steps/s
 
 describe('homing', () => {
   it('homing bends toward an off-axis dummy and hits it', () => {
-    const target: Vec3 = [4, 1.6, -15]; // about 15 degrees off the aim
+    const target: Vec3 = [1.5, 1.6, -11]; // about 8 degrees off the aim, within 12 m
     const straight = sim(recipe(['straight']));
     straight.addTarget({ kind: 'dummy', pos: target });
     expect(ofType(fireOnce(straight, 60), 'hit')).toHaveLength(0);
@@ -77,10 +77,11 @@ describe('homing', () => {
     expect(s.shots).toHaveLength(0);
   });
 
-  it('turns at most 3 degrees per step and keeps speed', () => {
-    const s = sim(recipe(['homing']));
-    s.addTarget({ kind: 'dummy', pos: [10, 1.6, -1] }); // far off the aim, within 25 m
+  it('turns at most 1.5 degrees per step and keeps speed', () => {
+    const s = sim(recipe(['homing'], { speed: 10 }));
+    s.addTarget({ kind: 'dummy', pos: [2.5, 1.6, -9] }); // about 15 degrees off the aim, within 12 m
     s.step(PRESS);
+    expect(PLAYER_HOMING_TURN_DEG_PER_S).toBe(90);
     expect(HOMING_TURN_DEG_PER_S).toBe(180);
     let prev: Vec3 = [...s.shots[0]!.vel];
     for (let i = 0; i < 10; i++) {
@@ -88,22 +89,23 @@ describe('homing', () => {
       const v = s.shots[0]!.vel;
       expect(angle(prev, v)).toBeLessThanOrEqual(HOMING_TURN_RAD_PER_STEP + 1e-9);
       expect(angle(prev, v)).toBeGreaterThan(HOMING_TURN_RAD_PER_STEP - 1e-9);
-      expect(len(v)).toBeCloseTo(60, 9);
+      expect(len(v)).toBeCloseTo(10, 9);
       prev = [...v];
     }
   });
 
-  it('flies straight with no living target within 25 m, and picks the nearest', () => {
+  it('flies straight with no living target within range ahead, and picks the nearest', () => {
+    expect(PLAYER_HOMING_RANGE).toBe(12);
     const s = sim(recipe(['homing'], { speed: 10 }));
-    s.addTarget({ kind: 'dummy', pos: [30, 1.6, -1] }); // out of range
+    s.addTarget({ kind: 'dummy', pos: [3, 1.6, -20] }); // ahead, out of range
     s.addTarget({ kind: 'dummy', pos: [-3, 1.6, -2], alive: false }); // dead
     s.step(PRESS);
     run(s, IDLE, 5);
     expect(s.shots[0]!.vel).toEqual([0, 0, -10]);
 
     const t = sim(recipe(['homing'], { speed: 10 }));
-    t.addTarget({ kind: 'dummy', pos: [8, 1.6, -3] });
-    t.addTarget({ kind: 'dummy', pos: [-4, 1.6, -3] }); // nearer, to the left
+    t.addTarget({ kind: 'dummy', pos: [2, 1.6, -6] });
+    t.addTarget({ kind: 'dummy', pos: [-1.5, 1.6, -5] }); // nearer, to the left
     t.step(PRESS);
     t.step(IDLE);
     expect(t.shots[0]!.vel[0]).toBeLessThan(0);
@@ -138,15 +140,36 @@ describe('homing', () => {
   it('homing + piercing goes on to the next target after the first', () => {
     const straight = sim(recipe(['piercing']));
     straight.addTarget({ kind: 'dummy', pos: [0, 1.6, -6] });
-    straight.addTarget({ kind: 'dummy', pos: [3, 1.6, -16] });
+    straight.addTarget({ kind: 'dummy', pos: [1.5, 1.6, -15] });
     expect(ofType(fireOnce(straight, 60), 'hit')).toHaveLength(1);
 
     const s = sim(recipe(['homing', 'piercing']));
     const a = s.addTarget({ kind: 'dummy', pos: [0, 1.6, -6] });
-    const b = s.addTarget({ kind: 'dummy', pos: [3, 1.6, -16] });
+    const b = s.addTarget({ kind: 'dummy', pos: [1.5, 1.6, -15] });
     const ev = fireOnce(s, 60);
     expect(ofType(ev, 'hit').map((h) => h.target)).toEqual([a, b]);
     expect(s.targets.map((t) => t.hp)).toEqual([88, 88]);
+  });
+
+  it('is an assist, not a seeker: a shot fired 60 degrees or more off its target misses (no U-turn)', () => {
+    expect(PLAYER_HOMING_CONE_DEG).toBeLessThan(60);
+    for (const deg of [60, 75, 90, 135]) {
+      for (const d of [4, 8, 11]) {
+        const a = (deg * Math.PI) / 180;
+        const s = sim(recipe(['homing'], { speed: 30 }));
+        s.addTarget({ kind: 'dummy', pos: [Math.sin(a) * d, 1.6, -Math.cos(a) * d] });
+        expect(ofType(fireOnce(s, 120), 'hit'), `${deg}° at ${d} m`).toHaveLength(0);
+      }
+    }
+  });
+
+  it('lets go of an enemy that leaves the cone ahead of the shot', () => {
+    // Close and well to the side: the shot cannot turn fast enough, the enemy slips out of the cone, the shot flies on.
+    const s = sim(recipe(['homing'], { speed: 30 }));
+    s.addTarget({ kind: 'dummy', pos: [2.2, 1.6, -5] });
+    s.step(PRESS);
+    run(s, IDLE, 40);
+    expect(s.targets[0]!.hp).toBe(100);
   });
 
   it('a target directly behind gives a finite turn', () => {

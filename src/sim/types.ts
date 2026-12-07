@@ -37,6 +37,9 @@ export interface Target {
   weak?: number;
   /** A challenge room's carrier (it flees; the renderer marks it with a beacon). */
   carrier?: boolean;
+  /** A boss's damage bucket (effect-handlers.ts bossCap): full-strength damage left, and the sim time it was last filled. */
+  capLeft?: number;
+  capAt?: number;
 }
 
 /** Elite affixes (the progression layer's acts.ts AFFIXES describe them). */

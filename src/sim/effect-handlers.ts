@@ -82,12 +82,33 @@ export function targetDamageTaken(tg: Target): number {
 }
 
 /**
+ * A boss takes full damage only up to a bucket that refills at maxHp / BOSS_MIN_FIGHT_S a second (holding at
+ * most BOSS_CAP_BURST_S of it); damage past the bucket counts BOSS_OVERFLOW_TAKEN. So a stacked gun still
+ * fights a boss for about BOSS_MIN_FIGHT_S or more, while a plain gun (well under the rate) never meets the cap.
+ */
+export const BOSS_MIN_FIGHT_S = 30;
+export const BOSS_CAP_BURST_S = 2;
+export const BOSS_OVERFLOW_TAKEN = 0.02;
+
+/** Damage `dmg` as a boss `tg` takes it at `time` (see BOSS_MIN_FIGHT_S); anything else takes it whole. */
+export function bossCap(tg: Target, dmg: number, time: number): number {
+  if (tg.kind !== 'boss' || !(dmg > 0) || !(tg.maxHp > 0)) return dmg;
+  const rate = tg.maxHp / BOSS_MIN_FIGHT_S;
+  const cap = rate * BOSS_CAP_BURST_S;
+  const left = tg.capLeft === undefined ? cap : Math.min(cap, tg.capLeft + rate * Math.max(0, time - (tg.capAt ?? time)));
+  tg.capAt = time;
+  const full = Math.min(dmg, left);
+  tg.capLeft = left - full;
+  return full + (dmg - full) * BOSS_OVERFLOW_TAKEN;
+}
+
+/**
  * Deals effect damage `amount` (before the target's multiplier) to `tg`.
  * Emits `hit` when `hit` is true, and `kill` if it dies; a kill fires the
  * recipe's onKill when `recipe` and `ctx` are given. Returns the damage dealt.
  */
 export function dealDamage(sim: Sim, tg: Target, amount: number, events: SimEvent[], hit: boolean, recipe?: Recipe, ctx?: TriggerCtx): number {
-  const dmg = amount * targetDamageTaken(tg);
+  const dmg = bossCap(tg, amount * targetDamageTaken(tg), sim.time);
   tg.hp -= dmg;
   if (hit) events.push({ t: 'hit', target: tg.id, pos: [tg.pos[0], tg.pos[1], tg.pos[2]], damage: dmg });
   if (tg.hp <= 0 && tg.alive) {
