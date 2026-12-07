@@ -452,7 +452,12 @@ export function didSaid(became: string, r?: Recipe | null, words = ''): string {
   const push = (f: string) => { if (f !== '' && !out.includes(f) && f !== 'STRAIGHT') out.push(f); };
   for (let i = 0; i < raw.length; i++) {
     let f = raw[i]!;
-    if (f === 'BASE GUN' && raw.length > 1) continue;
+    if (f === 'BASE GUN' && raw.length > 1) {
+      // "BASE GUN · HAMMER" is the base hammer; "BASE GUN · TOASTER SHOT" says what it fires next.
+      const next = raw[i + 1]!;
+      if (!/ SHOT$|^(?:SINGLE SHOTS|STREAM|SPREAD|BEAM|THROWN|MELEE)$/.test(next) && !/→/.test(next)) { push(`BASE ${next}`); i++; }
+      continue;
+    }
     if (/^READ AS\b/.test(f) || f === 'THE GUN ITSELF') continue;
     if (/^SAYS WHAT IT FIRES$/.test(f)) continue;
     const stat = /^(.*?)\s+(\S+(?:\s?[A-Z%/]+)?)\s+→\s+(.+)$/.exec(f);
@@ -605,13 +610,15 @@ export function budgetPanel(result: { readback?: readonly ReadSpan[]; budget?: B
   const rows = items.map((it) => {
     const sp = spans.find((x) => x.text === it.words && (x.status === 'guess' || x.status === 'applied'));
     const guess = sp?.status === 'guess' || it.guess === true;
-    const became = sp && !it.base ? sp.became : it.became;
+    // The base row says what its own words built too ("BASE HAMMER · PUSH"), when they have a row of their own.
+    const became = sp && (!it.base || /^BASE GUN · /.test(sp.became)) ? sp.became : it.became;
     const c = costOf(it);
     return {
       words: it.base ? (/\(base\)$/.test(it.words) ? it.words : `${it.words} (base)`) : guess ? `${it.words} → ${became.replace(/ \(guess\)$/i, '')} (guess)` : capped.has(it.words) ? `${it.words} (capped)` : it.words,
       cost: signed(c), share: b.total > 0 ? Math.min(1, Math.abs(c) / b.total) : 0,
       kind: it.base ? 'damage' as BudgetKind : it.kind, became, base: it.base === true, ...(guess ? { guess: true } : {}),
-      said: laterSaid(became, after, it.base ? '' : it.words),
+      // A base row whose words also have their own count row says only what the base is ("7 barrels": BASE PISTOL).
+      said: it.base && /LATER\b/.test(became) && items.some((o) => !o.base && /LATER\b/.test(o.became)) ? `BASE ${(after?.look.frame ?? 'gun').toUpperCase()}` : laterSaid(became, after, it.base ? '' : it.words),
     };
   });
   return {

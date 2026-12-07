@@ -99,6 +99,7 @@ describe('2. typos of joining words are filler; made-up words only tint the plai
     const look = await start('xyzzy look');
     expect(look.r.look.name).toBe('Gun');
     expect(look.r.projectile.shape).toBe('sphere');
+    expect(look.notBuilt).not.toMatch(/LOOK/);
   });
 
   it('"fsh" is fish (a dropped letter), "mid-air" is not "mind"', async () => {
@@ -123,6 +124,10 @@ describe('3. a thing brings only an obvious effect, named on its row', () => {
     expect((await start('trombone')).kinds).not.toContain('stunDance');
   });
 
+  it('a hammer\'s knock-back is said on its base row', async () => {
+    expect((await start('a hammer')).shown.join(' ; ')).toMatch(/BASE HAMMER · PUSH/);
+  });
+
   it('a toaster burns, and its row says so with the time', async () => {
     const { kinds, shown } = await start('toaster');
     expect(kinds).toEqual(['burn']);
@@ -134,8 +139,10 @@ describe('4. rows say the typed word and what it did', () => {
   it('"gold pistol": GOLD FINISH', async () => {
     expect((await start('gold pistol')).shown).toContain('GOLD · GOLD FINISH');
   });
-  it('"7 barrels" keeps its whole capped row', async () => {
-    expect((await start('7 barrels')).shown.join(' ; ')).toMatch(/7 BARRELS · ×3 NOW · ×7 LATER/);
+  it('"7 barrels" keeps its whole capped row, said once', async () => {
+    const { shown } = await start('7 barrels');
+    expect(shown.join(' ; ')).toMatch(/7 BARRELS · ×3 NOW · ×7 LATER/);
+    expect(shown.filter((x) => /×7 LATER/.test(x))).toHaveLength(1);
   });
 });
 
@@ -147,7 +154,8 @@ describe('5. counts say the number typed', () => {
     expect(shown.join(' ; ')).toMatch(/10 BARRELS · ×3 NOW · ×8 MAX LATER/);
   });
   it('"20 barrels" is a many-barrelled gun, not a launcher of wooden barrels', async () => {
-    const { r } = await start('20 barrels');
+    const { r, shown } = await start('20 barrels');
+    expect(shown.join(' ; ')).toMatch(/20 BARRELS · ×3 NOW · ×8 MAX LATER/);
     expect(r.projectile.thing).toBeUndefined();
     expect(r.look.name).not.toMatch(/Launcher/);
     expect(r.look.barrels).toBe(8);

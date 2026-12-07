@@ -352,7 +352,7 @@ function noteFor(notes: readonly string[], words: string): { guess: boolean; to:
 }
 
 /** Words that may say again what the gun already is ("bullets", "shoots"): never NOT BUILT for being said twice. */
-const BENIGN = /^(?:bullets?|rounds?|shots?|ammo|projectiles?|shells?|pellets?|shoot\w*|fir(?:e|es|ing)|launch\w*|throw\w*|gun\w*|weapons?|blasts?|hits?|enemies|enemy|them|things?|leaves?|breathes?|makes?|turns?|puts?|gets?|becomes?|has|have|keeps?|sets?|drops?)$/;
+const BENIGN = /^(?:bullets?|rounds?|shots?|ammo|projectiles?|shells?|pellets?|shoot\w*|fir(?:e|es|ing)|launch\w*|throw\w*|gun\w*|weapons?|blasts?|hits?|enemies|enemy|them|things?|leaves?|breathes?|makes?|turns?|puts?|gets?|becomes?|has|have|keeps?|sets?|drops?|looks?|style|vibes?|theme|skin)$/;
 /** Words that only turn another word around ("never", "no"): with nothing to turn around they built nothing. */
 const NEGATING = /^(?:never|no|not|without|dont|doesnt|cant|wont|none)$/;
 

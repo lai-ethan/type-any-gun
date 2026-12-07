@@ -59,6 +59,18 @@ export const SWEEP: readonly string[] = [
   // Moods and made-up words.
   'vibes of a sad rainy monday', 'zorp', 'regret', 'the floor is lava gun', 'yeet cannon', 'a gun that shoots guns',
   'bees', 'a fish made of bees', 'a goose', 'a chicken', 'a cat launcher',
+  // Round 11: the judge's prompts and more of their kinds.
+  'crossbow of doom that never ever reloads', 'sniper ryfle wth lazer', 'xyzzy blorp', 'xyzzy look', 'giant', 'a giant', 'giant gun',
+  'kitten gun', 'gatling gun with 10 barrels', 'rocket launcher that makes you fly', 'gold pistol', 'silent pistol', 'spoon', 'cheese',
+  'a teddy bear that shoots bees', 'a wasp jar', 'pistol taht shoots fsh', 'shotgun an d fire', 'rifle adn ice', 'teh best sniper',
+  'a gun tht shoots cats', 'pistol whit fire', 'a gun that shots fish', 'infinite ammo pistol', 'a revolver with no reload',
+  'bottomless shotgun', 'a sniper with a laser', 'two pistols that freeze', 'akimbo uzis', 'a rubber duck that explodes',
+  'a toaster that shoots toast', 'a hammer', 'a wrench that bonks', 'a banana that comes back', 'a pizza slice',
+  'an umbrella that shields me', 'a guitar that shoots notes', 'a boot', 'a carrot launcher', 'a bone', 'a duck',
+  'zorblax cannon', 'flibber shotgun', 'my cat', 'a paper airplane', 'homework launcher', 'a mug of coffee', 'a lightbulb',
+  'medieval siege engine', 'rainy day pistol', 'a quiet rifle', 'a really loud shotgun', 'golden revolver of the sun',
+  'a pistol that never misses', 'a minigun that never stops', 'freezing fire', 'sniper that never', 'shotgun with 20 barrels',
+  'pistol with 12 barrels', 'a crossbow with 3 bolts at once', 'a bow that shoots 5 arrows', 'four shotguns',
 ];
 
 const read = (t: string) => interpret(t, undefined, {});

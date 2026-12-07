@@ -228,7 +228,10 @@ async function capIdeas(text: string, result: InterpretResult, reread: (t: strin
   if (overCap) {
     const cap = startShotCap(overCap.from);
     if (recipe.emitter.count > cap) recipe = normalize({ ...recipe, emitter: { ...recipe.emitter, count: cap } });
-    const said = overCap.from <= 1 ? `×${cap} NOW · ×${overCap.to} LATER` : `SHOTS ${overCap.from} → ${cap} NOW · ×${overCap.to} LATER`;
+    // More than the gun can ever fire at once ("20 barrels": 8 at most) says the cap plainly.
+    const typedN = typedCounts(text, recipe).find((c) => kept!.rows.some((r) => r.start < c.end && c.start < r.end))?.n ?? 0;
+    const most = typedN > overCap.to ? `×${overCap.to} MAX LATER` : `×${overCap.to} LATER`;
+    const said = overCap.from <= 1 ? `×${cap} NOW · ${most}` : `SHOTS ${overCap.from} → ${cap} NOW · ${most}`;
     const capSaid = <T extends { became: string }>(s: T): T => (SHOTS_RE.test(s.became.toUpperCase()) ? { ...s, became: s.became.toUpperCase().replace(/SHOTS \d+ → \d+/, said) } : s);
     readback = readback.map(capSaid);
     // A count typed as a number and a noun ("7 barrels") is one row that says it whole: "7 BARRELS · ×3 NOW · ×7 LATER".
@@ -237,8 +240,6 @@ async function capIdeas(text: string, result: InterpretResult, reread: (t: strin
       let first = true;
       readback = readback.map((s) => {
         if (!(s.start < typedCount.end && typedCount.start < s.end) || s.text.trim() === '') return s;
-        // More than the gun can ever fire at once ("10 barrels": 8 at most) says the cap plainly.
-        const most = typedCount.n > overCap.to ? `×${overCap.to} MAX LATER` : `×${overCap.to} LATER`;
         const row = first ? { ...s, status: 'applied' as const, became: `${typedCount.n} ${typedCount.noun} · ${overCap.from <= 1 ? `×${cap}` : `SHOTS ${overCap.from} → ${cap}`} NOW · ${most}` }
           : { ...s, status: 'merged' as const, became: `PART OF "${typedCount.n} ${typedCount.noun}"` };
         first = false;
