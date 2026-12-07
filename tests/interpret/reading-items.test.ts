@@ -43,7 +43,9 @@ describe('A1 an edit replaces what it names', () => {
   it('"make it a thing" re-themes the gun and keeps the typed mechanics', async () => {
     const base = await gun('shotgun that bounces and freezes');
     const r = await gun('make it a cat', base);
-    expect(r.emitter.kind).toBe('spread');
+    // Owner ruling (judge round): a plain shotgun made a cat is a fresh cat gun; what was typed (bounce, freeze) stays.
+    expect(r.emitter.kind).toBe((await gun('cat')).emitter.kind);
+    expect(r.look.name).not.toMatch(/shotgun/i);
     expect(r.projectile.flight).toContain('bouncing');
     expect(kinds(r)).toContain('freeze');
     expect(r.projectile.model).toBeDefined();

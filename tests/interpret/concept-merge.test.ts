@@ -187,12 +187,15 @@ describe('edits go through the concept engine too', () => {
   it('"now it\'s a cat" gives the gun a cat: its model and what a cat does, keeping how it fires', async () => {
     const pistol = await matchRecipe('pistol');
     const r = await matchRecipe("now it's a cat", { previous: pistol });
-    expect(r.emitter.kind).toBe(pistol.emitter.kind);
+    // Owner ruling (judge round): "it's a X now" on a plain gun is a fresh X; the pistol's class and name go.
+    const cat = await matchRecipe('cat');
+    expect(r.emitter.kind).toBe(cat.emitter.kind);
     expect(parseModel(r.projectile.model)?.shape).toBe('creature');
     // Owner ruling: a cat shot that does not land and stay flies straight (creatures.ts), no unasked homing.
     expect(r.projectile.flight).not.toContain('homing');
-    // The typed thing heads the name (A4).
-    expect(r.look.name).toBe('Cat Pistol');
+    // The name is the fresh cat gun's; no pistol words.
+    expect(r.look.name).toBe(cat.look.name);
+    expect(r.look.name).not.toMatch(/pistol/i);
   });
 
   it('"make it sticky" glues', async () => {

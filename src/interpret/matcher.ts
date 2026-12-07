@@ -19,13 +19,13 @@ import {
 } from './lexicon';
 import { SYNONYMS, buildIndex, correctTypo, guessFor, readWord, stems } from './ladder';
 import { CLASS_BOUNDS } from '../balance/classes';
-import { NAMER_WORDS, shortName, singular, type NameParts } from './name';
+import { EFFECT_ADJ, NAMER_WORDS, shortName, singular, type NameParts } from './name';
 import { applyStats, readStats, type StatChange } from './stats';
 import { mechanicsOf, meleeBody, onlyFiller as onlyMechanicFiller, plainEffects } from './mechanics';
 import { readIntent, type IntentNote } from './intent';
 import { creatureFlight, letLoose, withCritter } from './creatures';
-import { thingColours } from './oneeffect';
-import { traceToWords } from './trace';
+import { thingColours, thingOfName } from './oneeffect';
+import { EFFECT_FLIGHTS, traceToWords } from './trace';
 import { shapedAs, withFrame, containerAs } from './frame';
 import { describe } from '../recipe/describe';
 
@@ -764,6 +764,8 @@ let editLayer: Promise<typeof import('./edits')> | undefined;
  * The concept engine (concepts/) reads what the words MEAN as well; explicit mechanic words still win (concept.ts).
  */
 export async function matchDetailed(text0: string, opts: MatchOptions = {}): Promise<MatchDetail> {
+  const swap = typeof text0 === 'string' && opts.previous ? await swapTo(text0, opts) : undefined;
+  if (swap) return swap;
   const d = await realChange(await matchTraced(text0, opts), opts);
   if (typeof text0 !== 'string') return d;
   // Everything the gun does traces to a typed word (trace.ts): what nothing typed asked for is taken out.
@@ -779,6 +781,65 @@ export async function matchDetailed(text0: string, opts: MatchOptions = {}): Pro
   if (d.recipe.guess) recipe.guess = d.recipe.guess;
   recipe.description = describe(recipe);
   return { ...d, recipe };
+}
+
+/** "make it a sword", "turn it into a banana", "change it to a minigun", "it's a crossbow now": the thing named. */
+const MAKE_A = [
+  /^(?:(?:ok(?:ay)?|now|please|just|and|then|so)\s+)*(?:make|turn)\s+(?:it|this|the\s+gun|my\s+gun)\s+(?:into\s+(?:an?\s+|the\s+|some\s+)?|(?:an?|the)\s+)(.+?)(?:\s+(?:instead|now))?\s*[.!]*$/i,
+  /^(?:(?:ok(?:ay)?|now|please|just)\s+)*(?:change|switch|swap)\s+(?:it\s+)?(?:to|into|for)\s+(?:an?\s+|the\s+|some\s+)?(.+?)(?:\s+(?:instead|now))?\s*[.!]*$/i,
+  /^(?:now\s+)?it(?:'s|s|\s+is)\s+(?:an?|the)\s+(.+?)(?:\s+(?:instead|now))?\s*[.!]*$/i,
+];
+/** What follows "make it a" that is no thing ("a bit faster", "a lot bigger"). */
+const NOT_A_THING = /^(?:bit|little|lot|tad|touch|smidge|ton|whole\s+lot|lil)\b/i;
+
+/**
+ * "make it a X" is a fresh X (its name, frame, shot and flights), keeping only what the player typed onto the
+ * gun before: effects that were not the old thing's or class's own, and a typed colour. Undefined when the text
+ * is not such a swap, or X is not a gun or a thing.
+ */
+async function swapTo(text0: string, opts: MatchOptions): Promise<MatchDetail | undefined> {
+  const t = text0.trim();
+  const x = MAKE_A.map((re) => re.exec(t)?.[1]).find((m) => m !== undefined)?.trim();
+  if (!x || NOT_A_THING.test(x) || /\b(?:and|but|also|plus)\b/.test(x)) return undefined;
+  const prev = normalize(opts.previous);
+  const fresh = await matchDetailed(x, { embed: opts.embed });
+  const f = fresh.recipe;
+  const isThing = fresh.archetypeFound || f.projectile.model !== undefined || f.projectile.thing !== undefined || f.look.object !== undefined
+    || f.emitter.kind === 'melee' || f.look.companion !== undefined || f.projectile.shape !== 'sphere';
+  if (!isThing) return undefined;
+  // A thing made another thing ("make it a frisbee" on a boomerang gun) is the edit layer's swap (edits.ts).
+  const weapon = (r: Recipe) => r.cls !== undefined || r.emitter.kind === 'melee';
+  // A thing made another thing ("make it a frisbee" on a boomerang gun, "make it a snake" on a bee shotgun) is the
+  // edit layer's swap (edits.ts): the thing goes, a weapon noun typed with it stays.
+  const oldThing = thingOfName(prev);
+  const xIsWeapon = weapon(f) || fresh.archetypeFound;
+  if ((oldThing !== undefined && prev.emitter.kind !== 'melee') || (!xIsWeapon && !weapon(prev))) return undefined;
+  // What the player typed onto the old gun: effects and flights that are not the old thing's or class's own.
+  const own = oldThing ? (await matchDetailed(oldThing, { embed: opts.embed })).recipe : undefined;
+  const ownKinds = new Set(own?.rules.map((r) => r.effect.kind) ?? []);
+  const freshKinds = new Set(f.rules.map((r) => r.effect.kind));
+  const carried = prev.rules.filter((r) => r.of !== 'arch' && r.of !== 'thing' && !ownKinds.has(r.effect.kind) && !freshKinds.has(r.effect.kind)
+    && !(/^summon/.test(r.effect.kind) && prev.look.companion !== undefined));
+  const flights = prev.projectile.flight.filter((fl) => EFFECT_FLIGHTS.has(fl) && !(own?.projectile.flight ?? []).includes(fl)
+    && !f.projectile.flight.includes(fl) && !(fl === 'piercing' && prev.emitter.kind === 'melee') && f.emitter.kind !== 'melee');
+  // A colour the player typed: a word of the old name that reads as a colour.
+  let colour: string | undefined;
+  for (const w of prev.look.name.split(/\s+/)) {
+    if (w.length < 3 || new RegExp(`\\b${w}\\b`, 'i').test(f.look.name)) continue;
+    const c = await matchTraced(w.toLowerCase(), { embed: opts.embed, guess: false });
+    if (c.colourWord && c.recipe.rules.length === 0 && c.recipe.look.primary === prev.look.primary) { colour = w; break; }
+  }
+  if (prev.look.paint !== undefined) colour ??= "paint";
+  const flight = flights.length > 0 ? [...f.projectile.flight.filter((fl) => fl !== 'straight'), ...flights] : f.projectile.flight;
+  // The fresh X's name, with the old name's words for what it keeps ("Freezing Pistol" made a shotgun: "Freezing Shotgun").
+  const keptAdj = prev.look.name.split(/\s+/).filter((w) => carried.some((r) => EFFECT_ADJ[r.effect.kind] === w) && !f.look.name.split(' ').includes(w));
+  const name = [...keptAdj, f.look.name].join(' ').split(' ').slice(-4).join(' ');
+  const recipe = normalize({ ...f, rules: [...f.rules, ...carried].slice(0, LIMITS.maxRules), projectile: { ...f.projectile, flight },
+    look: { ...f.look, name, ...(colour ? { primary: prev.look.primary, ...(prev.look.paint !== undefined ? { paint: prev.look.paint } : {}) } : {}) } });
+  recipe.undo = prev;
+  recipe.description = describe(recipe);
+  const lostName = prev.look.name.split(/\s+/).filter((w) => !recipe.look.name.split(' ').includes(w));
+  return { ...fresh, recipe, coverage: 1, readNotes: [`replaced: ${lostName.join(' ').toLowerCase() || prev.look.name.toLowerCase()}`, ...fresh.readNotes].slice(0, MAX_NOTES) };
 }
 
 /** "no change" is said only of an edit that left the gun as it was (a later pass may have changed it: "3 barrels"). */

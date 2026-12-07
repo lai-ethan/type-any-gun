@@ -116,7 +116,8 @@ describe('edits say what they replaced; undo is exact', () => {
     const [, red, burn] = await chain('pistol', 'make it red', 'shots burn');
     expect(burn!.recipe.look.primary).toBe(red!.recipe.look.primary);
     const [, , xbow] = await chain('bow', 'arrows catch fire', 'make it a crossbow');
-    expect(xbow!.recipe.look.name).toBe('Crossbow');
+    // Named for the new weapon; the old gun's other words go, the word for the fire it keeps stays.
+    expect(xbow!.recipe.look.name).toMatch(/^(?:Burning )?Crossbow$/);
   });
 
   it('"shots bounce twice" adds bouncing and nothing else', async () => {
