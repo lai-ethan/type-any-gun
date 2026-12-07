@@ -251,6 +251,9 @@ export function changeSummary(without: Recipe, full: Recipe): string {
   if (gb > ga) parts.push(gb >= 2 && ga >= 1 ? 'SHIELD REFLECTS' : `HELD SHIELD · RIGHT MOUSE OR CROUCH${gb >= 2 ? ' · REFLECTS' : ''}`);
   if ((b.emitter.aimAssist ?? 0) > (a.emitter.aimAssist ?? 0)) parts.push('LASER SIGHT');
   if ((b.emitter.bayonet ?? 0) > (a.emitter.bayonet ?? 0)) parts.push('BAYONET');
+  if ((b.emitter.rear ?? 0) > (a.emitter.rear ?? 0)) parts.push('FIRES BACK TOO');
+  if ((b.emitter.ring ?? 0) > (a.emitter.ring ?? 0)) parts.push('RING OF SHOTS');
+  if ((b.emitter.hands ?? 1) > (a.emitter.hands ?? 1)) parts.push('TWIN GUN');
   const bb = b.projectile.bounces;
   if (bb !== undefined && bb !== a.projectile.bounces) parts.push(bb === 1 ? 'BOUNCES ONCE' : `BOUNCES ×${bb}`);
   const hops = (r: Recipe) => r.rules.find((x) => x.effect.kind === 'ricochet')?.effect.count ?? 0;

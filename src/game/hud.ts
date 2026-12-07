@@ -263,6 +263,8 @@ export function budgetNodes(p: BudgetPanel, maxRows = 6, changesFirst = false): 
   if (p.unknown.length > 0) parts.push(el('div', 'hud-budget-unknown', `NOT BUILT · ${p.unknown.join(', ')}`));
   // Held back by the start gun's cap: a row each, offered again at the picks.
   for (const l of p.later) parts.push(el('div', 'hud-budget-later', l));
+  // Built free, or a count the gun already fires: said, so nothing typed goes missing.
+  for (const n of p.notes) parts.push(el('div', 'hud-budget-note', n.said));
   parts.push(list);
   if (!changesFirst) parts.push(...change);
   return parts;

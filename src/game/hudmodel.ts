@@ -14,6 +14,7 @@ import { CHARGE_AUTO_S, normalize, type Recipe } from '../recipe/schema';
 import { statDiff, type Budget, type BudgetItem, type BudgetKind } from '../balance/ledger';
 import { lostFlights, payLine, roomLeft, shownLabels, withDps, type RoomLeft } from './gundiff';
 import type { ReadSpan, ReadStatus } from '../interpret/readback';
+import { powerfulIdeas } from '../interpret/startcap';
 
 // ---------------------------------------------------------------- kill feed
 
@@ -396,6 +397,11 @@ export interface BudgetPanel {
   unknown: string[];
   /** Ideas the start gun's cap held back for a pick, one row each ("LATER · BOUNCES"), in typed order. */
   later: string[];
+  /**
+   * Typed ideas built (or already there) with no priced row of their own, so nothing typed goes unsaid: a free
+   * extra ("HELD SHIELD"), a count the gun already fires ("5 BARRELS · ALREADY ×8").
+   */
+  notes: { words: string; said: string }[];
   /** Before → after (edits only), from the guns as equipped: damage, rate, mag, reload, charge, effect power. */
   diff: { label: string; from: string; to: string; arrow: '▲' | '▼'; better: boolean }[];
   /** "DAMAGE 18 → 12 FOR HOMING", or a stat at its limit and the word that holds it (empty when nothing). */
@@ -414,6 +420,13 @@ export function terseResult(became: string): string {
   const stat = /^(.*?)\s+\S+(?:\s+[A-Z%/]+)?\s+→\s+(.+)$/.exec(f);
   const out = stat ? `${stat[1]} ${stat[2]}` : f;
   return out.split(/\s+/).filter(Boolean).slice(0, 3).join(' ');
+}
+
+/** A row's few words, keeping a capped count's "×3 NOW · MORE LATER" whole (the rest comes as a pick). */
+function laterSaid(became: string): string {
+  if (!/MORE LATER/.test(became)) return terseResult(became);
+  const now = became.toUpperCase().split(' · ').find((f) => /\bNOW$/.test(f));
+  return `${now ?? terseResult(became)} · MORE LATER`;
 }
 
 /** A stat span whose ask the fitted gun does not show. */
@@ -508,7 +521,7 @@ export function budgetPanel(result: { readback?: readonly ReadSpan[]; budget?: B
       words: it.base ? (/\(base\)$/.test(it.words) ? it.words : `${it.words} (base)`) : guess ? `${it.words} → ${became.replace(/ \(guess\)$/i, '')} (guess)` : capped.has(it.words) ? `${it.words} (capped)` : it.words,
       cost: signed(c), share: b.total > 0 ? Math.min(1, Math.abs(c) / b.total) : 0,
       kind: it.base ? 'damage' as BudgetKind : it.kind, became, base: it.base === true, ...(guess ? { guess: true } : {}),
-      said: terseResult(became),
+      said: laterSaid(became),
     };
   });
   return {
@@ -516,11 +529,30 @@ export function budgetPanel(result: { readback?: readonly ReadSpan[]; budget?: B
     items: rows,
     sentence,
     unknown: spans.filter((s) => s.status === 'unknown' && !quietSaid(s.became)).map((s) => s.text),
-    later: spans.filter((s) => /^later\b/i.test(s.became)).map((s) => s.became.toUpperCase()),
+    later: [...new Set(spans.filter((s) => /^later\b/i.test(s.became)).map((s) => s.became.toUpperCase()))],
+    notes: ideaNotes(spans, sentence, after ?? null),
     diff,
     trade: [limitTrade(spans, items), before && after ? payLine(statLines, shownLabels(statLines)) : ''].filter((x) => x !== '').join(' · '),
     room: roomLeft(items),
   };
+}
+
+/**
+ * The panel's notes: each typed idea (startcap.powerfulIdeas, and a count the gun already fires) that has no
+ * priced row and is not held back LATER, said in a few caps words.
+ */
+function ideaNotes(spans: readonly ReadSpan[], sentence: BudgetPanel['sentence'], after: Recipe | null): BudgetPanel['notes'] {
+  const priced = new Set(sentence.filter((x) => x.cost !== undefined).map((x) => x.text.toLowerCase()));
+  const out: BudgetPanel['notes'] = [];
+  const add = (words: string, said: string) => { if (!out.some((n) => n.said === said)) out.push({ words, said }); };
+  for (const s of spans) if (/ALREADY ×\d+/.test(s.became) && !priced.has(s.text.toLowerCase())) add(s.text, s.became.toUpperCase());
+  if (!after) return out;
+  for (const idea of powerfulIdeas(normalize(after), spans)) {
+    if (idea.rows.some((r) => priced.has(r.text.toLowerCase()) || /^LATER\b/i.test(r.became))) continue;
+    const row = idea.rows[0]!;
+    add(idea.rows.map((r) => r.text).join(' '), laterSaid(row.became));
+  }
+  return out;
 }
 
 /**
