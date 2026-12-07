@@ -116,8 +116,8 @@ describe('composeRoom', () => {
   });
 
   it('spends about its threat budget', () => {
-    // Act I's first three steps never hold an elite (runmap's calm steps): its mini-boss alone is over that budget.
-    for (const { act, step, node, plan } of all.filter((x, i) => i % 7 === 0 && !(x.act === 1 && x.step < 3 && x.node === 'elite'))) {
+    // Act I's elites (lighter: ACT1_RISK_THREAT) are their mini-boss and a few more: the mini-boss alone can be over that budget.
+    for (const { act, step, node, plan } of all.filter((x, i) => i % 7 === 0 && !(x.act === 1 && x.node === 'elite'))) {
       const t = roomThreat({ act, step, node });
       expect(plan.threat).toBeLessThanOrEqual(t + 1.5);
       // Never far under, unless the unit cap stopped it.
@@ -205,5 +205,24 @@ describe('bosses', () => {
     expect(bossPhaseAt(b, 0.6)).toBe(1);
     expect(bossPhaseAt(b, 0.2)).toBe(2);
     expect(bossPhaseAt(b, 0.9, 2)).toBe(2);
+  });
+});
+
+describe('act I risk rooms', () => {
+  it('an act I challenge sends no shields or bombers, is lighter than a fight, and its timers are short', async () => {
+    const { ACT1_CHALLENGE_SKIP: skip } = await import('../../../src/game/progress/acts');
+    const { OBJECTIVES: obj } = await import('../../../src/game/progress/objectives');
+    for (let seed = 1; seed <= 40; seed++) {
+      for (const step of [2, 3, 4]) {
+        const plan = composeRoom(makeRng(seed), { act: 1, step, node: 'challenge' });
+        for (const r of plan.rows) expect(skip.includes(r.kind), `seed ${seed} step ${step}: ${r.kind}`).toBe(false);
+      }
+    }
+    for (const step of [2, 3, 4]) {
+      expect(roomThreat({ act: 1, step, node: 'challenge' })).toBeLessThan(roomThreat({ act: 1, step, node: 'fight' }));
+      expect(roomThreat({ act: 1, step, node: 'elite' })).toBeLessThan(roomThreat({ act: 1, step, node: 'fight' }) * 1.15);
+    }
+    expect(obj.survive.goal(1)).toBeLessThanOrEqual(25);
+    expect(obj.holdPad.goal(1)).toBeLessThanOrEqual(15);
   });
 });

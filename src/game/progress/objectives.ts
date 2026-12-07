@@ -60,7 +60,8 @@ export const OBJECTIVES: Readonly<Record<ObjectiveKind, ObjectiveSpec>> = {
   survive: {
     kind: 'survive', name: 'Hold Out', brief: (g) => `Survive ${g} s`,
     // 40 s in act 1 is about two normal waves of pressure; +10 s an act.
-    goal: (act) => 30 + 10 * act, endsRoom: true, spawnMode: 'endless',
+    // Act I's is 25 s (a first challenge is a taste, not a whole life); +10 s an act after.
+    goal: (act) => (act <= 1 ? 25 : 30 + 10 * act), endsRoom: true, spawnMode: 'endless',
     notes: 'Waves repeat (composeRoom with the same plan, re-rolled each loop) until the timer ends; then every enemy left dies with no score.',
   },
   noHit: {
@@ -77,7 +78,7 @@ export const OBJECTIVES: Readonly<Record<ObjectiveKind, ObjectiveSpec>> = {
   },
   holdPad: {
     kind: 'holdPad', name: 'Uplink', brief: (g) => `Hold the pad ${g} s`,
-    goal: (act) => 15 + 5 * act, endsRoom: true, spawnMode: 'endless',
+    goal: (act) => (act <= 1 ? 15 : 15 + 5 * act), endsRoom: true, spawnMode: 'endless',
     notes: 'A 3 m pad in the open. Progress fills while on it and drains at half speed off it. Enemies favour the pad.',
   },
   headhunter: {

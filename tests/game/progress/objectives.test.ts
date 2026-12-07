@@ -19,7 +19,7 @@ describe('objectives', () => {
 
   it('survive: won when the timer runs out; ends the room; hits do not matter', () => {
     let s = startObjective('survive', 1);
-    s = stepAll(s, [...tick(1, 39), { t: 'hurt' }]);
+    s = stepAll(s, [...tick(1, OBJECTIVES.survive.goal(1) - 1), { t: 'hurt' }]);
     expect(s.status).toBe('active');
     expect(objectiveLine(s)).toBe('SURVIVE 1s');
     s = stepObjective(s, { t: 'time', dt: 1 });

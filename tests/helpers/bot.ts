@@ -111,6 +111,8 @@ export interface BotOptions {
   skill?: Skill;
   /** Stop (alive) once this many combat rooms have been cleared. */
   stopAfterRooms?: number;
+  /** On the map (when not hurt), these node types first in act I (to measure challenge and elite rooms). */
+  preferAct1?: readonly NodeType[];
 }
 
 /**
@@ -241,7 +243,7 @@ export async function playRun(gun: string, seed: number, opts: BotOptions = {}):
           run.pick(opts.picks === 'first' ? 0 : Math.floor(pickRng() * cards.length));
           continue;
         }
-        const bought = betweenRooms(run);
+        const bought = betweenRooms(run, opts.preferAct1);
         if (bought) res.buysByAct[run.progress.act - 1]! += bought;
         scrapSeen = run.progress.scrap;
         if (run.state.phase === 'fighting' && run.state.room !== lastRoom) {
@@ -763,7 +765,7 @@ const HURT_ORDER: readonly NodeType[] = ['rest', 'workshop', 'cache', 'event', '
  * a repair when hurt, then the cheapest perk it can afford; a rest heals when hurt, else
  * fortifies; a cache is left; an event mends when hurt, buys a perk with scrap when whole, else is walked away from. Returns the workshop buys made.
  */
-function betweenRooms(run: Run): number {
+function betweenRooms(run: Run, prefer?: readonly NodeType[]): number {
   const p = run.progress;
   switch (p.phase) {
     case 'draft': run.pickPerk(p.draft!.offers[0]!); return 0;
@@ -772,7 +774,7 @@ function betweenRooms(run: Run): number {
       const choices = mapChoices(p);
       // Hurt (two pips or more down): the safest way on the map offers.
       const hurt = p.health.pips <= p.health.maxPips - 2;
-      const order = hurt ? HURT_ORDER : MAP_ORDER;
+      const order = prefer && p.act === 1 ? [...prefer, ...MAP_ORDER.filter((t) => !prefer.includes(t))] : hurt ? HURT_ORDER : MAP_ORDER;
       const pick = [...choices].sort((a, b) => order.indexOf(a.type) - order.indexOf(b.type))[0]!;
       run.chooseNode(pick.id);
       return 0;

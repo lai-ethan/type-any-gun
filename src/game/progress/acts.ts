@@ -164,13 +164,13 @@ export const ACT_SPECS: Readonly<Record<ActNumber, ActSpec>> = {
     act: 2, name: 'Act II', roster: { chaser: 12, shooter: 16, shield: 14, swarm: 12, sniper: 12, bomber: 12, splitter: 12, healer: 8, charger: 8 },
     // 22 ≈ act I's last rooms in threat, but with half the bodies.
     threat0: 22, threatPerStep: 3, eliteShare: 0.12, affixChance: 0.3, minibosses: ['bomber', 'shield', 'sniper'], waves: 4, budget0: 240, boss: 'lamplighter',
-    enemyHpMul: 1.35, enemyFireMul: 1.05, enemySpeedMul: 1, burstPips: 2, burstWindowS: 5, attackTokens: 3, approachS: 1.5, approachMul: 0.8, volleyGapS: 0.5, bossRestS: 1.2, bossCalmS: 10,
+    enemyHpMul: 1.35, enemyFireMul: 1.05, enemySpeedMul: 1, burstPips: 2, burstWindowS: 5, attackTokens: 3, approachS: 1.5, approachMul: 0.8, volleyGapS: 0.5, bossRestS: 1, bossCalmS: 8,
   },
   3: {
     act: 3, name: 'Act III', roster: { chaser: 8, shooter: 6, shield: 14, swarm: 12, sniper: 14, bomber: 12, splitter: 10, healer: 10, charger: 14 },
     // 26 at step 0, 38 by step 4: hard because of who comes, under 64 bodies.
     threat0: 26, threatPerStep: 3, eliteShare: 0.18, affixChance: 0.5, minibosses: ['charger', 'healer', 'sniper'], waves: 5, budget0: 400, boss: 'foundry-mind',
-    enemyHpMul: 1.6, enemyFireMul: 1.1, enemySpeedMul: 1, burstPips: 2, burstWindowS: 4, attackTokens: 4, approachS: 0.5, approachMul: 1, volleyGapS: 0.3, bossRestS: 1, bossCalmS: 8,
+    enemyHpMul: 1.6, enemyFireMul: 1.1, enemySpeedMul: 1, burstPips: 2, burstWindowS: 4, attackTokens: 4, approachS: 0.5, approachMul: 1, volleyGapS: 0.3, bossRestS: 0.8, bossCalmS: 6,
   },
 };
 
@@ -255,6 +255,13 @@ export interface ComposeOptions {
 
 /** Node multipliers on threat. Elite rooms are harder AND pay better (economy.ts). */
 export const NODE_THREAT: Readonly<Record<CombatNode, number>> = { fight: 1, elite: 1.15, challenge: 0.85, boss: 0.35 };
+/**
+ * Act I's elite and challenge rooms on top of NODE_THREAT: lighter, so a first-time player who takes the risk
+ * loses about two health there, not the whole bar.
+ */
+export const ACT1_RISK_THREAT: Readonly<Partial<Record<CombatNode, number>>> = { elite: 0.92, challenge: 0.85 };
+/** Kinds an act I challenge never sends (its endless waves with shields and shooters at once were a wall). */
+export const ACT1_CHALLENGE_SKIP: readonly RosterKind[] = ['shield', 'bomber'];
 /** Seconds between waves. */
 export const WAVE_GAP_S = 7;
 /** The Warden's escorts are lighter still (act I's boss is the first one a player meets). */
@@ -266,7 +273,7 @@ export function roomThreat(o: ComposeOptions): number {
   const step = Math.max(0, Math.min(STEPS_PER_ACT, Math.trunc(o.step)));
   const base = (o.act === 1 && step === 1 ? Math.min(SECOND_ROOM_THREAT, a.threat0 + a.threatPerStep) : a.threat0 + a.threatPerStep * step)
     + (STEP_THREAT[o.act]?.[step] ?? 0);
-  const t = base * NODE_THREAT[o.node] * (o.node === 'boss' && o.act === 1 ? ACT1_ESCORT_MUL : 1) * (o.threatMul ?? 1);
+  const t = base * NODE_THREAT[o.node] * (o.node === 'boss' && o.act === 1 ? ACT1_ESCORT_MUL : 1) * (o.act === 1 ? ACT1_RISK_THREAT[o.node] ?? 1 : 1) * (o.threatMul ?? 1);
   return isOpener(o) ? Math.min(OPENER_THREAT, t) : t;
 }
 
@@ -275,6 +282,8 @@ export function roomThreat(o: ComposeOptions): number {
  * (players there coast), acts II and III's first two rooms ease in from the act before (the old cliffs).
  */
 export const STEP_THREAT: Readonly<Partial<Record<ActNumber, Readonly<Partial<Record<number, number>>>>>> = {
+  // Act I's middle rooms (where shields and the swarm arrive) a little lighter: a first-time player loses about one health a room.
+  1: { 2: -1.5, 3: -2.5, 4: -2 },
   2: { 0: -5, 1: -3 },
   3: { 0: -6, 1: -3 },
 };
@@ -340,7 +349,8 @@ export function composeRoom(rng: Rng, o: ComposeOptions): RoomPlan {
     budget -= cost;
   }
 
-  const kinds = ROSTER_KINDS.filter((k) => (spec.roster[k] ?? 0) > 0 && step >= (spec.intro?.[k] ?? 0) && (!opener || OPENER_KINDS.includes(k)));
+  const kinds = ROSTER_KINDS.filter((k) => (spec.roster[k] ?? 0) > 0 && step >= (spec.intro?.[k] ?? 0) && (!opener || OPENER_KINDS.includes(k))
+    && !(o.act === 1 && o.node === 'challenge' && ACT1_CHALLENGE_SKIP.includes(k)));
   // A boss calls its own adds: its escorts get one swarm group at most.
   const maxSwarm = o.node === 'boss' ? 1 : spec.maxSwarm ?? MAX_SWARM_GROUPS;
   for (let guard = 0; guard < 200 && budget > 0.5; guard++) {
@@ -504,7 +514,7 @@ export const BOSSES: readonly BossSpec[] = [
   {
     // hpMul 0.8: 1500 × 0.8 × 2.1 (room 12) × 1.7 (act II enemy hp) = 4284, ×1.9 the Warden (it was 0.79 at ×2: 4977, a
     // 29 s fight at perfect aim with a pistol at the act's budget, ~45 s for a player; now ~25 s / ~38 s).
-    id: 'lamplighter', name: 'The Lamplighter', title: 'Tender of the Works', act: 2, hpMul: 0.8, speed: 4, radius: 1.3, arena: 'lamplighter-bastion',
+    id: 'lamplighter', name: 'The Lamplighter', title: 'Tender of the Works', act: 2, hpMul: 0.95, speed: 4, radius: 1.3, arena: 'lamplighter-bastion',
     weakPoint: 'the lantern it carries (crit ×1.5; hitting it during Lantern Toss staggers it for 1.5 s)',
     notes: 'A walking boss that controls space with fire. It moves between the arena’s quadrants, leaves burning trails, '
       + 'and lobs mortars whose landing circles are drawn first. Burning ground uses the existing hazard tiles (lava kind, '
@@ -532,7 +542,7 @@ export const BOSSES: readonly BossSpec[] = [
   {
     // hpMul 0.68: 1500 × 0.68 × 2.7 (room 18) × 2.6 (act III enemy hp) = 7160, ×1.7 the Lamplighter (it was 0.85: 8951,
     // a 35 s fight at perfect aim with a pistol at the act's budget; now ~28 s).
-    id: 'foundry-mind', name: 'The Foundry Mind', title: 'Heart of the Core', act: 3, hpMul: 0.68, speed: 0, radius: 2.2, arena: 'foundry-caldera',
+    id: 'foundry-mind', name: 'The Foundry Mind', title: 'Heart of the Core', act: 3, hpMul: 0.8, speed: 0, radius: 2.2, arena: 'foundry-caldera',
     weakPoint: 'the core, exposed only while an arm is down or during Overload (crit ×1.5; armored otherwise: 50% less damage)',
     notes: 'A stationary core with two arm turrets (separate targets, 25% of boss hp each). Destroying an arm exposes the core '
       + 'for 6 s and removes that arm’s patterns until the next phase rebuilds it. Phase 3 shrinks the safe floor: the outer '

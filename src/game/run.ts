@@ -33,6 +33,7 @@ import { clearCompanions } from '../sim/companions';
 import type { Sim } from '../sim/sim';
 import type { EnemyRank, SimEvent, Target, Vec3 } from '../sim/types';
 import { bossBrain } from '../sim/bosses';
+import { BOSS_MIN_FIGHT_S } from '../sim/effect-handlers';
 import { NEUTRAL_TUNE, PICKUP_KINDS, addDrop, worldOf, type DropKind, type RunTune } from '../sim/world';
 import { armFor, type Calibrator } from './arm';
 import { BUDGET_TOTAL, type Budget } from '../balance/ledger';
@@ -252,7 +253,11 @@ export const PICKUP_POINTS = 50;
 /** Pickups a room places on its ledges: 1 to this many, hashed from the seed and room. */
 export const PLACED_PICKUPS_MAX = 3;
 /** An endless room's repeats are this light in act I (× its threat; 0.6 from act II): a first act's challenge never piles up. */
-export const ACT1_LOOP_THREAT = 0.35;
+/** Acts II and III's bosses hold out longer against a stacked gun (× BOSS_MIN_FIGHT_S): they must demand more of a run. */
+export const BOSS_FIGHT_MUL: Readonly<Record<number, number>> = { 1: 1, 2: 1.2, 3: 1.8 };
+export const ACT1_LOOP_THREAT = 0.3;
+/** An act I challenge drops one health pickup by the player when its clock is half run. */
+export const ACT1_CHALLENGE_HEAL_AT = 0.5;
 /** A boss arena's free health pickup lies this far from the player's start. */
 export const BOSS_PIP_M = 5;
 /** Banked pickups come back this far from the player's start. */
@@ -1258,6 +1263,7 @@ export class Run {
     for (const t of this.sim.targets) {
       if (t.alive && t.kind === 'boss') {
         const spec = bossFor(this.progress.act);
+        if (t.capFightS === undefined) t.capFightS = BOSS_MIN_FIGHT_S * (BOSS_FIGHT_MUL[this.progress.act] ?? 1);
         boss = { hp: t.hp, maxHp: t.maxHp, phase: (bossBrain(this.sim, t.id)?.phase ?? (t.ai?.phase ?? 1) - 1) + 1, name: spec.name, title: spec.title };
         break;
       }
@@ -1311,6 +1317,13 @@ export class Run {
       this.objective({ t: 'time', dt: this.sim.time - (this.lastObjectiveAt ?? this.sim.time) });
       this.lastObjectiveAt = this.sim.time;
       const after = this.state.objective!;
+      // Act I: half way through a timed challenge, one health drops beside the player.
+      if (this.progress.act === 1 && !this.midHeal && after.status === 'active' && (o.kind === 'survive' || o.kind === 'holdPad' || o.kind === 'carrier')
+        && after.elapsedS >= after.goal * ACT1_CHALLENGE_HEAL_AT) {
+        this.midHeal = true;
+        const p = this.sim.player.pos;
+        addDrop(worldOf(this.sim), 'pip', [p[0] + 1.5, 0.5, p[2]]);
+      }
       if (o.kind === 'carrier' && before.status === 'active' && after.status === 'failed') this.escapeCarrier();
       // Endless rooms: once the plan is spent, another one (re-rolled) follows, within the unit cap.
       if (after.status === 'active' && OBJECTIVES[o.kind].spawnMode === 'endless' && this.nextWave >= this.waves.length) this.appendLoop();
@@ -1318,6 +1331,8 @@ export class Run {
     if (endsRoomOnWin(this.state.objective!)) this.endRoomNow();
   }
   private lastObjectiveAt: number | null = null;
+  /** This room's act I mid-challenge health has dropped. */
+  private midHeal = false;
 
   private appendLoop(): void {
     const left = MAX_ROOM_UNITS - this.roomUnits;
@@ -1634,6 +1649,7 @@ export class Run {
     this.roomUnits = 0;
     this.loops = 0;
     this.lastObjectiveAt = null;
+    this.midHeal = false;
     this.lastArenaAt = null;
     if (notify) this.deps.on?.onRoom?.(this.sim, this.layout);
   }

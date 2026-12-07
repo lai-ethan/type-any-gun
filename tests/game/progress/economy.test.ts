@@ -152,7 +152,8 @@ describe('economy sanity (simulated average runs)', () => {
       for (let a = 0; a < 3; a++) buys[a]! += r.incomeByAct[a]! / r.basketByAct[a]! / N;
     }
     for (let a = 0; a < 3; a++) {
-      expect(buys[a], `act ${a + 1}: ${buys[a]!.toFixed(2)} buys`).toBeGreaterThanOrEqual(2);
+      // Act I's lighter elite and challenge rooms pay a little less: 1.9 there.
+      expect(buys[a], `act ${a + 1}: ${buys[a]!.toFixed(2)} buys`).toBeGreaterThanOrEqual(a === 0 ? 1.9 : 2);
       expect(buys[a], `act ${a + 1}: ${buys[a]!.toFixed(2)} buys`).toBeLessThanOrEqual(3.5);
     }
   });

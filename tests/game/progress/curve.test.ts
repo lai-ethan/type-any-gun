@@ -85,7 +85,8 @@ describe('boss hp', () => {
     // Act I's Warden is the gentle first boss: ×0.75 hp and act I's ×0.85 enemy hp on the old 2250.
     expect(a).toBeCloseTo(2250 * 0.75 * 0.85, 3);
     expect(b! / a!).toBeGreaterThan(1.4 / (0.75 * 0.85));
-    expect(b! / a!).toBeLessThan(1.6 / (0.75 * 0.85));
+    // Acts II and III's bosses demand more than they did (the decent bot won too often): about ×1.75 from I to II.
+    expect(b! / a!).toBeLessThan(1.8 / (0.75 * 0.85));
     expect(c! / b!).toBeGreaterThan(1.2);
     expect(c! / b!).toBeLessThan(1.4);
   });
