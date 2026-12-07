@@ -949,7 +949,7 @@ export const LEXICON: LexiconEntry[] = [
   named('Two-Way', emitter(['shoots backwards', 'fires backwards', 'backwards', 'backward', 'rear gun', 'tail gun', 'both ways',
     'both directions', 'front and back', 'rear guard'], { rear: 1 })),
   named('Assisted', emitter(['auto aim', 'autoaim', 'aimbot', 'aim bot', 'aim assist', 'aim assisted', 'sticky aim', 'soft lock',
-    'never misses', 'cant miss', 'perfect aim assist', 'aim lock', 'snaps to heads', 'auto target', 'auto targeting'], { aimAssist: 1 })),
+    'never misses', 'cant miss', 'perfect aim assist', 'aim lock', 'snaps to heads', 'auto target', 'auto targeting'], { aimAssist: 1, spreadDeg: 0 })),
 
   // ── Melee ──────────────────────────────────────────────────────────────────
   // A melee weapon swings (emitter 'melee'): cuts that reach MELEE_REACH_M through everything in

@@ -22,7 +22,8 @@ import { CLASS_BOUNDS } from '../balance/classes';
 import { EFFECT_ADJ, NAMER_WORDS, shortName, singular, type NameParts } from './name';
 import { applyStats, readStats, type StatChange } from './stats';
 import { mechanicsOf, meleeBody, onlyFiller as onlyMechanicFiller, plainEffects } from './mechanics';
-import { readIntent, type IntentNote } from './intent';
+import { readIntent, shortTypo, type IntentNote } from './intent';
+import { inWordList, loadWords } from './words';
 import { creatureFlight, letLoose, withCritter } from './creatures';
 import { thingColours, thingOfName } from './oneeffect';
 import { EFFECT_FLIGHTS, traceToWords } from './trace';
@@ -244,7 +245,7 @@ const PART_NOUNS = words(`shell shells round rounds ammo bullet bullets slug slu
 const NEGATIONS = words('no not dont doesnt never without non remove removes stop stops rid lose nothing none cant cannot wont isnt arent nor minus disable');
 /** Skipped when looking back from a phrase for a negation or intensifier. */
 const FILLERS = words('the a an of any more its it them those these my your their bullets shots');
-const INTENSIFIERS = words('very super extremely really insanely ultra mega hyper incredibly absurdly ridiculously crazy so too way extra');
+const INTENSIFIERS = words('very super extremely really insanely ultra mega hyper incredibly absurdly ridiculously crazy so too way extra totally completely absolutely utterly entirely truly seriously');
 const DIMINISHERS = words('slightly somewhat kinda kind bit barely');
 const COUNT_NOUNS = words('bullet shot pellet projectile round laser arrow missile rocket ball at bullets shots pellets projectiles rounds lasers arrows missiles rockets balls');
 const NUMBER_WORDS: Record<string, number> = {
@@ -265,7 +266,7 @@ const STOPWORDS = words(`
   projectiles round rounds ammo shoots shoot shooting firing fires launches spits throws uses use using kind sort type lot lots bit
   way ways time times basically literally actually kinda sorta super extremely insanely ultra hyper again even still always never
   hit hits hitting whatever whoever whenever them add adds added call calls calling summon summoning behind put puts putting once away
-  deal deals dealing dealt`);
+  deal deals dealing dealt cool coolest best greatest awesome epic neat nice amazing ever honestly`);
 
 // ── Conditions ───────────────────────────────────────────────────────────────
 
@@ -451,11 +452,17 @@ let realWord: (w: string) => boolean = () => false;
 let realNoun: (w: string) => boolean = () => false;
 let realWords: Promise<void> | undefined;
 async function loadRealWords(): Promise<void> {
-  realWords ??= import('./concepts/knowledge').then((k) => {
+  realWords ??= Promise.all([import('./concepts/knowledge'), loadWords()]).then(([k]) => {
     realWord = (w) => (['n', 'a', 'v', 'w'] as const).some((p) => k.lookup(w, p) !== undefined);
     realNoun = (w) => k.lookup(w, 'n') !== undefined && k.lookup(w, 'a') === undefined && k.lookup(w, 'v') === undefined;
   }).catch(() => {});
   await realWords;
+}
+
+/** A word of the English word list (or a plural, or an un- word of one), or one the knowledge base knows: not made up. */
+function englishWord(w: string): boolean {
+  const forms = [w, w.replace(/s$/, ''), w.replace(/es$/, ''), w.replace(/ies$/, 'y'), w.replace(/^(?:un|re|non|dis)/, '')];
+  return forms.some((x) => x.length >= 3 && (inWordList(x) || realWord(x)));
 }
 
 /** True when the matcher reads `t` as it is: a known word, its plural, a prefix phrase's word, or a stem of one. */
@@ -747,6 +754,45 @@ export function isPartNoun(t: string): boolean {
 /** True when the matcher reads `t` as a word it knows (a phrase word, a stop word, a structure word, a stem or plural of one). */
 export function knowsWord(t: string): boolean {
   return knownWord(t.toLowerCase());
+}
+
+/** A misspelt word and what it was read as, at its place in the typed text. */
+export interface SpellFix { start: number; end: number; from: string; to: string }
+
+/**
+ * Every misspelt word of `text` spelt right ("shotgnu that firs beez" → "shotgun that fires bees"), so the whole
+ * reading (the gun, its rows, its start cap) is exactly what the corrected words would build. A word the reader
+ * or the knowledge base knows is never changed; a made-up word stays as typed. Never throws.
+ */
+export async function correctSpelling(text: string): Promise<{ text: string; fixes: SpellFix[] }> {
+  if (typeof text !== 'string' || text.trim() === '') return { text, fixes: [] };
+  await loadRealWords();
+  const fixes: SpellFix[] = [];
+  const words = [...text.matchAll(/[\p{L}]+/gu)];
+  let out = '';
+  let at = 0;
+  for (let k = 0; k < words.length; k++) {
+    const m = words[k]!;
+    const typed = m[0];
+    const w = typed.toLowerCase();
+    let to = shortTypo(w, (x) => knownWord(x) || realWord(x));
+    if (to === undefined && w.length >= 5 && !knownWord(w) && !realWord(w)) {
+      const prev = words[k - 1]?.[0].toLowerCase();
+      const next = words[k + 1]?.[0].toLowerCase();
+      // Part of a two-word thing the knowledge base knows ("vacuum cleaner").
+      if (!(prev && realWord(`${prev} ${w}`)) && !(next && realWord(`${w} ${next}`))) {
+        // One vowel for another is the commonest misspelling of all ("poisen", "freezeng").
+        to = correctTypo(w, TYPO_TARGETS, KNOWN_PREFIXES, WEAPON_NOUNS)
+          ?? TYPO_TARGETS.find((c) => c.length === w.length && [...c].filter((ch, i) => ch !== w[i]).length === 1
+            && [...c].every((ch, i) => ch === w[i] || (/[aeiouy]/.test(ch) && /[aeiouy]/.test(w[i]!))));
+      }
+    }
+    if (to === undefined || to === w) continue;
+    out += text.slice(at, m.index!) + to;
+    at = m.index! + typed.length;
+    fixes.push({ start: m.index!, end: m.index! + typed.length, from: w, to });
+  }
+  return fixes.length === 0 ? { text, fixes } : { text: out + text.slice(at), fixes };
 }
 
 /** The text without a name it gives ("call it the Icebox"), so nothing else reads the name's words. */
@@ -1758,7 +1804,9 @@ async function matchAt(fullText: string, depth: number, previous: Recipe | undef
   const themed = depth === 1 && !previous && !archetype && live.length === 0 && spawns.length === 0
     && shotCount === undefined && verbAt < 0 && content.length > 0 && !toks.some((t) => GUN_WORDS.some((w) => wordMatches(w, t.t, true)));
   const textHash = hash(text.trim().toLowerCase());
-  if (themed) rules.push(structuredClone(THEME_EFFECTS[(textHash >>> 19) % THEME_EFFECTS.length]!));
+  // A theme of real words ("my homework", "regret") is a look only: nothing typed asked for an effect. Only a
+  // made-up word ("zorp") seeds a mild one.
+  if (themed && content.some((c) => !englishWord(c.tok.t))) rules.push(structuredClone(THEME_EFFECTS[(textHash >>> 19) % THEME_EFFECTS.length]!));
 
   // One rule per trigger and effect; an edit does not re-add what the gun already has.
   const kept = base.rules.filter((_, i) => !removeRuleIndexes.has(i));

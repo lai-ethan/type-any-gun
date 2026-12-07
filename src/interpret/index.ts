@@ -8,7 +8,7 @@ import { describe } from '../recipe/describe';
 import { lostIdeas, nameWithout } from './replaced';
 import { creatureSaid } from './creatures';
 import type { Budget } from '../balance/ledger';
-import { LASER_SHOTS, knowsWord, matchDetailed, type Embedder, type MatchDetail } from './matcher';
+import { LASER_SHOTS, correctSpelling, knowsWord, matchDetailed, type Embedder, type MatchDetail, type SpellFix } from './matcher';
 import { readBack, type ReadSpan } from './readback';
 import { EFFECT_FLIGHTS, unitSaid, unitsOf, wordsOf } from './trace';
 import type { StatKey } from './stats';
@@ -237,8 +237,8 @@ function sayUnits(o: Outcome, previous: Recipe | undefined): Outcome {
 
 /** "laser bullets" on a gun that is no laser: the row says it is the look of the shots, nothing more. */
 function sayLaser(o: Outcome, text: string): Outcome {
-  if (!o.readback || !LASER_SHOTS.test(text) || o.recipe.emitter.kind === 'beam' || o.recipe.projectile.shape !== 'shard') return o;
-  const readback = o.readback.map((x) => (/^(?:laser|lazer|lasor|lazor)s?$/i.test(x.text.trim())
+  if (!o.readback || !(LASER_SHOTS.test(text) || /\b(?:shoots?|fires?|shooting|firing)\s+(?:laser|lazer)s\b/i.test(text)) || o.recipe.emitter.kind === 'beam' || o.recipe.projectile.shape !== 'shard') return o;
+  const readback = o.readback.map((x) => (/^(?:laser|lazer|lasor|lazor)s?(?:[\s-]+(?:bullets?|rounds?|shots?|bolts?|ammo|beams?|blasts?|shells?|pellets?|slugs?))?$/i.test(x.text.trim())
     ? { ...x, status: 'applied' as const, became: 'LASER-BOLT LOOK · LOOK ONLY' } : x));
   return { ...o, readback };
 }
@@ -265,6 +265,42 @@ export function toName(r: Recipe): string[] {
   const out = unitsOf(r);
   for (const f of r.projectile.flight) if (f !== 'straight' && !EFFECT_FLIGHTS.has(f)) out.push(`flight:${f}`);
   return out;
+}
+
+/**
+ * A reading of the spelt-right text said in the words as typed: each row's span moves back onto the typed text
+ * (a misspelt word's row is its typed word, "shotgnu"), the budget's words likewise, and a note says each fix.
+ */
+export function asTyped(o: Outcome, typed: string, fixes: readonly SpellFix[]): Outcome {
+  // Offsets in the spelt text → offsets in the typed text.
+  const segs: { s: number; e: number; ts: number; te: number }[] = [];
+  let delta = 0;
+  for (const f of fixes) {
+    const s = f.start + delta;
+    segs.push({ s, e: s + f.to.length, ts: f.start, te: f.end });
+    delta += f.to.length - (f.end - f.start);
+  }
+  const back = (p: number, end: boolean): number => {
+    let d = 0;
+    for (const g of segs) {
+      if (p < g.s) break;
+      if (p === g.s) return g.ts;
+      if (p < g.e) return end ? g.te : g.ts;
+      if (p === g.e) return g.te;
+      d = g.te - g.e;
+    }
+    return p + d;
+  };
+  const readback = o.readback?.map((x) => {
+    const start = back(x.start, false);
+    const end = Math.max(start, back(x.end, true));
+    const text = typed.slice(start, end);
+    return { ...x, start, end, text, ...(text !== x.text ? { read: x.text } : {}) };
+  });
+  const swapWords = (s: string): string => fixes.reduce((a, f) => a.replace(new RegExp(`\\b${f.to}\\b`, 'i'), f.from), s);
+  const budget = o.budget ? { ...o.budget, items: o.budget.items.map((it) => ({ ...it, words: swapWords(it.words) })) } : undefined;
+  const notes = fixes.map((f) => `${f.from}: read as "${f.to}" (a typo)`);
+  return { ...o, ...(readback ? { readback } : {}), ...(budget ? { budget } : {}), readNotes: [...notes, ...o.readNotes.filter((n) => !notes.includes(n))] };
 }
 
 async function run(input: unknown, previousInput: unknown, deps: InterpretDeps): Promise<Outcome> {
@@ -300,14 +336,19 @@ export async function interpret(text: string, previous: Recipe | undefined, deps
   let result: Outcome;
   try {
     const d = isObj(deps) ? deps : {};
-    result = await run(text, previous, d);
-    const t = cut(typeof text === 'string' ? text.trim() : '', MAX_TEXT);
+    const typed = cut(typeof text === 'string' ? text.trim() : '', MAX_TEXT);
+    // Misspelt words are read as the words they stand for, everywhere (matcher.correctSpelling): a typo builds
+    // exactly what its right spelling builds. The rows keep the words as typed.
+    const spelt = typed !== '' ? await correctSpelling(typed) : { text: typed, fixes: [] };
+    result = await run(spelt.fixes.length > 0 ? spelt.text : text, previous, d);
+    const t = spelt.text;
     if (t !== '') result = await withReadback(result, t, isObj(previous) ? finish(previous) : undefined, d);
     if (t !== '' && isObj(previous)) result = sayReplaced(result, t, finish(previous));
     if (t !== '') {
       const before = isObj(previous) ? finish(previous) : undefined;
       result = sayLaser(sayUnits(sayVibe(sayObject(sayCreature(result), before)), before), t);
     }
+    if (spelt.fixes.length > 0) result = asTyped(result, typed, spelt.fixes);
     delete result.detail;
   } catch {
     result = { recipe: finish(isObj(previous) ? previous : STARTER), via: 'matcher', coverage: 0, modelMs: null, unreadWords: [], readNotes: [] };

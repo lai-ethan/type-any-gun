@@ -49,7 +49,7 @@ describe('the start gun keeps one powerful idea', () => {
     expect(powerfulUnitsOf(result.recipe)).not.toContain('freeze');
     expect(held.map((h) => h.say)).toEqual(['×5 SHOTS', 'HOMING', 'FREEZE']);
     const said = rows(result);
-    expect(said.some((s) => /MORE LATER/.test(s))).toBe(true);
+    expect(said.some((s) => /×\d+ LATER/.test(s))).toBe(true);
     expect(said).toContain('LATER · HOMING');
     expect(said).toContain('LATER · FREEZE');
   });

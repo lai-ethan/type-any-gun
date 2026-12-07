@@ -100,6 +100,7 @@ export function typedColour(text: string): { primary: string; secondary: string 
   }
   return best ? { primary: best.primary, secondary: best.secondary } : undefined;
 }
+const SAW_RE = /\b(?:saw\s*blades?|sawblades?|buzz\s*saws?|circular\s+saws?|saws?)\b/;
 const COUNT_NAMES: Record<number, string> = { 2: 'Twin', 3: 'Triple', 4: 'Quad', 5: 'Penta', 6: 'Hexa', 7: 'Septa', 8: 'Octo' };
 
 
@@ -291,6 +292,15 @@ export function withFrame(typed: string, read: string, previous: Recipe | undefi
     }
   }
   const out: Recipe = { ...recipe, look };
+  // A saw blade is drawn as one (a toothed steel disc), whatever else the words make of it.
+  if (SAW_RE.test(t) && out.projectile.shape === 'disc' && !out.projectile.thing && out.emitter.kind !== 'melee') {
+    out.projectile = { ...out.projectile, thing: 'saw blade' };
+  }
+  // A black hole is drawn as one (a black ball in a glowing ring) when it is what the gun shoots.
+  if (/\bblack\s*holes?\b|\bsingularit(?:y|ies)\b/.test(t) && !out.projectile.thing && !out.projectile.model && !out.projectile.glyph
+    && out.rules.some((x) => x.effect.kind === 'pull')) {
+    out.projectile = { ...out.projectile, thing: 'black hole' };
+  }
   // A weapon or a thing named in an edit replaces what the gun was guessed from.
   if (prev && (named || obj) && out.guess) delete out.guess;
   // Barrels typed are shots per pull (not a spread's pellets, a beam or a swing).

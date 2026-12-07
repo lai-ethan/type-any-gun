@@ -43,7 +43,7 @@ describe('the start gun accounts for every typed idea', () => {
       }
       // Every held idea is said: its own LATER row, or a capped count's "NOW · MORE LATER".
       for (const h of held) {
-        const shown = panel.later.includes(`LATER · ${h.say}`) || [...panel.items.map((i) => i.said), ...panel.notes.map((n) => n.said)].some((s) => /MORE LATER/.test(s));
+        const shown = panel.later.includes(`LATER · ${h.say}`) || [...panel.items.map((i) => i.said), ...panel.notes.map((n) => n.said)].some((s) => /(?:MORE|×\d+) LATER/.test(s));
         if (!shown) bad.push(`${t} · held ${h.say} not shown`);
       }
     }

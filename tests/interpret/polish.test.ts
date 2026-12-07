@@ -83,16 +83,16 @@ group('A: the matcher reads these prompts', () => {
     const SAFE = ['push', 'freeze', 'burn', 'mark', 'ricochet', 'split', 'leech', 'gravityFlip'];
     const starterLook = ({ body, recoil, sound }: Recipe['look']): string => `${body}/${recoil}/${sound}`;
 
-    it.each(THEMES)('%s: own name, colours, glyph and look, one mild effect, low coverage', async (text) => {
+    // A theme of real words is a look only (the owner: no effect nobody typed); a made-up word still seeds one.
+    it.each(THEMES)('%s: own name, colours, glyph and look, no effect, low coverage', async (text) => {
       const d = await matchDetailed(text);
       const r = d.recipe;
       expect(r.look.name).not.toBe(STARTER.look.name);
       expect(r.look.primary).not.toBe(STARTER.look.primary);
       expect(starterLook(r.look)).not.toBe(starterLook(STARTER.look));
       expect(r.projectile.shape).toBe('glyph');
-      expect(r.rules).toHaveLength(1);
-      expect(SAFE).toContain(r.rules[0]!.effect.kind);
-      expect(r.rules[0]!.effect.power).toBeLessThanOrEqual(0.5);
+      expect(r.rules).toEqual([]);
+      void SAFE;
       // The model, when loaded, still gets to add tags.
       expect(d.coverage).toBeLessThan(0.67);
       // Honest description: it says what the gun does, effect included.
@@ -109,10 +109,9 @@ group('A: the matcher reads these prompts', () => {
       expect((await matchRecipe('regret')).projectile.glyph).toBe('😔');
     });
 
-    it('different thematic prompts look and behave differently', async () => {
+    it('different thematic prompts look different', async () => {
       const rs = await Promise.all(THEMES.map((t) => matchRecipe(t)));
       expect(new Set(rs.map((r) => r.look.primary)).size).toBe(THEMES.length);
-      expect(new Set(rs.map((r) => r.rules[0]!.effect.kind)).size).toBe(THEMES.length);
       expect(new Set(rs.map((r) => starterLook(r.look))).size).toBeGreaterThan(1);
     });
 

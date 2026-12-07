@@ -34,6 +34,7 @@ const SHORT_WORDS = new Set(('that this then than them they with when what fire 
   + 'have make more fast slow big huge tiny ice acid bomb nuke dogs cats bats rats ants and the your shoots bullets bullet').split(' '));
 /** Common misspellings no letter rule finds. */
 const FIXES: Record<string, string> = {
+  firs: 'fires', frie: 'fire', shoost: 'shoots', shooots: 'shoots', lanuches: 'launches', launchs: 'launches',
   teh: 'the', adn: 'and', nad: 'and', taht: 'that', thta: 'that', wiht: 'with', whit: 'with', fiers: 'fires', shoting: 'shooting',
   bulets: 'bullets', bullts: 'bullets', beez: 'bees', bes: 'bees', gunn: 'gun', shotgn: 'shotgun', shotgnu: 'shotgun', pistl: 'pistol',
   rocekt: 'rocket', rockt: 'rocket', lazer: 'laser', lazers: 'lasers', lazor: 'laser',
@@ -108,6 +109,8 @@ export const MOOD_RE = /\b(?:angry|angrier|mad|grumpy|furious|sad|sadder|gloomy|
 const VIBE_RE = /\b(?:vibes?|vibey|aesthetic|atmosphere|ambien(?:ce|t)|feels?\s+like|feeling\s+of|energy\s+of|mood\s+of)\b/i;
 /** A weapon named outright: the prompt is then read as typed. */
 const VIBE_WEAPON = /\b(?:pistol|revolver|rifle|shotgun|smg|sniper|minigun|cannon|launcher|bazooka|crossbow|bow|sword|axe|hammer|blaster|flamethrower|railgun|laser)s?\b/i;
+/** A verb of firing with something after it: the prompt names a gun, not a mood. */
+const SHOOTS_SOMETHING = /\b(?:shoots?|fires?|launch(?:es)?|throws?|spits?|lobs?|sprays?|flings?|hurls?)\s+\w/i;
 /** Mood words to the modest thing a gun of them fires (the first that matches wins). */
 const VIBE_THEMES: readonly [RegExp, string][] = [
   [/^(?:rain\w*|drizzl\w*|wet|showers?|puddles?|stormy|storms?|umbrellas?)$/, 'raindrop'],
@@ -124,6 +127,8 @@ const VIBE_STOP = new Set(['a', 'an', 'the', 'of', 'on', 'in', 'at', 'with', 'an
 /** The theme of a mood prompt ("vibes of a sad rainy monday" → raindrops), or undefined. */
 function vibeOf(text: string): { word: string; thing: string } | undefined {
   if (!VIBE_RE.test(text) || VIBE_WEAPON.test(text)) return undefined;
+  // "a wooden spoon that launches soup, I want it to feel like ...": a thing that fires something is the gun.
+  if (SHOOTS_SOMETHING.test(text)) return undefined;
   const ws = text.toLowerCase().replace(/[^\p{L}\p{N}' ]+/gu, ' ').split(/\s+/).filter(Boolean);
   for (const [re, thing] of VIBE_THEMES) {
     const w = ws.find((x) => re.test(x));
@@ -137,7 +142,22 @@ const PET_LAUNCHER = /\b(pets?|tame|tamed)\s+((?:[a-z]+\s+){0,2}?(?:launcher|gun
 /** Words that ask for a creature that fights beside the player. */
 const PET_ASKED = /\b(?:follows?\s+me|by\s+my\s+side|helps?\s+me|fights?\s+for\s+me|guards?\s+me|protects?\s+me|fetch\w*|with\s+(?:an?\s+|my\s+)?(?:pet|companion|sidekick|familiar))\b/i;
 
-const NUMBER_WORD: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, another: 1, an: 1 };
+/** A likeness of the whole gun after a comma or a feel word ("..., like a siege weapon", "feel like a ..."). */
+const LIKE_CLAUSE_RE = /(?:,\s*|\b(?:(?:i\s+want\s+it\s+to\s+)?(?:feels?|looks?|seems?)\s+))(?:just\s+)?like\s+(?:a|an|the|some)\s+((?:[a-z]+\s+){0,4}?[a-z]+)(?:\s+used\s+by\s+(?:[a-z]+\s+){0,3}?[a-z]+)?(?=\s*(?:[,.;!?]|$)|\s+(?:but|and|that|which|on|when|while|only)\b)/g;
+/** A condition of the world (a weekday, the weather, the time of day) the gun cannot know. */
+const DAYS = String.raw`(?:mondays?|tuesdays?|wednesdays?|thursdays?|fridays?|saturdays?|sundays?|weekends?|weekdays?|days|nights|mornings|evenings|afternoons|holidays|birthdays|full\s+moons?)`;
+const WHEN_WORLD_RE = new RegExp(String.raw`\b(?:but\s+)?(?:only\s+)?(?:on|during)\s+(?:(?:rainy|sunny|snowy|cold|hot|stormy|windy|foggy|cloudy|lazy|school|gloomy|grey|gray)\s+)?${DAYS}\b`
+  + String.raw`|\b(?:but\s+)?(?:only\s+)?(?:when|if|while)\s+it(?:'?s|\s+is)?\s+(?:raining|rains|snowing|snows|sunny|dark|night|cold|hot|windy)\b`, 'gi');
+/** A count of guns ("3 shotguns", "two pistols"), not after a firing verb ("shoots 3 shotguns" is what it fires). */
+const GUNS_COUNT_RE = /(^|(?<!\b(?:shoots?|fires?|launch(?:es)?|throws?|spits?|of)\s+))\b(\d+|two|three|four|five|six|seven|eight)\s+(pistols|revolvers|shotguns|rifles|smgs|uzis|miniguns|blasters|handguns|magnums|crossbows|guns)\b/gi;
+/** "with 6 shots", "holds 8 rounds": a magazine of that many. */
+const MAG_COUNT_RE = /\b(?:with|holds?|holding)\s+(?:an?\s+)?(\d+|two|three|four|five|six|seven|eight|ten|twelve)\s+(?:shots|rounds|bullets|shells|chambers)\b(?!\s+(?:at\s+once|per|each|a\s+(?:second|shot)))/gi;
+/** "giant shotgun": the size of a gun. */
+const GIANT_GUN_RE = /\b(giant|gigantic|colossal|enormous|massive|humongous|titanic|jumbo|mammoth)\s+(?=(?:[a-z]+\s+)?(?:pistol|revolver|rifle|shotgun|smg|sniper|minigun|cannon|launcher|bazooka|crossbow|bow|blaster|railgun|gun|uzi|magnum)s?\b)/gi;
+/** Any gun named. */
+const GUN_NAMED_RE = /\b(?:pistol|revolver|rifle|shotgun|smg|sniper|minigun|cannon|launcher|bazooka|crossbow|bow|blaster|railgun|gun|uzi|magnum|laser|flamethrower|sword)s?\b/i;
+
+const NUMBER_WORD: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, ten: 10, twelve: 12, another: 1, an: 1 };
 const DOUBLE_OTHER = /\b(?:double|twin)[\s-]+barrel(?:l?ed)?[\s-]+(revolvers?|pistols?|rifles?|smgs?|snipers?|sniper\s+rifles?|minigun|cannons?|launchers?|rocket\s+launchers?|crossbows?|blasters?|guns?|uzis?|carbines?)\b/gi;
 const BARRELS_RE =/\b(\d|one|two|three|four|five|six|seven|eight|another)\s+(?:more\s+|extra\s+|additional\s+)?barrels?\b/gi;
 
@@ -224,6 +244,61 @@ export function readIntent(text0: string, known: (w: string) => boolean = () => 
     notes.push({ words: wordsOf(m).filter((w) => !['and', 'but', 'it', 'that', 'if', 'when', 'i', 'you'].includes(w)), note: `not built: "${m.trim()}"`, kind: 'notBuilt' });
     return ' ';
   });
+
+  // "..., like a medieval siege weapon used by tired grandmothers": a likeness of the whole gun is its flavour.
+  t = t.replace(LIKE_CLAUSE_RE, (m, like: string) => {
+    if (KEEP_LIKENESS.test(like.trim().split(/\s+/).at(-1)!)) return m;
+    const ws = wordsOf(m).filter((w) => !['a', 'an', 'the', 'some', 'just', 'i', 'want', 'it', 'to'].includes(w));
+    notes.push({ words: ws, note: `flavour only: "${ws.join(' ')}"`, kind: 'flavour' });
+    return ' , ';
+  });
+  // "but only on rainy tuesdays", "only when it rains": a condition of the world the game has no clock for.
+  t = t.replace(WHEN_WORLD_RE, (m) => {
+    const ws = wordsOf(m);
+    notes.push({ words: ws, note: `not built: "${ws.filter((w) => w !== 'but').join(' ')}"`, kind: 'notBuilt' });
+    return ' ';
+  });
+  // "3 shotguns", "two pistols": more than one gun is a gun in each hand.
+  t = t.replace(GUNS_COUNT_RE, (m, lead: string, n: string, noun: string) => {
+    if (/^(?:1|one|a|an)$/i.test(n)) return m;
+    notes.push({ words: [n.toLowerCase()], note: `read as twin ${noun.toLowerCase()}`, kind: 'read' });
+    return `${lead}akimbo ${noun}`;
+  });
+  // "a revolver with 6 shots": what it holds, a magazine; "6 barrels" or "6 at once" are what it fires at once.
+  t = t.replace(MAG_COUNT_RE, (_m, n: string) => {
+    const k = NUMBER_WORD[n.toLowerCase()] ?? Number(n);
+    notes.push({ words: wordsOf(_m).filter((w) => !['with', 'a', 'an', 'that', 'holds', 'hold', 'holding'].includes(w)), note: `mag ${k}`, kind: 'read' });
+    return ` with a ${k} round magazine `;
+  });
+  // "a giant shotgun": a giant is a size here, not a creature.
+  t = t.replace(GIANT_GUN_RE, (_m, w: string) => {
+    notes.push({ words: [w.toLowerCase()], note: 'read as huge', kind: 'read' });
+    return 'huge ';
+  });
+  // "gold plated": a finish, the colour of it.
+  t = t.replace(/\b(gold|golden|silver|chrome|copper|bronze|nickel|platinum)[\s-]+plated\b/gi, (_m, metal: string) => {
+    notes.push({ words: ['plated'], note: 'flavour only: "plated"', kind: 'flavour' });
+    return metal;
+  });
+  // "two shotguns taped together": how it was put together is its flavour.
+  t = t.replace(/\b(taped|glued|duct[\s-]?taped|welded|bolted|stuck|strapped|tied|stitched|sewn|zip[\s-]?tied)\s+together\b/gi, (m) => {
+    notes.push({ words: wordsOf(m), note: `flavour only: "${m.toLowerCase()}"`, kind: 'flavour' });
+    return ' ';
+  });
+  // "two shotguns that shoot lasers": a gun's shots that look like laser bolts, not a gun of laser guns.
+  if (/\b(?:pistol|revolver|rifle|shotgun|smg|sniper|minigun|cannon|crossbow|bow|blaster|uzi|magnum|akimbo)s?\b/.test(t)) {
+    t = t.replace(/(?:\b(?:that|which)\s+)?\b(?:shoots?|fires?|shooting|firing)\s+((?:laser|lazer)s)\b/g, (_m, l: string) => {
+      notes.push({ words: [l], note: 'read as laser bolts', kind: 'read' });
+      return ' with laser bullets ';
+    });
+  }
+  // "a boomerang saw blade": the saw blade is the thing; "boomerang" says how it flies (it comes back).
+  t = t.replace(/\bboomerang\s+(?!(?:that|which|and|with|who|gun|guns|launcher|cannon|blaster|pistol|rifle|shotgun|bow|shooter)\b)([a-z]+(?:\s+blades?)?)\b/gi, (_m, thing: string) => {
+    notes.push({ words: ['boomerang'], note: 'read as comes back', kind: 'read' });
+    return `${thing} that comes back `;
+  });
+  // "7 barrels" with no gun named: a gun with 7 barrels (not a launcher of wooden barrels).
+  if (!GUN_NAMED_RE.test(t) && !SHOOTS_SOMETHING.test(t)) t = t.replace(/^\s*((?:a|an|the)\s+)?((?:\d+|two|three|four|five|six|seven|eight|nine|ten|twenty)\s+barrels?)\s*$/i, (_m, _a, b: string) => `pistol with ${b}`);
 
   // Similes.
   t = t.replace(SIMILE_RE, (m, verb: string, like: string) => {

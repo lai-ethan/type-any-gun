@@ -4,7 +4,7 @@
 // sounds and handling numbers are free. When more were typed the FIRST is kept; each other one is held back,
 // said on its own readback row ("LATER · HOMING") and remembered in typed order, so the run can offer it later
 // as a pick (nothing typed is silently dropped). A multi-shot kept as the one extra is capped too
-// (startShotCap: "5 shots" gives ×3, "×3 · MORE LATER") and the rest is held back the same way.
+// (startShotCap: "5 shots" gives ×3, "×3 NOW · ×5 LATER") and the rest is held back the same way.
 //
 // The held-back words are blanked (same length, so every other row keeps its place) and the text is read again,
 // so the gun, its name and its budget are what the kept words alone build. Pure apart from the reader it is given.
@@ -46,6 +46,9 @@ const SHOTS_RE = /SHOTS (\d+) → (\d+)/;
 
 interface Idea { rows: ReadSpan[]; units: Set<string>; count?: { from: number; to: number }; extra?: EmitterExtra }
 
+/** A row's words as the reader read them (a misspelt word as the word it stands for). */
+const said = (s: ReadSpan): string => s.read ?? s.text;
+
 const built = (s: ReadSpan) => (s.status === 'applied' || s.status === 'guess') && !/^BASE GUN\b/.test(s.became);
 
 /** The powerful units of `r` (trace.unitsOf, plus the powerful flights it does not list). */
@@ -63,7 +66,7 @@ export function powerfulIdeas(r: Recipe, rows: readonly ReadSpan[]): Idea[] {
   const extraTaken = new Set<EmitterExtra>();
   const sorted = [...rows].sort((a, b) => a.start - b.start).filter(built);
   // A unit counts as typed when the row's own words ask for it (a bee's sting is the bee's, not an ask).
-  const askedBy = (row: ReadSpan, named: readonly string[]) => named.filter((u) => { const w = wordsOf(u); return w ? w.test(row.text) : true; });
+  const askedBy = (row: ReadSpan, named: readonly string[]) => named.filter((u) => { const w = wordsOf(u); return w ? w.test(said(row)) : true; });
   const namedIn = (row: ReadSpan) => units.filter((u) => unitSaid(u).re.test(row.became.toUpperCase()));
   // Units some row's own words ask for: a row that only names one ("piercing" read as "SHIELD ON RELOAD · PIERCING")
   // does not take it from the row that asks for it, so the two stay two ideas.
@@ -74,7 +77,7 @@ export function powerfulIdeas(r: Recipe, rows: readonly ReadSpan[]): Idea[] {
     const asked = askedBy(row, named);
     const m = SHOTS_RE.exec(became);
     const count = m && Number(m[2]) > Number(m[1]) ? { from: Number(m[1]), to: Number(m[2]) } : undefined;
-    const extra = extras.find((x) => !extraTaken.has(x) && EXTRA_SAID[x] && (EXTRA_SAID[x]!.re.test(row.text) || EXTRA_SAID[x]!.re.test(became)));
+    const extra = extras.find((x) => !extraTaken.has(x) && EXTRA_SAID[x] && (EXTRA_SAID[x]!.re.test(said(row)) || EXTRA_SAID[x]!.re.test(became)));
     if (asked.length === 0 && !count && !extra) continue;
     const keys = [...(asked.length > 0 ? named.filter((u) => asked.includes(u) || !askedAnywhere.has(u)) : []), ...(count ? ['count'] : []), ...(extra ? [`extra:${extra}`] : [])];
     const same = ideas.find((i) => keys.some((k) => i.units.has(k)));
@@ -91,7 +94,7 @@ export function powerfulIdeas(r: Recipe, rows: readonly ReadSpan[]): Idea[] {
   // A word said again ("ALREADY SAID") goes with the idea it names, so holding that idea back holds it too.
   for (const row of rows) {
     if (row.status !== 'merged' || !/ALREADY SAID/i.test(row.became)) continue;
-    const idea = ideas.find((i) => [...i.units].some((u) => !u.startsWith('extra:') && u !== 'count' && (wordsOf(u)?.test(row.text) ?? false)));
+    const idea = ideas.find((i) => [...i.units].some((u) => !u.startsWith('extra:') && u !== 'count' && (wordsOf(u)?.test(said(row)) ?? false)));
     if (idea && !idea.rows.includes(row)) idea.rows.push(row);
   }
   return ideas;
@@ -109,6 +112,8 @@ export function typedCounts(text: string, r: Recipe): { n: number; start: number
   for (const m of text.matchAll(re)) {
     const n = /^\d+$/.test(m[1]!) ? Number(m[1]) : NUM_WORDS[m[1]!.toLowerCase()]!;
     if (n < 2 || n > 20) continue;
+    // "a revolver with 6 shots", "holds 8 rounds": what it holds (a magazine), not what it fires at once.
+    if (/^(?:shots?|rounds?|bullets?|shells?)$/i.test(m[2]!) && /\b(?:with|holds?|holding)\s+(?:an?\s+)?$/i.test(text.slice(0, m.index!))) continue;
     out.push({ n, start: m.index!, end: m.index! + m[0].length, numEnd: m.index! + m[1]!.length, noun: m[2]!.toUpperCase() });
   }
   return out;
@@ -176,6 +181,9 @@ export async function capStartGun(text: string, result: InterpretResult, reread:
   return accountCounts(text, await capIdeas(text, result, reread));
 }
 
+/** Words that finish a doing word's phrase ("off walls", "into enemies", "around me"). */
+const TAIL_WORD = /^(?:off|into|onto|through|around|across|toward|towards|back|away|in|on|at)\b/i;
+
 async function capIdeas(text: string, result: InterpretResult, reread: (t: string) => Promise<InterpretResult>): Promise<StartCapped> {
   const rows = result.readback;
   if (!rows || rows.length === 0) return { result, held: [] };
@@ -184,6 +192,25 @@ async function capIdeas(text: string, result: InterpretResult, reread: (t: strin
   const overCap = kept?.count && kept.count.to > startShotCap(kept.count.from) ? kept.count : undefined;
   if (ideas.length <= 1 && !overCap) return { result, held: [] };
   const heldIdeas = ideas.slice(1);
+  // A held word takes the words that finish its phrase with it ("bounces off walls"): left alone they would be
+  // read as something else ("off walls": spoiled walls).
+  const sortedRows = [...rows].sort((a, b) => a.start - b.start);
+  for (const i of heldIdeas) {
+    for (const r of [...i.rows]) {
+      let k = sortedRows.indexOf(r) + 1;
+      // "explode into cats": what a held doing turns into goes with it (the cats are the blast's, not the shot).
+      if (sortedRows[k]?.status === 'filler' && /^(?:into|onto)$/i.test(sortedRows[k]!.text.trim()) && sortedRows[k + 1] && sortedRows[k + 1]!.status !== 'filler'
+        && !ideas.some((o) => o !== i && o.rows.includes(sortedRows[k + 1]!))) {
+        i.rows.push(sortedRows[k + 1]!);
+        k += 2;
+      }
+      while (k < sortedRows.length && sortedRows[k]!.status !== 'filler' && TAIL_WORD.test(sortedRows[k]!.text) && !i.rows.includes(sortedRows[k]!)
+        && !ideas.some((o) => o !== i && o.rows.includes(sortedRows[k]!))) {
+        i.rows.push(sortedRows[k]!);
+        k++;
+      }
+    }
+  }
   const held = heldIdeas.map((i) => heldOf(text, i));
   // The held words blanked (same length, so the other rows keep their place) and read again.
   let blanked = text;
@@ -193,14 +220,29 @@ async function capIdeas(text: string, result: InterpretResult, reread: (t: strin
   let recipe = held.length > 0 ? without(next.recipe, held, Number.isFinite(base) ? base : 1) : next.recipe;
   // The held ideas' own rows are said LATER; every other row (the weapon between them, say) keeps its place.
   const heldRow = (s: ReadSpan) => heldIdeas.some((i) => i.rows.some((r) => s.start < r.end && r.start < s.end)) && s.text.trim() !== '';
-  let readback = (next.readback ?? []).filter((s) => !heldRow(s));
+  // Words the first reading could not build stay unbuilt: read again without the held words, the reader may guess
+  // at them ("taped together" → a blast), and that guess is not what the player typed.
+  const unbuilt = (s: ReadSpan) => rows.find((r) => r.status === 'unknown' && r.start === s.start && r.end === s.end);
+  let readback = (next.readback ?? []).filter((s) => !heldRow(s)).map((s) => unbuilt(s) ?? s);
   // A multi-shot kept as the one extra: at most startShotCap shots now, the rest later.
   if (overCap) {
     const cap = startShotCap(overCap.from);
     if (recipe.emitter.count > cap) recipe = normalize({ ...recipe, emitter: { ...recipe.emitter, count: cap } });
-    const said = overCap.from <= 1 ? `×${cap} NOW · MORE LATER` : `SHOTS ${overCap.from} → ${cap} NOW · MORE LATER`;
+    const said = overCap.from <= 1 ? `×${cap} NOW · ×${overCap.to} LATER` : `SHOTS ${overCap.from} → ${cap} NOW · ×${overCap.to} LATER`;
     const capSaid = <T extends { became: string }>(s: T): T => (SHOTS_RE.test(s.became.toUpperCase()) ? { ...s, became: s.became.toUpperCase().replace(/SHOTS \d+ → \d+/, said) } : s);
     readback = readback.map(capSaid);
+    // A count typed as a number and a noun ("7 barrels") is one row that says it whole: "7 BARRELS · ×3 NOW · ×7 LATER".
+    const typedCount = typedCounts(text, recipe).find((c) => kept!.rows.some((r) => r.start < c.end && c.start < r.end));
+    if (typedCount) {
+      let first = true;
+      readback = readback.map((s) => {
+        if (!(s.start < typedCount.end && typedCount.start < s.end) || s.text.trim() === '') return s;
+        const row = first ? { ...s, status: 'applied' as const, became: `${typedCount.n} ${typedCount.noun} · ${overCap.from <= 1 ? `×${cap}` : `SHOTS ${overCap.from} → ${cap}`} NOW · ×${overCap.to} LATER` }
+          : { ...s, status: 'merged' as const, became: `PART OF "${typedCount.n} ${typedCount.noun}"` };
+        first = false;
+        return row;
+      });
+    }
     // The budget's rows say the same (a row for "fires + shots" read from the words as typed).
     if (next.budget) next = { ...next, budget: { ...next.budget, items: next.budget.items.map(capSaid) } };
     held.unshift({ text: kept!.rows.slice().sort((a, b) => a.start - b.start).map((r) => text.slice(r.start, r.end)).join(' '), say: `×${overCap.to} SHOTS`, units: [], count: overCap.to });

@@ -422,11 +422,13 @@ export function terseResult(became: string): string {
   return out.split(/\s+/).filter(Boolean).slice(0, 3).join(' ');
 }
 
-/** A row's few words, keeping a capped count's "×3 NOW · MORE LATER" whole (the rest comes as a pick). */
+/** A row's few words, keeping a capped count's "7 BARRELS · ×3 NOW · ×7 LATER" whole (the rest comes as a pick). */
 function laterSaid(became: string): string {
-  if (!/MORE LATER/.test(became)) return terseResult(became);
-  const now = became.toUpperCase().split(' · ').find((f) => /\bNOW$/.test(f));
-  return `${now ?? terseResult(became)} · MORE LATER`;
+  const up = became.toUpperCase();
+  const capped = /((?:\d+ [A-Z]+ · )?(?:×\d+|SHOTS \d+ → \d+) NOW) · (×\d+|MORE) LATER/.exec(up);
+  if (!capped) return terseResult(became);
+  const head = /^\d+ [A-Z]+ · /.test(capped[1]!) ? capped[1]! : capped[1]!.replace(/^SHOTS \d+ → (\d+) NOW$/, '×$1 NOW');
+  return `${head} · ${capped[2]} LATER`;
 }
 
 /** A stat span whose ask the fitted gun does not show. */
@@ -552,7 +554,24 @@ function ideaNotes(spans: readonly ReadSpan[], sentence: BudgetPanel['sentence']
     const row = idea.rows[0]!;
     add(idea.rows.map((r) => r.text).join(' '), laterSaid(row.became));
   }
+  // Every other word that built something free ("silent", "no recoil", "giant"): said with what it did.
+  for (const s of spans) {
+    if ((s.status !== 'applied' && s.status !== 'guess') || priced.has(s.text.toLowerCase()) || quietSaid(s.became) || /^BASE GUN\b/.test(s.became)) continue;
+    if (out.some((n) => n.words.toLowerCase().split(/\s+/).includes(s.text.toLowerCase()))) continue;
+    // The same idea said by another row already shown ("fires" beside "5 shots", "cats" beside a held "5 cats").
+    if (/\bLATER\b/i.test(s.became) || spans.some((o) => o !== s && (o.became === s.became || /^LATER\b/i.test(o.became)) && (priced.has(o.text.toLowerCase()) || /^LATER\b/i.test(o.became))
+      && (o.became === s.became || Math.abs(o.start - s.end) <= 1 || Math.abs(s.start - o.end) <= 1))) continue;
+    add(s.text, freeSaid(s.text, s.became));
+  }
   return out;
+}
+
+/** A free word's note: its words and what it did, in a few caps ("SILENT · QUIET SHOT", "NO RECOIL · STEADY"). */
+export function freeSaid(words: string, became: string): string {
+  const up = became.toUpperCase().replace(/ \(GUESS\)$/, '');
+  const did = /^RECOIL [\d.]+ → 0$/.test(up) || /^RECOIL .* → 0\b/.test(up) ? 'STEADY' : terseResult(up);
+  const w = words.toUpperCase().replace(/\s+/g, ' ').trim();
+  return did === '' || did === w ? w : `${w} · ${did}`;
 }
 
 /**

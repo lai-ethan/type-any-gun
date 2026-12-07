@@ -88,7 +88,7 @@ cheese wheel | +edible
 stinky cheese launcher | +smelly r=repelAura
 moldy bread launcher | +gross
 rotten eggs | +gross
-egg cannon | ~brittle r=shatter
+egg cannon | ~brittle
 throw eggs | d=throw ~brittle
 coconut launcher | ~hard
 pineapple grenade | d=throw/launch

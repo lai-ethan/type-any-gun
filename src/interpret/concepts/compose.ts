@@ -286,7 +286,8 @@ export function compose(input: ComposeInput): Composed {
   if (melee && surf('sharp')) { damage *= 1.15; note('stat:damage', 'surface:sharp', 'a sharp edge cuts deep'); }
   else if (melee && hardishEarly(props) && delivery === 'swing') addRule({ trigger: 'onHit', kinds: ['push'], power: 0.35, radius: 1.5, prio: 5, from: `material:${props.material ?? 'hard'}`, note: 'a blunt clonk that knocks them back' });
   if (surf('spiky')) addRule({ trigger: 'onHit', kinds: ['mark'], power: 0.4, prio: 6, from: 'surface:spiky', note: 'spikes leave wounds that take extra damage' });
-  if (surf('brittle') && !gas && !fluid) addRule({ trigger: 'onHit', kinds: ['shatter', 'split'], power: 0.4, count: 4, prio: 6, from: 'surface:brittle', note: 'shatters into shards' });
+  // Only a thing made to break (glass, ice, crystal) shatters by nature; a brittle taco is just a taco.
+  if (surf('brittle') && !gas && !fluid && (mat('glass') || mat('ice') || mat('crystal'))) addRule({ trigger: 'onHit', kinds: ['shatter', 'split'], power: 0.4, count: 4, prio: 6, from: 'surface:brittle', note: 'shatters into shards' });
   if (surf('sticky') && !melee) addRule({ trigger: 'onHit', kinds: ['glue', 'slowEnemies'], power: 0.4, radius: 1.5, durationS: 3, prio: 7, from: 'surface:sticky', note: 'sticks to them and gums them up' });
   if (surf('slippery') && !hardish && !gas && !tMain('alive')) {
     addRule({ trigger: 'onExpire', kinds: ['puddle', 'slowEnemies'], power: 0.5, radius: 2.5, durationS: 4, ...fuel, prio: 7, from: 'surface:slippery', note: 'leaves a slippery puddle they slide in' });
@@ -384,7 +385,7 @@ export function compose(input: ComposeInput): Composed {
   if (t('cursed')) addRule({ trigger: 'onHit', kinds: ['mark'], power: 0.5, prio: 6, from: 'trait:cursed', note: 'curses them to take more damage' });
   if (t('healing')) addRule({ trigger: 'onHit', kinds: ['leech'], power: 0.4, prio: 7, from: 'trait:healing', note: 'heals you as it hits' });
   if (t('edible') && (delivery === 'bite')) addRule({ trigger: 'onHit', kinds: ['eat', 'leech'], power: 0.6, prio: 10, from: 'trait:edible', note: 'you eat it: heals you' });
-  if (t('valuable')) addRule({ trigger: 'onKill', kinds: ['scoreMult', 'luck'], power: 0.4, prio: 3, from: 'trait:valuable', note: 'kills pay out more' });
+  // Gold, a gem: what it is made of is its look (the owner: a material brings no effect nobody asked for).
   if (t('lucky')) addRule({ trigger: 'onKill', kinds: ['luck'], power: 0.4, prio: 3, from: 'trait:lucky', note: 'lucky: enemies drop more' });
   if (t('growing')) addRule({ trigger: 'onFire', kinds: ['grow'], power: 0.5, prio: 5, from: 'trait:growing', note: 'grows as it flies' });
   if (t('shrinking')) addRule({ trigger: 'onHit', kinds: ['shrink'], power: 0.5, prio: 6, from: 'trait:shrinking', note: 'shrinks them' });

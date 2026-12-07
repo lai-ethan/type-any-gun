@@ -32,6 +32,8 @@ export interface ReadSpan {
   became: string;
   /** Its budget colour, for applied and guessed spans. */
   kind?: BudgetKind;
+  /** The words as read when they differ from the words as typed (a misspelt word: "shotgnu" read as "shotgun"). */
+  read?: string;
 }
 
 type Read = (text: string, opts: MatchOptions) => Promise<MatchDetail>;
@@ -40,7 +42,8 @@ type Read = (text: string, opts: MatchOptions) => Promise<MatchDetail>;
 const FILLER = new Set(('the a an of to and or with that which it its it\'s is are be been being make makes made making please pls plz can could '
   + 'would will should you i want wanna me my mine your this these those some so just now then also add adds give gives have has had get gets '
   + 'let lets put but as for in on at by from into onto very really super kinda sort like ok okay yeah hey uh um lol bro dude fr ngl tbh '
-  + 'one gun weapon thing thingy deal deals dealing dealt does do').split(/\s+/));
+  + 'one gun weapon thing thingy deal deals dealing dealt does do totally completely absolutely utterly entirely truly seriously literally '
+  + 'basically actually honestly only quite fairly rather cool coolest best greatest awesome epic neat nice amazing ever').split(/\s+/));
 /** Kept out of FILLER: "one" and "gun", "like", "on", "at" ... can be meaningful; these are only filler when nothing else reads them. */
 const SOFT_FILLER = new Set(['one', 'gun', 'weapon', 'like', 'on', 'at', 'in', 'into', 'for', 'from', 'as', 'thing', 'thingy', 'that', 'which', 'it', 'its']);
 
@@ -228,7 +231,7 @@ function baseWords(r: Recipe): string {
 }
 
 /** How a flight is said in a row. */
-const FLIGHT_SAID: Record<string, string> = { airdrop: 'FROM THE SKY', phasing: 'THROUGH WALLS', accelerating: 'SPEEDS UP', sliding: 'SLIDES' };
+const FLIGHT_SAID: Record<string, string> = { boomerang: 'COMES BACK', airdrop: 'FROM THE SKY', phasing: 'THROUGH WALLS', accelerating: 'SPEEDS UP', sliding: 'SLIDES' };
 
 /** A rule's trigger, said after its effect ("EXPLODE ON KILL"); nothing for on hit and always. */
 const whenSaid = (x: Rule): string => {
@@ -241,7 +244,7 @@ const whenSaid = (x: Rule): string => {
 };
 
 /** What reading `full` instead of `without` changed, in terse caps fragments ("DUCK SHOT · PUSH · RELOAD 1.2 S → 0.8 S"). */
-export function changeSummary(without: Recipe, full: Recipe): string {
+export function changeSummary(without: Recipe, full: Recipe, words?: string): string {
   const a = normalize(without);
   const b = normalize(full);
   const parts: string[] = [];
@@ -249,7 +252,8 @@ export function changeSummary(without: Recipe, full: Recipe): string {
   const ga = a.emitter.guard ?? 0;
   const gb = b.emitter.guard ?? 0;
   if (gb > ga) parts.push(gb >= 2 && ga >= 1 ? 'SHIELD REFLECTS' : `HELD SHIELD · RIGHT MOUSE OR CROUCH${gb >= 2 ? ' · REFLECTS' : ''}`);
-  if ((b.emitter.aimAssist ?? 0) > (a.emitter.aimAssist ?? 0)) parts.push('LASER SIGHT');
+  // Said plainly as what it is: a mild pull of the aim onto a target, not homing.
+  if ((b.emitter.aimAssist ?? 0) > (a.emitter.aimAssist ?? 0)) parts.push('AIM ASSIST');
   if ((b.emitter.bayonet ?? 0) > (a.emitter.bayonet ?? 0)) parts.push('BAYONET');
   if ((b.emitter.rear ?? 0) > (a.emitter.rear ?? 0)) parts.push('FIRES BACK TOO');
   if ((b.emitter.ring ?? 0) > (a.emitter.ring ?? 0)) parts.push('RING OF SHOTS');
@@ -260,12 +264,12 @@ export function changeSummary(without: Recipe, full: Recipe): string {
   if (hops(b) > Math.max(1, hops(a))) parts.push(`HOPS ×${hops(b)}`);
   if (b.projectile.flight.includes('orbiting') && !a.projectile.flight.includes('orbiting')) parts.push(b.emitter.count > 1 ? `RING OF ${b.emitter.count}` : 'ORBITS YOU');
   if ((b.emitter.reach ?? 0) !== (a.emitter.reach ?? 0) && b.emitter.kind === 'melee' && b.emitter.reach) parts.push(`REACH ${Math.round(b.emitter.reach * 10) / 10} M`);
-  if (a.emitter.kind !== b.emitter.kind) parts.push(b.emitter.kind === 'single' ? 'SINGLE SHOTS' : b.emitter.kind.toUpperCase());
-  // What it shoots, said before what it does.
+  // What it shoots, said before what it does; a thing that only changed its look (a glass chicken, a gold bullet) is a look.
   if (b.projectile.model !== a.projectile.model || b.projectile.glyph !== a.projectile.glyph || b.projectile.thing !== a.projectile.thing) {
     const noun = b.projectile.thing ?? (b.projectile.glyph ? GLYPH_NOUN.get(b.projectile.glyph) : undefined);
-    if (noun) parts.push(`${noun.toUpperCase()} SHOT`);
-    else if (b.projectile.glyph || b.projectile.model) parts.push('NEW SHOT');
+    if (noun && noun === a.projectile.thing) parts.push(SHOT_LOOK);
+    else if (noun) parts.push(`${noun.toUpperCase()} SHOT`);
+    else if (b.projectile.glyph || b.projectile.model) parts.push(SHOT_LOOK);
   }
   const kinds = new Set(a.rules.map((x) => `${x.trigger}:${x.effect.kind}`));
   for (const x of b.rules) {
@@ -274,6 +278,8 @@ export function changeSummary(without: Recipe, full: Recipe): string {
     const name = String(x.effect.kind).replace(/[A-Z]/g, (c) => ` ${c}`).toUpperCase();
     parts.push(`${name}${whenSaid(x)}`);
   }
+  // How it fires, after what it fires and does ("SHOCK · SINGLE SHOTS", not "SINGLE SHOTS" for a lightning bolt).
+  if (a.emitter.kind !== b.emitter.kind) parts.push(b.emitter.kind === 'single' ? 'SINGLE SHOTS' : b.emitter.kind.toUpperCase());
   // A swing cuts through by being a swing: a melee weapon's cut-through is not said as a flight.
   for (const f of b.projectile.flight) if (f !== 'straight' && f !== 'orbiting' && !a.projectile.flight.includes(f) && !(f === 'piercing' && b.emitter.kind === 'melee')) parts.push(FLIGHT_SAID[f] ?? f.toUpperCase());
   if ((b.look.companion ?? '') !== (a.look.companion ?? '') && b.look.companion) parts.push(`${b.look.companion.toUpperCase()} ALLY`);
@@ -287,17 +293,33 @@ export function changeSummary(without: Recipe, full: Recipe): string {
   if (b.projectile.size < a.projectile.size * 0.95) parts.push('SMALLER SHOTS');
   if (b.emitter.selfDamage > a.emitter.selfDamage) parts.push('HURTS YOU');
   if (b.emitter.kick > a.emitter.kick + 0.05) parts.push('MORE RECOIL');
+  if (b.emitter.kick < a.emitter.kick - 0.05 && !parts.some((p) => p.startsWith('RECOIL'))) parts.push('STEADY · LESS KICK');
   if (b.projectile.speed > a.projectile.speed * 1.05 && !parts.some((p) => p.startsWith('RANGE'))) parts.push('FASTER SHOTS');
   if (b.projectile.speed < a.projectile.speed * 0.95 && !parts.some((p) => p.startsWith('RANGE'))) parts.push('SLOWER SHOTS');
   if ((b.look.glow ?? 0) !== (a.look.glow ?? 0)) parts.push('GLOWS');
-  if ((b.look.silent ?? 0) !== (a.look.silent ?? 0)) parts.push('SILENCED');
+  if ((b.look.silent ?? 0) !== (a.look.silent ?? 0)) parts.push('QUIET SHOT');
   if ((b.look.scale ?? 1) !== (a.look.scale ?? 1)) parts.push((b.look.scale ?? 1) > (a.look.scale ?? 1) ? 'DRAWN BIGGER' : 'DRAWN SMALLER');
   if (a.emitter.count !== b.emitter.count && !parts.some((p) => p.startsWith('SHOTS'))) parts.push(`${b.emitter.count} AT ONCE`);
   if (parts.length === 0) {
     if (a.look.body !== b.look.body || (a.look.hold ?? '') !== (b.look.hold ?? '')) parts.push('LOOK');
     else parts.push('SMALL CHANGE');
   }
-  return parts.slice(0, core >= 3 ? Math.min(core, 6) : 3).join(' · ');
+  return parts.slice(0, core >= 3 ? Math.min(core, 6) : 3).join(' · ').replace(SHOT_LOOK, words ? `${words.toUpperCase()} LOOK` : 'NEW LOOK');
+}
+
+/** A shot whose thing stayed and only its look changed: the row's words name the look ("GLASS LOOK"). */
+const SHOT_LOOK = 'SHOT LOOK';
+/** Verbs that only say the gun fires what follows ("shoots", "launches"): their row says so, at no price. */
+const FIRE_VERBS = new Set(['shoots', 'shoot', 'fires', 'launches', 'launch', 'throws', 'throw', 'spits', 'spit', 'lobs', 'lob', 'sprays', 'spray',
+  'shooting', 'firing', 'launching', 'flings', 'fling', 'hurls', 'hurl']);
+/** How a shot is delivered (what a firing verb may really change). */
+const DELIVERY_SAID = /\b(?:THROWN|STREAM|SPRAY|BEAM|MELEE|CHARGE|BURST|SPREAD|FROM THE SKY|LOBBED)\b/;
+
+/** True when the text names a weapon (an archetype phrase or a melee weapon noun). */
+function hasWeaponNoun(text: string): boolean {
+  const ws = flatten(text).toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter(Boolean);
+  return ws.some((w) => ARCH_WORDS.has(w) || ARCH_WORDS.has(w.replace(/s$/, '')) || BASE_NOUNS.has(w) || BASE_NOUNS.has(w.replace(/s$/, '')))
+    || ws.some((w, i) => i + 1 < ws.length && ARCH_WORDS.has(`${w} ${ws[i + 1]}`));
 }
 
 /** A note in terse caps ("flavour only: hums a lullaby" → "FLAVOUR ONLY · HUMS A LULLABY"). */
@@ -358,7 +380,9 @@ export async function readBack(text: string, previous: Recipe | undefined, full:
   for (const s of spans) {
     const typed = text.slice(s.start, s.end);
     const iws = flatten(typed).replace(/'/g, '').trim().split(/\s+/);
-    const intent = !s.stat ? intentOf(iws) : undefined;
+    const intentAny = s.stat !== COND ? intentOf(iws) : undefined;
+    // A stat-like phrase the intent pass rewrote ("with 6 shots" → a 6-round magazine) is read as the intent says.
+    const intent = !s.stat || (intentAny?.kind === 'read' && intentAny.words.length > 1) ? intentAny : undefined;
     if (intent && (intent.kind !== 'read' || intent.words.length > 1)) {
       if (intent.kind === 'flavour') { out.push({ text: typed, start: s.start, end: s.end, status: 'merged', became: terse(intent.note) }); continue; }
       if (intent.kind === 'notBuilt') { out.push({ text: typed, start: s.start, end: s.end, status: 'unknown', became: terse(intent.note) }); continue; }
@@ -382,7 +406,9 @@ export async function readBack(text: string, previous: Recipe | undefined, full:
       phraseEnd.set(intent, end);
       const phrase = text.slice(s.start, end);
       const without = /[\p{L}\p{N}]/u.test(rest) ? (await read(rest, previous ? { previous } : {})).recipe : previous ? normalize(previous) : (await read('pistol', {})).recipe;
-      const became = playKey(without) !== fullKey ? `${terse(intent.note)} · ${changeSummary(without, full.recipe)}` : terse(intent.note);
+      const mag = /^mag (\d+)$/.exec(intent.note);
+      const became = mag ? `MAG ${normalize(full.recipe).emitter.magazine}`
+        : playKey(without) !== fullKey ? `${terse(intent.note)} · ${changeSummary(without, full.recipe)}` : terse(intent.note);
       out.push({ text: phrase, start: s.start, end, status: 'applied', became });
       if (playKey(without) !== fullKey) priced.push({ words: phrase, became, full: full.recipe, without });
       continue;
@@ -439,8 +465,22 @@ export async function readBack(text: string, previous: Recipe | undefined, full:
       out.push({ text: typed, start: s.start, end: s.end, status: 'merged', became: 'JOINS WORDS' });
       continue;
     }
+    // "a wooden spoon that launches soup": with no weapon named, the thing that fires is the gun itself.
+    if (!base && !previous && !isArch && new RegExp(`(?:^|\\b(?:a|an|the|my)\\s+)${words.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s+(?:that|which|who)\\s+(?:shoots|fires|throws|launches|spits|lobs|sprays|flings|hurls)\\b`, 'i').test(flatten(text))
+      && !hasWeaponNoun(text)) {
+      base = { words: typed, became: `BASE GUN · ${words.toUpperCase()}` };
+      out.push({ text: typed, start: s.start, end: s.end, status: 'applied', became: `${words.toUpperCase()} · THE GUN ITSELF`, kind: 'look' });
+      continue;
+    }
+    if (changed && FIRE_VERBS.has(words) && !DELIVERY_SAID.test(changeSummary(without!, full.recipe))) {
+      // "a crossbow that shoots chickens": "shoots" says what follows is fired; the chickens' row says what they are.
+      out.push({ text: typed, start: s.start, end: s.end, status: 'merged', became: 'SAYS WHAT IT FIRES' });
+      continue;
+    }
     if (changed) {
-      const became = changeSummary(without!, full.recipe);
+      const summary = changeSummary(without!, full.recipe, words);
+      // A colour word whose only change is too small to name is the colour it is.
+      const became = summary === 'SMALL CHANGE' && ws.some((w) => COLOUR_WORDS.has(w)) ? 'COLOUR' : summary;
       const guess = note?.guess === true;
       out.push({ text: typed, start: s.start, end: s.end, status: guess ? 'applied' : 'applied', became: guess ? `${became} (guess)` : became });
       if (guess) out[out.length - 1]!.status = 'guess';
@@ -479,6 +519,18 @@ export async function readBack(text: string, previous: Recipe | undefined, full:
     if (note && !note.guess) out.push({ text: typed, start: s.start, end: s.end, status: 'merged', became: `READ AS ${note.to.toUpperCase()}` });
     else if (knows) out.push({ text: typed, start: s.start, end: s.end, status: 'merged', became: ALREADY });
     else out.push({ text: typed, start: s.start, end: s.end, status: 'unknown', became: `NOT BUILT · ${words.toUpperCase()}` });
+  }
+  // Neighbouring words that did the very same thing ("orbiting knives": a ring of blades) are one row, one price.
+  for (let i = out.length - 2; i >= 0; i--) {
+    const a = out[i]!;
+    const b = out[i + 1]!;
+    if (a.status !== 'applied' || b.status !== 'applied' || a.became !== b.became || /^BASE GUN\b/.test(a.became) || text.slice(a.end, b.start).trim() !== '') continue;
+    const pa = priced.findIndex((p) => p.words === a.text);
+    const pb = priced.findIndex((p) => p.words === b.text);
+    const words = text.slice(a.start, b.end);
+    out.splice(i, 2, { ...a, text: words, end: b.end });
+    if (pa >= 0) priced[pa] = { ...priced[pa]!, words };
+    if (pb >= 0) priced.splice(pb, 1);
   }
   // No weapon noun: the thing the gun is or shoots ("a toaster", "a pet dog") is the base gun, not an extra.
   if (!base && !previous) {

@@ -51,7 +51,7 @@ describe('every typed word gets a row', () => {
       expect(r.recipe.emitter.kind, t).not.toBe('beam');
       expect(r.recipe.projectile.shape, t).toBe('shard');
       expect(r.recipe.look.glow, t).toBe(1);
-      const row = r.readback!.find((x) => /^la[sz]er$/i.test(x.text))!;
+      const row = r.readback!.find((x) => /^la[sz]er\b/i.test(x.text))!;
       expect(row.became, t).toBe('LASER-BOLT LOOK · LOOK ONLY');
     }
   });

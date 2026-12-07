@@ -76,8 +76,9 @@ describe('tags never take away a named mechanic', () => {
   });
 
   it('an emoji alone does not clear a themed prompt\'s rule either', async () => {
-    const base = await matchDetailed('a monday morning');
+    // A made-up word's theme seeds one mild effect (a real word's theme is a look only).
+    const base = await matchDetailed('zorblaxian splendour');
     const r = mergeTags(base, tags({ emoji: '☕' }));
-    expect(r.rules).toHaveLength(1);
+    expect(r.rules).toHaveLength(base.recipe.rules.length);
   });
 });

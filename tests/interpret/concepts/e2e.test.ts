@@ -84,7 +84,8 @@ const fitted = (r: Recipe) => { const f = fitToBudget(r, 100); return cost(f) <=
 // (an air horn scares, a fire hose trips, a molotov pools) it is not the one the payload's properties trace.
 // untraceable 119 → 135: everything the gun does traces to a typed word (interpret/trace.ts): a thing brings no
 // flight unasked (a candy ball no longer pierces, an eagle no longer bounces) and no second effect beside a typed one.
-const CEILING = { plain: 1, untraceable: 135, model: 99, hold: 28 };
+// untraceable 135 → 140: a material is a look (round 10): gold pays no score, a brittle taco or egg no longer shatters.
+const CEILING = { plain: 1, untraceable: 140, model: 99, hold: 28 };
 
 describe('300 ideas, end to end', () => {
   it('there are 300', () => expect(IDEAS.length).toBeGreaterThanOrEqual(300));
