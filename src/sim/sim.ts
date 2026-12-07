@@ -25,7 +25,7 @@ import { MAX_PIPS, bossCap, dealDamage } from './effect-handlers';
 import { afterStep, fireTrigger, stepStatuses, targetDamageTaken } from './effects';
 import { ARMORED_TAKEN, PLAYER_INVULN_S, blockShot, critMultiplier, headHit, headZone, hitPlayer, shieldBlocks, shotNoise, staggerEnemy, staggerHit, stepEnemies, sweepPlayerShot } from './enemies';
 import {
-  BOOMERANG_HOME_LIFE, FLIGHT_AIRDROP, FLIGHT_BOOMERANG, FLIGHT_ORBITING, FLIGHT_SLIDING, ORBIT_MAX, canHitTarget, flightHitTarget, flightHitWall, ignoresSolids, ignoresWalls, initFlight, joinRing, stepFlight,
+  BOOMERANG_HOME_LIFE, FLIGHT_AIRDROP, FLIGHT_BOOMERANG, FLIGHT_ORBITING, FLIGHT_PIERCING, FLIGHT_SLIDING, ORBIT_MAX, canHitTarget, flightHitTarget, flightHitWall, ignoresSolids, ignoresWalls, initFlight, joinRing, stepFlight,
 } from './flight';
 import { lungePlan, type Critter, type Patch } from './matter';
 import { BAYONET_HALF_DEG, BAYONET_REACH_M, LUNGE_STEPS, MELEE_LUNGE_M, bayonetRecipe, bayonetTarget, cutArc, meleeArcDeg, meleeReach, stepLunge, type Lunge } from './melee';
@@ -103,6 +103,16 @@ export function shotLife(r: Recipe): number {
 /** How far a melee swing reaches (its cuts live this far), and the cone in front where it knocks enemy shots away. */
 export const MELEE_REACH_M = 3.2;
 export const MELEE_PARRY_DEG = 70;
+/**
+ * A swing also guards: for this long after each cut, an enemy hit from inside MELEE_PARRY_DEG of the aim (a strike,
+ * an orb) is turned aside, and a lunge carries the player through hits untouched (a blade closes in to fight).
+ */
+export const SWING_GUARD_S = 0.5;
+
+/** A bow (Recipe.cls 'bow') let go before full draw looses an arrow this strong at no draw (full at full draw). */
+export const BOW_TAP_MUL = 0.4;
+/** The least draw, seconds, that looses a tap arrow. */
+export const BOW_TAP_MIN_S = 0.12;
 
 /** Downward acceleration of a shot of this recipe, m/s². */
 export function shotGravity(r: Recipe): number {
@@ -631,6 +641,7 @@ export class Sim {
 
     let fired = false;
     if (e.kind === 'charge') {
+      const bow = this.recipe.cls === 'bow';
       if (down && (this.charging || ready)) {
         this.charging = true;
         this.chargeLeft = Math.max(0, this.chargeLeft - DT);
@@ -638,14 +649,21 @@ export class Sim {
         if (this.chargeLeft <= EPS && ready && e.chargeS <= CHARGE_AUTO_S + EPS) {
           this.charging = false;
           this.chargeLeft = e.chargeS;
-          this.pull(events);
+          this.drawPull(bow ? 'full' : null, events);
           fired = true;
         }
       } else if (!down && this.charging) {
         const full = this.chargeLeft <= EPS;
+        const drawn = e.chargeS - this.chargeLeft;
         this.charging = false;
         this.chargeLeft = e.chargeS;
-        if (full && ready) { this.pull(events); fired = true; }
+        if (full && ready) { this.drawPull(bow ? 'full' : null, events); fired = true; }
+        else if (bow && ready && drawn >= BOW_TAP_MIN_S - EPS) {
+          // A bow let go early looses a lighter arrow (a quick tap for small things): its strength grows with the draw.
+          this.drawMul = BOW_TAP_MUL + (1 - BOW_TAP_MUL) * Math.min(1, drawn / Math.max(EPS, e.chargeS));
+          this.drawPull('tap', events);
+          fired = true;
+        }
       }
     } else if (down && ready) {
       this.pull(events);
@@ -673,6 +691,16 @@ export class Sim {
     for (const x of this.shots) if (!x.dead && x.recipe === r && x.depth === 1 && (x.flightFlags & FLIGHT_BOOMERANG) !== 0) return true;
     for (const x of this.pending) if (!x.dead && x.recipe === r && x.depth === 1 && (x.flightFlags & FLIGHT_BOOMERANG) !== 0) return true;
     return false;
+  }
+
+  /** A bow's draw as the arrows leave: a full draw pierces, a tap is lighter (drawMul); 1 and no pierce otherwise. */
+  private drawMul = 1;
+  private fullDraw = false;
+
+  /** A charge gun's pull: a bow's full draw pierces (BOW_FULL_PIERCES), a tap carries drawMul. */
+  private drawPull(draw: 'full' | 'tap' | null, events: SimEvent[]): void {
+    this.fullDraw = draw === 'full';
+    try { this.pull(events); } finally { this.fullDraw = false; this.drawMul = 1; }
   }
 
   /** One trigger pull: spends a round, fires (or starts a burst), owes self-damage, reloads when empty. */
@@ -765,7 +793,9 @@ export class Sim {
         this.dir[0] = Math.sin(yaw); this.dir[1] = 0; this.dir[2] = Math.cos(yaw);
       } else this.spreadDir(aim, spread, this.dir);
       const shot = this.spawnShot(r, muzzle, this.dir, 1, false, events, i, n);
-      shot.damage *= hurt;
+      shot.damage *= hurt * this.drawMul;
+      // A bow's full draw and a sniper's round go through: one heavy shot clears a line.
+      if (this.fullDraw || r.cls === 'sniper') shot.flightFlags |= FLIGHT_PIERCING;
       if (e.trap) layTrap(this, shot, i, n, events);
       if (fast !== 1) { shot.vel[0] *= fast; shot.vel[1] *= fast; shot.vel[2] *= fast; }
       lead ??= shot;
@@ -817,8 +847,15 @@ export class Sim {
     }
   }
 
+  /** True while a lunge carries the player (hits do not land: enemies.ts hitPlayer). */
+  get lunging(): boolean { return this.lungeNow !== null; }
+
+  /** Seconds left of the swing's guard (SWING_GUARD_S): hits from the front are turned aside. */
+  swingGuardS = 0;
+
   /** The cut itself: parries enemy shots in front, then cuts everything in the arc (melee.ts cutArc). */
   private meleeCut(events: SimEvent[]): void {
+    this.swingGuardS = SWING_GUARD_S;
     const r = this.recipe;
     const e = r.emitter;
     const aim = this.assistedAim();

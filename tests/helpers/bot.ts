@@ -20,7 +20,7 @@ import { PAD_RADIUS, Run } from '../../src/game/run';
 import { eventBlocked, mapChoices, openEvent, priceOf, cannotBuy, PERK_BY_ID, type NodeType } from '../../src/game/progress/index';
 import { motionOf, refillDash, resetMotion, setBody, stepPlayer, syncToSim, PLAYER, type BodyMods, type MoveInput } from '../../src/game/player';
 import { ARENA_BOUNDS } from '../../src/game/rooms';
-import { DT, EYE_HEIGHT, MELEE_REACH_M } from '../../src/sim/sim';
+import { BOW_TAP_MIN_S, BOW_TAP_MUL, DT, EYE_HEIGHT, MELEE_REACH_M } from '../../src/sim/sim';
 import { MELEE_LUNGE_M } from '../../src/sim/melee';
 import type { AABB, FireInput, PlayerState, Target, Vec3 } from '../../src/sim/types';
 import { fakeHud, makeSim } from '../game/fakes';
@@ -707,7 +707,13 @@ function decide(targets: readonly Target[], me: PlayerState, sim: Run['sim'], so
 
   const e = sim.recipe.emitter;
   // A charge gun fires on release: let go for one step once it is full.
-  const release = e.kind === 'charge' && fireWasDown && sim.chargeLeft <= 1e-9;
+  // A bow's quick tap: let go early once the lighter arrow would still finish what it aims at (as a player would on
+  // a small enemy), instead of drawing a full arrow it does not need.
+  const drawn = e.chargeS - sim.chargeLeft;
+  const tapDamage = sim.recipe.projectile.damage * (BOW_TAP_MUL + (1 - BOW_TAP_MUL) * Math.min(1, drawn / Math.max(1e-9, e.chargeS)));
+  const tap = e.kind === 'charge' && sim.recipe.cls === 'bow' && fireWasDown && sim.chargeLeft > 1e-9 && drawn >= BOW_TAP_MIN_S
+    && aim !== null && onTarget && aim.kind !== 'boss' && aim.hp <= tapDamage;
+  const release = e.kind === 'charge' && fireWasDown && (sim.chargeLeft <= 1e-9 || tap);
   // A draw once started is held while the view tracks (as a player keeps the string back): letting go early
   // would throw the charge away.
   const drawing = e.kind === 'charge' && fireWasDown && sim.chargeLeft > 1e-9;

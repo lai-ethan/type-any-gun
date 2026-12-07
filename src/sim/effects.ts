@@ -142,6 +142,7 @@ function stepPlayer(sim: Sim): void {
   else if (sim.timeScale === 0) sim.timeScale = sim.slowTimeS > 0 ? SLOW_TIME_SCALE : 1;
   if (sim.healCooldownS > 0) sim.healCooldownS = Math.max(0, sim.healCooldownS - DT);
   if (sim.shieldRearmS > 0) sim.shieldRearmS = Math.max(0, sim.shieldRearmS - DT);
+  if (sim.swingGuardS > 0) sim.swingGuardS = Math.max(0, sim.swingGuardS - DT);
   const p = sim.player;
   if (p.shieldS > 0) {
     p.shieldS -= DT;

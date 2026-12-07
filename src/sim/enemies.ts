@@ -30,7 +30,7 @@
 
 import { SHIELD_REARM_S, dealDamage } from './effect-handlers';
 import { flightHitWall } from './flight';
-import { DT, type Sim } from './sim';
+import { DT, MELEE_PARRY_DEG, type Sim } from './sim';
 import { sweepSphereSphere } from './collide';
 import { SLIP_KEEP, matterSpeed, repelFrom } from './matter';
 import { NAV_BAND_TOP, NAV_MIN_S, NAV_REFRESH_S, buildGrid, floorAt, navStep, nodeOf, pathClear, refreshField, sightClear, surfaceLine, type NavMove } from './nav';
@@ -1344,6 +1344,12 @@ export function hitPlayer(sim: Sim, events: SimEvent[], from?: Vec3, vel?: Vec3)
     guardBlock(sim, from, events, vel);
     return true;
   }
+  // A blade closing in (its lunge) is not hit on the way; just after a swing, what comes from the front is turned aside.
+  if (sim.lunging) return false;
+  if (sim.swingGuardS > 0 && from !== undefined && swingFaces(sim, from)) {
+    events.push({ t: 'blocked', target: -1, pos: [from[0], from[1], from[2]] });
+    return true;
+  }
   const b = buffsOf(sim);
   if (b.armor > 0) {
     b.armor--;
@@ -1362,6 +1368,18 @@ export function hitPlayer(sim: Sim, events: SimEvent[], from?: Vec3, vel?: Vec3)
   }
   sim.hurtPlayer(1, events);
   return true;
+}
+
+/** `from` lies inside MELEE_PARRY_DEG of the aim (level), or right on the player. */
+function swingFaces(sim: Sim, from: Vec3): boolean {
+  const p = sim.player;
+  const dx = from[0] - p.pos[0];
+  const dz = from[2] - p.pos[2];
+  const d = Math.hypot(dx, dz);
+  const al = Math.hypot(p.aim[0], p.aim[2]);
+  if (d < 0.05) return true;
+  if (al < 1e-9) return false;
+  return (dx * p.aim[0] + dz * p.aim[2]) / (d * al) >= Math.cos((MELEE_PARRY_DEG * Math.PI) / 180);
 }
 
 const sweepCentre: Vec3 = [0, 0, 0];
