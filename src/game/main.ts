@@ -573,6 +573,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     const desp = desperationLook(sim.recipe.emitter.desperation ?? 0, sim.player.pips, MAX_PIPS);
     hf.desp01 = desp.level;
     gun.setDesperation(desp.level, desp.rate);
+    gun.setTunes(mode === 'run' ? run.tunes : 0);
     hf.ammo = sim.ammo;
     hf.mag = sim.recipe.emitter.magazine;
     hf.melee = sim.recipe.emitter.kind === 'melee';
@@ -617,6 +618,9 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
         if (st.kind === 'boss') { const b = bossFor(st.act); items.unshift({ label: b.name.toUpperCase(), blurb: b.title, boss: true }); }
         // The room's elite mutators ("Splitting charger") join the arena's modifiers.
         for (const m of run.mutators()) items.push({ label: m.toUpperCase(), blurb: 'ELITE' });
+        // A challenge says its goal first, in caps ("STAND ON THE PAD 18 S").
+        const goal = run.challengeBanner();
+        if (goal) items.unshift(goal);
         hud.arena.modifiers(items);
         if (items.length > 0) audio.banner();
       }
@@ -654,7 +658,9 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     const inRoom = !atHangar && !screens.open && run.state.phase === 'fighting';
     // A won challenge says what it paid (objectiveLine, from run.objectiveReward).
     const otext = inRoom && o ? run.objectiveText() : null;
-    screens.objective(otext, o?.status ?? 'active');
+    // A timed goal (the pad, a clock) fills its chip as a progress bar.
+    const timed = o && (o.kind === 'holdPad' || o.kind === 'survive' || o.kind === 'carrier') && o.goal > 0;
+    screens.objective(otext, o?.status ?? 'active', timed ? (o.kind === 'carrier' ? 1 - o.progress / o.goal : o.progress / o.goal) : null);
     // The run's curses, under the top-left block while they last.
     const curse = mode === 'run' && !atHangar ? run.curseText() : '';
     if (curse !== shownCurse) { shownCurse = curse; hud.setCurses(curse); }

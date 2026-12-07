@@ -59,6 +59,9 @@ import {
 
 export { Spring } from './spring';
 
+/** At most this many TUNE-UP rings show on the gun. */
+export const TUNE_RINGS = 3;
+const TUNE_RING_GEO = new THREE.TorusGeometry(0.028, 0.006, 6, 18);
 /** Where the gun's grip sits in camera space, how it is turned and its size (viewbounds.ts, which checks the fit). */
 const ANCHOR = new THREE.Vector3(...VIEW_ANCHOR);
 const ANCHOR_TURN = new THREE.Euler(...VIEW_TURN);
@@ -319,6 +322,8 @@ export class GunView implements GunDrawer {
   /** Desperation heat aura at the muzzle. */
   private readonly despOrb: THREE.Mesh;
   private readonly despMat = new THREE.MeshBasicMaterial({ color: 0xff3a1a, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
+  /** TUNE-UP rings: one gold band round the muzzle for each tune-up bought (setTunes), at most TUNE_RINGS. */
+  private readonly tuneRings: THREE.Mesh[] = [];
   /** Desperation: 0..1 missing health (0 for a gun without it), and the fire-rate multiplier it gives. */
   private despLevel = 0;
   private despRate = 1;
@@ -481,6 +486,15 @@ export class GunView implements GunDrawer {
     this.despOrb.visible = false;
     this.despOrb.userData.measure = 'fx';
     this.muzzle.add(this.despOrb);
+    const ringMat = new THREE.MeshBasicMaterial({ color: 0xffc640 });
+    for (let i = 0; i < TUNE_RINGS; i++) {
+      const ring = new THREE.Mesh(TUNE_RING_GEO, ringMat);
+      ring.position.z = 0.035 + i * 0.03;
+      ring.visible = false;
+      ring.userData.measure = 'fx';
+      this.tuneRings.push(ring);
+      this.muzzle.add(ring);
+    }
     this.rig.add(this.gripArm, this.offArm);
     camera.add(this.anchor);
     this.twinAnchor.add(this.twinRig);
@@ -762,6 +776,11 @@ export class GunView implements GunDrawer {
    * Desperation (flightfx.desperationLook): `level` 0..1 of missing health on a gun
    * with desperation (0 otherwise), and `rate`, the fire-rate multiplier it gives.
    */
+  /** Tune-ups bought this run: a gold band round the muzzle for each (up to TUNE_RINGS), so the buy shows on the gun. */
+  setTunes(n: number): void {
+    for (let i = 0; i < this.tuneRings.length; i++) this.tuneRings[i]!.visible = i < n;
+  }
+
   setDesperation(level: number, rate: number): void {
     this.despLevel = Math.max(0, Math.min(1, level || 0));
     this.despRate = rate > 1 ? rate : 1;

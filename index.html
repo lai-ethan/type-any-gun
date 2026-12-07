@@ -536,6 +536,8 @@
       background: rgba(0, 30, 40, 0.78); border: 1px solid #4ad8ff; border-radius: 13px; color: #bff2ff; white-space: nowrap;
       max-width: calc(92vw / var(--k)); overflow: hidden; text-overflow: ellipsis; box-sizing: border-box; }
     .scr-objective::before { content: '◎ '; color: #4ad8ff; }
+    /* A timed goal (the pad, the clock) fills the chip left to right: the progress bar. */
+    .scr-objective.bar { background: linear-gradient(90deg, rgba(74, 216, 255, 0.42) calc(var(--prog, 0) * 100%), rgba(0, 30, 40, 0.78) calc(var(--prog, 0) * 100%)); }
     .scr-objective.won { border-color: #7aff8a; color: #7aff8a; }
     .scr-objective.failed { border-color: #ff6a5a; color: #ff8a7a; opacity: 0.8; }
     .scr-tutorial { position: absolute; left: 50%; top: 78%; transform: translateX(-50%); padding: 5px 14px; font-size: 14px; color: #bff2ff;

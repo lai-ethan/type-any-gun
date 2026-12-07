@@ -148,10 +148,12 @@ export class Screens {
   }
 
   /** One line over the HUD: the room's objective and its progress (null hides it). */
-  objective(text: string | null, status: 'active' | 'won' | 'failed' = 'active'): void {
+  objective(text: string | null, status: 'active' | 'won' | 'failed' = 'active', progress01: number | null = null): void {
     this.objectiveEl.hidden = text === null;
     if (text !== null && this.objectiveEl.textContent !== text) this.objectiveEl.textContent = text;
-    this.objectiveEl.className = `scr-objective ${status}`;
+    const bar = progress01 !== null && status === 'active';
+    this.objectiveEl.className = `scr-objective ${status}${bar ? ' bar' : ''}`;
+    if (bar) this.objectiveEl.style.setProperty('--prog', (Math.round(Math.max(0, Math.min(1, progress01)) * 50) / 50).toString());
   }
 
   /** The tutorial line under the crosshair (null hides it). */
