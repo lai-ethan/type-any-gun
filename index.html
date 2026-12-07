@@ -477,6 +477,26 @@
     .scr-tab-lock { margin-left: 6px; font-size: 10px; opacity: 0.7; }
     .scr-tab-why { flex-basis: 100%; font-size: 11px; opacity: 0.6; margin-top: 2px; }
     .scr-tier-pay { float: right; font-size: 11px; opacity: 0.65; margin-left: 8px; }
+    /* The loadout tab: chips on the left, start bonus and difficulty beside them (fits 1024×576). */
+    .scr-loadout { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 14px; align-items: start; }
+    .scr-loadout .scr-chips { grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); }
+    .scr-loadout .scr-chip { white-space: nowrap; }
+    .scr-loadout .scr-chip-name { display: inline-block; max-width: calc(100% - 34px); overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+    .scr-loadout-side { flex-direction: column; margin-top: 8px; gap: 10px; }
+    .scr-loadout-side > * { flex: 0 0 auto; }
+    .scr-optgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+    .scr-optgrid .scr-btn.opt { margin-top: 0; padding: 4px 8px; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .scr-optgrid .scr-tier-pay { display: none; }
+    .scr-opt-note { margin-top: 6px; font-size: 12px; }
+    @media (max-width: 760px) { .scr-loadout { grid-template-columns: 1fr; } }
+    @media (max-height: 620px) {
+      .scr-loadout-chips > .scr-hint { display: none; }
+      .scr-loadout-side { gap: 6px; }
+      .scr-loadout-side .scr-box { padding: 6px 10px; }
+      .scr-loadout-side .scr-box-title { margin-bottom: 4px; }
+      .scr-optgrid .scr-btn.opt { padding: 2px 8px; }
+      .scr-opt-note, .scr-loadout-side .scr-tier-detail { margin-top: 4px; }
+    }
     .scr-tier-detail { margin-top: 8px; font-size: 12px; }
     .scr-line.dim { opacity: 0.6; font-size: 12px; }
     .scr-tab-body { margin-top: 10px; min-height: 200px; }

@@ -768,6 +768,12 @@ export class Screens {
   }
 
   private loadoutTab(body: HTMLElement, v: HangarView, x: HangarExtras, h: HangarHandlers): void {
+    // Chips on the left; the start bonus and the difficulty beside them, so the whole tab fits a 1024×576 window.
+    const wrap = el('div', 'scr-loadout');
+    const left = el('div', 'scr-loadout-chips');
+    wrap.appendChild(left);
+    body.appendChild(wrap);
+    body = left;
     body.appendChild(el('div', 'scr-hint', 'Chips · bonuses for every run · click to equip'));
     const meter = el('div', 'scr-slots');
     meter.appendChild(el('span', '', 'Chips '));
@@ -780,28 +786,34 @@ export class Screens {
       const b = el('button', `scr-chip${c.equipped ? ' on' : ''}${c.lockedUntil !== null ? ' locked' : ''}`);
       b.type = 'button';
       b.append(el('div', 'scr-chip-name', c.name), el('div', 'scr-chip-cost', '▮'.repeat(c.cost)), el('div', 'scr-chip-blurb', c.lockedUntil === null ? c.blurb : c.lockedUntil === 0 ? 'Achievement reward' : `Level ${c.lockedUntil}`));
+      b.title = `${c.name} · ${c.blurb}`;
       if (c.lockedUntil !== null) b.disabled = true;
       b.addEventListener('click', (e) => { e.stopPropagation(); if (c.equipped) this.sound.back(); else this.sound.click(); h.chip(c.id); });
       grid.appendChild(b);
     }
     body.appendChild(grid);
-    const cols = el('div', 'scr-cols');
+    const cols = el('div', 'scr-cols scr-loadout-side');
     const bonus = el('div', 'scr-box');
     bonus.appendChild(el('div', 'scr-box-title', 'Start bonus'));
+    const bonusGrid = el('div', 'scr-optgrid');
+    bonus.appendChild(bonusGrid);
     for (const b of v.bonuses) {
       const btn = this.button(b.name, () => h.bonus(b.id), { cls: `opt${b.on ? ' on' : ''}` });
       btn.title = b.blurb;
-      bonus.appendChild(btn);
+      bonusGrid.appendChild(btn);
     }
+    const onBonus = v.bonuses.find((b) => b.on);
+    if (onBonus && onBonus.blurb && onBonus.id !== null) bonus.appendChild(el('div', 'scr-line dim scr-opt-note', onBonus.blurb));
     const tiers = el('div', 'scr-box');
     tiers.appendChild(el('div', 'scr-box-title', 'Difficulty'));
-    tiers.appendChild(el('div', 'scr-hint', 'Win to unlock the next'));
+    const tierGrid = el('div', 'scr-optgrid');
+    tiers.appendChild(tierGrid);
     for (const t of v.tiers) {
       const d = tierDetails(t.level);
       const btn = this.button(`${t.level} · ${t.name}`, () => h.tier(t.level), { cls: `opt${t.on ? ' on' : ''}`, disabled: t.locked ? d.unlock || 'Win the tier below' : null });
       btn.appendChild(el('span', 'scr-tier-pay', t.locked ? d.unlock : d.payLine));
-      btn.title = [d.twist, ...d.keeps].join('\n');
-      tiers.appendChild(btn);
+      btn.title = [t.locked ? d.unlock : d.payLine, d.twist, ...d.keeps].filter(Boolean).join('\n');
+      tierGrid.appendChild(btn);
     }
     const on = v.tiers.find((t) => t.on);
     if (on) {
@@ -809,12 +821,12 @@ export class Screens {
       const d = tierDetails(on.level);
       const box = el('div', 'scr-tier-detail');
       if (on.level > 0) box.appendChild(el('div', 'scr-line', `${d.name}: ${d.twist}`));
-      for (const k of d.keeps) box.appendChild(el('div', 'scr-line dim', `+ ${k}`));
-      box.appendChild(el('div', 'scr-line hot', d.payLine));
+      if (d.keeps.length) box.appendChild(el('div', 'scr-line dim', `+ ${d.keeps.join(' · ')}`));
+      box.appendChild(el('div', 'scr-line hot', `${d.payLine} · win to unlock the next`));
       tiers.appendChild(box);
     }
     cols.append(bonus, tiers);
-    body.appendChild(cols);
+    wrap.appendChild(cols);
     void x;
   }
 
