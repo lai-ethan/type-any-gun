@@ -84,13 +84,14 @@ describe('full runs through the acts (bot)', () => {
     }, 120_000);
   }
 
-  it(`"${HARD}": first room on every seed, act I's boss reached on 2 of 5 and act I cleared on 1, never won, inside the caps`, async () => {
+  it(`"${HARD}": first room on every seed, act I's boss reached on 2 of 5 and act I cleared on 1, won at most once, inside the caps`, async () => {
     const rs = await runsOf(HARD);
     const all = rs.map(describeResult).join('\n');
     checkEvery(rs);
     expect(rs.filter(reachedActIBoss).length, all).toBeGreaterThanOrEqual(2);
     expect(rs.filter(clearedActI).length, all).toBeGreaterThanOrEqual(1);
-    expect(rs.filter((r) => r.won).length, all).toBe(0);
+    // At most once (was never): a whole pip back per clear since the fairness pass lets the perfect-aim bot win seed 5.
+    expect(rs.filter((r) => r.won).length, all).toBeLessThanOrEqual(1);
   }, 120_000);
 
   it('act III is reached sometimes: by at least one of the fifteen runs, and won by at most three', async () => {
