@@ -481,8 +481,150 @@ const burger = fit({
   ],
 });
 
+
+// ── Round 12: things a judge typed as the gun itself, made to read from behind and above (the player's view):
+// the far end (-z) is the front, the telling parts sit on top. ──
+
+/** A skateboard: a long deck with kicked-up ends, grip tape on top, red wheels and silver trucks below. */
+const skateboard = fit({
+  motion: 'spin', rate: 4, trail: '#e04040',
+  parts: [
+    { s: 'box', w: 0.56, h: 0.06, d: 1.5, c: '#c8803a' }, // the deck
+    { s: 'box', w: 0.5, h: 0.02, d: 1.36, y: 0.04, c: '#202020' }, // grip tape
+    { s: 'box', w: 0.1, h: 0.025, d: 0.9, y: 0.055, c: '#e04040' }, // a stripe down the tape, seen from above
+    { s: 'box', w: 0.56, h: 0.06, d: 0.22, y: 0.07, z: -0.82, rx: -0.45, c: '#c8803a' }, // nose kick
+    { s: 'box', w: 0.56, h: 0.06, d: 0.22, y: 0.07, z: 0.82, rx: 0.45, c: '#c8803a' }, // tail kick
+    { s: 'box', w: 0.5, h: 0.05, d: 0.08, y: -0.07, z: -0.5, c: '#c4cad2' }, // trucks
+    { s: 'box', w: 0.5, h: 0.05, d: 0.08, y: -0.07, z: 0.5, c: '#c4cad2' },
+    ...[-0.5, 0.5].flatMap((z) => [-0.32, 0.32].map((x): ModelPart => ({ s: 'cyl', w: 0.14, h: 0.1, d: 0.14, x, y: -0.12, z, rz: H, c: '#e04040' }))), // wheels, out at the sides
+  ],
+});
+
+/** A cloud: a puff of white balls, a grey belly underneath. */
+const cloud = fit({
+  motion: 'face', rate: 0.5, trail: '#e8eef4',
+  parts: [
+    { s: 'ball', w: 0.9, h: 0.55, d: 1.1, c: '#f4f8fc' },
+    { s: 'ball', w: 0.6, h: 0.5, d: 0.6, x: 0.35, y: 0.15, z: -0.25, c: '#ffffff' },
+    { s: 'ball', w: 0.6, h: 0.55, d: 0.6, x: -0.3, y: 0.2, z: 0.15, c: '#ffffff' },
+    { s: 'ball', w: 0.5, h: 0.45, d: 0.5, y: 0.3, z: -0.4, c: '#f8fbff' },
+    { s: 'ball', w: 0.85, h: 0.25, d: 1.0, y: -0.2, c: '#b8c4d0' }, // the grey belly
+  ],
+});
+
+/** A tree branch: a crooked brown stick with twigs and green leaf clumps at the far end. */
+const branch = fit({
+  motion: 'tumble', rate: 5, trail: '#6a4a2a',
+  parts: [
+    { s: 'cyl', w: 0.12, h: 1.3, d: 0.12, z: 0.15, rx: H, c: '#6a4a2a' }, // the stick
+    { s: 'cyl', w: 0.07, h: 0.5, d: 0.07, x: 0.16, y: 0.1, z: -0.35, rx: H, rz: -0.6, c: '#5a3c20' }, // twigs
+    { s: 'cyl', w: 0.06, h: 0.4, d: 0.06, x: -0.14, y: 0.12, z: -0.15, rx: H, rz: 0.7, c: '#5a3c20' },
+    { s: 'ball', w: 0.34, h: 0.26, d: 0.34, x: 0.3, y: 0.2, z: -0.6, c: '#3a8a2a' }, // leaves
+    { s: 'ball', w: 0.3, h: 0.24, d: 0.3, x: -0.28, y: 0.22, z: -0.32, c: '#4a9a32' },
+    { s: 'ball', w: 0.36, h: 0.28, d: 0.36, y: 0.12, z: -0.78, c: '#3a8a2a' },
+  ],
+});
+
+/** A clock: a round face on top (white, with hands and a red rim), two bells and little feet. */
+const clock = fit({
+  motion: 'face', rate: 0.5, trail: '#d03030',
+  parts: [
+    { s: 'cyl', w: 0.9, h: 0.22, d: 0.9, c: '#d03030' }, // the case
+    { s: 'cyl', w: 0.76, h: 0.06, d: 0.76, y: 0.12, c: '#f8f4e8' }, // the face, up
+    { s: 'box', w: 0.04, h: 0.03, d: 0.3, y: 0.16, z: -0.12, c: '#141414' }, // the hands
+    { s: 'box', w: 0.22, h: 0.03, d: 0.04, x: 0.09, y: 0.16, c: '#141414' },
+    { s: 'ball', w: 0.3, h: 0.22, d: 0.3, x: 0.3, y: 0.14, z: -0.42, c: '#e0b040' }, // bells
+    { s: 'ball', w: 0.3, h: 0.22, d: 0.3, x: -0.3, y: 0.14, z: -0.42, c: '#e0b040' },
+  ],
+});
+
+/** A car: a red body, a cabin with a blue windscreen at the front, four black wheels. */
+const car = fit({
+  motion: 'face', rate: 0.5, trail: '#d02828',
+  parts: [
+    { s: 'box', w: 0.7, h: 0.3, d: 1.5, c: '#d02828' }, // the body
+    { s: 'box', w: 0.6, h: 0.28, d: 0.7, y: 0.28, z: 0.1, c: '#b01e1e' }, // the cabin
+    { s: 'box', w: 0.56, h: 0.22, d: 0.04, y: 0.28, z: -0.26, rx: 0.4, c: '#80c8f0' }, // windscreen
+    { s: 'box', w: 0.5, h: 0.04, d: 0.5, y: 0.43, z: 0.12, c: '#80c8f0' }, // roof light
+    ...[-0.5, 0.5].flatMap((z) => [-0.38, 0.38].map((x): ModelPart => ({ s: 'cyl', w: 0.3, h: 0.12, d: 0.3, x, y: -0.14, z, rz: H, c: '#181818' }))),
+    { s: 'box', w: 0.16, h: 0.08, d: 0.04, x: 0.22, z: -0.76, c: '#fff4c0', glow: true }, // headlights
+    { s: 'box', w: 0.16, h: 0.08, d: 0.04, x: -0.22, z: -0.76, c: '#fff4c0', glow: true },
+  ],
+});
+
+/** A rocket ship: a white body with a red nose cone at the front, a round window, red fins and a flame. */
+const rocketShip = fit({
+  motion: 'face', rate: 0.5, trail: '#ff8030',
+  parts: [
+    { s: 'cyl', w: 0.42, h: 1.1, d: 0.42, rx: H, c: '#f0f0f0' }, // the body
+    { s: 'cone', w: 0.42, h: 0.45, d: 0.42, z: -0.77, rx: -H, c: '#d02828' }, // the nose
+    { s: 'cyl', w: 0.18, h: 0.04, d: 0.18, y: 0.2, z: -0.15, c: '#60b0f0' }, // the window, on top
+    { s: 'wedge', w: 0.06, h: 0.3, d: 0.36, x: 0.26, z: 0.4, c: '#d02828' }, // fins
+    { s: 'wedge', w: 0.06, h: 0.3, d: 0.36, x: -0.26, z: 0.4, c: '#d02828' },
+    { s: 'wedge', w: 0.36, h: 0.3, d: 0.06, y: 0.26, z: 0.4, rz: H, c: '#d02828' },
+    { s: 'cone', w: 0.26, h: 0.3, d: 0.26, z: 0.72, rx: H, c: '#ff9a30', glow: true }, // the flame
+  ],
+});
+
+/** A boxing glove: a big red padded fist pointing forward, a white cuff and laces on top. */
+const boxingGlove = fit({
+  motion: 'face', rate: 0.5, trail: '#d02828',
+  parts: [
+    { s: 'ball', w: 0.8, h: 0.7, d: 0.9, z: -0.25, c: '#d02828' }, // the fist
+    { s: 'ball', w: 0.32, h: 0.3, d: 0.4, x: -0.4, y: -0.05, z: -0.1, c: '#b01e1e' }, // the thumb
+    { s: 'cyl', w: 0.6, h: 0.5, d: 0.6, z: 0.4, rx: H, c: '#f0f0f0' }, // the cuff
+    { s: 'box', w: 0.12, h: 0.04, d: 0.36, y: 0.3, z: 0.38, c: '#d0d0d0' }, // laces
+  ],
+});
+
+/** A teapot: a round body, a spout at the front, a lid knob on top and a handle at the back. */
+const teapot = fit({
+  motion: 'tumble', rate: 4, trail: '#4a8ac8',
+  parts: [
+    { s: 'ball', w: 0.8, h: 0.6, d: 0.8, c: '#4a8ac8' },
+    { s: 'cyl', w: 0.5, h: 0.08, d: 0.5, y: 0.3, c: '#3a70a8' }, // the lid
+    { s: 'ball', w: 0.12, h: 0.12, d: 0.12, y: 0.38, c: '#e8e0c8' }, // the knob
+    { s: 'cyl', w: 0.12, h: 0.5, d: 0.12, y: 0.1, z: -0.52, rx: -0.9, c: '#4a8ac8' }, // the spout
+    { s: 'ring', w: 0.34, h: 0.08, d: 0.34, z: 0.46, rx: H, rz: H, c: '#3a70a8' }, // the handle
+  ],
+});
+
+/** A lawnmower: a red deck with wheels, an engine on top, and the handle reaching back to the player. */
+const lawnmower = fit({
+  motion: 'face', rate: 0.5, trail: '#d02020',
+  parts: [
+    { s: 'box', w: 0.8, h: 0.24, d: 0.8, z: -0.3, c: '#d02020' }, // the deck
+    { s: 'cyl', w: 0.3, h: 0.25, d: 0.3, y: 0.24, z: -0.3, c: '#303030' }, // the engine
+    ...[-0.6, 0.0].flatMap((z) => [-0.42, 0.42].map((x): ModelPart => ({ s: 'cyl', w: 0.22, h: 0.08, d: 0.22, x, y: -0.1, z, rz: H, c: '#181818' }))),
+    { s: 'cyl', w: 0.05, h: 0.8, d: 0.05, x: 0.28, y: 0.25, z: 0.3, rx: H - 0.6, c: '#c4cad2' }, // the handle bars
+    { s: 'cyl', w: 0.05, h: 0.8, d: 0.05, x: -0.28, y: 0.25, z: 0.3, rx: H - 0.6, c: '#c4cad2' },
+    { s: 'cyl', w: 0.05, h: 0.6, d: 0.05, y: 0.48, z: 0.62, rz: H, c: '#202020' }, // the grip
+  ],
+});
+
+/** A pirate sword (cutlass): a curved steel blade at the front, a gold basket guard and a black grip. */
+const cutlass = fit({
+  motion: 'face', rate: 0.5, trail: '#d8dde4',
+  parts: [
+    { s: 'box', w: 0.1, h: 0.03, d: 0.8, x: 0.02, z: -0.3, ry: 0.06, c: '#d8dde4' }, // the blade
+    { s: 'wedge', w: 0.12, h: 0.03, d: 0.3, x: 0.06, z: -0.78, ry: 0.2, c: '#d8dde4' }, // the curved point
+    { s: 'ball', w: 0.34, h: 0.12, d: 0.24, z: 0.16, c: '#e0b040' }, // the basket guard
+    { s: 'cyl', w: 0.08, h: 0.3, d: 0.08, z: 0.4, rx: H, c: '#1a1a1a' }, // the grip
+  ],
+});
+
 /** Every thing here, by noun and emoji. */
 export const THING_MODELS: Readonly<Record<string, { keys: readonly string[]; model: ShotModel }>> = {
+  skateboard: { keys: ['skateboard', 'skateboards', 'skate board', 'longboard', '🛹'], model: skateboard },
+  cloud: { keys: ['cloud', 'clouds', 'raincloud', 'storm cloud', '☁️', '☁'], model: cloud },
+  branch: { keys: ['branch', 'branches', 'tree branch', 'tree branches', 'twig', 'twigs'], model: branch },
+  clock: { keys: ['clock', 'clocks', 'alarm clock', 'alarm clocks', '⏰', '🕰️'], model: clock },
+  car: { keys: ['car', 'cars', 'race car', 'racecar', 'toy car', '🚗', '🏎️'], model: car },
+  rocketShip: { keys: ['rocket ship', 'rocket ships', 'rocketship', 'spaceship', 'spaceships', 'space ship', '🚀'], model: rocketShip },
+  boxingGlove: { keys: ['boxing glove', 'boxing gloves', 'glove', 'gloves', '🥊'], model: boxingGlove },
+  teapot: { keys: ['teapot', 'teapots', 'kettle', 'tea pot', '🫖'], model: teapot },
+  lawnmower: { keys: ['lawnmower', 'lawnmowers', 'lawn mower', 'lawn mowers'], model: lawnmower },
+  cutlass: { keys: ['cutlass', 'cutlasses', 'pirate sword', 'pirate swords', 'scimitar'], model: cutlass },
   spoon: { keys: ['spoon', 'spoons', 'wooden spoon', 'ladle', '🥄'], model: spoon },
   fork: { keys: ['fork', 'forks', 'pitchfork', '🍴'], model: fork },
   cheese: { keys: ['cheese', 'cheeses', 'cheese wedge', 'cheddar', 'swiss cheese', '🧀'], model: cheese },
