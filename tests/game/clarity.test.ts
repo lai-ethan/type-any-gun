@@ -69,8 +69,9 @@ describe('the boxes say what to type and what it costs', () => {
   });
 
   it('the gun panel says how much room is left in a word, never in budget points', () => {
-    expect(POWER_TITLE).toBe('ROOM LEFT');
-    for (const r of ['LOTS', 'SOME', 'LOW'] as const) expect(powerSum(r)).toBe(r);
+    // Judge round: the bar says what it measures ("UPGRADE ROOM · LOW").
+    expect(POWER_TITLE).toBe('UPGRADE ROOM');
+    for (const r of ['LOTS', 'SOME', 'LOW'] as const) expect(`${POWER_TITLE} ${powerSum(r)}`).toBe(`UPGRADE ROOM · ${r}`);
   });
 });
 

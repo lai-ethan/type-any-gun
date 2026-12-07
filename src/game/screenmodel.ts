@@ -47,7 +47,7 @@ export const HOW_TO_PLAY: readonly { term: string; text: string }[] = [
   { term: 'HEALTH', text: 'Bars bottom left · heal at rests, the Workshop, pickups' },
   { term: 'SCRAP', text: 'Money · earn in fights · spend at the Workshop' },
   { term: 'MAP', text: 'Pick a glowing room' },
-  { term: 'ROOM LEFT', text: 'Big words fill the gun · when low, a change weakens a stat' },
+  { term: 'UPGRADE ROOM', text: 'Big words fill the gun · when low, a change weakens a stat' },
 ];
 
 /** The controls, as shown in the first fight and on the pause screen. */

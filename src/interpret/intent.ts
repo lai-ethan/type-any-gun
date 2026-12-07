@@ -217,7 +217,7 @@ export function readIntent(text0: string, known: (w: string) => boolean = () => 
   // "a pet goldfish launcher": a launcher of a creature fires the creature; "pet" is how it feels about it. A
   // companion is made only when it is asked to follow or help ("that follows me", "with a pet cat").
   if (!PET_ASKED.test(t)) {
-    t = t.replace(PET_LAUNCHER, (m, pet: string, rest: string) => {
+    t = t.replace(PET_LAUNCHER, (_m, pet: string, rest: string) => {
       notes.push({ words: [pet.toLowerCase()], note: `flavour only: "${pet.toLowerCase()}"`, kind: 'flavour' });
       return ` ${rest}`;
     });

@@ -201,7 +201,11 @@ export function bossStateLine(phase: number, hp01: number): string {
  * the POWER bar, the typed sentence with each idea's cost after its words, the line items with a bar for
  * their share of the budget, what was not understood, and an edit's before → after.
  */
-export function budgetNodes(p: BudgetPanel, maxRows = 6): HTMLElement[] {
+/**
+ * The budget panel's nodes. `changesFirst` (the perk screen's YOUR GUN box): what the change did leads, right
+ * under the title, before the word rows.
+ */
+export function budgetNodes(p: BudgetPanel, maxRows = 6, changesFirst = false): HTMLElement[] {
   const el = (tag: string, cls: string, txt?: string): HTMLElement => {
     const e = document.createElement(tag);
     e.className = cls;
@@ -238,16 +242,18 @@ export function budgetNodes(p: BudgetPanel, maxRows = 6): HTMLElement[] {
     list.appendChild(row);
   }
   if (p.items.length > maxRows) list.appendChild(el('div', 'hud-budget-row more', `+${p.items.length - maxRows} more`));
-  const parts: HTMLElement[] = [head, said];
-  if (p.unknown.length > 0) parts.push(el('div', 'hud-budget-unknown', `NOT BUILT · ${p.unknown.join(', ')}`));
-  parts.push(list);
+  const change: HTMLElement[] = [];
   if (p.diff.length > 0) {
     const diff = el('div', 'hud-budget-diff');
     // What the change did, in stats, biggest first (gundiff.changeRows).
     for (const d of changeRows(p.diff)) diff.appendChild(el('span', `d ${d.better ? 'good' : 'bad'}`, d.text));
-    parts.push(diff);
+    change.push(diff);
   }
-  if (p.trade) parts.push(el('div', 'hud-budget-trade', p.trade));
+  if (p.trade) change.push(el('div', 'hud-budget-trade', p.trade));
+  const parts: HTMLElement[] = changesFirst ? [head, ...change, said] : [head, said];
+  if (p.unknown.length > 0) parts.push(el('div', 'hud-budget-unknown', `NOT BUILT · ${p.unknown.join(', ')}`));
+  parts.push(list);
+  if (!changesFirst) parts.push(...change);
   return parts;
 }
 

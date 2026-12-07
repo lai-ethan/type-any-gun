@@ -502,7 +502,7 @@ export function budgetPanel(result: { readback?: readonly ReadSpan[]; budget?: B
     const became = sp && !it.base ? sp.became : it.became;
     const c = costOf(it);
     return {
-      words: it.base ? `${it.words} (base)` : guess ? `${it.words} → ${became.replace(/ \(guess\)$/i, '')} (guess)` : capped.has(it.words) ? `${it.words} (capped)` : it.words,
+      words: it.base ? (/\(base\)$/.test(it.words) ? it.words : `${it.words} (base)`) : guess ? `${it.words} → ${became.replace(/ \(guess\)$/i, '')} (guess)` : capped.has(it.words) ? `${it.words} (capped)` : it.words,
       cost: signed(c), share: b.total > 0 ? Math.min(1, Math.abs(c) / b.total) : 0,
       kind: it.base ? 'damage' as BudgetKind : it.kind, became, base: it.base === true, ...(guess ? { guess: true } : {}),
       said: terseResult(became),
@@ -636,10 +636,10 @@ export function extrasShown(firstRun: boolean): Extras {
 export const CONTROLS_CARD_S = 14;
 
 /** The budget panel's own words: its title, its sum, and the one line that says why an edit took power from somewhere. */
-export const POWER_TITLE = 'ROOM LEFT';
+export const POWER_TITLE = 'UPGRADE ROOM';
 /** The panel's room word: "LOTS", "SOME", "LOW" (no budget numbers on screen). */
 export function powerSum(room: RoomLeft): string {
-  return room;
+  return `· ${room}`;
 }
 
 // ---------------------------------------------------------------- callouts and the spread ring (round-3 feel)

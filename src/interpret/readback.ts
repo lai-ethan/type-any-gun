@@ -221,6 +221,12 @@ const TRIGGER_WORDS: Record<string, string> = {
 const GLYPH_NOUN = new Map<string, string>();
 for (const [noun, g] of Object.entries(GLYPHS)) if (!GLYPH_NOUN.has(g)) GLYPH_NOUN.set(g, noun);
 
+/** The base row's words when no weapon noun was typed: what the gun is ("lightning gun", "bolt gun"). */
+function baseWords(r: Recipe): string {
+  const n = r.look.name.toLowerCase().replace(/\s*\(base\)$/, '').trim();
+  return n !== '' ? n : 'the gun';
+}
+
 /** How a flight is said in a row. */
 const FLIGHT_SAID: Record<string, string> = { airdrop: 'FROM THE SKY', phasing: 'THROUGH WALLS', accelerating: 'SPEEDS UP', sliding: 'SLIDES' };
 
@@ -498,7 +504,7 @@ export async function readBack(text: string, previous: Recipe | undefined, full:
   }
   // Kinds for the spans that were priced.
   const budget = priceItems(full.recipe, previous ? { words: normalize(previous).look.name, became: 'GUN BEFORE' }
-    : base ?? { words: 'base gun', became: 'BASE GUN' }, priced);
+    : base ?? { words: baseWords(full.recipe), became: 'BASE GUN' }, priced);
   for (const sp of out) {
     if (sp.status !== 'applied' && sp.status !== 'guess') continue;
     const it = budget.items.find((x) => !x.base && (x.words === sp.text || x.words.split(' + ').includes(sp.text)));

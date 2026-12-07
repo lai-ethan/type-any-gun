@@ -389,7 +389,8 @@ export class Screens {
       rb.appendChild(el('div', 'scr-box-title', building ? 'BUILDING…' : 'YOUR GUN'));
       if (readback && !building) {
         const body = el('div', 'hud-budget open');
-        body.append(...budgetNodes(readback, 4));
+        // The change rows lead (what the edit just did), then the word rows.
+        body.append(...budgetNodes(readback, 4, true));
         rb.appendChild(body);
       }
       panel.appendChild(rb);
