@@ -141,9 +141,11 @@ describe('arena modifiers', () => {
     expect(extraBarrels(keg.layout, 3).length).toBeGreaterThan(0);
     const oc = await freshRun(); oc.debugJump(1, 'fight', 2, undefined, ['overcharged']);
     expect(worldOf(oc.sim).tune.dropChanceMul).toBeCloseTo(worldOf(plain.sim).tune.dropChanceMul * ARENA_TUNE.overchargedDropMul, 5);
-    const sw = await freshRun(); sw.debugJump(1, 'fight', 2, undefined, ['swarm']);
+    // Room 2 (step 1) has room under its unit cap for a pack (act I's later rooms fill theirs).
+    const plain1 = await freshRun(); plain1.debugJump(1, 'fight', 1, undefined, []);
+    const sw = await freshRun(); sw.debugJump(1, 'fight', 1, undefined, ['swarm']);
     const swarm = (r: Run) => r.roomWaves().filter((w) => w.kind === 'swarm').reduce((n, w) => n + w.count, 0);
-    expect(swarm(sw)).toBeGreaterThan(swarm(plain));
+    expect(swarm(sw)).toBeGreaterThan(swarm(plain1));
     for (let seed = 0; seed < 300; seed++) {
       for (const act of ACTS) {
         const plan = composeRoom(makeRng(seed), { act, step: 4, node: 'fight' });

@@ -424,7 +424,9 @@ function stepAdds(sim: Sim, w: World, prog: BossProgram, t: Target, b: BossBrain
   for (const s of w.spawns) if (s.kind === adds.kind) same += s.units;
   // A swarm call is one group of SWARM_GROUP: count, caps and the budget are in units.
   const per = unitsOf(adds.kind as SpawnKind);
-  const n = Math.floor(Math.max(0, Math.min(adds.count, adds.maxAlive - same, MAX_ENEMIES - alive, w.tune.summonBudget)) / per);
+  let pending = 0;
+  for (const s of w.spawns) pending += s.units;
+  const n = Math.floor(Math.max(0, Math.min(adds.count, adds.maxAlive - same, MAX_ENEMIES - alive, w.tune.summonBudget, w.tune.liveCap - alive - pending)) / per);
   if (n <= 0) return;
   w.tune.summonBudget -= n * per;
   const room = t.ai?.room ?? 1;

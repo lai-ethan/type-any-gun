@@ -24,7 +24,7 @@ import { BOW_TAP_MIN_S, BOW_TAP_MUL, DT, EYE_HEIGHT, MELEE_REACH_M } from '../..
 import { MELEE_LUNGE_M } from '../../src/sim/melee';
 import type { AABB, FireInput, PlayerState, Target, Vec3 } from '../../src/sim/types';
 import { fakeHud, makeSim } from '../game/fakes';
-import { ENEMY_STATS, kindOf } from '../../src/sim/enemies';
+import { ENEMY_STATS, kindOf, plateUp } from '../../src/sim/enemies';
 import { pullRate, sustainedDps } from '../../src/balance/budget';
 import { worldOf, type Hazard } from '../../src/sim/world';
 import { bossBrain } from '../../src/sim/bosses';
@@ -67,6 +67,9 @@ export interface RoomLog {
   /** The gun in hand for the fight: sustained damage a second, damage a shot × shots a pull, pulls a second. */
   gunDps: number;
   gunHit: number;
+  /** One shot's damage (a pellet, a bolt, a swing) and the shots a pull. */
+  gunShot: number;
+  gunCount: number;
   gunPulls: number;
   /** Enemies the room sent (splitlings counted) and their mean max hp over their kind's base hp. */
   spawned: number;
@@ -103,6 +106,8 @@ export interface BotResult {
   /** Scrap earned in each act, and workshop buys made in each act. */
   scrapByAct: [number, number, number];
   buysByAct: [number, number, number];
+  /** Each workshop visit: its act, the scrap brought in and the buys made (an EXTRA PICK's pick between them counts). */
+  shops: { act: number; scrap: number; buys: number }[];
   /** The run's summary at the end (for the career). */
   summary: Run['summary'] | null;
   /** When the run stopped alive: what was left in the room (for a report). */
@@ -211,7 +216,7 @@ export async function playRun(gun: string, seed: number, opts: BotOptions = {}):
   const run = new Run({ hud: fakeHud(), interpretDeps: {}, makeSim });
   const me: PlayerState = { pos: [0, 0, 0], vel: [0, 0, 0], aim: [0, 0, -1], pips: PLAYER.pips, airborne: false, shieldS: 0, invulnS: 0 };
   const res: BotResult = {
-    gun, seed, roomReached: 1, roomCleared: 0, died: false, won: false, act: 1, step: 0, bosses: [], scrapByAct: [0, 0, 0], buysByAct: [0, 0, 0],
+    gun, seed, roomReached: 1, roomCleared: 0, died: false, won: false, act: 1, step: 0, bosses: [], scrapByAct: [0, 0, 0], buysByAct: [0, 0, 0], shops: [],
     summary: null, maxRoomUnits: 0, maxAlive: 0, rooms: [], simSeconds: 0,
     maxLiveShots: 0, maxOrbs: 0, promptsKeepFirst: true, error: null, kills: 0, hurts: [], hurtAt: [],
   };
@@ -252,7 +257,7 @@ export async function playRun(gun: string, seed: number, opts: BotOptions = {}):
     const newLog = (): RoomLog => {
       const g = run.sim.recipe;
       return { room: run.state.room, act: run.state.act, step: run.state.step, kind: run.state.kind, mods: run.state.modifiers.join(','), pipsLost: 0, seconds: 0, cleared: false, pipsAtStart: run.sim.player.pips, maxPips: run.progress.health.maxPips,
-        gunDps: sustainedDps(g), gunHit: g.projectile.damage * Math.max(1, g.emitter.count), gunPulls: pullRate(g.emitter), spawned: 0, hpMul: 0, picks,
+        gunDps: sustainedDps(g), gunHit: g.projectile.damage * Math.max(1, g.emitter.count), gunShot: g.projectile.damage, gunCount: Math.max(1, g.emitter.count), gunPulls: pullRate(g.emitter), spawned: 0, hpMul: 0, picks,
         maxAlive: 0, objective: run.state.objective?.kind ?? null, objectiveWon: null, bossHpLeft: null, bossMaxHp: null, waves: 0 };
     };
     let log: RoomLog = newLog();
@@ -290,8 +295,10 @@ export async function playRun(gun: string, seed: number, opts: BotOptions = {}):
           picks++;
           continue;
         }
+        const shopAt = run.progress.phase === 'workshop' ? { act: run.progress.act, scrap: run.progress.scrap } : null;
         const bought = betweenRooms(run, opts.preferAct1, opts.prefer);
         if (bought) res.buysByAct[run.progress.act - 1]! += bought;
+        if (shopAt) res.shops.push({ ...shopAt, buys: bought });
         scrapSeen = run.progress.scrap;
         if (run.state.phase === 'fighting' && run.state.room !== lastRoom) {
           lastRoom = run.state.room;
@@ -414,7 +421,7 @@ const KITE_KEEP = 13;
 
 /** Is `t` a shield whose plate faces the bot (shots from here would be blocked)? */
 function shieldFacing(t: Target, me: PlayerState): boolean {
-  if (t.kind !== 'shield') return false;
+  if (t.kind !== 'shield' || !plateUp(t)) return false;
   const dx = me.pos[0] - t.pos[0];
   const dz = me.pos[2] - t.pos[2];
   const l = Math.hypot(dx, dz) || 1;
@@ -697,7 +704,8 @@ function decide(targets: readonly Target[], me: PlayerState, sim: Run['sim'], so
   } else if (seen && near && hands?.skill.novice) {
     // A novice strafes across its view (no backing off, no flanking), flipping now and then.
     memo.flipS = (memo.flipS ?? hands.skill.novice.flipS) - DT;
-    if (memo.flipS <= 0) { memo.dir = -memo.dir; memo.flipS = hands.skill.novice.flipS * (0.6 + 0.8 * hands.rng()); }
+    // Facing a shield's plate it keeps strafing one way (round the plate, as the SHIELD banner says).
+    if (memo.flipS <= 0 && !shieldFacing(seen, me)) { memo.dir = -memo.dir; memo.flipS = hands.skill.novice.flipS * (0.6 + 0.8 * hands.rng()); }
     wx = Math.cos(aimYaw) * memo.dir;
     wz = -Math.sin(aimYaw) * memo.dir;
   } else if (seen && near) {
@@ -847,7 +855,8 @@ export function describeResult(r: BotResult): string {
 }
 
 /** Map preference by a fixed rule: fights before the rest of the map; when hurt, a rest or a safe node first. */
-const MAP_ORDER: readonly NodeType[] = ['fight', 'workshop', 'cache', 'event', 'elite', 'challenge', 'rest'];
+// A workshop comes late unless the bot holds SHOP_AT (a sensible player brings enough for about two buys).
+const MAP_ORDER: readonly NodeType[] = ['fight', 'cache', 'event', 'elite', 'challenge', 'workshop', 'rest'];
 /** Scrap (act I; × the act's prices later) at which the bot goes shopping when a workshop is on offer. */
 const SHOP_AT = 90;
 const HURT_ORDER: readonly NodeType[] = ['rest', 'workshop', 'cache', 'event', 'fight', 'challenge', 'elite'];
@@ -868,7 +877,7 @@ function betweenRooms(run: Run, prefer?: readonly NodeType[], preferAll?: readon
       // Hurt (two pips or more down): the safest way on the map offers.
       const hurt = p.health.pips <= p.health.maxPips - 2;
       // With scrap to spend (SHOP_AT a workshop's worth), a workshop first, as a player would.
-      const base = hurt ? HURT_ORDER : p.scrap >= SHOP_AT * (1 + 0.3 * (p.act - 1)) ? ['workshop', ...MAP_ORDER.filter((t) => t !== 'workshop')] as NodeType[] : MAP_ORDER;
+      const base = hurt ? HURT_ORDER : p.scrap >= SHOP_AT * (1 + 0.2 * (p.act - 1)) ? ['workshop', ...MAP_ORDER.filter((t) => t !== 'workshop')] as NodeType[] : MAP_ORDER;
       const want = preferAll && !hurt ? preferAll : prefer && p.act === 1 ? prefer : null;
       const order = want ? [...want, ...base.filter((t) => !want.includes(t))] : base;
       const pick = [...choices].sort((a, b) => order.indexOf(a.type) - order.indexOf(b.type))[0]!;

@@ -32,12 +32,13 @@ export const LIVE_CAP = 40;
 /**
  * A room's own caps, by act and step (the hard caps above are the ceiling): act I as it was; act II starts a
  * little above act I's last rooms and grows through the act; act III a little above that. Most alive at once
- * (a swarm or splitling counts half: liveLoad) and most sent all told (splitlings counted).
+ * (every body counted: a swarm unit, a splitling, an elite's squad and a boss's call each count one; the sim
+ * holds splits and calls to it too, RunTune.liveCap) and most sent all told (splitlings counted).
  */
 export const ACT_LIVE_CAP: Readonly<Record<ActNumber, readonly number[]>> = {
   1: [12, 12, 12, 12, 12, 12],
-  2: [8, 9, 10, 11, 12, 12],
-  3: [11, 12, 13, 14, 14, 14],
+  2: [10, 11, 12, 12, 12, 12],
+  3: [12, 13, 14, 14, 14, 14],
 };
 export const ACT_ROOM_UNITS: Readonly<Record<ActNumber, readonly number[]>> = {
   1: [20, 20, 20, 20, 20, 20],
@@ -49,8 +50,8 @@ const stepOf = (step: number) => Math.max(0, Math.min(STEPS_PER_ACT, Math.trunc(
 export const liveCapAt = (act: ActNumber, step: number): number => ACT_LIVE_CAP[act][stepOf(step)]!;
 /** Most enemies a room at (act, step) sends all told (splitlings counted; endless challenges and twists included). */
 export const roomUnitsAt = (act: ActNumber, step: number): number => ACT_ROOM_UNITS[act][stepOf(step)]!;
-/** What one enemy of `kind` weighs against liveCapAt: swarm and splitlings are light (half). */
-export const liveWeight = (kind: string): number => (kind === 'swarm' || kind === 'splitling' ? 0.5 : 1);
+/** What one enemy of `kind` weighs against liveCapAt: every body counts one (a swarm of 24 is 24 at once). */
+export const liveWeight = (_kind: string): number => 1;
 /** Swarm arrive in groups of this many (sim/enemies.ts SWARM_GROUP). */
 export const SWARM_GROUP = 8;
 /** At most this many swarm groups in a room: swarm is texture, not the threat. */
@@ -187,15 +188,15 @@ export const ACT_SPECS: Readonly<Record<ActNumber, ActSpec>> = {
     // 22 ≈ act I's last rooms in threat, but with half the bodies.
     // Ranged fire is the act's teacher, so it is spaced (0.8 s between shots across a room) and a little slower.
     // 12 at step 0 (act I's last rooms were 11 for a fast gun), +3 a step: a ramp through the act, not a wall at its door.
-    threat0: 13, threatPerStep: 4, eliteShare: 0.1, affixChance: 0.3, minibosses: ['bomber', 'shield', 'sniper'], waves: 4, budget0: 240, boss: 'lamplighter', maxSwarm: 2,
-    enemyHpMul: 1.35, enemyFireMul: 0.8, enemySpeedMul: 1, burstPips: 2, burstWindowS: 5, attackTokens: 2, approachS: 1.5, approachMul: 0.8, volleyGapS: 1.0, bossRestS: 0.9, bossCalmS: 8,
+    threat0: 16, threatPerStep: 5, eliteShare: 0.1, affixChance: 0.3, minibosses: ['bomber', 'shield', 'sniper'], waves: 4, budget0: 240, boss: 'lamplighter', maxSwarm: 2,
+    enemyHpMul: 1.35, enemyFireMul: 0.85, enemySpeedMul: 1, burstPips: 2, burstWindowS: 5, attackTokens: 2, approachS: 1.5, approachMul: 0.8, volleyGapS: 1.0, bossRestS: 0.9, bossCalmS: 8,
   },
   3: {
     act: 3, name: 'Act III', roster: { chaser: 8, shooter: 6, shield: 14, swarm: 12, sniper: 14, bomber: 12, splitter: 10, healer: 10, charger: 14 },
     // 26 at step 0, 38 by step 4: hard because of who comes, under 64 bodies.
     // 22 at step 0 (act II's last rooms 24), +3.5 a step.
-    threat0: 28, threatPerStep: 4, eliteShare: 0.18, affixChance: 0.5, minibosses: ['charger', 'healer', 'sniper'], waves: 5, budget0: 400, boss: 'foundry-mind', maxSwarm: 2,
-    enemyHpMul: 1.75, enemyFireMul: 1.05, enemySpeedMul: 1, burstPips: 2, burstWindowS: 4, attackTokens: 3, approachS: 0.8, approachMul: 0.9, volleyGapS: 0.6, bossRestS: 0.9, bossCalmS: 8,
+    threat0: 30, threatPerStep: 5, eliteShare: 0.18, affixChance: 0.5, minibosses: ['charger', 'healer', 'sniper'], waves: 5, budget0: 400, boss: 'foundry-mind', maxSwarm: 2,
+    enemyHpMul: 1.75, enemyFireMul: 1.25, enemySpeedMul: 1.08, burstPips: 2, burstWindowS: 3.2, attackTokens: 3, approachS: 0.8, approachMul: 0.9, volleyGapS: 0.6, bossRestS: 0.6, bossCalmS: 8,
   },
 };
 
@@ -315,7 +316,7 @@ export function roomThreat(o: ComposeOptions): number {
  */
 export const STEP_THREAT: Readonly<Partial<Record<ActNumber, Readonly<Partial<Record<number, number>>>>>> = {
   // Act I's middle rooms (where shields and the swarm arrive) a little lighter: a first-time player loses about one health a room.
-  1: { 2: -3, 3: -4.5, 4: -5 },
+  1: { 2: 0, 3: -1, 4: -2.5 },
   3: { 0: -2 },
 };
 
@@ -370,8 +371,11 @@ export function composeRoom(rng: Rng, o: ComposeOptions): RoomPlan {
   const wantsMiniboss = !opener && (o.node === 'elite' || (o.node === 'fight' && step >= 4 && o.act >= 2 && rng.next() < 0.5));
   if (wantsMiniboss) {
     // A mini-boss the room can afford (an early elite room cannot pay for a charger's).
-    const fit = spec.minibosses.filter((k) => THREAT[k] * MINIBOSS_THREAT <= budget + 1.5);
-    const pool = fit.length > 0 ? fit : spec.minibosses;
+    // Only a kind the act has brought in by this step (no shield before act I's fourth room, even as an elite).
+    const met = spec.minibosses.filter((k) => step >= (spec.intro?.[k] ?? 0));
+    const known: readonly RosterKind[] = met.length > 0 ? met : ['chaser'];
+    const fit = known.filter((k) => THREAT[k] * MINIBOSS_THREAT <= budget + 1.5);
+    const pool = fit.length > 0 ? fit : known;
     const kind = pool[Math.floor(rng.next() * pool.length)]!;
     const cost = THREAT[kind] * MINIBOSS_THREAT;
     // An Elite node's mini-boss carries a mutator.
@@ -576,7 +580,7 @@ export const BOSSES: readonly BossSpec[] = [
   {
     // hpMul 0.68: 1500 × 0.68 × 2.7 (room 18) × 2.6 (act III enemy hp) = 7160, ×1.7 the Lamplighter (it was 0.85: 8951,
     // a 35 s fight at perfect aim with a pistol at the act's budget; now ~28 s).
-    id: 'foundry-mind', name: 'The Foundry Mind', title: 'Heart of the Core', act: 3, hpMul: 0.9, speed: 0, radius: 2.2, arena: 'foundry-caldera',
+    id: 'foundry-mind', name: 'The Foundry Mind', title: 'Heart of the Core', act: 3, hpMul: 0.94, speed: 0, radius: 2.2, arena: 'foundry-caldera',
     weakPoint: 'the core, exposed only while an arm is down or during Overload (crit ×1.5; armored otherwise: 50% less damage)',
     notes: 'A stationary core with two arm turrets (separate targets, 25% of boss hp each). Destroying an arm exposes the core '
       + 'for 6 s and removes that arm’s patterns until the next phase rebuilds it. Phase 3 shrinks the safe floor: the outer '

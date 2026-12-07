@@ -284,7 +284,8 @@ export class Audio {
           break;
         }
         case 'blocked':
-          this.play(blockedSound(rand), { key: 'blocked', pos: e.pos, feedback: true });
+        case 'plateBreak':
+          this.play(blockedSound(rand), { key: e.t, pos: e.pos, feedback: true });
           break;
         case 'bounce': {
           // Bounces close together climb: a run of ricochets rises in pitch.

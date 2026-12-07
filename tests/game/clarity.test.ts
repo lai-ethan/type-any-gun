@@ -133,15 +133,12 @@ describe('the rest and the workshop', () => {
     expect(hurt.heal).toBe(1);
   });
 
-  it('the workshop lists what you can buy first, says it spends scrap, and names the extra pick', () => {
+  it('the workshop lists perks then services in a fixed order (keys never move), says it spends scrap, and names the extra pick', () => {
     const v = workshopView(shopRun(60))!;
     expect(v.sub).toMatch(/scrap/i);
-    const perks = v.items.filter((i) => i.buy.t === 'perk');
-    const services = v.items.filter((i) => i.buy.t !== 'perk');
-    for (const group of [perks, services]) {
-      const firstClosed = group.findIndex((i) => i.why !== null);
-      if (firstClosed >= 0) expect(group.slice(firstClosed).every((i) => i.why !== null)).toBe(true);
-    }
+    const kinds = v.items.map((i) => (i.buy.t === 'perk' ? 'perk' : i.key));
+    expect(kinds.filter((k) => k !== 'perk')).toEqual(['heal', 'maxPip', 'change', 'tune', 'reroll']);
+    expect(kinds.lastIndexOf('perk')).toBeLessThan(kinds.indexOf('heal'));
     expect(v.items.find((i) => i.key === 'change')!.label).toBe('EXTRA PICK');
   });
 });

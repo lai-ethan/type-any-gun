@@ -39,20 +39,20 @@ export const CLEAN_SCRAP = 3;
 export const OBJECTIVE_SCRAP = 12;
 /** Scrap when a combo ends: per full 10 kills chained. */
 export const COMBO_SCRAP_PER_10 = 3;
-/** Income grows 30% an act: act 3 rooms pay 1.6×. */
-export const INCOME_PER_ACT = 0.3;
+/** Income grows 70% an act (kills, combos and clears alike): act 3 rooms pay 2.4×, well ahead of prices. 1.4× (about two buys a visit). */
+export const INCOME_PER_ACT = 0.7;
 /** Paid instead of a draft when no perk is eligible (everything capped). */
 export const EMPTY_DRAFT_SCRAP = 25;
 
 const actIncome = (act: ActNumber) => 1 + INCOME_PER_ACT * (act - 1);
 const pay = (x: number, scrapMul: number) => Math.max(0, Math.round(x * scrapMul));
 
-export function killScrap(kind: string, rank: 'elite' | 'miniboss' | undefined, scrapMul = 1): number {
-  return pay((KILL_SCRAP[kind] ?? 1) + (rank ? RANK_SCRAP[rank] : 0), scrapMul);
+export function killScrap(kind: string, rank: 'elite' | 'miniboss' | undefined, scrapMul = 1, act: ActNumber = 1): number {
+  return pay(((KILL_SCRAP[kind] ?? 1) + (rank ? RANK_SCRAP[rank] : 0)) * actIncome(act), scrapMul);
 }
 
-export function comboScrap(combo: number, scrapMul = 1): number {
-  return pay(Math.floor(Math.max(0, combo) / 10) * COMBO_SCRAP_PER_10, scrapMul);
+export function comboScrap(combo: number, scrapMul = 1, act: ActNumber = 1): number {
+  return pay(Math.floor(Math.max(0, combo) / 10) * COMBO_SCRAP_PER_10 * actIncome(act), scrapMul);
 }
 
 export function clearScrap(node: 'fight' | 'elite' | 'challenge' | 'boss', act: ActNumber, clean: boolean, scrapMul = 1): number {
@@ -87,8 +87,8 @@ export const BASE_PRICES = {
   tune: 40,
   perk: { common: 40, rare: 60, epic: 90, legendary: 150 } as Readonly<Record<Rarity, number>>,
 } as const;
-/** Prices grow 40% an act (a little faster than income's 30%: the late heavy rosters pay more per room). */
-export const PRICE_PER_ACT = 0.3;
+/** Prices grow 20% an act (income grows 70%: a later visit affords about two buys). */
+export const PRICE_PER_ACT = 0.2;
 /** Pips a workshop sells per visit. */
 export const HEALS_PER_VISIT = 2;
 /** A TUNE-UP: the gun's first effect × this (its power), or its damage × TUNE_DAMAGE_MUL when it has none. */
@@ -173,12 +173,15 @@ export interface Health {
   patches: number;
 }
 
-/** After a cleared combat room: add healOnClear patches; whole patches become pips (patches cap at 1 while full). */
+/**
+ * After a cleared combat room: add healOnClear patches; whole patches become pips. Nothing banks while full: a clear
+ * heals its own +1 and never more (a row of clean rooms does not save up a refill).
+ */
 export function healAfterClear(h: Health, mods: Pick<ModNumbers, 'healOnClear'>): Health {
   let { pips, patches } = h;
   patches += Math.max(0, mods.healOnClear);
   while (patches >= 1 - 1e-9 && pips < h.maxPips) { pips++; patches -= 1; }
-  return { pips, maxPips: h.maxPips, patches: Math.max(0, Math.min(1, patches)) };
+  return { pips, maxPips: h.maxPips, patches: pips >= h.maxPips ? 0 : Math.max(0, Math.min(1 - 1e-9, patches)) };
 }
 
 /** After an act boss. */

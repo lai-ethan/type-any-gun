@@ -354,7 +354,7 @@ describe('Run: rooms from the progression', () => {
     while (run.fightClock() < 40) {
       run.sim.player.invulnS = 1e9;
       tick(run);
-      // A swarm unit or splitling weighs half against the cap.
+      // Every body counts against the cap (a swarm unit and a splitling too).
       most = Math.max(most, enemies(run.sim).reduce((n, t) => n + liveWeight(kindOf(t)), 0));
     }
     expect(most).toBeGreaterThan(cap - 4);

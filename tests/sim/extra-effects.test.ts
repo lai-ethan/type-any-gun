@@ -586,7 +586,8 @@ describe('pickups', () => {
     worldOf(s).drops.push({ id: 2, kind: 'pip', pos: [5, 0.5, 5], ageS: 0 });
     s.player.pips = 3;
     endFight(s);
-    expect(s.player.pips).toBe(4);
+    // A heart left on the floor is not taken at the clear: the clear's own +1 is the room's heal.
+    expect(s.player.pips).toBe(3);
     expect(perksOf(s).banked).toEqual(['overcharge']);
   });
 

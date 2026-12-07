@@ -628,6 +628,9 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
         hud.arena.modifiers(items);
         if (items.length > 0) audio.banner();
       }
+      // A kind met for the first time this run says how to beat it ("SHIELD · HIT IT FROM BEHIND OR BREAK IT").
+      const lessons = run.takeLessons();
+      if (fighting && lessons.length > 0) { hud.arena.modifiers(lessons); audio.banner(); }
     }
     hud.arena.frame(hf, dt);
     syncScreens(dt);

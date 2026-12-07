@@ -33,6 +33,12 @@ export interface Target {
   staggerS?: number;
   /** A warding ally's one-hit ward: the next player hit is absorbed (blocked). */
   ward?: boolean;
+  /**
+   * A shield enemy's plate: what it can still take (shots it blocks wear it down, enemies.ts PLATE_SHARE of its hp),
+   * and what it started with. At 0 the plate is broken: it blocks nothing more.
+   */
+  plate?: number;
+  plateMax?: number;
   /** A boss's weak point now (enemies.ts BOSS_WEAK_ZONES index: its phase); absent = the first. */
   weak?: number;
   /** A challenge room's carrier (it flees; the renderer marks it with a beacon). */
@@ -261,7 +267,7 @@ export type SimEvent =
   // (explode, shock, burn, zone) and orbiting or airdrop shots never crit.
   // Task 13. playerHurt with absorbed: true = the shield took an enemy hit (no pip lost).
   // blocked: a shield enemy's plate stopped a shot. enemyFire: an enemy fired `count` orbs from `pos`.
-  | { t: 'blocked'; target: number; pos: Vec3 } | { t: 'enemyFire'; target: number; pos: Vec3; count: number }
+  | { t: 'blocked'; target: number; pos: Vec3 } | { t: 'plateBreak'; target: number; pos: Vec3 } | { t: 'enemyFire'; target: number; pos: Vec3; count: number }
   // enemies.ts: enemySpawn = a telegraphed enemy (or a splitling) arrived; `kind` is its real kind
   // (variant ?? kind). enemyWindup = an enemy started a tell (chaser lunge, charger dash, sniper
   // shot) lasting `s` seconds. bossSummon = the boss called `count` swarm. bossPhase = the boss

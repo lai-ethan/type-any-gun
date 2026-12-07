@@ -68,8 +68,9 @@ describe('act II ramp (bots, an ordinary five-pick gun)', () => {
     }
   }, 600_000);
 
-  it('a novice loses about two a room at most', async () => {
+  // Act II bites harder now (a decent player loses a health or more a room, not under one): a novice about two and a half.
+  it('a novice loses about two and a half a room at most', async () => {
     const rs = await act2Rooms(NOVICE_SKILL, [0, 1, 2], [1, 2]);
-    expect(mean(lostOf(rs)), table(rs)).toBeLessThanOrEqual(2.2);
+    expect(mean(lostOf(rs)), table(rs)).toBeLessThanOrEqual(2.8);
   }, 600_000);
 });

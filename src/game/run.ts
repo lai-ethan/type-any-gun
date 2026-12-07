@@ -237,12 +237,12 @@ export function floorBoost(before: Recipe, boost: EditBoost, armWith: (b: EditBo
  * Enemy hp × this per act, on top of the act's own: enemies that commit, arrive close and wind up
  * readable attacks are killed faster than ones that kited at range, so acts II and III take it back.
  */
-export const ACT_HP_TRIM: Record<number, number> = { 1: 1, 2: 1.15, 3: 1.4 };
+export const ACT_HP_TRIM: Record<number, number> = { 1: 1, 2: 1.15, 3: 1.15 };
 /**
  * The rank and file's hp by map step on top of ACT_HP_TRIM (acts II and III): an act's first rooms are a step up
  * from the act before, and the act grows to its full hp by its fourth room (a boss keeps its own hp).
  */
-export const ACT_HP_RAMP: Readonly<Record<number, readonly number[]>> = { 2: [0.8, 0.9, 1, 1.1, 1.15, 1], 3: [1.05, 1.2, 1.3, 1.4, 1.45, 1] };
+export const ACT_HP_RAMP: Readonly<Record<number, readonly number[]>> = { 2: [0.85, 0.95, 1, 1.1, 1.15, 1], 3: [1, 1.05, 1.1, 1.15, 1.2, 1] };
 /** The rank and file's hp ramp at (act, step): 1 where there is none. */
 export const actHpRamp = (act: number, step: number): number => ACT_HP_RAMP[act]?.[Math.max(0, Math.min(5, Math.trunc(step)))] ?? 1;
 /** Swarm packs a SWARM SURGE adds by act (each within the room's caps). */
@@ -255,6 +255,12 @@ export const SURGE_PACKS: Readonly<Record<number, number>> = { 1: ACT1_SURGE_PAC
 export function clearHealWord(healed: number, pips: number, max: number): string {
   return healed > 0 ? `+${healed} HEALTH` : pips >= max ? 'HEALTH FULL' : `HEALTH ${pips}/${max}`;
 }
+
+/** The banner a kind's first arrival in a run shows: how to beat it, terse. */
+export const LESSONS: Readonly<Partial<Record<string, { label: string; blurb: string }>>> = {
+  shield: { label: 'SHIELD', blurb: 'HIT IT FROM BEHIND OR BREAK IT' },
+};
+const LESSON_KINDS = Object.keys(LESSONS);
 
 /** Kills within this many seconds of the last chain the combo. */
 export const COMBO_WINDOW_S = 3;
@@ -277,15 +283,15 @@ export const ACT1_LOOP_THREAT = 0.3;
 /** An endless room's repeats by act, × its threat (act I's is ACT1_LOOP_THREAT). */
 export const LOOP_THREAT: Readonly<Record<number, number>> = { 1: ACT1_LOOP_THREAT, 2: 0.4, 3: 0.5 };
 /** Acts II and III: a chaser takes at least this long to kill with the gun's sustained fire (Run.scaleToGun); 0 = off. */
-export const GUN_TTK_S: Readonly<Record<number, number>> = { 1: 0, 2: 0.25, 3: 0.35 };
+export const GUN_TTK_S: Readonly<Record<number, number>> = { 1: 0, 2: 0.25, 3: 0.3 };
 /** Act III: a chaser takes more than one of the gun's shots (its hp at least this × one shot's damage; Run.scaleToGun). */
 export const GUN_HITS: Readonly<Record<number, number>> = { 3: 1.2 };
 /** The most scaleToGun multiplies enemy hp by. */
-export const GUN_HP_MUL_MAX = 3;
+export const GUN_HP_MUL_MAX = 2;
 /** In a boss room at most one pip goes in any this many seconds (the burst grace): three hits take 4 s or more. */
 export const BOSS_BURST_WINDOW_S = 2.8;
 /** Act III's boss room (its adds and burning floor pile on): one pip in any this many seconds. */
-export const CORE_BURST_WINDOW_S = 3;
+export const CORE_BURST_WINDOW_S = 2.3;
 /** The Warden (act I's boss, a first-time player's first) is gentler still: one pip in any 2.5 s. */
 export const WARDEN_BURST_WINDOW_S = 2.5;
 /** An act I challenge drops one health pickup by the player when its clock is half run. */
@@ -728,6 +734,8 @@ export class Run {
     this.heldBack = [];
     this.pickHistory = [];
     this.graft = null;
+    this.taught = new Set();
+    this.lessons = [];
     this.lastClear = null;
     this.cards = null;
     this.cardsKey = '';
@@ -1186,7 +1194,14 @@ export class Run {
     // A trade with no fixed cost says what it lowered on this gun (nothing lowered: no cost line).
     const lowered = all.filter((r) => !r.better).map((r) => r.text).join(' · ');
     const cost = o.cost ?? (trade && lowered ? lowered : undefined);
-    return { ...base, ...(cost ? { cost } : {}), say: sayOf(o.say, { before: normalize(before), after: normalize(armed) }), rows, result, typed: result.recipe, armed, before, pins, boost, edits };
+    let say = sayOf(o.say, { before: normalize(before), after: normalize(armed) });
+    // A frame's line never says the opposite of its rows: SLOW reads FASTER when this gun ends up firing faster, FAST reads HEAVIER when slower.
+    if (o.cat === 'shape') {
+      const ra = normalize(before).emitter.rate, rb = normalize(armed).emitter.rate;
+      if (rb > ra * 1.15) say = say.replace(/^SLOW · /, 'FASTER · ');
+      if (rb < ra / 1.15) say = say.replace(/^FAST · /, 'HEAVIER · ');
+    }
+    return { ...base, ...(cost ? { cost } : {}), say, rows, result, typed: result.recipe, armed, before, pins, boost, edits };
   }
 
   // ------------------------------------------------------------ between rooms (the screens call these)
@@ -1325,7 +1340,7 @@ export class Run {
     const n = this.state.combo;
     if (n >= 2) {
       this.tally({ t: 'combo', n });
-      this.earnScrap(comboScrap(n, this.roomScrapMul()));
+      this.earnScrap(comboScrap(n, this.roomScrapMul(), this.progress.act));
     }
     this.state.combo = 0;
   }
@@ -1362,7 +1377,7 @@ export class Run {
     // A score boost (the score pickup, a scoreMult effect) multiplies kills by 1 + its strength.
     st.score += Math.round(base * comboMultiplier(st.combo) * (1 + power(this.sim, 'score')) * this.mods.scoreMul);
     if (this.state.phase !== 'fighting') return;
-    this.earnScrap(killScrap(kind, t?.rank, this.roomScrapMul()));
+    this.earnScrap(killScrap(kind, t?.rank, this.roomScrapMul(), this.progress.act));
     this.tally(t?.rank ? { t: 'kill', kind, rank: t.rank, crit } : { t: 'kill', kind, crit });
     if (t && t.kind === 'boss') {
       this.tally({ t: 'bossKill', act: this.progress.act, emitter: this.sim.recipe.emitter.kind, clean: this.sim.player.pips >= this.pipsAtFight, pips: this.sim.player.pips });
@@ -1392,6 +1407,13 @@ export class Run {
     if (this.state.phase !== 'fighting') return;
     const st = this.state;
     const w = worldOf(this.sim);
+    // The run's first of a kind that needs a trick says it once, in a banner (LESSONS).
+    if (this.taught.size < LESSON_KINDS.length) {
+      for (const t of this.sim.targets) {
+        const k = t.alive ? (t.variant ?? t.kind) : '';
+        if (LESSONS[k] && !this.taught.has(k)) { this.taught.add(k); this.lessons.push(LESSONS[k]!); }
+      }
+    }
     // A hook may have healed: the progression follows the sim's pips.
     if (this.sim.player.pips !== this.progress.health.pips) this.progress = setPips(this.progress, this.sim.player.pips);
     // A bounty pays its own points (the feed item's value); other pickups PICKUP_POINTS.
@@ -1632,6 +1654,8 @@ export class Run {
     }
     if (this.state.modifiers.includes('overcharged')) w.tune.dropChanceMul *= ARENA_TUNE.overchargedDropMul;
     w.tune.summonBudget = budget;
+    // The room's live cap holds in the sim too: splits and boss calls wait for room (every body counts).
+    w.tune.liveCap = this.liveCap();
     // The act's boss runs from its spec (sim/bosses.ts): every attack telegraphed.
     w.bossProgram = this.setup?.boss ? bossFor(this.progress.act) : null;
   }
@@ -2178,7 +2202,7 @@ export class Run {
     return n;
   }
 
-  /** Most enemies alive at once in this room (progress/acts.ts liveCapAt; a swarm unit counts half). */
+  /** Most enemies alive at once in this room (progress/acts.ts liveCapAt; every body counts). */
   liveCap(): number {
     return liveCapAt(this.progress.act, this.state.step);
   }
@@ -2213,6 +2237,16 @@ export class Run {
     hud.setDescription(gunDescription(this.sim.recipe, this.state.phase === 'building'));
     this.shownLabel = this.roomLabel();
     hud.setRoom(this.shownLabel);
+  }
+
+  /** Kinds whose first arrival this run has shown its banner (LESSONS). */
+  private taught = new Set<string>();
+  private lessons: { label: string; blurb: string }[] = [];
+  /** The banners due for kinds met for the first time this run (each once), emptied as read. */
+  takeLessons(): { label: string; blurb: string }[] {
+    const out = this.lessons;
+    this.lessons = [];
+    return out;
   }
 
   /** A challenge room's opening banner: CHALLENGE and its goal in caps ("STAND ON THE PAD 18 S"); null in other rooms. */

@@ -78,15 +78,14 @@ describe('health', () => {
     expect(h.pips).toBe(4);
   });
 
-  it('patches cap at one pip while full', () => {
+  it('nothing banks while full: the next clear after a hurt heals its own +1, never a refill', () => {
     let h = H(5);
     for (let i = 0; i < 10; i++) h = healAfterClear(h, BASE_MODS);
     expect(h.pips).toBe(5);
-    expect(h.patches).toBeLessThanOrEqual(1);
-    // The banked pip pays out with the next clear's own.
+    expect(h.patches).toBe(0);
     h = healAfterClear({ ...h, pips: 2 }, BASE_MODS);
-    expect(h.pips).toBe(4);
-    expect(h.patches).toBeCloseTo(0, 9);
+    expect(h.pips).toBe(3);
+    expect(healAfterBoss({ pips: 1, maxPips: 5, patches: 0 }, BASE_MODS).pips).toBe(4);
   });
 
   it('boss heals three, rest heals two or fortifies', () => {
@@ -144,7 +143,8 @@ function simulate(seed: number): { incomeByAct: number[]; basketByAct: number[] 
 const killScrapFor = (kind: string, rank?: 'elite' | 'miniboss') => killScrap(kind, rank);
 
 describe('economy sanity (simulated average runs)', () => {
-  it('an average act affords about 2–3 workshop buys', () => {
+  // Income grows faster than prices (×1.7 an act against ×1.2): a later act's one or two visits afford about two buys each.
+  it('an average act affords about 2–4 workshop buys, more later', () => {
     const N = 200;
     const buys = [0, 0, 0];
     for (let s = 0; s < N; s++) {
@@ -154,7 +154,7 @@ describe('economy sanity (simulated average runs)', () => {
     for (let a = 0; a < 3; a++) {
       // Act I's lighter elite and challenge rooms pay a little less: 1.9 there.
       expect(buys[a], `act ${a + 1}: ${buys[a]!.toFixed(2)} buys`).toBeGreaterThanOrEqual(a === 0 ? 1.9 : 2);
-      expect(buys[a], `act ${a + 1}: ${buys[a]!.toFixed(2)} buys`).toBeLessThanOrEqual(3.5);
+      expect(buys[a], `act ${a + 1}: ${buys[a]!.toFixed(2)} buys`).toBeLessThanOrEqual(4.5);
     }
   });
 

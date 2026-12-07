@@ -99,6 +99,11 @@ export interface RunTune {
   /** Enemies the room may still add past its plan (boss summons): the run keeps a room at its unit cap. Infinity = no cap. */
   summonBudget: number;
   /**
+   * Most enemies alive at once, every body counted (splitlings and boss calls included): a splitter that dies in a
+   * full room leaves fewer splitlings, a boss's call waits. Infinity = no cap.
+   */
+  liveCap: number;
+  /**
    * Burst grace: at most `burstPips` pips lost within any `burstWindowS` seconds (0 = off). Past the
    * cap the player stays invulnerable until the oldest hit in the window ages out (Sim.hurtPlayer).
    */
@@ -123,7 +128,7 @@ export interface RunTune {
 export const NEUTRAL_TUNE: Readonly<RunTune> = Object.freeze({
   maxPips: 5, damageMul: 1, fireRateMul: 1, reloadSpeedMul: 1, magazineMul: 1, critMul: 1, spreadMul: 1, shotSpeedMul: 1,
   effectPowerMul: 1, effectRadiusMul: 1, enemyHpMul: 1, bossHpMul: 1, enemySpeedMul: 1, enemyFireRateMul: 1, orbSpeedMul: 1,
-  telegraphMul: 1, dropChanceMul: 1, summonBudget: Infinity, burstPips: 0, burstWindowS: 0,
+  telegraphMul: 1, dropChanceMul: 1, summonBudget: Infinity, liveCap: Infinity, burstPips: 0, burstWindowS: 0,
   attackTokens: Infinity, approachS: 0, approachMul: 1, volleyGapS: 0, bossRestS: 0, bossCalmS: 0,
 });
 

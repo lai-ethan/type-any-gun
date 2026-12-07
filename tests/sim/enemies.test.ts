@@ -2,9 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { STARTER, normalize, type Recipe } from '../../src/recipe/schema';
 import { DT, EYE_HEIGHT, Sim, type SimConfig } from '../../src/sim/sim';
 import { fireTrigger } from '../../src/sim/effects';
+import { worldOf } from '../../src/sim/world';
 import {
   ATTACK_COOLDOWN_S, BOSS_RING, CHARM_DPS, CONTACT_WINDUP_S, ENEMY_STATS, HP_PER_ROOM, MAX_ORBS, MIN_GAP, ORB_RADIUS, ORB_SPEED, PLAYER_RADIUS, SHOOTER_FIRE_S,
-  SHOOTER_MAX, SHOOTER_MIN, SWARM_GROUP, hitPlayer, spawnEnemy,
+  SHOOTER_MAX, SHOOTER_MIN, SWARM_GROUP, PLATE_SHARE, hitPlayer, plateUp, shieldBlocks, spawnEnemy,
 } from '../../src/sim/enemies';
 import type { AABB, FireInput, SimEvent, Target, Vec3 } from '../../src/sim/types';
 
@@ -356,6 +357,25 @@ describe('enemies: shield', () => {
     expect(t2.hp).toBe(60);
   });
 
+  it('its plate wears down from the front and breaks: then every shot lands', () => {
+    const s = sim();
+    s.setRecipe(gun({ speed: 40, damage: 10 }));
+    const tg = byId(s, spawnEnemy(s, 'shield', [0, 0, -8], 1));
+    tg.pos[1] = 1.6;
+    tg.facing = [0, 0, 1];
+    tg.status.freeze = 30;
+    expect(tg.plateMax).toBeCloseTo(60 * PLATE_SHARE, 6);
+    aimAt(s, tg.pos);
+    const ev: SimEvent[] = [];
+    // Each 10-damage shot comes off the plate (45): five blocked, the fifth breaks it, then the body takes the rest.
+    for (let k = 0; k < 8; k++) { ev.push(...s.step(PRESS)); ev.push(...run(s, 30)); }
+    expect(count(ev, 'plateBreak')).toBe(1);
+    expect(count(ev, 'blocked')).toBe(Math.ceil((60 * PLATE_SHARE) / 10));
+    expect(plateUp(tg)).toBe(false);
+    expect(tg.hp).toBeLessThan(60);
+    expect(shieldBlocks(tg, [0, 0, -40])).toBe(false);
+  });
+
   it('takes a shot from behind or the side', () => {
     const { tg, ev } = setup([0, 0, -1]);
     expect(tg.hp).toBe(50);
@@ -641,8 +661,33 @@ describe('enemies: a level shot hits them', () => {
   });
 });
 
+describe('the live cap holds in the sim (RunTune.liveCap, every body counted)', () => {
+  it('splitters dying in a full room leave only the splitlings that fit', () => {
+    const s = sim();
+    worldOf(s).tune.liveCap = 5;
+    const ids = [0, 1, 2, 3].map((i) => spawnEnemy(s, 'splitter', [-6 + i * 4, 0, -12], 1));
+    for (const id of ids) { const t = byId(s, id); t.hp = 0; t.alive = false; }
+    let most = 0;
+    for (let i = 0; i < 30; i++) { s.step(IDLE); most = Math.max(most, s.targets.filter((t) => t.alive && t.kind !== 'dummy').length); }
+    expect(most).toBeLessThanOrEqual(5);
+    expect(s.targets.filter((t) => t.alive && t.variant === 'splitling').length).toBe(5);
+  });
+});
+
 describe('enemies: shield against piercing and wall-ignoring shots', () => {
-  for (const flight of ['piercing', 'orbiting'] as const) {
+  it('a piercing shot punches through the plate: the plate wears, the body is spared, the shot flies on', () => {
+    const s = sim();
+    const tg = byId(s, spawnEnemy(s, 'shield', [0, 0, -8], 1));
+    tg.facing = [0, 0, 1];
+    const shot = s.spawnShot(gun({ flight: ['piercing'] }), [0, tg.pos[1], -7], [0, 0, -1], 1, false);
+    shot.vel = [0, 0, -40];
+    const ev: SimEvent[] = [];
+    expect(s.onShotHitTarget(shot, tg, ev)).toBe('keep');
+    expect(count(ev, 'blocked')).toBe(1);
+    expect(tg.hp).toBe(60);
+    expect(tg.plate!).toBeLessThan(tg.plateMax!);
+  });
+  for (const flight of ['orbiting'] as const) {
     it(`a blocked ${flight} shot is consumed`, () => {
       const s = sim();
       const tg = byId(s, spawnEnemy(s, 'shield', [0, 0, -8], 1));

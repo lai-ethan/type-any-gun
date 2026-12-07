@@ -29,7 +29,7 @@
 // lands after the kind's CONTACT_WINDUP_S, and knocks the enemy back.
 
 import { SHIELD_REARM_S, dealDamage } from './effect-handlers';
-import { flightHitWall } from './flight';
+import { FLIGHT_PIERCING, flightHitWall } from './flight';
 import { DT, MELEE_PARRY_DEG, type Sim } from './sim';
 import { sweepSphereSphere } from './collide';
 import { SLIP_KEEP, matterSpeed, repelFrom } from './matter';
@@ -500,6 +500,13 @@ export function pendingUnits(sim: Sim): number {
   return n;
 }
 
+/** Enemies telegraphed and about to arrive (the world's spawn queue, in units). */
+function queuedUnits(w: World): number {
+  let n = 0;
+  for (const s of w.spawns) n += s.units;
+  return n;
+}
+
 /** Places a barrel (an exploding dummy) on the floor at (x, z). */
 export function spawnBarrel(sim: Sim, x: number, z: number): number {
   const id = sim.addTarget({ kind: 'dummy', pos: [x, BARREL_RADIUS + 0.05, z], hp: BARREL_HP, radius: BARREL_RADIUS });
@@ -559,6 +566,7 @@ function spawnOne(sim: Sim, kind: SpawnKind, x: number, floor: number, z: number
   const tg = sim.targets[sim.targets.length - 1]!;
   if (ENEMY_BODY[kind] !== kind) tg.variant = kind as Exclude<EnemyVariant, 'barrel'>;
   if (rank) tg.rank = rank;
+  if (kind === 'shield') { tg.plateMax = hp * PLATE_SHARE; tg.plate = tg.plateMax; }
   tg.ai = newAI(sim, kind, r, rank, hover);
   return id;
 }
@@ -1405,18 +1413,37 @@ export const LAST_STAND_SPEED = 1.7;
 /** Seconds a room may be held by shields alone (no kill, nothing left to arrive) before they make their last stand. */
 export const LAST_STAND_S = 25;
 
+/** A shield's plate takes this share of the shield's hp in blocked hits before it breaks. */
+export const PLATE_SHARE = 0.75;
+/** True while a shield's plate still stands (a plate that has taken PLATE_SHARE of its hp is broken). */
+export const plateUp = (tg: Target): boolean => tg.plateMax === undefined || (tg.plate ?? 0) > 0;
+
 export function shieldBlocks(tg: Target, vel: Vec3): boolean {
-  if (tg.kind !== 'shield' || tg.ai?.enraged) return false;
+  if (tg.kind !== 'shield' || tg.ai?.enraged || !plateUp(tg)) return false;
   const l = Math.hypot(vel[0], vel[1], vel[2]);
   if (l < EPS) return false;
   const f = tg.facing;
   return -(vel[0] * f[0] + vel[1] * f[1] + vel[2] * f[2]) / l >= SHIELD_BLOCK_COS;
 }
 
-/** A shield's plate stopped a melee cut (melee.ts): `blocked`, and the cut does not touch it again. */
+/** A shield's plate stopped a melee cut (melee.ts): `blocked`, and the cut does not touch it again (the plate wears down). */
 export function blockShotQuiet(sim: Sim, s: Shot, tg: Target, events: SimEvent[]): void {
   events.push({ t: 'blocked', target: tg.id, pos: [s.pos[0], s.pos[1], s.pos[2]] });
   if (s.hitIds.indexOf(tg.id) < 0) { s.hitIds.push(tg.id); s.hitAt.push(sim.time); }
+  wearPlate(sim, tg, s.damage * sim.damageBoostMult * sim.playerDamageMult() * tuneOf(sim).damageMul, s.pos, events);
+}
+
+/**
+ * `damage` comes off shield `tg`'s plate (a blocked shot, a blast's share); at 0 it breaks (`plateBreak`) and the shield
+ * is open from every side. True when this broke it.
+ */
+export function wearPlate(sim: Sim, tg: Target, damage: number, pos: Vec3, events: SimEvent[]): boolean {
+  if (tg.plateMax === undefined || !((tg.plate ?? 0) > 0) || !(damage > 0)) return false;
+  tg.plate = Math.max(0, (tg.plate ?? 0) - damage);
+  if (tg.plate > 0) return false;
+  events.push({ t: 'plateBreak', target: tg.id, pos: [pos[0], pos[1], pos[2]] });
+  void sim;
+  return true;
 }
 
 const blockNormal: Vec3 = [0, 0, 0];
@@ -1429,6 +1456,12 @@ export function blockShot(sim: Sim, s: Shot, tg: Target, events: SimEvent[]): Sh
   events.push({ t: 'blocked', target: tg.id, pos: [s.pos[0], s.pos[1], s.pos[2]] });
   const i = s.hitIds.indexOf(tg.id);
   if (i < 0) { s.hitIds.push(tg.id); s.hitAt.push(sim.time); } else s.hitAt[i] = sim.time;
+  // The plate wears down: what the shot would have dealt comes off it, and at 0 it breaks.
+  if (wearPlate(sim, tg, s.damage * sim.damageBoostMult * sim.playerDamageMult() * tuneOf(sim).damageMul, s.pos, events)
+    || (s.flightFlags & FLIGHT_PIERCING) !== 0) {
+    // A broken plate, or a piercing shot (it punches through the plate, spending its hit on it): the shot flies on.
+    return 'keep';
+  }
   let nx = s.pos[0] - tg.pos[0];
   let ny = s.pos[1] - tg.pos[1];
   let nz = s.pos[2] - tg.pos[2];
@@ -1603,7 +1636,7 @@ function spawnSwarm(sim: Sim, t: Target, ai: EnemyAI): number {
   }
   const w = worldOf(sim);
   // The run's room cap (RunTune.summonBudget): a boss room never sends more than its unit cap in all.
-  const n = Math.max(0, Math.min(BOSS_SPAWN_COUNT, MAX_ENEMIES - alive, BOSS_SWARM_CAP - swarm, w.tune.summonBudget));
+  const n = Math.max(0, Math.min(BOSS_SPAWN_COUNT, MAX_ENEMIES - alive, BOSS_SWARM_CAP - swarm, w.tune.summonBudget, w.tune.liveCap - alive - queuedUnits(w)));
   w.tune.summonBudget -= n;
   const r = t.radius + 1;
   const floor = t.pos[1] - (ai.hover ?? ENEMY_STATS.boss.height);
@@ -1681,7 +1714,8 @@ function onDeath(sim: Sim, w: World, t: Target, living: number, events: SimEvent
   const pos = t.pos;
   let added = 0;
   if (kind === 'splitter' || t.affix === 'splitting') {
-    const n = Math.max(0, Math.min(SPLIT_COUNT, MAX_ENEMIES - living));
+    // A full room (RunTune.liveCap, every body counted) gets fewer splitlings: the cap holds.
+    const n = Math.max(0, Math.min(SPLIT_COUNT, MAX_ENEMIES - living, w.tune.liveCap - living - queuedUnits(w)));
     added = n;
     const floor = pos[1] - (t.ai?.hover ?? ENEMY_STATS[kind === 'splitter' ? 'splitter' : kind].height);
     for (let i = 0; i < n; i++) {
@@ -2211,6 +2245,8 @@ export function endFight(sim: Sim): number {
   // Pickups the room placed on its ledges stay there: reaching them is the point.
   for (const d of w.drops) {
     if (d.placed) continue;
+    // A heart left on the floor is not taken at the clear: the clear's own +1 is the room's heal (health never refills by itself).
+    if (d.kind === 'pip') continue;
     n++;
     if (timedPickup(d.kind)) {
       perksOf(sim).banked.push(d.kind);
