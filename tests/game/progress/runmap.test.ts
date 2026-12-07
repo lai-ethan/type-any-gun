@@ -1,12 +1,25 @@
 import { describe, expect, it } from 'vitest';
 import { ACTS, BIOME_BY_ID, STEPS_PER_ACT } from '../../../src/game/progress/acts';
 import {
-  MAX_ATTEMPTS, NODE_TYPES, choicesAfter, generateActMap, isValidPath, nodeById, reachableFrom, validateActMap, type ActMap, type NodeType,
+  MAX_ATTEMPTS, MIN_PATH_FIGHTS, NODE_TYPES, choicesAfter, fewestFights, generateActMap, isValidPath, nodeById, reachableFrom, validateActMap, type ActMap, type NodeType,
 } from '../../../src/game/progress/runmap';
 import { BASE_OBJECTIVES } from '../../../src/game/progress/objectives';
 import { makeRng } from '../../../src/game/progress/rng';
 
 const SEEDS = Array.from({ length: 500 }, (_, i) => i * 2654435761 >>> 0);
+
+describe('no act can be walked without fighting', () => {
+  // The reported "act II's boss straight to act III's boss": seed 5's act III map let a hurt bot walk
+  // cache, cache, cache, workshop, workshop to the boss. Every walk now meets MIN_PATH_FIGHTS combat rooms.
+  it('every walk through every act meets at least MIN_PATH_FIGHTS fights', () => {
+    for (const seed of [...SEEDS.slice(0, 200), 1, 2, 3, 4, 5, 6, 7, 8]) {
+      for (const act of ACTS) {
+        const map = generateActMap(seed, act);
+        expect(fewestFights(map).fights, `seed ${seed} act ${act}`).toBeGreaterThanOrEqual(MIN_PATH_FIGHTS);
+      }
+    }
+  });
+});
 
 function randomWalk(map: ActMap, seed: number): string[] {
   const rng = makeRng(seed);

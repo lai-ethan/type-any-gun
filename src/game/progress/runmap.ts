@@ -12,7 +12,9 @@
 // - no edge joins two Elites within the first three steps (steps 0–2);
 // - step 0 is never an Elite, and in act 1 it is always a Fight (the tutorial
 //   teaches on a plain fight);
-// - Challenge nodes only use objective kinds the player has unlocked.
+// - Challenge nodes only use objective kinds the player has unlocked;
+// - every walk through the act meets at least MIN_PATH_FIGHTS combat rooms (a hurt player could once walk
+//   act III through caches and workshops straight to its boss, as if the act were skipped).
 //
 // Pure: the rng is injected.
 
@@ -84,6 +86,32 @@ export interface MapOptions {
 export const MAX_ATTEMPTS = 200;
 
 const isCombat = (t: NodeType) => t === 'fight' || t === 'elite' || t === 'challenge';
+
+/** Every walk through an act (step 0 to the boss) meets at least this many combat rooms. */
+export const MIN_PATH_FIGHTS = 2;
+
+/**
+ * The fewest combat rooms any walk through the act meets, and one such walk (node ids, step 0 first).
+ */
+export function fewestFights(map: ActMap): { fights: number; path: string[] } {
+  // best[id]: the fewest combat rooms from this node to the boss (itself included), and the walk.
+  const best = new Map<string, { n: number; path: string[] }>();
+  for (let s = map.steps.length - 1; s >= 0; s--) {
+    for (const node of map.steps[s]!) {
+      const own = isCombat(node.type) ? 1 : 0;
+      let tail: { n: number; path: string[] } = { n: 0, path: [] };
+      if (node.next.length > 0) {
+        tail = { n: Infinity, path: [] };
+        for (const id of node.next) { const b = best.get(id); if (b && b.n < tail.n) tail = b; }
+        if (!Number.isFinite(tail.n)) tail = { n: 0, path: [] };
+      }
+      best.set(node.id, { n: own + tail.n, path: [node.id, ...tail.path] });
+    }
+  }
+  let out = { fights: Infinity, path: [] as string[] };
+  for (const n of map.steps[0] ?? []) { const b = best.get(n.id)!; if (b.n < out.fights) out = { fights: b.n, path: b.path }; }
+  return Number.isFinite(out.fights) ? out : { fights: 0, path: [] };
+}
 
 function buildEdges(rng: Rng, steps: MapNode[][]): void {
   for (let s = 0; s < steps.length - 1; s++) {
@@ -163,6 +191,8 @@ export function validateActMap(map: ActMap, opts: MapOptions = {}): string[] {
     if (!types.has('rest')) errs.push(`no Rest reachable from ${n.id}`);
     if (!types.has('workshop')) errs.push(`no Workshop reachable from ${n.id}`);
   }
+  const few = fewestFights(map);
+  if (map.steps.length > 0 && few.fights < MIN_PATH_FIGHTS) errs.push(`a walk meets ${few.fights} fights: ${few.path.join(' → ')}`);
   return errs;
 }
 
@@ -219,6 +249,15 @@ function repair(map: ActMap): void {
       if (cand) { cand.type = need; delete cand.objective; }
     }
   }
+  // A walk with too few fights: its first event, then cache, becomes a fight (rests and workshops stay).
+  for (let k = 0; k < 4; k++) {
+    const few = fewestFights(map);
+    if (few.fights >= MIN_PATH_FIGHTS) break;
+    const nodes = few.path.map((id) => byId.get(id)!);
+    const n = nodes.find((x) => x.type === 'event') ?? nodes.find((x) => x.type === 'cache');
+    if (!n) break;
+    n.type = 'fight';
+  }
 }
 
 /** The map of act `act` for a run seed. Same inputs, same map. */
@@ -242,7 +281,8 @@ function fallbackMap(seed: number, act: ActNumber, biome: Biome): ActMap {
   const rng = makeRng(hashSeed(seed, 'fallback', act));
   const counts = [3, 2, 3, 2, 3];
   const types: NodeType[][] = [
-    act === 1 ? ['fight', 'fight', 'fight'] : ['fight', 'cache', 'fight'], ['workshop', 'fight'], shuffled(rng, ['elite', 'fight', 'cache']), ['rest', 'fight'], shuffled(rng, ['fight', 'rest', 'workshop']),
+    // Step 3 is all combat, so with step 0 (or step 1) every walk meets MIN_PATH_FIGHTS fights.
+    act === 1 ? ['fight', 'fight', 'fight'] : ['fight', 'cache', 'fight'], ['workshop', 'fight'], shuffled(rng, ['elite', 'fight', 'cache']), ['elite', 'fight'], shuffled(rng, ['fight', 'rest', 'workshop']),
   ];
   const steps: MapNode[][] = counts.map((c, s) => Array.from({ length: c }, (_, lane) => ({
     id: `a${act}s${s}n${lane}`, step: s, lane, type: types[s]![lane]!, next: [], seed: hashSeed(seed, act, s, lane),
