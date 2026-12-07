@@ -14,7 +14,7 @@ function node(tag: string): Node {
 (globalThis as { document?: unknown }).document ??= { createElement: node, createTextNode: (t: string) => ({ ...node('#text'), textContent: t }) };
 
 const PANEL = {
-  room: 'LOW' as const, segments: [], sentence: [], unknown: [], later: [], tuning: 0, total: 100, spent: 100,
+  room: 'LOW' as const, segments: [], sentence: [], unknown: [], later: [], notes: [], tuning: 0, total: 100, spent: 100,
   items: [{ words: 'pistol (base)', cost: '+60', share: 0.6, kind: 'damage' as const, became: 'BASE GUN', base: true, said: 'BASE' }],
   diff: [{ label: 'damage', from: '12', to: '15', better: true }], trade: '',
 };
