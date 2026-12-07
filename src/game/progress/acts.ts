@@ -196,8 +196,8 @@ export const ACT_SPECS: Readonly<Record<ActNumber, ActSpec>> = {
     act: 3, name: 'Act III', roster: { chaser: 8, shooter: 6, shield: 14, swarm: 12, sniper: 14, bomber: 12, splitter: 10, healer: 10, charger: 14 },
     // 26 at step 0, 38 by step 4: hard because of who comes, under 64 bodies.
     // 22 at step 0 (act II's last rooms 24), +3.5 a step.
-    threat0: 63, threatPerStep: 9, eliteShare: 0.18, affixChance: 0.5, minibosses: ['charger', 'healer', 'sniper'], waves: 8, budget0: 400, boss: 'foundry-mind', maxSwarm: 2,
-    enemyHpMul: 1.75, enemyFireMul: 1.15, enemySpeedMul: 1, burstPips: 2, burstWindowS: 3.2, attackTokens: 3, approachS: 0.8, approachMul: 0.9, volleyGapS: 0.4, bossRestS: 1.7, bossCalmS: 8,
+    threat0: 63, threatPerStep: 8, eliteShare: 0.18, affixChance: 0.5, minibosses: ['charger', 'healer', 'sniper'], waves: 8, budget0: 400, boss: 'foundry-mind', maxSwarm: 2,
+    enemyHpMul: 1.75, enemyFireMul: 1.0, enemySpeedMul: 1, burstPips: 2, burstWindowS: 3.2, attackTokens: 3, approachS: 0.8, approachMul: 0.9, volleyGapS: 0.4, bossRestS: 1.7, bossCalmS: 8,
   },
 };
 

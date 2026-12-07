@@ -191,7 +191,7 @@ export const SHOOTER_FIRE_S = 1.2;
 export const SHOOTER_TELL_S = 0.45;
 /** Shooters aim this fraction of the way to where the player will be when the orb arrives. */
 export const SHOOTER_LEAD = 0;
-export const ORB_SPEED = 12;
+export const ORB_SPEED = 10.5;
 export const ORB_RADIUS = 0.3;
 export const ORB_LIFE_S = 6;
 /** Hostile orbs in flight at most. */
@@ -297,7 +297,7 @@ export const CONTACT_SLACK = 0.1;
  */
 // A boss's touch is wound up a whole second (its feet ring shows it): a blade at its side has time to swing and step off.
 export const CONTACT_WINDUP_S: Record<SpawnKind, number> = {
-  chaser: 0.5, shooter: 0.4, shield: 0.7, swarm: 0.65, boss: 1, bomber: 0.4, sniper: 0.4, splitter: 0.45, splitling: 0.55, charger: 0.4, healer: 0.4,
+  chaser: 0.7, shooter: 0.4, shield: 0.7, swarm: 0.75, boss: 1, bomber: 0.4, sniper: 0.4, splitter: 0.6, splitling: 0.65, charger: 0.4, healer: 0.4,
 };
 /** After a contact hit an enemy waits this long (enemy seconds) before it may wind up again. */
 export const ATTACK_COOLDOWN_S = 1.2;

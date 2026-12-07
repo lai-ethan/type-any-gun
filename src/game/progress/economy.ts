@@ -76,9 +76,9 @@ export function cacheReward(rng: Rng, act: ActNumber, scrapMul = 1): CacheReward
 /** Base prices (act 1, no discount). Intent in comments. */
 export const BASE_PRICES = {
   /** One pip: cheap enough to be the common buy, dear enough that Rest matters. */
-  heal: 30,
+  heal: 40,
   /** +1 max pip (and fill it): once per visit. */
-  maxPip: 60,
+  maxPip: 80,
   /** Reroll the shelf. */
   reroll: 12,
   /** EXTRA PICK: one more PICK A CHANGE, now (the hook, so priced like a good perk). */
@@ -89,7 +89,7 @@ export const BASE_PRICES = {
   /** RARE PICK: an EXTRA PICK of WILD and FRAME cards (the run-changing ones), once a visit. */
   rarePick: 70,
   /** FULL HEAL: back to full health, once a visit, when two or more are missing (dearer than one heal, cheaper than three). */
-  fullHeal: 70,
+  fullHeal: 100,
   /** A REROLL on any PICK A CHANGE once its free rerolls are spent (× the act's prices; ×1.5 each time on the same screen). */
   pickReroll: 15,
 } as const;
@@ -214,7 +214,7 @@ export function healAfterBoss(h: Health, mods: Pick<ModNumbers, 'healOnBoss'>): 
 }
 
 /** A Rest's third choice: heal AND +1 max health for this much scrap (× the act's prices). */
-export const REST_BOTH_PRICE = 45;
+export const REST_BOTH_PRICE = 60;
 export const restBothPrice = (act: ActNumber, priceMul = 1): number => Math.max(1, Math.round(REST_BOTH_PRICE * (1 + PRICE_PER_ACT * (act - 1)) * priceMul));
 
 export type RestChoice = 'heal' | 'fortify' | 'both';

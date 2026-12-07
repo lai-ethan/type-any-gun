@@ -279,7 +279,7 @@ describe('enemies: shooter and hostile orbs', () => {
     // The first shot 1-2 s in, then one every SHOOTER_FIRE_S.
     expect(fires).toBeGreaterThanOrEqual(1 + Math.floor((6 - 2) / SHOOTER_FIRE_S));
     expect(fires).toBeLessThanOrEqual(1 + Math.ceil((6 - 1) / SHOOTER_FIRE_S));
-    expect(ORB_SPEED).toBe(12);
+    expect(ORB_SPEED).toBe(10.5);
     expect(ORB_RADIUS).toBe(0.3);
     const s2 = sim();
     spawnEnemy(s2, 'shooter', [0, 0, -15], 1);
@@ -289,14 +289,17 @@ describe('enemies: shooter and hostile orbs', () => {
     expect(o.radius).toBe(0.3);
   });
 
-  it('leads a moving player: the orb is aimed ahead of where the player is', () => {
+  it('aims at where the player is, not where they are going: a moving player is missed by moving on', () => {
     const s = sim();
     spawnEnemy(s, 'shooter', [0, 0, -15], 1);
     s.player.vel = [6, 0, 0];
     for (let i = 0; i < 300 && s.orbs.length === 0; i++) { s.player.pos = [0, 0, 0]; s.step(IDLE); }
     const o = s.orbs[0]!;
-    // Moving +x: the orb heads to the right of the player's current spot.
-    expect(o.vel[0]).toBeGreaterThan(0.5);
+    // The orb heads at the player's spot (x = 0), not ahead of it.
+    const tx = 0 - o.pos[0];
+    const tz = 0 - o.pos[2];
+    const cross = Math.abs(o.vel[0] * tz - o.vel[2] * tx) / (Math.hypot(o.vel[0], o.vel[2]) * Math.hypot(tx, tz));
+    expect(cross).toBeLessThan(0.02);
   });
 
   it('a solid blocks hostile orbs', () => {
