@@ -1,5 +1,5 @@
 // One line of risk and reward per map node, for the map buttons ("Elite:
-// tougher fight with a mini-boss · rare+ perk + ~22 scrap"). The numbers come
+// tougher fight with a mini-boss · a wild change + ~22 scrap"). The numbers come
 // from the economy, so a retune keeps the text honest.
 //
 // Pure.
@@ -26,8 +26,8 @@ function clearPay(type: 'fight' | 'elite' | 'challenge', act: ActNumber, scrapMu
 export function nodeRisk(node: Pick<MapNode, 'type' | 'objective'>, act: ActNumber, mods: Mods = NEUTRAL): string {
   const t: NodeType = node.type;
   switch (t) {
-    case 'fight': return `Fight: perk + ~${clearPay('fight', act, mods.scrapMul)} scrap`;
-    case 'elite': return `Elite: mini-boss · rare+ perk + ~${clearPay('elite', act, mods.scrapMul)} scrap`;
+    case 'fight': return `Fight: a change + ~${clearPay('fight', act, mods.scrapMul)} scrap`;
+    case 'elite': return `Elite: mini-boss · a wild change + ~${clearPay('elite', act, mods.scrapMul)} scrap`;
     case 'challenge': {
       const o = node.objective ? OBJECTIVES[node.objective] : null;
       const what = o ? o.brief(o.goal(act)) : 'goal';

@@ -25,10 +25,10 @@ describe('map card face', () => {
     }
   });
   it('reads its numbers from the risk line: scrap, the perk and the waves', () => {
-    const f = nodeFace('elite', 2, 'Elite: mini-boss · rare+ perk + ~22 scrap', 3);
-    expect(f.lines).toEqual(['3 waves', 'rare perk', '~22 scrap']);
+    const f = nodeFace('elite', 2, 'Elite: mini-boss · a wild change + ~22 scrap', 3);
+    expect(f.lines).toEqual(['3 waves', 'wild change', '~22 scrap']);
     expect(f.risk).toBe('high');
-    expect(nodeFace('fight', 2, 'Fight: perk + ~14 scrap', 2).lines).toEqual(['2 waves', 'perk', '~14 scrap']);
+    expect(nodeFace('fight', 2, 'Fight: a change + ~14 scrap', 2).lines).toEqual(['2 waves', 'change', '~14 scrap']);
     expect(nodeFace('challenge', 2, 'Challenge: No damage taken · +9 scrap if won', 1).lines).toEqual(['1 wave', '+9 if won']);
     expect(nodeFace('cache', 2, 'Cache: no fight · 30–45 scrap, maybe a perk', null).lines).toEqual(['30–45 scrap', 'maybe perk']);
     expect(nodeFace('rest', 2, 'Rest: no fight · heal 2 health or +1 max health', null).lines[0]).toBe('+2 health');

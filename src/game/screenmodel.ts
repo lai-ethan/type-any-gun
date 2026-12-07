@@ -5,7 +5,7 @@
 
 import {
   ACT_SPECS, ARENA_MODIFIERS, BIOME_BY_ID, CHALLENGES, CHIPS, EMPTY_DRAFT_SCRAP, NODE_INFO, OBJECTIVES, PERK_BY_ID, START_BONUSES, STEPS_PER_ACT, TIERS, UNLOCK_TRACK,
-  bossFor, bossNext, cannotBuy, rollArenaModifiers, roomSetup, dailyBoard, nextUnlock, nodeRisk, currentPrompt, dailySpec, mapChoices, nextUnlockOf, priceOf, profileOf, twistsUpTo, validateLoadout,
+  bossFor, bossNext, cannotBuy, waveGroups, rollArenaModifiers, roomSetup, dailyBoard, nextUnlock, nodeRisk, currentPrompt, dailySpec, mapChoices, nextUnlockOf, priceOf, profileOf, twistsUpTo, validateLoadout,
   type MapNode, type NodeType, type Rarity, type RevealStep, type DailyBoardView, type RunProgress, type RunReport, type RunSummary, type SaveData, type TutorialContext, type WorkshopBuy,
 } from './progress/index';
 
@@ -120,6 +120,9 @@ export type NodeRiskLevel = 'safe' | 'low' | 'med' | 'high';
 export interface NodeFace { risk: NodeRiskLevel; riskText: string; lines: string[] }
 /** The longest face line: a 569 px wide map still fits it on its card at 10 px. */
 export const NODE_FACE_CHARS = 11;
+/** A room whose threat is under this many times its act's first fight's is low risk; from RISK_HIGH_FROM, high. */
+export const RISK_LOW_BELOW = 1.45;
+export const RISK_HIGH_FROM = 2;
 export const RISK_TEXT: Readonly<Record<NodeRiskLevel, string>> = { safe: 'NO FIGHT', low: 'LOW RISK', med: 'MED RISK', high: 'HIGH RISK' };
 
 /** `s` cut to `max` characters (an ellipsis takes the last), never longer. */
@@ -135,20 +138,21 @@ export function fitLine(s: string, max = NODE_FACE_CHARS): string {
  * which way its modifiers lean. Fights: Elite is high risk, a Fight or Challenge medium (low on the act's first
  * step); a modifier that makes it harder raises it one, rooms whose modifiers only help lower it one.
  */
-export function nodeFace(type: NodeType, step: number, blurb: string, waves: number | null, leans: readonly ('harder' | 'easier' | 'mixed')[] = []): NodeFace {
+export function nodeFace(type: NodeType, step: number, blurb: string, waves: number | null, leans: readonly ('harder' | 'easier' | 'mixed')[] = [], danger?: number): NodeFace {
   const scrap = /(~?\d+(?:[–-]\d+)?) scrap/.exec(blurb)?.[1];
   const lines: string[] = [];
   let risk: NodeRiskLevel = 'safe';
   if (type === 'fight' || type === 'elite' || type === 'challenge') {
     const order: NodeRiskLevel[] = ['low', 'med', 'high'];
-    let r = type === 'elite' ? 2 : step <= 0 ? 0 : 1;
+    // Danger (the room's threat over the act's first fight's): what the room really sends, when known.
+    let r = type === 'elite' ? 2 : danger !== undefined ? (danger < RISK_LOW_BELOW ? 0 : danger < RISK_HIGH_FROM ? 1 : 2) : step <= 0 ? 0 : 1;
     if (leans.includes('harder')) r++;
     else if (leans.length > 0 && leans.every((l) => l === 'easier')) r--;
     risk = order[Math.max(0, Math.min(2, r))]!;
     if (waves !== null && waves > 0) lines.push(`${waves} wave${waves === 1 ? '' : 's'}`);
     if (type === 'challenge') { if (scrap) lines.push(`+${scrap.replace(/^[+~]/, '')} if won`); }
     else {
-      lines.push(/rare/.test(blurb) ? 'rare perk' : 'perk');
+      lines.push(/wild/.test(blurb) ? 'wild change' : 'change');
       if (scrap) lines.push(`${scrap} scrap`);
     }
   } else if (type === 'cache') {
@@ -198,10 +202,15 @@ export function mapView(p: RunProgress): MapView {
     const mods = rolled.map((m) => ARENA_MODIFIERS[m]?.label ?? m);
     // How long the room is, roughly: its waves (the run's own room plan for this node; the fight's WAVE n/N counts the same rows).
     let waves: number | null = null;
+    let danger: number | undefined;
     if (combat) {
-      try { waves = roomSetup({ ...p, phase: 'room', node: n }).plan.rows.length; } catch { waves = null; }
+      try {
+        const plan = roomSetup({ ...p, phase: 'room', node: n }).plan;
+        waves = waveGroups(plan.rows);
+        danger = plan.threat / Math.max(1, ACT_SPECS[p.act].threat0);
+      } catch { waves = null; }
     }
-    const face = nodeFace(n.type, n.step, blurb, waves, rolled.map((m) => ARENA_MODIFIERS[m]?.leans ?? 'mixed'));
+    const face = nodeFace(n.type, n.step, blurb, waves, rolled.map((m) => ARENA_MODIFIERS[m]?.leans ?? 'mixed'), danger);
     return { id: n.id, step: n.step, lane: n.lane, type: n.type, label: info.label, glyph: NODE_GLYPH[n.type], blurb, state, next: [...n.next], mods, face };
   };
   const biome = BIOME_BY_ID.get(p.map.biome);
@@ -266,7 +275,7 @@ export function draftView(p: RunProgress): DraftView | null {
   const met = p.draftFloor !== null && p.draft.offers.some((id) => rank[PERK_BY_ID.get(id)?.rarity ?? 'common'] >= rank[p.draftFloor!]);
   const floor = !met ? '' : p.draftFloor === 'rare' ? ' · 1 rare+' : p.draftFloor === 'epic' ? ' · 1 epic+' : p.draftFloor === 'legendary' ? ' · 1 legendary' : '';
   return {
-    header: `Pick a perk${floor}`, cards: p.draft.offers.map((id) => perkCard(id, p.perks)), rerolls: p.rerolls,
+    header: `Pick a perk · run bonus${floor}`, cards: p.draft.offers.map((id) => perkCard(id, p.perks)), rerolls: p.rerolls,
     skipScrap: Math.round(EMPTY_DRAFT_SCRAP / 2), sub: DRAFT_SUB, where: whereLine(p),
   };
 }

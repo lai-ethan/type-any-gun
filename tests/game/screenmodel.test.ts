@@ -60,7 +60,7 @@ describe('screen models', () => {
     expect(v.cards).toHaveLength(p.draft!.offers.length);
     expect(v.cards[0]!.color).toMatch(/^#/);
     expect(v.skipScrap).toBeGreaterThan(0);
-    expect(v.header).toBe('Pick a perk');
+    expect(v.header).toBe('Pick a perk · run bonus');
   });
 
   it('the workshop lists shelf perks and services with prices and the reason a buy is closed', () => {
