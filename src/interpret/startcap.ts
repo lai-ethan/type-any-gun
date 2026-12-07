@@ -14,7 +14,9 @@ import { normalize, type Recipe } from '../recipe/schema';
 import { describe } from '../recipe/describe';
 import type { InterpretResult } from './index';
 import type { ReadSpan } from './readback';
-import { EFFECT_FLIGHTS, unitOf, unitSaid, unitsOf, wordsOf } from './trace';
+import { EFFECT_FLIGHTS, intrinsicUnit, sigUnits, unitOf, unitSaid, unitsOf, wordsOf } from './trace';
+import { askRe } from './allow';
+import { signatureIn } from './signatures';
 import { EMITTER_EXTRA_NONE, FLIGHT_WEIGHT, powerfulExtras, powerfulUnit, startShotCap, type EmitterExtra } from './powerful';
 
 /** An idea typed at the start and held back: what to read later, and how a row says it ("HOMING", "×5 SHOTS"). */
@@ -212,7 +214,57 @@ function without(r: Recipe, held: readonly HeldIdea[], base: number): Recipe {
  * the same way. Returns `result` itself when it carries at most one powerful idea (and no multi-shot past the cap).
  */
 export async function capStartGun(text: string, result: InterpretResult, reread: (t: string) => Promise<InterpretResult>): Promise<StartCapped> {
-  return accountCounts(text, await capIdeas(text, result, reread));
+  return oneExtra(text, accountCounts(text, await capIdeas(text, result, reread)));
+}
+
+/**
+ * The one choke point (round 12): whatever the readers built, the start gun leaves with at most ONE powerful extra
+ * beyond its weapon's own parts, its thing's one intrinsic effect and a signature's nature. More than one (a word a
+ * row did not claim, a second thing's nature) keeps the first typed and holds the rest LATER, each said on a row.
+ */
+export function oneExtra(text: string, capped: StartCapped): StartCapped {
+  const r = capped.result.recipe;
+  const ws = text.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter(Boolean);
+  const sig = signatureIn(ws) ?? signatureIn(ws.map((w) => w.replace(/s$/, '')));
+  const own = new Set<string>(sig ? [...sigUnits(sig.sig)] : []);
+  const units0 = powerfulUnitsOf(r).filter((u) => !own.has(u));
+  const intrinsic = intrinsicUnit(units0, text);
+  const units = units0.filter((u) => u !== intrinsic);
+  const extras = powerfulExtras(r.emitter).filter((x) => x !== 'hands' || (r.emitter.hands ?? 1) > 1);
+  if (units.length + extras.length <= 1) return capped;
+  const at = (u: string): number => { const re = askRe(u); const m = re ? new RegExp(re.source, 'i').exec(text) : null; return m ? m.index : text.length; };
+  const order = [...units.map((u) => ({ u, at: at(u) }))].sort((a, b) => a.at - b.at);
+  // An extra of the emitter (a second gun, a ring of shots) counts as typed where its words are, else last.
+  const firstExtraAt = extras.length > 0 ? Math.min(...extras.map((x) => { const m = EXTRA_SAID[x]?.re.exec(text); return m ? m.index : text.length + 1; })) : Infinity;
+  const keepUnit = order.length > 0 && order[0]!.at <= firstExtraAt ? order[0]!.u : undefined;
+  const dropUnits = order.map((o) => o.u).filter((u) => u !== keepUnit);
+  const dropExtras = keepUnit !== undefined ? extras : extras.slice(1);
+  const held: HeldIdea[] = [
+    ...dropUnits.map((u) => ({ text: unitWords(text, u), say: unitSaid(u).say, units: [u] })),
+    ...dropExtras.map((x) => ({ text: EXTRA_SAID[x]?.re.exec(text)?.[0] ?? x, say: EXTRA_SAID[x]?.say ?? x.toUpperCase(), units: [], extra: x })),
+  ];
+  const recipe = without(r, held, r.emitter.count);
+  const readback = (capped.result.readback ?? []).map((s) => {
+    const parts = s.became.split(' · ');
+    const kept = parts.filter((p) => !dropUnits.some((u) => unitSaid(u).re.test(p)));
+    return kept.length === parts.length ? s : { ...s, became: kept.length > 0 ? kept.join(' · ') : 'LOOK' };
+  });
+  for (const h of held) {
+    const m = new RegExp(`\\b${h.text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').exec(text);
+    if (!m) continue;
+    const at = readback.findIndex((s) => s.start <= m.index && m.index < s.end);
+    if (at >= 0 && (readback[at]!.became === 'LOOK' || readback[at]!.status === 'filler')) readback[at] = { ...readback[at]!, status: 'merged', became: `LATER · ${h.say}` };
+    else if (at < 0) readback.push({ text: m[0], start: m.index, end: m.index + m[0].length, status: 'merged', became: `LATER · ${h.say}` });
+    else readback[at] = { ...readback[at]!, became: `${readback[at]!.became} · LATER · ${h.say}` };
+  }
+  readback.sort((a, b) => a.start - b.start);
+  return { result: { ...capped.result, recipe: { ...recipe, description: describe(recipe) }, readback }, held: [...capped.held, ...held] };
+}
+
+/** The typed words that ask unit `u`, or its name. */
+function unitWords(text: string, u: string): string {
+  const re = askRe(u);
+  return (re ? new RegExp(re.source, 'i').exec(text)?.[0] : undefined) ?? unitSaid(u).say.toLowerCase();
 }
 
 /** Words that finish a doing word's phrase ("off walls", "into enemies", "around me"). */

@@ -205,7 +205,7 @@ export function intrinsicUnit(units: readonly string[], text: string): string | 
 }
 
 /** The units a signature brings by its own nature (its rules and its flights). */
-function sigUnits(s: Signature): Set<string> {
+export function sigUnits(s: Signature): Set<string> {
   const out = new Set<string>(s.rules().map(unitOf));
   for (const f of s.projectile.flight ?? []) if (f !== 'straight') out.add(`flight:${f}`);
   if (out.has('ricochet')) out.add('flight:bouncing');

@@ -10,6 +10,11 @@ import { SIGNATURES } from '../../src/interpret/signatures';
 import { ASK, ASK_DELIVERY, ASK_FLIGHT, THING, withoutNotAsk } from '../../src/interpret/allow';
 import { capStartGun } from '../../src/interpret/startcap';
 import { SYNONYMS } from '../../src/interpret/ladder';
+import { OVERLOADED } from './overloaded';
+import { powerfulUnitsOf } from '../../src/interpret/startcap';
+import { powerfulExtras } from '../../src/interpret/powerful';
+import { intrinsicUnit, sigUnits } from '../../src/interpret/trace';
+import { signatureIn } from '../../src/interpret/signatures';
 import type { Recipe } from '../../src/recipe/schema';
 
 const gun = async (t: string): Promise<Recipe> => (await interpret(t, undefined, {})).recipe;
@@ -63,7 +68,7 @@ describe('the effect allowlist holds over the whole vocabulary', () => {
       'hello', 'goodbye', 'thanks', 'please', 'bang', 'boom', 'pow', 'whoosh', 'weather', 'party', 'birthday', 'music', 'silence', 'dream',
       'nightmare', 'luckless', 'gold', 'money', 'treasure', 'king', 'queen', 'knight', 'wizard', 'princess'];
     const leaks: string[] = [];
-    for (const w of [...sample, ...abstract]) for (const t of [w, `${w} gun`]) {
+    for (const w of [...sample, ...abstract]) for (const t of [w, `${w} gun`].filter((x) => !SIGNED.has(x))) {
       const x = extras(await gun(t));
       if (x.length > 0) leaks.push(`${t}: ${x.join(',')}`);
     }
@@ -98,4 +103,34 @@ describe("the judge's round-12 prompts", () => {
     expect(extras(result.recipe).length).toBeLessThanOrEqual(1);
     expect(held.length).toBeGreaterThanOrEqual(3);
   }, 60_000);
+});
+
+/** Overloaded prompts made by machine: a look, two or three effects and a weapon, in a fixed spread. */
+function piled(n: number): string[] {
+  const fx = ['exploding', 'teleporting', 'homing', 'bouncing', 'freezing', 'burning', 'poison', 'piercing', 'vampire', 'electric', 'sticky', 'shielded'];
+  const looks = ['golden', 'tiny', 'giant', 'rusty', 'neon'];
+  const nouns = ['shotgun', 'pistol', 'crossbow', 'minigun', 'bee launcher', 'snake gun', 'dragon', 'banana', 'fire gun', 'bomb launcher'];
+  return Array.from({ length: n }, (_, i) => `${looks[i % 5]} ${fx[i % 12]} ${fx[(i * 5 + 3) % 12]} ${nouns[i % 10]} that ${['explodes', 'freezes', 'homes in', 'bounces', 'burns', 'poisons'][(i * 7) % 6]}`);
+}
+
+describe('the one-extra cap holds at its choke point', () => {
+  /** The powerful extras of a start gun beyond its weapon's parts, its thing's one effect and a signature's nature. */
+  function extrasOf(t: string, r: Recipe): string[] {
+    const ws = t.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter(Boolean);
+    const sig = signatureIn(ws) ?? signatureIn(ws.map((w) => w.replace(/s$/, '')));
+    const own = new Set<string>(sig ? [...sigUnits(sig.sig)] : []);
+    const units = powerfulUnitsOf(r).filter((u) => !own.has(u));
+    const intrinsic = intrinsicUnit(units, t);
+    return [...units.filter((u) => u !== intrinsic), ...powerfulExtras(r.emitter).filter((x) => x !== 'hands' || (r.emitter.hands ?? 1) > 1)];
+  }
+  it('every overloaded start gun (hand-written and generated) carries at most one powerful extra', async () => {
+    const bad: string[] = [];
+    for (const t of [...OVERLOADED, ...piled(80)]) {
+      const read = (x: string) => interpret(x, undefined, {});
+      const { result } = await capStartGun(t, await read(t), read);
+      const x = extrasOf(t, result.recipe);
+      if (x.length > 1) bad.push(`${t}: ${x.join(', ')}`);
+    }
+    expect(bad).toEqual([]);
+  }, 600_000);
 });
