@@ -272,6 +272,23 @@ describe('the wide sweep: what was found dropped, each as its own prompt', () =>
     expect(r.emitter.rate).toBeGreaterThanOrEqual(8);
     expect(r.look.name).toMatch(/Cat/);
   });
+  it('companions beside a weapon are companions: not the shot, not an effect, not the weapon\'s shape', async () => {
+    const dragon = await read('pistol with a pet dragon');
+    expect(dragon.look.companion).toBe('dragon');
+    expect(dragon.projectile.thing).toBeUndefined();
+    expect(kinds(dragon)).toEqual(['summonPet']);
+    expect(dragon.look.name).toBe('Pet Dragon Pistol');
+    const drone = await read('pistol with a drone');
+    expect(drone.look.companion).toBe('drone');
+    expect(kinds(drone)).toContain('summonDrone');
+    expect(drone.projectile.flight).not.toContain('homing');
+    const dog = await read('katana with a pet dog');
+    expect(dog.look.companion).toBe('dog');
+    expect(dog.emitter.kind).toBe('melee');
+    expect(dog.look.name).toBe('Pet Dog Katana');
+    // A homing typed with it stays.
+    expect((await read('homing pistol with a drone')).projectile.flight).toContain('homing');
+  });
   it('"turret that deploys when I reload" keeps the typed moment', async () => {
     const r = await read('turret that deploys when I reload');
     expect(r.rules.map((x) => `${x.trigger}:${x.effect.kind}`)).toEqual(['onReload:summonTurret']);

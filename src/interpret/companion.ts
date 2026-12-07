@@ -98,6 +98,19 @@ export function petBeside(text: string): string | undefined {
   return creatureNoun(singular(m[1]!)) ? singular(m[1]!) : undefined;
 }
 
+/**
+ * "pistol with a drone", "shotgun with a turret": the machine named beside a weapon fights for the player
+ * (a summon rule); the gun stays the weapon's. Undefined when no machine follows "with" or the machine is shot.
+ */
+export function machineBeside(text: string): { kind: CompanionRead['kind']; creature: string } | undefined {
+  const t = text.toLowerCase();
+  const m = /\b(?:with|plus|and)\s+(?:an?\s+|my\s+|some\s+|its\s+own\s+|a\s+little\s+)?(?:[a-z]+\s+)?(drones?|turrets?|sentry|sentries)\b/.exec(t);
+  if (!m || SHOOTS.test(t.slice(0, m.index))) return undefined;
+  // "with drone ammo", "with a turret mode": the word describes the gun, not a machine beside it.
+  if (/^\s*(?:ammo|rounds?|bullets?|shots?|mode|gun|launcher)\b/.test(t.slice(m.index + m[0].length))) return undefined;
+  return MACHINES[m[1]!];
+}
+
 const title = (s: string) => s.split(/[ -]/).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
 
 /**

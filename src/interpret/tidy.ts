@@ -12,7 +12,7 @@ import { LIMITS, normalize, type Recipe, type Rule } from '../recipe/schema';
 import { GLYPHS, fx } from './lexicon';
 import { signatureIn } from './signatures';
 import { CONDITIONS, withoutRename, type MatchDetail } from './matcher';
-import { companionGun, companionIn, petBeside } from './companion';
+import { companionGun, companionIn, machineBeside, petBeside } from './companion';
 import { describe } from '../recipe/describe';
 import { oneThingEffect } from './oneeffect';
 
@@ -211,16 +211,36 @@ export async function tidyNew(text: string, d: MatchDetail, read: Read): Promise
       recipe.description = describe(recipe);
       return { ...d, recipe, defaultName: recipe.look.name, readParts: true, kindWord: true, themed: undefined };
     }
-    // "assault rifle with a pet cat": the weapon fires as usual and the cat fights beside it (not a cat shot).
-    const pet = d.archetypeFound && d.recipe.rules.some((x) => x.effect.kind === 'summonPet') ? petBeside(plainText) : undefined;
-    if (pet) {
+    // "assault rifle with a pet cat", "katana with a pet dragon": the weapon fires (or swings) as usual and the
+    // creature fights beside it. The creature is not the shot, and its own traits (a dragon's burn) are not the gun's.
+    const pet = d.recipe.rules.some((x) => x.effect.kind === 'summonPet') ? petBeside(plainText) : undefined;
+    const before = /^(.+?)\s+(?:with|plus|and)\b/.exec(plainText.toLowerCase())?.[1]?.replace(/^(?:an?|the|my)\s+/, '').trim() ?? '';
+    const cap = (w: string) => w.split(' ').map((x) => x.charAt(0).toUpperCase() + x.slice(1)).join(' ');
+    const base = (d.heard?.archetype ?? []).join(' ') || (/^[a-z]+(?: [a-z]+)?$/.test(before) ? before : '');
+    if (pet && base) {
       const p = d.recipe.projectile;
-      const shotIsPet = p.shape === 'glyph' && p.glyph === (GLYPHS[pet.split(' ').at(-1)!] ?? p.glyph);
-      const arch = (d.heard?.archetype ?? []).join(' ');
-      const cap = (w: string) => w.split(' ').map((x) => x.charAt(0).toUpperCase() + x.slice(1)).join(' ');
+      const last = pet.split(' ').at(-1)!;
+      const shotIsPet = (p.shape === 'glyph' && p.glyph === (GLYPHS[last] ?? p.glyph)) || p.thing === last || p.thing === pet;
+      const t0 = plainText.toLowerCase();
+      const flight = p.flight.filter((f) => f !== 'homing' || /\b(?:hom|seek|track|corner)/.test(t0));
       let recipe = normalize({ ...d.recipe,
-        projectile: shotIsPet ? { ...p, shape: 'sphere', glyph: '' } : p,
-        look: { ...d.recipe.look, companion: pet, ...(plainText === t && arch ? { name: `Pet ${cap(pet)} ${cap(arch)}` } : {}) } });
+        rules: shotIsPet ? d.recipe.rules.filter((x) => x.of !== 'thing') : d.recipe.rules,
+        projectile: shotIsPet ? { ...p, shape: p.shape === 'glyph' ? 'sphere' : p.shape, glyph: '', thing: undefined, model: undefined, flight: flight.length > 0 ? flight : ['straight'] } : p,
+        look: { ...d.recipe.look, companion: pet, ...(plainText === t ? { name: `Pet ${cap(pet)} ${cap(base)}` } : {}) } });
+      recipe.description = describe(recipe);
+      d = { ...d, recipe, defaultName: recipe.look.name };
+    }
+    // "pistol with a drone": the drone fights beside the gun (not a homing shot).
+    const machine = !pet && base ? machineBeside(plainText) : undefined;
+    if (machine) {
+      const t0 = plainText.toLowerCase();
+      const flight = d.recipe.projectile.flight.filter((f) => f !== 'homing' || /\b(?:hom|seek|track|corner)/.test(t0));
+      const has = d.recipe.rules.some((x) => x.effect.kind === machine.kind);
+      const rules = has ? d.recipe.rules : [fx(machine.kind, 'onRoomStart', { power: 0.6, durationS: 10 }), ...d.recipe.rules].slice(0, LIMITS.maxRules);
+      const named = plainText === t && !has ? { name: `${cap(machine.creature)} ${cap(base)}` } : {};
+      let recipe = normalize({ ...d.recipe, rules,
+        projectile: { ...d.recipe.projectile, flight: flight.length > 0 ? flight : ['straight'] },
+        look: { ...d.recipe.look, companion: machine.creature, ...named } });
       recipe.description = describe(recipe);
       d = { ...d, recipe, defaultName: recipe.look.name };
     }

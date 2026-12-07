@@ -334,6 +334,8 @@ export async function mergeConcept(text: string, opts: MatchOptions, plain: Matc
  */
 function spokenFor(text: string, plain: MatchDetail): MatchDetail | undefined {
   const t = withoutRename(text).toLowerCase();
+  // A companion the tidy pass already placed beside a weapon keeps its weapon's name.
+  if (plain.recipe.look.companion && plain.recipe.look.hold !== 'whistle') return undefined;
   const pet = plain.recipe.rules.some((x) => x.effect.kind === 'summonPet') ? /\bpet\s+([a-z]+)/.exec(t) : null;
   const drop = plain.recipe.rules.some((x) => x.effect.kind === 'dropPickup') ? /\bdrops?\s+(?:a\s+|some\s+|extra\s+)?([a-z]+)/.exec(t) : null;
   const m = pet ?? drop;
