@@ -763,7 +763,39 @@ let editLayer: Promise<typeof import('./edits')> | undefined;
  * matchRecipe plus what was understood: whether a weapon noun was found and the word coverage. Never throws.
  * The concept engine (concepts/) reads what the words MEAN as well; explicit mechanic words still win (concept.ts).
  */
+/** Maker and model names a player may type: the gun built is named generically ("glock but gold" → "Gold Pistol"). */
+const BRANDS: readonly [RegExp, string][] = [
+  [/\b(?:glock|beretta|luger|walther|deagle|desert\s+eagle|sig\s+sauer|sig)\b/gi, 'Pistol'],
+  [/\bcolt\b/gi, 'Revolver'],
+  [/\b(?:uzi|mp5|mp-5|mac-?10|p90|thompson)\b/gi, 'SMG'],
+  [/\b(?:ak-?47|ak|m16|m-16|m4|ar-?15|famas|winchester)\b/gi, 'Rifle'],
+  [/\b(?:barrett|dragunov)\b/gi, 'Sniper'],
+  [/\b(?:remington|mossberg|spas(?:-?12)?|benelli)\b/gi, 'Shotgun'],
+];
+
+/** `name` with maker names said as the kind of gun, a doubled word said once ("Colt Revolver" → "Revolver"). */
+export function genericName(name: string, known = true): string {
+  let n = name;
+  // A maker name the reader did not read as a kind of gun says nothing of its own: it goes.
+  for (const [re, kind] of BRANDS) n = n.replace(re, known ? kind : '');
+  if (n === name) return name;
+  n = n.trim() === '' ? 'Gun' : n;
+  const ws = n.split(/\s+/).filter((w, i, all) => i === 0 || w.toLowerCase() !== all[i - 1]!.toLowerCase());
+  // "Pistol Blaster", "SMG Gun": the kind is the noun.
+  while (ws.length > 1 && /^(?:gun|blaster|launcher|shooter)$/i.test(ws.at(-1)!) && /^(?:pistol|revolver|smg|rifle|sniper|shotgun)$/i.test(ws.at(-2)!)) ws.pop();
+  return ws.join(' ');
+}
+
 export async function matchDetailed(text0: string, opts: MatchOptions = {}): Promise<MatchDetail> {
+  const out = await matchNamed(text0, opts);
+  const known = out.recipe.cls !== undefined;
+  const name = genericName(out.recipe.look.name, known);
+  if (name === out.recipe.look.name) return out;
+  const recipe = { ...out.recipe, look: { ...out.recipe.look, name } };
+  return { ...out, recipe, ...(out.defaultName ? { defaultName: genericName(out.defaultName, known) } : {}) };
+}
+
+async function matchNamed(text0: string, opts: MatchOptions = {}): Promise<MatchDetail> {
   const swap = typeof text0 === 'string' && opts.previous ? await swapTo(text0, opts) : undefined;
   if (swap) return swap;
   const d = await realChange(await matchTraced(text0, opts), opts);
