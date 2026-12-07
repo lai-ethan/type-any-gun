@@ -489,14 +489,15 @@ export class Screens {
     const heal = this.button(v.healWhy ?? `+${v.heal} health`, h.heal, { key: '1', disabled: v.healWhy, cls: v.primary === 'heal' ? 'go' : '' });
     row.appendChild(heal);
     row.appendChild(this.button('+1 max health', h.fortify, { key: '2', cls: v.primary === 'fortify' ? 'go' : '' }));
-    if (h.both && v.healWhy === null) {
-      const both = this.button(`Both · ${v.bothPrice} scrap`, h.both, { key: '3', disabled: v.bothWhy });
-      both.appendChild(el('span', 'scr-why', ` (+${v.heal} health and +1 max${v.bothWhy ? ` · ${v.bothWhy.toLowerCase()}` : ''})`));
-      row.appendChild(both);
+    const both = !!h.both && v.healWhy === null;
+    if (both) {
+      const b = this.button(`Both · ${v.bothPrice} scrap`, h.both!, { key: '3', disabled: v.bothWhy });
+      b.appendChild(el('span', 'scr-why', ` (+${v.heal} health and +1 max${v.bothWhy ? ` · ${v.bothWhy.toLowerCase()}` : ''})`));
+      row.appendChild(b);
     }
     panel.appendChild(row);
     this.keys.Enter = v.primary === 'heal' ? this.keys['1']! : this.keys['2']!;
-    this.footer(panel, h.both ? '1, 2 or 3' : '1 or 2', null, null);
+    this.footer(panel, both ? '1, 2 or 3' : '1 or 2', null, null);
   }
 
   /** The cache: the crate opens, its scrap counts up, then the perk inside shows (screenmodel.cacheReveal); the button goes on to the pick. */
