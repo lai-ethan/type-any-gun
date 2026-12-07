@@ -41,7 +41,7 @@ describe('chips', () => {
     expect(eq).toEqual(['sprinter', 'spare-cell']);
     const r = toggleChip(eq, 'feather', ALL, 3);
     expect(r.equipped).toEqual(eq);
-    expect(r.error).toMatch(/slots/);
+    expect(r.error).toBe('CHIPS · 3 SLOTS · PICK FEWER');
     expect(toggleChip(eq, 'sprinter', ALL, 3).equipped).toEqual(['spare-cell']);
   });
 

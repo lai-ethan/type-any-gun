@@ -28,9 +28,12 @@ export function depthText(depth: number): string {
 export function whereLine(p: Pick<RunProgress, 'act' | 'phase' | 'node' | 'path'>): string {
   const act = `Act ${ROMAN[p.act] ?? p.act} of 3`;
   if (p.phase === 'boss') return `${act} · boss`;
+  // A stop between rooms says what it is; one off the map (the workshop after a boss) is not a room.
+  const stop = p.phase === 'workshop' || p.phase === 'rest' || p.phase === 'event' || p.phase === 'cache' ? ` · ${p.phase}` : '';
+  if (stop && !p.node) return `${act}${stop}`;
   const step = p.node ? p.node.step : Math.min(STEPS_PER_ACT, p.path.length);
   if (step >= STEPS_PER_ACT) return `${act} · boss next`;
-  return `${act} · room ${step + 1} of ${STEPS_PER_ACT}`;
+  return `${act} · room ${step + 1} of ${STEPS_PER_ACT}${stop}`;
 }
 
 // ------------------------------------------------------------------ the words the game uses
@@ -437,7 +440,7 @@ export function statsLines(save: SaveData): [string, string][] {
   return [
     ['Runs', `${s.runs}`], ['Wins', `${s.wins}`], ['Kills', `${s.kills}`], ['Elites', `${s.elites}`],
     ['Best score', `${s.bestScore}`], ['Best combo', `${s.bestCombo}`], ['Furthest', depthText(s.bestDepth)],
-    ['Guns typed', `${s.gunsTyped}`], ['Changes typed', `${s.changesTyped}`], ['Scrap earned', `${s.scrapEarned}`],
+    ['Guns typed', `${s.gunsTyped}`], ['Changes picked', `${s.changesTyped}`], ['Scrap earned', `${s.scrapEarned}`],
     ['Objectives won', `${s.objectivesWon}`], ['Time fighting', `${m} min`],
     // The records board (records.ts): the fastest win and wins per gun family.
     ['Fastest win', save.records?.fastestWinS != null ? clockText(save.records.fastestWinS) : '—'],

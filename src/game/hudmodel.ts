@@ -302,11 +302,19 @@ export function modelStatusLine(m: ModelState, gunIn: boolean): string {
 /** Names the buff row uses where the sim's differs ("infiniteAmmo" → "infinite ammo"). */
 const BUFF_LABELS: Record<string, string> = {
   infiniteAmmo: 'infinite ammo', lowGrav: 'low gravity', gravityWorld: 'low gravity', freezeTime: 'time stop', invis: 'invisible',
+  damage: 'damage up', rapid: 'rapid fire',
 };
+/**
+ * A damage or rate boost this short shows no seconds: a gun's own on-hit boost refreshes every hit (a "damage 2s / 1s"
+ * flicker said nothing). A pickup's boost (8 s and more) still counts down.
+ */
+export const BUFF_SECONDS_FROM = 3;
+const BOOSTS = new Set(['damage', 'rapid']);
 
-/** One muted row of running buffs: "magnet 13s · speed 4s", longest first, seconds rounded up. */
+/** One muted row of running buffs: "magnet 13s · speed 4s · damage up", longest first, seconds rounded up (none when short). */
 export function buffLine(buffs: readonly { name: string; s: number }[]): string {
-  return [...buffs].sort((a, b) => b.s - a.s).map((b) => `${BUFF_LABELS[b.name] ?? b.name} ${Math.ceil(b.s - 1e-6)}s`).join(' · ');
+  return [...buffs].sort((a, b) => b.s - a.s)
+    .map((b) => `${BUFF_LABELS[b.name] ?? b.name}${!BOOSTS.has(b.name) || b.s > BUFF_SECONDS_FROM + 1e-6 ? ` ${Math.ceil(b.s - 1e-6)}s` : ''}`).join(' · ');
 }
 
 // ---------------------------------------------------------------- aiming down sights

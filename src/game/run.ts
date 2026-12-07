@@ -966,7 +966,7 @@ export class Run {
     const frame = PICK_BY_ID.get(card.id)?.frame;
     if (frame && !card.perk) this.graft = frame;
     this.state.prompts.push(card.title);
-    this.tally({ t: 'prompt', text: card.title, act: this.progress.act, first: false });
+    this.tally({ t: 'prompt', text: card.title, act: this.progress.act, first: false, ...(frame && !card.perk ? { frame: true } : {}) });
     this.refreshMods();
     if (!card.perk) {
       this.deps.on?.onGun?.(this.sim.recipe);

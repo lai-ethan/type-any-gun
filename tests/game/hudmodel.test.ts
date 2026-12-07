@@ -155,6 +155,8 @@ describe('model status and buff timers', () => {
   it('the buff row lists what runs, longest first, in whole seconds; empty when nothing runs', () => {
     expect(buffLine([])).toBe('');
     expect(buffLine([{ name: 'speed', s: 3.2 }, { name: 'magnet', s: 12.01 }])).toBe('magnet 13s · speed 4s');
+    // A gun's own on-hit boost (3 s, refreshed every hit) is named, not counted down.
+    expect(buffLine([{ name: 'damage', s: 2.4 }, { name: 'magnet', s: 9 }])).toBe('magnet 9s · damage up');
     expect(buffLine([{ name: 'infiniteAmmo', s: 0.4 }])).toBe('infinite ammo 1s');
   });
 });

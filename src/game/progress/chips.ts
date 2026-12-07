@@ -88,7 +88,7 @@ export function validateLoadout(
     used += c.cost;
   }
   const limit = slots + (canOverclock ? OVERCLOCK_SLOTS : 0);
-  if (used > limit) errors.push(`needs ${used} slots, ${slots} available${canOverclock ? ` (+${OVERCLOCK_SLOTS} overclocked)` : ''}`);
+  if (used > limit) errors.push(`CHIPS · ${slots}${canOverclock ? `+${OVERCLOCK_SLOTS}` : ''} SLOTS · PICK FEWER`);
   return { ok: errors.length === 0, used, slots, overclocked: errors.length === 0 && used > slots, errors };
 }
 

@@ -137,7 +137,9 @@ describe('challenges', () => {
     expect(t('clutch', [bossAct1])).toBe(true);
     expect(t('frugal', [{ t: 'scrap', delta: -10, held: 0 }, bossAct1])).toBe(false);
     expect(t('one-prompt', [{ t: 'prompt', text: 'a', act: 1, first: true }, { t: 'prompt', text: ' ', act: 1 }, bossAct1])).toBe(true);
-    expect(t('one-prompt', [{ t: 'prompt', text: 'a', act: 1, first: true }, { t: 'prompt', text: 'b', act: 1 }, bossAct1])).toBe(false);
+    // A plain pick keeps it; a FRAME card (a new frame grafted on) in act I loses it.
+    expect(t('one-prompt', [{ t: 'prompt', text: 'a', act: 1, first: true }, { t: 'prompt', text: 'b', act: 1 }, bossAct1])).toBe(true);
+    expect(t('one-prompt', [{ t: 'prompt', text: 'a', act: 1, first: true }, { t: 'prompt', text: 'MINIGUN FRAME', act: 1, frame: true }, bossAct1])).toBe(false);
     expect(t('combo-50', [{ t: 'combo', n: 50 }])).toBe(true);
     expect(t('blitz', [{ t: 'roomClear', seconds: 19 }])).toBe(true);
     expect(t('legend', [{ t: 'perk', id: [...PERK_BY_ID.values()].find((p) => p.rarity === 'legendary')!.id }])).toBe(true);

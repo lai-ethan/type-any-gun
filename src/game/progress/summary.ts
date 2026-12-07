@@ -48,8 +48,10 @@ export interface RunSummary {
   chipSlotsUsed: number;
   /** The first gun prompt, then every non-blank change. */
   prompts: string[];
-  /** Non-blank changes typed, per act. */
+  /** Changes picked (PICK A CHANGE cards taken), per act. */
   changesByAct: [number, number, number];
+  /** FRAME cards (a new frame grafted on) taken, per act. */
+  framesByAct: [number, number, number];
   objectivesWon: number;
   objectivesTried: number;
   /** Fastest combat room clear, seconds (Infinity when none). */
@@ -68,7 +70,7 @@ export type TallyEvent =
   | { t: 'combo'; n: number }
   | { t: 'scrap'; delta: number; held: number }
   | { t: 'perk'; id: string }
-  | { t: 'prompt'; text: string; act: ActNumber; first?: boolean }
+  | { t: 'prompt'; text: string; act: ActNumber; first?: boolean; frame?: boolean }
   | { t: 'objective'; won: boolean }
   | { t: 'end'; won: boolean; score: number; fightS: number };
 
@@ -79,7 +81,7 @@ export function emptySummary(seed: number, tier = 0, daily: string | null = null
     kills: 0, killsByKind: {}, elites: 0, minibosses: 0, critKills: 0,
     dashesByAct: [0, 0, 0], pipsLostByAct: [0, 0, 0], bestCombo: 0, score: 0,
     scrapEarned: 0, scrapSpent: 0, maxScrapHeld: 0, perks: {}, chips: [...chips], chipSlotsUsed,
-    prompts: [], changesByAct: [0, 0, 0], objectivesWon: 0, objectivesTried: 0, fastestClearS: Infinity, fightS: 0,
+    prompts: [], changesByAct: [0, 0, 0], framesByAct: [0, 0, 0], objectivesWon: 0, objectivesTried: 0, fastestClearS: Infinity, fightS: 0,
   };
 }
 
@@ -123,7 +125,8 @@ export function tally(s: RunSummary, e: TallyEvent): RunSummary {
     case 'prompt': {
       const text = e.text.trim();
       if (!text) return s;
-      return { ...s, prompts: [...s.prompts, text], changesByAct: e.first ? s.changesByAct : bump(s.changesByAct, e.act) };
+      return { ...s, prompts: [...s.prompts, text], changesByAct: e.first ? s.changesByAct : bump(s.changesByAct, e.act),
+        framesByAct: e.frame && !e.first ? bump(s.framesByAct ?? [0, 0, 0], e.act) : s.framesByAct ?? [0, 0, 0] };
     }
     case 'objective': return { ...s, objectivesTried: s.objectivesTried + 1, objectivesWon: s.objectivesWon + (e.won ? 1 : 0) };
     case 'end': return { ...s, won: e.won, score: Math.max(0, e.score), fightS: Math.max(0, e.fightS) };
