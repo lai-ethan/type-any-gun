@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { EFFECT_KINDS, STARTER, normalize, type EffectKind, type Recipe, type Trigger } from '../../src/recipe/schema';
-import { Sim, type SimConfig } from '../../src/sim/sim';
+import { DT, Sim, type SimConfig } from '../../src/sim/sim';
 import { MAX_CHAIN_EFFECTS, fireTrigger } from '../../src/sim/effects';
-import { MAX_ZONES } from '../../src/sim/effect-handlers';
+import { LEECH_COOLDOWN_S, MAX_ZONES } from '../../src/sim/effect-handlers';
 import { hitPlayer } from '../../src/sim/enemies';
 import type { FireInput, SimEvent, TriggerCtx, Vec3 } from '../../src/sim/types';
 
@@ -398,7 +398,7 @@ describe('effects: one test per kind', () => {
     expect(s.shots).toHaveLength(0);
   });
 
-  it('leech heals +1 pip per 500/p damage dealt, never above 5', () => {
+  it('leech heals +1 pip per 500/p damage dealt, at most one every LEECH_COOLDOWN_S, never above 5', () => {
     const r = recipe([{ trigger: 'onHit', kind: 'leech', power: 1 }], { damage: 100 });
     const s = sim(r);
     s.player.pips = 3;
@@ -410,7 +410,13 @@ describe('effects: one test per kind', () => {
     run(s, IDLE, 15);
     s.step(PRESS);
     run(s, IDLE, 30);
+    // A second pip's worth inside the cooldown waits (the credit holds at one pip) and heals once it is over.
+    expect(s.player.pips).toBe(4);
+    run(s, IDLE, Math.ceil(LEECH_COOLDOWN_S / DT));
+    s.step(PRESS);
+    run(s, IDLE, 30);
     expect(s.player.pips).toBe(5);
+    run(s, IDLE, Math.ceil(LEECH_COOLDOWN_S / DT));
     run(s, IDLE, 15);
     s.step(PRESS);
     run(s, IDLE, 30);

@@ -24,10 +24,10 @@ describe('act II ramp (plans)', () => {
     for (let s = 0; s <= STEPS_PER_ACT; s++) {
       expect(liveCapAt(2, s)).toBeLessThanOrEqual(12);
       expect(liveCapAt(3, s)).toBeLessThanOrEqual(14);
-      // Rooms are longer now (more waves, the judge's round: a run was 5-6 minutes): a room sends about four times
-      // what it keeps alive, never more than MAX_ROOM_UNITS.
-      expect(roomUnitsAt(2, s)).toBeLessThanOrEqual(Math.min(MAX_ROOM_UNITS, 4 * liveCapAt(2, s)));
-      expect(roomUnitsAt(3, s)).toBeLessThanOrEqual(Math.min(MAX_ROOM_UNITS, 4.5 * liveCapAt(3, s)));
+      // Fewer, denser waves (the judge's pacing round: act II rooms were 40-60 s of waves): a room sends at most two and
+      // a half times what it keeps alive in act II, three times in act III (it was four and four and a half).
+      expect(roomUnitsAt(2, s)).toBeLessThanOrEqual(Math.min(MAX_ROOM_UNITS, 2.5 * liveCapAt(2, s)));
+      expect(roomUnitsAt(3, s)).toBeLessThanOrEqual(Math.min(MAX_ROOM_UNITS, 3 * liveCapAt(3, s)));
     }
     expect(liveCapAt(2, 0)).toBeLessThan(liveCapAt(2, 4));
     for (const act of [2, 3] as const) for (let s = 0; s < STEPS_PER_ACT; s++) for (const node of ['fight', 'elite', 'challenge'] as const) {

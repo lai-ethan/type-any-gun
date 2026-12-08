@@ -33,7 +33,7 @@ import { BAYONET_MULT } from '../sim/melee';
 import { CRIT_MULT } from '../sim/enemies';
 import { CHOKE_DPS } from '../sim/matter';
 import { ORB_COUNT } from '../sim/companions';
-import { spreadHits } from '../balance/budget';
+import { pullRate, spreadHits } from '../balance/budget';
 import { CRIT_BONUS_SHARE } from '../sim/sim';
 import { AKIMBO_RATE } from '../recipe/schema';
 import { hashSeed, makeRng, pickWeighted } from './progress/rng';
@@ -417,7 +417,8 @@ export const PICK_POOL: readonly PickOption[] = [
     fits: (r) => flies(r) && !r.emitter.bayonet }),
   wild('ramp', 'RAMP UP', 'Hits build up damage the longer you keep firing', 'KEEP FIRING · DAMAGE BUILDS TO ×2', { gun: withRules(rule('onHit', 'rampDamage', { power: 0.4 })),
     fits: (r) => room(r) && !hasEffect(r, 'rampDamage') }),
-  wild('kill-heal', 'KILLS HEAL', 'Kills now and then mend you', 'EVERY 8TH KILL MENDS 1 HEALTH', { gun: withRules(rule('onKill', 'heal', { power: 0.25 }, { n: 8 })), minAct: 2,
+  // Every 12th kill (it was every 8th: in act II's denser rooms that mended three health a room, so one card decided runs).
+  wild('kill-heal', 'KILLS HEAL', 'Kills now and then mend you', 'EVERY 12TH KILL MENDS 1 HEALTH', { gun: withRules(rule('onKill', 'heal', { power: 0.25 }, { n: 12 })), minAct: 2,
     fits: (r) => room(r) && !hasTrigger(r, 'onKill', 'heal') }),
   wild('jump-slam', 'LANDING SLAM', 'Landing from a jump shakes enemies near you', (c) => `LANDING HITS ENEMIES ${num(newRule(c, 'slam')?.effect.radius ?? 3)} M AROUND`, { gun: withRules(rule('onLand', 'slam', { power: 0.5, radius: 3 })),
     fits: (r) => room(r) && !hasTrigger(r, 'onLand') }),
@@ -473,6 +474,8 @@ export interface OfferContext {
   draws: number;
   /** The gun as typed (before calibration). */
   gun: Recipe;
+  /** The gun as armed for this room (how it plays, for suitsGun); the typed gun when absent. */
+  armed?: Recipe;
   /** The run's perks (a perk card is offered while a stack is left). */
   perks: Readonly<Record<string, number>>;
   /** Ideas held back at the start, oldest first. */
@@ -540,12 +543,56 @@ export function historyBlock(id: string, history: readonly PickScreen[]): string
 /** A card candidate: a pool option, or a held-back idea. */
 export type PickCandidate = { cat: Exclude<PickCategory, 'held'>; option: PickOption } | { cat: 'held'; held: HeldIdea; index: number };
 
-/** Category weights per act (held is not drawn: it is always offered while ideas remain). */
+/**
+ * Category weights per act (held is not drawn: it is always offered while ideas remain). Small stat bumps (MORE) thin
+ * out as the run goes on (the judge's round: a run's picks felt like card luck, not a build): by act III a screen is
+ * mostly new effects, flights, frames and rules.
+ */
 export const CATEGORY_WEIGHTS: Readonly<Record<number, Readonly<Record<Exclude<PickCategory, 'held'>, number>>>> = {
   1: { more: 22, effect: 24, flight: 16, shape: 19, wild: 19 },
-  2: { more: 18, effect: 20, flight: 18, shape: 20, wild: 24 },
-  3: { more: 16, effect: 18, flight: 16, shape: 22, wild: 28 },
+  2: { more: 12, effect: 22, flight: 19, shape: 20, wild: 24 },
+  3: { more: 7, effect: 21, flight: 18, shape: 23, wild: 28 },
 };
+
+/**
+ * Build-defining categories: a card that gives the gun a new effect, a new way to fly or a new frame (an idea the
+ * player typed and the start held back is one too). Every screen shows at least one (offerPlan, run.ts planCards).
+ */
+export const BUILD_CATS: readonly PickCategory[] = ['held', 'effect', 'flight', 'shape'];
+export const buildsGun = (cat: PickCategory): boolean => BUILD_CATS.includes(cat);
+
+/** How a gun plays, for which cards suit it (suitsGun). */
+export type GunProfile = 'fast' | 'slow' | 'spread' | 'melee' | 'beam' | 'mid';
+export function gunProfile(r: Recipe): GunProfile {
+  if (r.emitter.kind === 'melee') return 'melee';
+  if (r.emitter.kind === 'beam' || r.emitter.kind === 'stream') return 'beam';
+  if (r.emitter.count >= 3) return 'spread';
+  const pulls = pullRate(r.emitter);
+  if (pulls >= 4) return 'fast';
+  if (pulls < 1.5) return 'slow';
+  return 'mid';
+}
+/** The cards that play to each kind of gun's strengths (many light hits carry statuses; a few heavy ones want more punch). */
+export const SUITS: Readonly<Record<GunProfile, readonly string[]>> = {
+  fast: ['burn', 'poison', 'shock', 'chain', 'mark', 'slow', 'freeze', 'ricochet', 'pierce', 'static', 'ramp', 'mag', 'reload', 'lifesteal', 'miss-ammo', 'streak-rate', 'barrel'],
+  slow: ['damage', 'explode', 'pierce', 'crit', 'rate', 'reload', 'big', 'pop', 'corpse', 'sticky', 'cluster', 'split', 'last-round', 'executioner', 'scope', 'aim-boost', 'kills-explode'],
+  spread: ['barrel', 'spread', 'push', 'burn', 'shock', 'bounce', 'corpse', 'knockdown', 'kills-explode', 'mag', 'reload', 'damage', 'pierce'],
+  melee: ['damage', 'rate', 'burn', 'freeze', 'lifesteal', 'knockdown', 'push', 'blink', 'thorns', 'slipstream', 'kills-explode', 'wildfire', 'shock'],
+  beam: ['burn', 'freeze', 'shock', 'chain', 'mark', 'slow', 'ramp', 'damage', 'lifesteal', 'poison'],
+  mid: ['damage', 'rate', 'crit', 'pierce', 'barrel', 'burn', 'shock', 'explode', 'ricochet', 'mark', 'bounce', 'reload', 'split', 'executioner'],
+};
+/** Cards that build on an effect the gun already has (a burning gun meets WILDFIRE, a blast meets KILLS BURST). */
+export const COMBOS: Readonly<Partial<Record<EffectKind, readonly string[]>>> = {
+  burn: ['wildfire', 'fire-ground', 'explode', 'dash-fire'], freeze: ['shock', 'chain', 'frost-nova', 'shrink'], shock: ['chain', 'static', 'freeze', 'mark'],
+  poison: ['gas', 'plague', 'mark'], explode: ['corpse', 'kills-explode', 'bounce-blast', 'chain-reaction', 'cluster'], pull: ['explode', 'vacuum', 'corpse'],
+  mark: ['crit', 'pierce'], leech: ['ramp', 'rate'],
+};
+/** True when a card plays to this gun as built: its kind of handling, or an effect it already has. A held-back idea always does. */
+export function suitsGun(id: string, r: Recipe): boolean {
+  if (id.startsWith('held:')) return true;
+  if (SUITS[gunProfile(r)].includes(id)) return true;
+  return r.rules.some((x) => COMBOS[x.effect.kind]?.includes(id) ?? false);
+}
 
 /** The tags a perk's requirement reads (run.ts gunTags, restated here to keep picks.ts free of the run). */
 export function tagsOf(r: Recipe): GunTags {
@@ -607,6 +654,16 @@ export function offerPlan(ctx: OfferContext): OfferPlan {
     order.push(c);
     rest.splice(rest.indexOf(c), 1);
   }
+  // Every screen has a build-defining card (BUILD_CATS): when the screen's first categories are all stat bumps and
+  // rules, the first effect, flight or frame category moves up to its last card.
+  const slots = (ctx.cards ?? 3) - (order[0] === 'held' ? Math.min(ctx.held.length, heldPerScreen(ctx.held.length)) : 0);
+  if (slots > 0 && order[0] !== 'held') {
+    const front = order.slice(0, slots);
+    if (!front.some(buildsGun)) {
+      const at = order.findIndex((c, i) => i >= slots && buildsGun(c));
+      if (at >= 0) { const [c] = order.splice(at, 1); order.splice(slots - 1, 0, c!); }
+    }
+  }
   const candidates = { held: [], effect: [], flight: [], more: [], shape: [], wild: [] } as Record<PickCategory, PickCandidate[]>;
   candidates.held = heldTurns(ctx.held, history).map((index) => ({ cat: 'held' as const, held: ctx.held[index]!, index }));
   // A held-back idea comes as its own YOURS card: the pool does not offer it again.
@@ -622,8 +679,10 @@ export function offerPlan(ctx: OfferContext): OfferPlan {
     const opts = PICK_POOL.filter((o) => o.cat === cat && offerable(o, ctx.gun, act, ctx.perks) && !(o.units ?? []).some((u) => heldUnits.has(u))
       && historyBlock(o.id, history) === '');
     // A weighted shuffle: each option keyed by u^(1/w); a family shown SHOWN_MAX times comes last.
-    const keyed = opts.map((o) => ({ o, worn: (shown.get(familyOf(o)) ?? 0) >= SHOWN_MAX ? 1 : 0, k: Math.pow(rng.next(), 1 / Math.max(0.05, o.weightFor?.(ctx.gun) ?? o.weight ?? 1)) }))
-      .sort((a, b) => a.worn - b.worn || b.k - a.k);
+    // From act II a stat bump that does not suit the gun (suitsGun) comes after the ones that do.
+    const off = (o: PickOption) => (cat === 'more' && act >= 2 && !suitsGun(o.id, ctx.armed ?? ctx.gun) ? 1 : 0);
+    const keyed = opts.map((o) => ({ o, worn: (shown.get(familyOf(o)) ?? 0) >= SHOWN_MAX ? 1 : 0, off: off(o), k: Math.pow(rng.next(), 1 / Math.max(0.05, o.weightFor?.(ctx.gun) ?? o.weight ?? 1)) }))
+      .sort((a, b) => a.worn - b.worn || a.off - b.off || b.k - a.k);
     candidates[cat] = keyed.map(({ o }) => ({ cat, option: o }));
   }
   const worn = new Set([...shown].filter(([, n]) => n >= SHOWN_MAX).map(([f]) => f));

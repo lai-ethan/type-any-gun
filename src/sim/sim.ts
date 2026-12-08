@@ -166,6 +166,8 @@ export class Sim {
   rateBoostMult = 1;
   /** `heal`: seconds until heal may add a pip again. */
   healCooldownS = 0;
+  /** Seconds until leech may heal again (effect-handlers.ts LEECH_COOLDOWN_S). */
+  leechCooldownS = 0;
   /** `shield` (a rule's, not a pickup's): seconds until a broken block may be raised again. */
   shieldRearmS = 0;
   /** A held shield (Emitter.guard, guard.ts): raised this step, blocks left before it breaks, seconds toward the next point back. */

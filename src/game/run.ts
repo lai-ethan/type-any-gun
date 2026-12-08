@@ -44,7 +44,7 @@ import { capStartGun, type HeldIdea } from '../interpret/startcap';
 import type { ReadSpan } from '../interpret/readback';
 import { MAX_CHARS, MAX_WORDS } from '../interpret/name';
 import './render/gunframes';
-import { PICK_BY_ID, SHAPE_ROWS_MIN, carryTyped, familyOf, grantsBudget, heldId, offerPlan, shapeLoses, shapeRows, tagsOf, type PickCandidate, type PickCategory, type PickOption, type PickScreen } from './picks';
+import { PICK_BY_ID, SHAPE_ROWS_MIN, buildsGun, suitsGun, carryTyped, familyOf, grantsBudget, heldId, offerPlan, shapeLoses, shapeRows, tagsOf, type PickCandidate, type PickCategory, type PickOption, type PickScreen } from './picks';
 import { heldSay, ownRows, sayOf } from './picksay';
 import { changeRows, lostFlights, withDps } from './gundiff';
 import { statDiff } from '../balance/ledger';
@@ -85,10 +85,25 @@ export interface RunState {
   phase: Phase; room: number; act: ActNumber; step: number; kind: RoomKind;
   prompts: string[]; recipe: Recipe; kills: number; startedAt: number; fightS: number; seed: number;
   score: number; combo: number; comboS: number; bestCombo: number;
+  /** Where `score` came from (they sum to it): what the run's end card breaks down (ScoreParts). */
+  scoreParts: ScoreParts;
   modifiers: RoomModifier[];
   boss: { hp: number; maxHp: number; phase: number; name: string; title: string } | null;
   objective: ObjectiveState | null;
 }
+
+/**
+ * The score by source, summing to RunState.score. The skill parts are what a daily's TO BEAT is chased with: SPEED (a
+ * room cleared under its par), HEALTH (health held at each clear), NO HIT (a room cleared without losing health), ELITES
+ * (an Elite room cleared) and BOSSES; the rest is kills (with combos and ranks), room clears, pickups, bonuses (perks)
+ * and the scrap held at the end.
+ */
+export interface ScoreParts {
+  kills: number; clears: number; noHit: number; speed: number; health: number; elites: number; bosses: number;
+  pickups: number; bonus: number; scrap: number;
+}
+export type ScorePart = keyof ScoreParts;
+export const emptyScoreParts = (): ScoreParts => ({ kills: 0, clears: 0, noHit: 0, speed: 0, health: 0, elites: 0, bosses: 0, pickups: 0, bonus: 0, scrap: 0 });
 
 /** A PICK A CHANGE card as the screen shows it: a caps title, what it does in play, before → after rows. */
 export interface PickCard {
@@ -242,7 +257,7 @@ export const ACT_HP_TRIM: Record<number, number> = { 1: 1, 2: 1.15, 3: 1.15 };
  * The rank and file's hp by map step on top of ACT_HP_TRIM (acts II and III): an act's first rooms are a step up
  * from the act before, and the act grows to its full hp by its fourth room (a boss keeps its own hp).
  */
-export const ACT_HP_RAMP: Readonly<Record<number, readonly number[]>> = { 1: [OPENER_HP_MUL, SECOND_ROOM_HP_MUL, 1, 1, 1, 1], 2: [0.85, 0.95, 1, 1.1, 1.15, 1], 3: [1.05, 1.1, 1.15, 1.2, 1.25, 1] };
+export const ACT_HP_RAMP: Readonly<Record<number, readonly number[]>> = { 1: [OPENER_HP_MUL, SECOND_ROOM_HP_MUL, 1, 1, 1, 1], 2: [0.85, 0.9, 0.95, 1, 1.05, 1], 3: [1.05, 1.1, 1.15, 1.2, 1.25, 1] };
 /** The rank and file's hp ramp at (act, step): 1 where there is none. */
 export const actHpRamp = (act: number, step: number): number => ACT_HP_RAMP[act]?.[Math.max(0, Math.min(5, Math.trunc(step)))] ?? 1;
 /** Swarm packs a SWARM SURGE adds by act (each within the room's caps). */
@@ -273,6 +288,16 @@ export const KILL_POINTS: Record<SpawnKind, number> = {
 export const RANK_POINTS: Record<EnemyRank, number> = { elite: 3, miniboss: 10 };
 /** Points per room cleared × the room, and the same again for clearing it without losing a pip. */
 export const CLEAR_POINTS = 250;
+/** Seconds of par for a room by act (SPEED): an ordinary room cleared faster earns SPEED_POINTS × act a second under it. */
+export const ROOM_PAR_S: Readonly<Record<number, number>> = { 1: 30, 2: 35, 3: 40 };
+/** A boss's par, s. */
+export const BOSS_PAR_S: Readonly<Record<number, number>> = { 1: 60, 2: 60, 3: 90 };
+export const SPEED_POINTS = 100;
+/** HEALTH: each health held at a clear is worth this × the act. */
+export const HEALTH_POINTS = 150;
+/** ELITES: an Elite room cleared is worth this × the act; BOSSES: a boss felled, this × the act. */
+export const ELITE_ROOM_POINTS = 1500;
+export const BOSS_ROOM_POINTS = 3000;
 export const PICKUP_POINTS = 50;
 /** Pickups a room places on its ledges: 1 to this many, hashed from the seed and room. */
 export const PLACED_PICKUPS_MAX = 3;
@@ -299,6 +324,17 @@ export const CORE_BURST_WINDOW_S = 2.5;
  * then on: at most one health in any MERCY_WINDOW_S seconds.
  */
 export const MERCY_AFTER = 3;
+/** Acts II and III's first room: enemies fire this much as often as the act's. */
+export const ACT_DOOR_FIRE_MUL = 0.8;
+/**
+ * A struggling player's lifeline (the judge's round: a first-time player wins one run in twenty): once a room, when a
+ * hit leaves them at one health, a health pickup drops at their feet, if they lost PITY_LOST or more health over the
+ * PITY_ROOMS rooms before this one. A player who dodges well (about a health a room) rarely qualifies.
+ */
+export const PITY_ROOMS = 2;
+export const PITY_LOST = 3;
+/** How far from the player the lifeline drops, m (within reach: it is theirs at once). */
+export const PITY_DROP_M = 0.8;
 export const MERCY_WINDOW_S = 4;
 /** The Warden (act I's boss, a first-time player's first) is gentler still: one pip in any 2.5 s. */
 export const WARDEN_BURST_WINDOW_S = 2.5;
@@ -323,6 +359,16 @@ export const STALL_FROM_S = 60;
 export const FEW_LEFT = 1;
 export const EARLY_FEW_S = 3;
 export const RUSH_LEFT = 2;
+/**
+ * Acts II and III have no dead air (the judge's round: their rooms were 40-60 s of waiting on waves): the next wave
+ * comes LATE_EARLY_FEW_S after the room is down to LATE_FEW_LEFT, the last LATE_RUSH_LEFT rush, and a room with no
+ * kill for LATE_STALL_RUSH_S (past LATE_STALL_FROM_S) brings its snipers, bombers and healers in.
+ */
+export const LATE_FEW_LEFT = 3;
+export const LATE_EARLY_FEW_S = 1;
+export const LATE_RUSH_LEFT = 3;
+export const LATE_STALL_FROM_S = 15;
+export const LATE_STALL_RUSH_S = 6;
 /** Seconds a spawn is telegraphed before it arrives. */
 export const SPAWN_TELL_S = 1;
 /** A holdPad room keeps at most this share of the act's live cap alive at once. */
@@ -734,7 +780,7 @@ export class Run {
     this.deps = deps;
     this.hooks.sink = {
       scrap: (n) => this.earnScrap(n),
-      score: (n) => { this.state.score += Math.round(n * this.mods.scoreMul); },
+      score: (n) => { this.addScore('bonus', Math.round(n * this.mods.scoreMul)); },
     };
     this.state = this.fresh(0, 0);
     this.begin(0, {});
@@ -778,6 +824,7 @@ export class Run {
     this.summary = emptySummary(this.progress.seed, this.progress.tier, this.progress.daily, this.progress.chips, opts.chipSlotsUsed ?? this.progress.chips.length);
     this.typed = normalize(STARTER);
     this.gunTyped = false;
+    this.lostByRoom = [];
     this.hooks.reset(this.progress.mods.hooks);
     this.refreshMods();
     // Act I step 0 is always a Fight (runmap guarantees it): the run picks the first one.
@@ -1024,7 +1071,7 @@ export class Run {
     const p = this.progress;
     const k = p.pick!;
     const plan = offerPlan({
-      seed: p.seed, act: p.act, step: k.step, source: k.source, draws: k.draws, gun: this.typed, perks: p.perks, held: this.heldBack,
+      seed: p.seed, act: p.act, step: k.step, source: k.source, draws: k.draws, gun: this.typed, armed: this.sim.recipe, perks: p.perks, held: this.heldBack,
       history: this.pickHistory, ...(k.rare ? { rare: true } : {}),
     });
     const want = pickCards(p);
@@ -1080,7 +1127,45 @@ export class Run {
         break;
       }
     }
+    // The screen's rules (the judge's round: runs felt decided by card luck): at least one build-defining card (a new
+    // effect, flight or frame: BUILD_CATS) and at least one that suits the gun as built (suitsGun). A RARE PICK is its
+    // own kind of screen (wild cards and frames) and keeps them.
+    if (!k.rare) {
+      await this.fixScreen(out, plan, order, (c) => buildsGun(c.cat), (c) => buildsGun(c.cat));
+      await this.fixScreen(out, plan, order, (c) => suitsGun(c.id, this.sim.recipe), (c) => suitsGun(c.option.id, this.sim.recipe));
+    }
     return out;
+  }
+
+  /**
+   * When no card on the screen has `has`, the last card that can go (not a held idea; not the screen's only
+   * build-defining card) is swapped for the first candidate, in the plan's order, that has it (`cand`) and keeps the
+   * screen's categories apart and its ideas unshared.
+   */
+  private async fixScreen(out: PlannedCard[], plan: ReturnType<typeof offerPlan>, order: readonly PickCategory[],
+    has: (c: PlannedCard) => boolean, cand: (c: { cat: PickCategory; option: PickOption }) => boolean): Promise<void> {
+    if (out.length === 0 || out.some(has)) return;
+    const builds = out.filter((c) => buildsGun(c.cat)).length;
+    for (let i = out.length - 1; i >= 0; i--) {
+      const gone = out[i]!;
+      if (gone.cat === 'held') continue;
+      const keepBuild = buildsGun(gone.cat) && builds <= 1;
+      const others = out.filter((_, j) => j !== i);
+      const ideas = new Set(others.flatMap(cardIdeas));
+      for (const cat of order) {
+        if (cat === 'held' || (keepBuild && !buildsGun(cat)) || others.some((c) => c.cat === cat)) continue;
+        let tries = 0;
+        for (const c of plan.candidates[cat]) {
+          if (c.cat === 'held' || !cand(c) || plan.worn.has(familyOf(c.option)) || out.some((x) => x.id === c.option.id)) continue;
+          if (tries++ >= TRIES_PER_CATEGORY) break;
+          const card = await this.planCard(c);
+          if (!card || !has(card)) continue;
+          if (cardIdeas(card).some((x) => ideas.has(x))) continue;
+          out[i] = card;
+          return;
+        }
+      }
+    }
   }
 
   /** One candidate worked out on a copy of the gun, or null when it would change nothing. */
@@ -1327,6 +1412,11 @@ export class Run {
             if (lost > 0) this.sim.player.invulnS = Math.max(this.sim.player.invulnS, MERCY_WINDOW_S);
           }
           this.tally({ t: 'hurt', act: this.progress.act, pips: lost });
+          if (e.pips === 1 && !this.pityUsed && this.struggling()) {
+            this.pityUsed = true;
+            const p = this.sim.player.pos;
+            addDrop(worldOf(this.sim), 'pip', [p[0] + PITY_DROP_M, 0.5, p[2]]);
+          }
           this.objective({ t: 'hurt' });
           this.hooks.fire('hurt', this.sim, events);
           if (e.pips === 1) this.hooks.fire('lowHealth', this.sim, events);
@@ -1406,7 +1496,7 @@ export class Run {
     const kind = t ? kindOf(t) : 'chaser';
     const base = t ? KILL_POINTS[kind] * (t.rank ? RANK_POINTS[t.rank] : 1) : 100;
     // A score boost (the score pickup, a scoreMult effect) multiplies kills by 1 + its strength.
-    st.score += Math.round(base * comboMultiplier(st.combo) * (1 + power(this.sim, 'score')) * this.mods.scoreMul);
+    this.addScore('kills', Math.round(base * comboMultiplier(st.combo) * (1 + power(this.sim, 'score')) * this.mods.scoreMul));
     if (this.state.phase !== 'fighting') return;
     this.earnScrap(killScrap(kind, t?.rank, this.roomScrapMul(), this.progress.act));
     this.tally(t?.rank ? { t: 'kill', kind, rank: t.rank, crit } : { t: 'kill', kind, crit });
@@ -1448,7 +1538,7 @@ export class Run {
     // A hook may have healed: the progression follows the sim's pips.
     if (this.sim.player.pips !== this.progress.health.pips) this.progress = setPips(this.progress, this.sim.player.pips);
     // A bounty pays its own points (the feed item's value); other pickups PICKUP_POINTS.
-    for (const f of w.feed) if (f.t === 'pickup') st.score += f.kind === 'bounty' ? f.value ?? 0 : PICKUP_POINTS;
+    for (const f of w.feed) if (f.t === 'pickup') this.addScore('pickups', f.kind === 'bounty' ? f.value ?? 0 : PICKUP_POINTS);
     this.lastStand();
     st.comboS = st.combo > 0 ? Math.max(0, COMBO_WINDOW_S - (this.sim.time - this.lastKillAt)) : 0;
     if (st.comboS <= 0 && st.combo > 0) this.breakCombo();
@@ -1477,10 +1567,11 @@ export class Run {
     // The room is empty, or nearly: the next entry comes soon instead of at its time.
     const alive = this.living();
     const settled = this.queued.length === 0 && pendingUnits(this.sim) === 0;
-    const few = settled && alive <= FEW_LEFT && this.state.kind !== 'boss';
-    const last = settled && alive <= RUSH_LEFT && this.state.kind !== 'boss';
+    const late = this.progress.act > 1;
+    const few = settled && alive <= (late ? LATE_FEW_LEFT : FEW_LEFT) && this.state.kind !== 'boss';
+    const last = settled && alive <= (late ? LATE_RUSH_LEFT : RUSH_LEFT) && this.state.kind !== 'boss';
     if (settled && (alive === 0 || few) && this.nextWave < this.waves.length) {
-      const due = this.waves[this.nextWave]!.atS - (alive === 0 ? EARLY_GAP_S : EARLY_FEW_S);
+      const due = this.waves[this.nextWave]!.atS - (alive === 0 ? EARLY_GAP_S : late ? LATE_EARLY_FEW_S : EARLY_FEW_S);
       const clock = this.fightClock();
       if (due > clock) this.skipS += due - clock;
     }
@@ -1490,7 +1581,8 @@ export class Run {
     }
     // A long room where nothing has died for STALL_RUSH_S: the ones that keep their distance (snipers, bombers, healers)
     // come closer, so healers mending snipers out of reach never hold a room for minutes.
-    if (this.state.kind !== 'boss' && this.fightSeconds() > STALL_FROM_S && this.sim.time - Math.max(this.lastKillAt, this.fightStartS) > STALL_RUSH_S) {
+    if (this.state.kind !== 'boss' && this.fightSeconds() > (late ? LATE_STALL_FROM_S : STALL_FROM_S)
+      && this.sim.time - Math.max(this.lastKillAt, this.fightStartS) > (late ? LATE_STALL_RUSH_S : STALL_RUSH_S)) {
       for (const t of this.sim.targets) {
         if (!t.alive || !t.ai || t.carrier) continue;
         const k = kindOf(t);
@@ -1652,7 +1744,7 @@ export class Run {
   private fresh(seed: number, startedAt: number): RunState {
     return {
       phase: 'typing', room: 0, act: 1, step: 0, kind: 'fight', prompts: [], recipe: normalize(STARTER), kills: 0, startedAt, fightS: 0, seed,
-      score: 0, combo: 0, comboS: 0, bestCombo: 0, modifiers: [], boss: null, objective: null,
+      score: 0, scoreParts: emptyScoreParts(), combo: 0, comboS: 0, bestCombo: 0, modifiers: [], boss: null, objective: null,
     };
   }
 
@@ -1708,6 +1800,8 @@ export class Run {
     w.tune.lowHealthPipBoost = this.progress.act === 1 ? ACT1_LOW_HEALTH_PIP_BOOST : 0;
     // An act's first two rooms commit one rusher fewer at a time (act II's door is a step, not a wall).
     if (this.setup && this.setup.node !== 'boss' && this.progress.act > 1 && this.state.step < 2) w.tune.attackTokens = Math.max(1, w.tune.attackTokens - 1);
+    // An act's first room fires ACT_DOOR_FIRE_MUL as often (its waves are denser now; the act's pressure grows from there).
+    if (this.setup && this.setup.node !== 'boss' && this.progress.act > 1 && this.state.step < 1) w.tune.enemyFireRateMul *= ACT_DOOR_FIRE_MUL;
     if (this.setup && this.setup.node !== 'boss' && isEased(this.progress.act, this.state.step)) {
       w.tune.attackTokens = 1;
       w.tune.enemySpeedMul *= EASE_SPEED_MUL;
@@ -1869,7 +1963,7 @@ export class Run {
     this.state.room++;
     const layout = forceLayout ?? layoutNamed(setup.layout ?? bossFor(p.act).arena) ?? LAYOUTS[0]!;
     const bias = BIOME_BY_ID.get(p.map.biome)?.modifierBias;
-    const mods = forceMods ?? actModifiers(p.seed, p.act, this.state.step, node?.lane ?? 0, boss, bias);
+    const mods = forceMods ?? actModifiers(p.seed, p.act, this.state.step, node?.lane ?? 0, boss, bias, setup.node === 'elite');
     this.loadRoom(layout, mods, notify);
     // The gun for this room's budget (the typed gun; the starter until one is typed).
     const recipe = this.arm(this.typed);
@@ -1953,9 +2047,18 @@ export class Run {
 
   /** Health lost in this room's fight so far (MERCY_AFTER). */
   private roomLost = 0;
+  /** Health lost in each of the run's earlier rooms, newest last (PITY_ROOMS). */
+  private lostByRoom: number[] = [];
+  /** This room's lifeline has dropped (PITY_*). */
+  private pityUsed = false;
+  /** True when the PITY_ROOMS rooms before this one cost PITY_LOST health or more. */
+  private struggling(): boolean {
+    return this.lostByRoom.slice(-PITY_ROOMS).reduce((a, b) => a + b, 0) >= PITY_LOST;
+  }
 
   private startFight(): void {
     this.roomLost = 0;
+    this.pityUsed = false;
     const setup = this.setup;
     // A LAVA TIDE room sends chasers for its bombers: a shell's ring pushing the player toward the lava is two floors
     // to read at once (the judge lost five health in 49 s in one).
@@ -2152,10 +2255,11 @@ export class Run {
 
   private clear(): void {
     // Leftover orbs and shells go, drops still on the floor are taken (the next room is a new sim).
-    this.state.score += PICKUP_POINTS * endFight(this.sim);
+    this.addScore('pickups', PICKUP_POINTS * endFight(this.sim));
     clearCompanions(this.sim);
     const clean = this.sim.player.pips >= this.pipsAtFight;
-    this.state.score += Math.round(CLEAR_POINTS * this.state.room * (clean ? 2 : 1) * this.mods.scoreMul);
+    this.scoreClear(clean);
+    this.lostByRoom.push(this.roomLost);
     this.breakCombo();
     this.state.comboS = 0;
     this.state.boss = null;
@@ -2246,8 +2350,32 @@ export class Run {
   /** The run is over: scrap still held turns into score (SCRAP_POINTS each); returns the points. */
   private cashScrap(): number {
     const pts = Math.round(Math.max(0, this.progress.scrap) * SCRAP_POINTS * this.mods.scoreMul);
-    this.state.score += pts;
+    this.addScore('scrap', pts);
     return pts;
+  }
+
+  /** Adds `n` points to the score and to its part. */
+  private addScore(part: ScorePart, n: number): void {
+    if (!n) return;
+    this.state.score += n;
+    this.state.scoreParts[part] += n;
+  }
+
+  /**
+   * A cleared room's points: the clear (CLEAR_POINTS × the room, again with no health lost: NO HIT), SPEED under the
+   * room's par, HEALTH held, and an Elite room's or a boss's own points. Skill pays, not time spent in the room.
+   */
+  private scoreClear(clean: boolean): void {
+    const mul = this.mods.scoreMul;
+    const act = this.progress.act;
+    const kind = this.state.kind;
+    this.addScore('clears', Math.round(CLEAR_POINTS * this.state.room * mul));
+    if (clean) this.addScore('noHit', Math.round(CLEAR_POINTS * this.state.room * mul));
+    const par = kind === 'boss' ? BOSS_PAR_S[act] ?? 60 : ROOM_PAR_S[act] ?? 35;
+    if (kind !== 'challenge') this.addScore('speed', Math.round(SPEED_POINTS * act * Math.max(0, par - this.fightSeconds()) * mul));
+    this.addScore('health', Math.round(HEALTH_POINTS * act * Math.max(0, this.sim.player.pips) * mul));
+    if (kind === 'elite') this.addScore('elites', Math.round(ELITE_ROOM_POINTS * act * mul));
+    if (kind === 'boss') this.addScore('bosses', Math.round(BOSS_ROOM_POINTS * act * mul));
   }
 
   private win(): void {

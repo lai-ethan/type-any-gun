@@ -9,7 +9,7 @@ import {
   Run, clipPrompts, compactPrompts, gunDescription, promptLines, tuneFor, type Interpreter, type Phase,
 } from '../../src/game/run';
 import { MIN_SPAWN_DIST, LAYOUTS, entryUnits, layoutNamed, type Layout } from '../../src/game/rooms';
-import { ACT_HP_TRIM, EARLY_GAP_S, SPAWN_TELL_S, actHpRamp } from '../../src/game/run';
+import { ACT_DOOR_FIRE_MUL, ACT_HP_TRIM, EARLY_GAP_S, SPAWN_TELL_S, actHpRamp } from '../../src/game/run';
 import { ACT_SPECS, ONBOARD_GUARD_ROOMS, OPENER_FIRE_MUL, STEPS_PER_ACT, bossFor, roomSetup, liveCapAt, roomUnitsAt, liveWeight } from '../../src/game/progress/index';
 import { BOUNTY_SCORE, LAST_STAND_S, kindOf, shieldBlocks, spawnEnemy } from '../../src/sim/enemies';
 import { buff, buffsOf, perksOf } from '../../src/sim/buffs';
@@ -332,7 +332,8 @@ describe('Run: rooms from the progression', () => {
         const t = worldOf(r.run.sim).tune;
         expect(t.enemyHpMul).toBeCloseTo(ACT_SPECS[act].enemyHpMul * ACT_HP_TRIM[act]! * actHpRamp(act, step) * r.run.gunHpMul * r.run.mods.enemyHpMul, 9);
         // The run's first room (act I step 0) shoots slower still (acts.ts OPENER_FIRE_MUL).
-        expect(t.enemyFireRateMul).toBeCloseTo(ACT_SPECS[act].enemyFireMul * r.run.mods.enemyFireRateMul * (act === 1 && step === 0 ? OPENER_FIRE_MUL : 1), 9);
+        // Acts II and III's first room shoots a little slower too (run.ts ACT_DOOR_FIRE_MUL).
+        expect(t.enemyFireRateMul).toBeCloseTo(ACT_SPECS[act].enemyFireMul * r.run.mods.enemyFireRateMul * (act === 1 && step === 0 ? OPENER_FIRE_MUL : act > 1 && step === 0 ? ACT_DOOR_FIRE_MUL : 1), 9);
         expect(t.burstPips).toBe(ACT_SPECS[act].burstPips);
         expect(t.summonBudget).toBe(roomUnitsAt(act, step) - units(r.run));
       }

@@ -40,11 +40,12 @@ export const ACT_LIVE_CAP: Readonly<Record<ActNumber, readonly number[]>> = {
   2: [10, 11, 12, 12, 12, 12],
   3: [12, 13, 14, 14, 14, 14],
 };
-// About twice what a room sent before (rooms were 13–30 s, a won run ~6 minutes of fighting): more waves, never more at once.
+// Acts II and III are fewer, denser waves (the judge's round: act II rooms took 40-60 s of waves): a room sends about
+// two and a half to three times what it keeps alive, so an ordinary room is 30-40 s, never minutes.
 export const ACT_ROOM_UNITS: Readonly<Record<ActNumber, readonly number[]>> = {
   1: [20, 28, 34, 36, 38, 38],
-  2: [30, 34, 38, 42, 46, 46],
-  3: [44, 48, 52, 56, 60, 60],
+  2: [20, 22, 24, 26, 27, 27],
+  3: [30, 32, 35, 38, 40, 40],
 };
 const stepOf = (step: number) => Math.max(0, Math.min(STEPS_PER_ACT, Math.trunc(step)));
 /** Most enemies alive (and arriving) at once in a room at (act, step), a swarm unit or splitling counting half. */
@@ -129,6 +130,8 @@ export interface ActSpec {
   minibosses: readonly RosterKind[];
   /** Waves a room is split into (more waves = longer, more varied rooms). */
   waves: number;
+  /** Seconds between this act's waves (WAVE_GAP_S when absent). */
+  waveGapS?: number;
   /**
    * A fight paces itself to the player: its next wave waits while more than this many enemies are alive or arriving
    * (absent: waves come on their clock). A slow killer meets the room a few at a time, not all of it at once.
@@ -194,17 +197,18 @@ export const ACT_SPECS: Readonly<Record<ActNumber, ActSpec>> = {
   2: {
     act: 2, name: 'Act II', roster: { chaser: 14, shooter: 16, shield: 10, swarm: 12, sniper: 10, bomber: 10, splitter: 12, healer: 8, charger: 8 },
     // 22 ≈ act I's last rooms in threat, but with half the bodies.
-    // Ranged fire is the act's teacher, so it is spaced (0.8 s between shots across a room) and a little slower.
-    // 12 at step 0 (act I's last rooms were 11 for a fast gun), +3 a step: a ramp through the act, not a wall at its door.
-    threat0: 33, threatPerStep: 8, eliteShare: 0.1, affixChance: 0.3, minibosses: ['bomber', 'shield', 'sniper'], waves: 7, budget0: 240, boss: 'lamplighter', maxSwarm: 2,
-    enemyHpMul: 1.35, enemyFireMul: 0.95, enemySpeedMul: 1, orbSpeedMul: 1.25, burstPips: 2, burstWindowS: 5, attackTokens: 2, approachS: 1.5, approachMul: 0.8, volleyGapS: 0.7, bossRestS: 2.1, bossCalmS: 8,
+    // Rooms are four dense waves, 6 s apart, the next coming as the last is nearly dead (run.ts LATE_FEW_LEFT): ~30 s.
+    // The pressure is ranged fire a player dodges (half a second between shots across the room, quick orbs): standing
+    // still costs health, moving answers it.
+    threat0: 33, threatPerStep: 8, eliteShare: 0.1, affixChance: 0.3, minibosses: ['bomber', 'shield', 'sniper'], waves: 4, waveGapS: 6, budget0: 240, boss: 'lamplighter', maxSwarm: 2,
+    enemyHpMul: 1.35, enemyFireMul: 1.25, enemySpeedMul: 1, orbSpeedMul: 1.4, burstPips: 2, burstWindowS: 5, attackTokens: 2, approachS: 1.5, approachMul: 0.8, volleyGapS: 0.5, bossRestS: 2.1, bossCalmS: 8,
   },
   3: {
     act: 3, name: 'Act III', roster: { chaser: 8, shooter: 6, shield: 14, swarm: 12, sniper: 14, bomber: 12, splitter: 10, healer: 10, charger: 14 },
     // 26 at step 0, 38 by step 4: hard because of who comes, under 64 bodies.
     // 22 at step 0 (act II's last rooms 24), +3.5 a step.
-    threat0: 67, threatPerStep: 11, eliteShare: 0.18, affixChance: 0.5, minibosses: ['charger', 'healer', 'sniper'], waves: 9, budget0: 400, boss: 'foundry-mind', maxSwarm: 2,
-    enemyHpMul: 1.75, enemyFireMul: 1.35, enemySpeedMul: 1, orbSpeedMul: 1.15, burstPips: 1, burstWindowS: 1.8, attackTokens: 3, approachS: 0.8, approachMul: 0.9, volleyGapS: 0.4, bossRestS: 2, bossCalmS: 12,
+    threat0: 67, threatPerStep: 11, eliteShare: 0.18, affixChance: 0.5, minibosses: ['charger', 'healer', 'sniper'], waves: 5, waveGapS: 6, budget0: 400, boss: 'foundry-mind', maxSwarm: 2,
+    enemyHpMul: 1.75, enemyFireMul: 1.45, enemySpeedMul: 1, orbSpeedMul: 1.15, burstPips: 1, burstWindowS: 1.8, attackTokens: 3, approachS: 0.8, approachMul: 0.9, volleyGapS: 0.4, bossRestS: 1.8, bossCalmS: 12,
   },
 };
 
@@ -504,7 +508,7 @@ export function composeRoom(rng: Rng, o: ComposeOptions): RoomPlan {
   const rows: SpawnRow[] = [];
   waves.forEach((w, wi) => {
     // A boss room's escorts arrive late (the boss is the opening act).
-    const atS = (o.node === 'boss' ? 20 : 0) + wi * WAVE_GAP_S;
+    const atS = (o.node === 'boss' ? 20 : 0) + wi * (o.node === 'boss' ? WAVE_GAP_S : spec.waveGapS ?? WAVE_GAP_S);
     for (const p of w) {
       const n = p.kind === 'swarm' ? SWARM_GROUP : 1;
       const same = !p.rank && rows.find((r) => r.atS === atS && r.kind === p.kind && !r.rank);

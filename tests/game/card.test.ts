@@ -3,14 +3,14 @@ import {
   CARD_H, CARD_MAX_PROMPTS, CARD_PANEL_H, CARD_PANEL_TOP, CARD_W, cardLines, cardParts, formatScore, formatTime, layoutCard, scoreLine,
   type CardBox, type Measure,
 } from '../../src/game/card';
-import type { RunState } from '../../src/game/run';
+import { emptyScoreParts, type RunState } from '../../src/game/run';
 import { statLine } from '../../src/recipe/statline';
 import { STARTER, normalize } from '../../src/recipe/schema';
 
 function state(over: Partial<RunState> = {}): RunState {
   const recipe = normalize({ ...STARTER, look: { ...STARTER.look, name: 'Shotgun of Shotguns' } });
   return { phase: 'dead', room: 5, act: 2, step: 2, kind: 'fight', objective: null, prompts: ['shotgun that fires smaller shotguns', 'it also bounces', 'bigger bullets'], recipe, kills: 42, startedAt: 1_000, fightS: 187, seed: 3,
-    score: 0, combo: 0, comboS: 0, bestCombo: 0, modifiers: [], boss: null, ...over };
+    score: 0, scoreParts: emptyScoreParts(), combo: 0, comboS: 0, bestCombo: 0, modifiers: [], boss: null, ...over };
 }
 
 group('cardLines', () => {

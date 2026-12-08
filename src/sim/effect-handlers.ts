@@ -65,6 +65,8 @@ export const BOOST_S = 3;
 export const RECOIL_JUMP_SPEED = 10;
 /** leech: one pip per (this / power) damage dealt. */
 export const LEECH_DAMAGE_PER_PIP = 500;
+/** leech heals at most one pip in this many seconds. */
+export const LEECH_COOLDOWN_S = 8;
 export const MARK_BONUS = 0.5;
 export const MARK_S = 5;
 export const FLOAT_S = 3;
@@ -429,12 +431,17 @@ function lastingPull(sim: Sim, e: Effect, ctx: TriggerCtx): void {
   sim.zones.push({ pos: [ctx.pos[0], ctx.pos[1], ctx.pos[2]], radius: e.radius, dps: 0, secondsLeft: e.durationS, pull: LASTING_PULL_SPEED * e.power, ...(e.thing ? { thing: e.thing } : {}) });
 }
 
-/** leech: credit damage × p / 500 pips; whole pips heal, never above MAX_PIPS. */
+/**
+ * leech: credit damage × p / 500 pips (500 × the room's enemy hp scale: later acts' tougher enemies take more damage to
+ * drain a pip); a whole pip heals, never above MAX_PIPS, at most one every LEECH_COOLDOWN_S (the judge's round: a
+ * lifesteal card out-healed every hit an act II room dealt, so one card decided runs). Credit waits at one pip.
+ */
 function leech(sim: Sim, p: number, damage: number): void {
-  sim.leechCredit += (damage * p) / LEECH_DAMAGE_PER_PIP;
-  while (sim.leechCredit >= 1 - EPS) {
-    sim.leechCredit -= 1;
-    if (sim.player.pips < maxPips(sim)) sim.player.pips++;
+  sim.leechCredit = Math.min(1, sim.leechCredit + (damage * p) / (LEECH_DAMAGE_PER_PIP * Math.max(1, tuneOf(sim).enemyHpMul)));
+  if (sim.leechCredit >= 1 - EPS && sim.leechCooldownS <= EPS && sim.player.pips < maxPips(sim)) {
+    sim.leechCredit = 0;
+    sim.player.pips++;
+    sim.leechCooldownS = LEECH_COOLDOWN_S;
   }
 }
 

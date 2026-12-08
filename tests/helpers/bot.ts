@@ -63,6 +63,8 @@ export interface RoomLog {
   cleared: boolean;
   /** Health when the fight started, and the most it could be. */
   pipsAtStart: number;
+  /** Health when the fight ended (or the run stopped): pipsAtStart − this is the room's net cost after heals. */
+  pipsAtEnd: number;
   maxPips: number;
   /** The gun in hand for the fight: sustained damage a second, damage a shot × shots a pull, pulls a second. */
   gunDps: number;
@@ -112,6 +114,9 @@ export interface BotResult {
   shops: { act: number; scrap: number; buys: number }[];
   /** The run's summary at the end (for the career). */
   summary: Run['summary'] | null;
+  /** The run's score and where it came from (RunState.scoreParts) when it stopped. */
+  score: number;
+  scoreParts: Run['state']['scoreParts'] | null;
   /** When the run stopped alive: what was left in the room (for a report). */
   left?: string[];
   /** Most enemy units a room sent, and most alive at once. */
@@ -235,7 +240,7 @@ export async function playRun(gun: string, seed: number, opts: BotOptions = {}):
   const me: PlayerState = { pos: [0, 0, 0], vel: [0, 0, 0], aim: [0, 0, -1], pips: PLAYER.pips, airborne: false, shieldS: 0, invulnS: 0 };
   const res: BotResult = {
     gun, seed, roomReached: 1, roomCleared: 0, died: false, won: false, act: 1, step: 0, bosses: [], scrapByAct: [0, 0, 0], buysByAct: [0, 0, 0], shops: [],
-    summary: null, maxRoomUnits: 0, maxAlive: 0, rooms: [], simSeconds: 0,
+    summary: null, score: 0, scoreParts: null, maxRoomUnits: 0, maxAlive: 0, rooms: [], simSeconds: 0,
     maxLiveShots: 0, maxOrbs: 0, promptsKeepFirst: true, error: null, kills: 0, hurts: [], hurtAt: [],
   };
   let steps = 0;
@@ -274,7 +279,7 @@ export async function playRun(gun: string, seed: number, opts: BotOptions = {}):
     let picks = 0;
     const newLog = (): RoomLog => {
       const g = run.sim.recipe;
-      return { room: run.state.room, act: run.state.act, step: run.state.step, kind: run.state.kind, mods: run.state.modifiers.join(','), pipsLost: 0, seconds: 0, cleared: false, pipsAtStart: run.sim.player.pips, maxPips: run.progress.health.maxPips,
+      return { room: run.state.room, act: run.state.act, step: run.state.step, kind: run.state.kind, mods: run.state.modifiers.join(','), pipsLost: 0, seconds: 0, cleared: false, pipsAtStart: run.sim.player.pips, pipsAtEnd: run.sim.player.pips, maxPips: run.progress.health.maxPips,
         gunDps: sustainedDps(g), gunHit: g.projectile.damage * Math.max(1, g.emitter.count), gunShot: g.projectile.damage, gunCount: Math.max(1, g.emitter.count), gunPulls: pullRate(g.emitter), spawned: 0, hpMul: 0, picks,
         maxAlive: 0, objective: run.state.objective?.kind ?? null, objectiveWon: null, bossHpLeft: null, bossMaxHp: null, waves: 0, hpSent: 0 };
     };
@@ -399,6 +404,7 @@ export async function playRun(gun: string, seed: number, opts: BotOptions = {}):
       steps++;
       log.seconds += DT;
       log.pipsLost += Math.max(0, pipsBefore - sim.player.pips);
+      log.pipsAtEnd = sim.player.pips;
       if (sim.liveShots > res.maxLiveShots) res.maxLiveShots = sim.liveShots;
       if (sim.orbs.length > res.maxOrbs) res.maxOrbs = sim.orbs.length;
     }
@@ -415,6 +421,8 @@ export async function playRun(gun: string, seed: number, opts: BotOptions = {}):
   res.act = run.state.act;
   res.step = run.state.step;
   res.summary = run.summary;
+  res.score = run.state.score;
+  res.scoreParts = { ...run.state.scoreParts };
   res.kills = run.state.kills;
   res.simSeconds = steps * DT;
   return res;
