@@ -251,7 +251,7 @@ export const SIG_POOL: readonly PickOption[] = [
     gun: addRule(rule('onKill', 'knockDown', 0.4, 3)), fits: (r) => room(r) && !hasRule(r, 'onKill', 'knockDown') }),
 
   // ---------------------------------------------------------------- beam, stream
-  card('beam', { id: 'sig-beam-hot', title: 'HOTTER', rule: 'The longer it holds on, the harder it hits', say: 'HOLD ON · DAMAGE BUILDS',
+  card('beam', { id: 'sig-beam-hot', title: 'SEARING', rule: 'The longer it holds on, the harder it hits', say: 'HOLD ON · DAMAGE BUILDS',
     gun: addRule(rule('onHit', 'rampDamage', 0.4, 1)), fits: (r) => room(r) && !hasEffect(r, 'rampDamage') }),
   card('beam', { id: 'sig-beam-wide', title: 'WIDER', rule: 'A much wider beam', say: 'A MUCH WIDER BEAM', budget: true, about: ['size'],
     gun: pr((p) => ({ size: clamp(p.size * 1.6, LIMITS.size) })), numbers: statRow('WIDTH', (r) => r.projectile.size, ' M'), fits: (r) => r.projectile.size < 1 }),

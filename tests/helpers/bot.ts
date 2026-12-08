@@ -504,6 +504,17 @@ const NAV_STEP = 1.5;
 const navCache = new WeakMap<readonly AABB[], Nav>();
 
 /** Is xz point (x, z) clear of every solid grown by the player's radius plus a little? */
+/** True when the straight walk from (x0, z0) toward (x1, z1), stopping `short` m before it, crosses no hazard tile. */
+function walkable(x0: number, z0: number, x1: number, z1: number, hazards: readonly Hazard[], short: number): boolean {
+  const d = Math.hypot(x1 - x0, z1 - z0);
+  const n = Math.ceil(Math.max(0, d - short) / 0.5);
+  for (let i = 1; i <= n; i++) {
+    const f = (i * 0.5) / Math.max(1e-9, d);
+    if (!standable(x0 + (x1 - x0) * f, z0 + (z1 - z0) * f, [], hazards)) return false;
+  }
+  return true;
+}
+
 function standable(x: number, z: number, solids: readonly AABB[], hazards: readonly Hazard[] = []): boolean {
   const r = PLAYER.radius + 0.1;
   for (const s of solids) {
@@ -603,6 +614,8 @@ function routeToward(from: Vec3, to: Vec3, solids: readonly AABB[], hazards: rea
 /** The route goal, recomputed every ROUTE_EVERY steps while no enemy is in sight. */
 interface Memo {
   goal: Vec3 | null; age: number;
+  /** A blade walking a narrow way between lava tiles (a bridge) this step: it keeps only a body's width off them. */
+  bridging?: boolean;
   /** Which way it circles (+1 / −1); flipped when it is stuck. */
   dir: number;
   /** Where it was, and the enemies' total hp, at the last stuck check; steps until the next. */
@@ -784,6 +797,21 @@ function decide(targets: readonly Target[], me: PlayerState, sim: Run['sim'], so
     const away = Math.max(-0.5, Math.min(1.5, ((flank ? FLANK : melee ? MELEE_KEEP : goal.kite ? KITE_KEEP : KEEP) - l) / 3));
     wx = -uz * memo.dir + ux * away;
     wz = ux * memo.dir + uz * away;
+    // A blade with lava between it and what it must reach (the Foundry Mind's moat) walks the way round: a bridge.
+    const bridge = melee && l > MELEE_KEEP + 1.5 && worldOf(sim).hazards.some((h) => h.kind === 'lava');
+    if (bridge && walkable(me.pos[0], me.pos[2], c.pos[0], c.pos[2], worldOf(sim).hazards, c.radius + 1)) {
+      // Straight on along it (no circling off a narrow bridge).
+      wx = -ux; wz = -uz;
+      memo.bridging = true;
+    } else if (bridge) {
+      if (memo.goal === null || memo.age <= 0) {
+        memo.goal = routeToward(eye, [c.pos[0], EYE_HEIGHT, c.pos[2]], solids, worldOf(sim).hazards) ?? [c.pos[0], 0, c.pos[2]];
+        memo.age = ROUTE_EVERY;
+      }
+      memo.age--;
+      wx = memo.goal[0] - me.pos[0];
+      wz = memo.goal[2] - me.pos[2];
+    }
     if (flank) {
       // Head for a point FLANK metres behind its plate, on the side it is circling.
       const bx = c.pos[0] - c.facing[0] * FLANK - me.pos[0];
@@ -882,13 +910,15 @@ function decide(targets: readonly Target[], me: PlayerState, sim: Run['sim'], so
     wz += (dz / d) * 4;
   }
   // Keep off floor hazards (lava, spikes): push out of any within HAZARD_MARGIN.
+  const margin = memo.bridging ? PLAYER.radius + 0.35 : HAZARD_MARGIN;
+  memo.bridging = false;
   for (const h of worldOf(sim).hazards) {
     const qx = Math.max(h.min[0], Math.min(h.max[0], me.pos[0]));
     const qz = Math.max(h.min[1], Math.min(h.max[1], me.pos[2]));
     let dx = me.pos[0] - qx;
     let dz = me.pos[2] - qz;
     let d = Math.hypot(dx, dz);
-    if (d > HAZARD_MARGIN) continue;
+    if (d > margin) continue;
     if (d < 1e-6) {
       // Inside: out through the nearest edge the bot can stand beyond (it never jumps onto a ledge).
       const exits: [number, number, number][] = [
