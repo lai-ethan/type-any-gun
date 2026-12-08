@@ -72,9 +72,10 @@ describe('act II ramp (bots, an ordinary five-pick gun)', () => {
 
   // Act II bites harder now (a decent player loses a health or more a room, not under one), and its rooms are about
   // twice as long (more waves): a novice, who neither aims well nor dodges, loses about three and a half (it was 2.8;
-  // loosened in the judge's skill round, the round's report says so).
-  it('a novice loses about three and a half a room at most', async () => {
+  // loosened in the judge's skill round, the round's report says so). Then homing was halved (45 deg/s, 12 deg cone,
+  // 8 m): the 3.6 had leaned on a homing pick doing the novice's aiming. With any ordinary fifth pick it is about 4.3.
+  it('a novice loses about four and a third a room at most', async () => {
     const rs = await act2Rooms(NOVICE_SKILL, [0, 1, 2], [1, 2]);
-    expect(mean(lostOf(rs)), table(rs)).toBeLessThanOrEqual(3.6);
+    expect(mean(lostOf(rs)), table(rs)).toBeLessThanOrEqual(4.4);
   }, 600_000);
 });
