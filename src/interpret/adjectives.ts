@@ -51,7 +51,7 @@ const PLAIN = new Set(('pretty old used new cool nice awesome amazing great good
   + 'glowy glowing glow spooky scary creepy weird strange funny silly goofy happy sad angry mad crazy wild epic legendary '
   + 'mythic mythical magical magic mystical ancient vintage antique retro classic modern futuristic sci fi scifi alien '
   + 'evil holy divine cursed blessed royal noble fierce brutal savage vicious nasty mean friendly kind gentle soft hard tough '
-  + 'flimsy wimpy puny weak lame boring basic plain normal regular simple standard default stupid dumb clever '
+  + 'flimsy wimpy puny weak lame boring basic plain normal regular simple standard default stupid dumb clever cheap expensive pricey '
   + 'sparkly sparkling glittery glitter shimmering shimmery twinkly dazzling gleaming fluffy fuzzy furry hairy squishy '
   + 'dirty clean dusty muddy rotten stinky smelly fresh sweet sour bitter salty tasty yummy delicious '
   + 'loud noisy rowdy chaotic random lucky unlucky sneaky stealthy tactical military rugged sturdy durable reliable trusty '
@@ -86,10 +86,11 @@ const FILLER = new Set('what whats why whatever whichever dunno idk guess lol ha
 const SOUNDS = new Set('pew bang blam blammo brrt brrr brr ratatat tatata kapow pow zing zap pang bam blap'.split(' '));
 
 /** A question or a greeting, and the words that only ask. */
-const QUESTION = /^\s*(?:what(?:'?s)?|whats|which|who|how|why|where|when|is|are|can|could|would|do|does|hello|hi|hiya|hey|sup|howdy|greetings|i\s+dunno|idk)\b(?!-)/i;
+const QUESTION = /^\s*(?:what(?:'?s)?|whats|which|who|how|why|where|when|is|are|can|could|would|do|does|hello|hi|hiya|hey|sup|howdy|greetings|i\s+dunno|idk|give\s+me|make\s+me|surprise\s+me|just\s+give|whatever)\b(?!-)/i;
 const ASKING = new Set(('what whats which who how why where when is are am was were can could would will should do does did you your u me '
   + 'hello hi hiya hey sup howdy greetings the best good greatest top strongest coolest in this that game kind sort type of '
-  + 'dunno idk guess just maybe some something anything thing stuff like i').split(' '));
+  + 'dunno idk guess just maybe some something anything thing stuff like i give make surprise whatever think thinks reckon '
+  + 'possible random any').split(' '));
 
 /** Shooting verbs: a person after one is ammo ("shoots grandpas"). */
 const SHOOT = /\b(?:shoots?|shooting|fires?|firing|launch(?:es|ing)?|throws?|throwing|spits?|lobs?|hurls?|flings?|sprays?|made\s+of|full\s+of)\s+(?:(?:a|an|the|tiny|little|small|big|giant|angry|lots\s+of|many|some|\d+)\s+){0,3}$/i;
@@ -206,15 +207,23 @@ export function canonSpeed(text: string): { text: string; fixes: CountFix[] } {
  */
 export function blankLooks(text: string, isThing: (w: string) => boolean, isCompound: (phrase: string) => boolean = () => false): { text: string; blanked: Blanked[] } {
   const blanked: Blanked[] = [];
+  let out = text;
+  const blank = (b: Blanked) => { blanked.push(b); out = out.slice(0, b.start) + ' '.repeat(b.end - b.start) + out.slice(b.end); };
   // A mood prompt ("rainy day vibes", "feels like a sad monday") is the reader's own themed guess.
   if (/\b(?:vibes?|vibey|aesthetic|feels?\s+like|mood|energy)\b/i.test(text)) return { text, blanked };
-  let out = text;
+  // A shooting verb first, a weapon after ("fires 5 arrows each pull crossbow"): the verb only says it shoots.
+  const lead = /^\s*(fires|shoots|shooting|firing)\b(?=.*\b(?:guns?|pistols?|rifles?|shotguns?|crossbows?|bows?|launchers?|cannons?|snipers?|smgs?|miniguns?|revolvers?|blasters?)\b)/i.exec(text);
+  if (lead) {
+    const at = lead.index + lead[0].indexOf(lead[1]!);
+    blank({ start: at, end: at + lead[1]!.length, word: lead[1]!.toLowerCase(), cls: 'filler' });
+  }
   for (const m of text.matchAll(/[A-Za-z]+(?:-[A-Za-z]+)?/g)) {
     const w = m[0].toLowerCase();
     let cls = adjClass(w, isThing);
     // "light": the gun's weight ("a light pistol"), or a colour's lightness ("light blue"): look only either way.
     if (w === 'light') cls = 'look';
     if (cls !== 'look' && cls !== 'abstract' && cls !== 'person' && cls !== 'filler') continue;
+    if (blanked.some((b) => b.start === m.index!)) continue;
     if (cls === 'person' && SHOOT.test(text.slice(0, m.index!))) continue;
     // A describing word right after a shooting verb's object is still a describing word; a look word used as a noun
     // of a thing ("party hat", "disco ball") is the thing's: kept.

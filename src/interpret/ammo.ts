@@ -44,6 +44,8 @@ export function canonAmmo(text: string): { text: string; fixes: CountFix[] } {
     const prev = words[k - 1]?.[0] ?? '';
     const next = words[k + 1]?.[0] ?? '';
     if (NOT_AMMO_BEFORE.test(prev) || NOT_AMMO_AFTER.test(next)) continue;
+    // A count of them ("3 rockets", "12 darts") is that many fired at once: the count's, from the plain gun.
+    if (/^\d+$/.test(prev)) continue;
     const to = hit[1];
     const out = text.slice(0, m.index!) + to + text.slice(m.index! + m[0].length);
     return { text: out, fixes: [{ start: m.index!, end: m.index! + m[0].length, from: m[0].toLowerCase(), to, note: to }] };
@@ -78,6 +80,7 @@ const MODELS: readonly [RegExp, string][] = [
   [/\b(?:ak[\s-]?47|ak[\s-]?74|akm|kalashnikov|m[\s-]?16(?:a\d)?|m4a1|ar[\s-]?15|scar[\s-]?[hl]|famas|g36|fn[\s-]?fal)\b/gi, 'assault rifle'],
   [/\b(?:mp[\s-]?5|mp[\s-]?7|p[\s-]?90|mac[\s-]?10|ump[\s-]?45)\b/gi, 'smg'],
   [/\b(?:m[\s-]?1911|glock[\s-]?\d+|beretta[\s-]?m?9|usp)\b/gi, 'pistol'],
+  [/\b(?:desert[\s-]+eagle|deagle)\b/gi, 'magnum'],
   [/\b(?:awp|m[\s-]?24|barrett[\s-]?m?82|l96|svd)\b/gi, 'sniper rifle'],
   [/\b(?:m[\s-]?60|m[\s-]?249|pkm|rpk)\b/gi, 'machine gun'],
   [/\b(?:rpg[\s-]?7|at[\s-]?4|m[\s-]?72)\b/gi, 'rocket launcher'],

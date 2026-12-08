@@ -9,6 +9,49 @@ const read = (t: string) => interpret(t, undefined, {});
 const start = async (t: string) => capStartGun(t, await read(t), read);
 const rowsOf = (r: Awaited<ReturnType<typeof read>>) => (r.readback ?? []).map((x) => `${x.text}=${x.became}`).join(' | ');
 
+describe('self-judge pass 2', () => {
+  it('"lightning shotgun without the lightning": no lightning, not in the name, no empty row', async () => {
+    const r = await read('lightning shotgun without the lightning');
+    expect(toName(r.recipe)).not.toContain('shock');
+    expect(r.recipe.look.name).toBe('Shotgun');
+    expect((r.readback ?? []).every((x) => x.status === 'filler' || x.became !== '')).toBe(true);
+  });
+  it('a thing fired per pull stays the thing, capped: "three rockets per shot", "a dozen darts at once"', async () => {
+    const a = await start('three rockets per shot');
+    expect(a.result.recipe.look.frame).toBe('launcher');
+    const b = await start('a dozen darts at once');
+    expect(b.result.recipe.emitter.count).toBe(3);
+    expect(b.held.some((h) => h.count === 12)).toBe(true);
+  });
+  it('"40 rounds per second minigun": a fire rate, no count held', async () => {
+    const { result, held } = await start('40 rounds per second minigun');
+    expect(result.recipe.emitter.rate).toBeGreaterThan(15);
+    expect(held).toEqual([]);
+  });
+  it('"enormous slow crispy cannon": named in the typed words, not the reading\'s', async () => {
+    expect((await read('enormous slow crispy cannon')).recipe.look.name).not.toMatch(/Slower|Fire/);
+  });
+  it('"give me whatever you think is best": the plain gun', async () => {
+    const r = await read('give me whatever you think is best');
+    expect(r.recipe.look.name).toBe('Gun');
+    expect(r.recipe.emitter.kind).toBe('single');
+  });
+  it('"ten thousand angry hornets": the count is held, capped', async () => {
+    const { held } = await start('ten thousand angry hornets');
+    expect(held.some((h) => h.count === 24)).toBe(true);
+  });
+  it('"gold plated desert eagle": a gold magnum', async () => {
+    expect((await read('gold plated desert eagle')).recipe.look.name).toBe('Gold Magnum');
+  });
+  it('"fires 5 arrows each pull crossbow": the crossbow keeps its frame', async () => {
+    expect((await read('fires 5 arrows each pull crossbow')).recipe.look.frame).toBe('crossbow');
+  });
+  it('"dumb cheap gun": every look word has a row', async () => {
+    const r = await read('dumb cheap gun');
+    expect((r.readback ?? []).find((x) => x.text === 'cheap')?.became).toMatch(/LOOK ONLY/);
+  });
+});
+
 describe('self-judge pass 1', () => {
   it('"a crossbow but not a slow one": the slowness negated, the crossbow as it is', async () => {
     const [r, plain] = [await read('a crossbow but not a slow one'), await read('crossbow')];

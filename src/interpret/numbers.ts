@@ -74,6 +74,8 @@ export function countPhrase(p: string): number | undefined {
     if (tb === 'hundred' && (ta === 'a' || ta === 'one')) return 100;
     if (/^(?:thousand|million|billion|zillion|gazillion)$/.test(tb) && (ta === 'a' || ta === 'one')) return 1000;
     if (tb === 'dozen' && countWord(ta) !== undefined) return countWord(ta)! * 12;
+    // "ten thousand", "five hundred": as many as that (the reader caps it).
+    if (/^(?:hundred|thousand|million)s?$/.test(tb) && countWord(ta) !== undefined) return Math.min(1000, countWord(ta)! * (tb.startsWith('hundred') ? 100 : 1000));
   }
   return undefined;
 }
@@ -146,7 +148,10 @@ export function canonCounts(text: string): { text: string; fixes: CountFix[] } {
     if (n === undefined || n < 2) continue;
     // Before a revolver "<n> shot" is its cylinder (stats.ts): "<n> shot each" is that many a pull.
     const cyl = /^\s+(?:revolvers?|six[\s-]?shooters?)\b/i.test(text.slice(m.index! + m[0].length));
-    add({ start: m.index! + at, end: m.index! + m[0].length, to: `${n} shot${cyl ? ' each' : ''}`, note: `${n} per shot` });
+    // A thing fired ("rockets", "darts", "arrows") stays what is fired: "<n> rockets".
+    const noun = new RegExp(`(?:^|\\s)(${SHOT_NOUNS})(?=\\s)`, 'i').exec(m[0].slice(at))?.[1]?.toLowerCase();
+    const thing = noun && !/^(?:shots?|rounds?|bullets?|pellets?|projectiles?|blasts?|shells?|bolts?)$/.test(noun) ? noun : undefined;
+    add({ start: m.index! + at, end: m.index! + m[0].length, to: thing ? `${n} ${thing}` : `${n} shot${cyl ? ' each' : ''}`, note: `${n} per shot` });
   }
   // "3-shot", "quintuple shot", "thirteen rounds", "a dozen bullets": "<n> shot".
   for (const m of text.matchAll(SHOT_RE)) {
@@ -161,7 +166,9 @@ export function canonCounts(text: string): { text: string; fixes: CountFix[] } {
     if (ws.length === 1 && READER_MULTIPLES.has(ws[0]!) && !/-/.test(m[0])) continue;
     const lead = /^an?\s+/i.test(p) && !/^an?\s+(?:dozen|couple|hundred|thousand|million|billion|zillion|gazillion)/i.test(p) ? p.match(/^an?\s+/i)![0].length : 0;
     const noun = m[2]!;
-    add({ start: m.index! + lead, end: m.index! + m[0].length, to: `${n} ${noun.toLowerCase()}`, note: `${n} ${noun.toLowerCase()}` });
+    // Only the count is rewritten ("a dozen" darts → "12" darts): the noun keeps its own row.
+    if (!/-/.test(m[0]) && /\s$/.test(m[0].slice(0, m[1]!.length + 1))) add({ start: m.index! + lead, end: m.index! + m[1]!.length, to: String(n), note: `${n} ${noun.toLowerCase()}` });
+    else add({ start: m.index! + lead, end: m.index! + m[0].length, to: `${n} ${noun.toLowerCase()}`, note: `${n} ${noun.toLowerCase()}` });
   }
   // "quintuple pistol", "tripple shotgun": the multiplicative as the reader's own ("triple") or its shots ("5 shot").
   for (const m of text.matchAll(MULTI_GUN_RE)) {

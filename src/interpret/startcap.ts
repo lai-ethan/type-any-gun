@@ -124,12 +124,15 @@ export function typedCounts(text: string, r: Recipe): { n: number; start: number
     }
     return p - d;
   };
-  const thing = r.projectile.thing ? `|${r.projectile.thing.replace(/[^a-z ]/gi, '')}s?` : '';
+  // The thing fired, by its name or as typed ("hornets" fired as wasps): any plural noun when the gun fires a thing.
+  const thing = r.projectile.thing ? `|${r.projectile.thing.replace(/[^a-z ]/gi, '')}s?|(?!(?:seconds?|minutes?|times|mags?|magazines?|clips?|drums?|barrels?)\\b)[a-z]{3,}s` : '';
   const re = new RegExp(`\\b(\\d+|${Object.keys(NUM_WORDS).join('|')})[\\s-]+(?:[a-z]+\\s+)??(${COUNT_NOUNS}${thing})\\b`, 'gi');
   const out: { n: number; start: number; end: number; numEnd: number; noun: string }[] = [];
   for (const m of canon.matchAll(re)) {
     const n = /^\d+$/.test(m[1]!) ? Number(m[1]) : NUM_WORDS[m[1]!.toLowerCase()]!;
     if (n < 2 || n > 1000) continue;
+    // "40 rounds per second", "600 rounds a minute": a fire rate (stats.ts), not a count fired at once.
+    if (/^\s+(?:per|a|an|each|every)\s+(?:second|sec|minute|min)\b/i.test(canon.slice(m.index! + m[0].length))) continue;
     // "a revolver with 6 shots", "holds 8 rounds": what it holds (a magazine), not what it fires at once.
     if (/^(?:shots?|rounds?|bullets?|shells?)$/i.test(m[2]!) && /\b(?:with|holds?|holding)\s+(?:an?\s+)?$/i.test(canon.slice(0, m.index!))) continue;
     // "10 round revolver", "30 bullet mag", "50 rounds in the mag": the magazine too.

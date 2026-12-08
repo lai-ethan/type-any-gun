@@ -246,7 +246,8 @@ function sayUnits(o: Outcome, previous: Recipe | undefined): Outcome {
     if (readback.some((x) => re.test(x.became.toUpperCase()))) continue;
     if (had.has(u) && previous) continue;
     const words = wordsOf(u);
-    let row = readback.find((x) => built(x) && words?.test(x.text)) ?? readback.find((x) => built(x) && !/^(?:NOT BUILT|FLAVOUR)/.test(x.became));
+    const verb = (x: ReadSpan) => /^(?:shoots?|fires?|shooting|firing|throws?|launch(?:es)?|spits?|sprays?)$/i.test(x.text.trim());
+    let row = readback.find((x) => built(x) && !verb(x) && words?.test(x.text)) ?? readback.find((x) => built(x) && !verb(x) && !/^(?:NOT BUILT|FLAVOUR)/.test(x.became));
     // Nothing built it on its own row ("a fridge that freezes": the fridge read as ice): the words that ask for it say it.
     if (!row) {
       row = readback.find((x) => x.status === 'merged' && words?.test(x.text) && !/^(?:NOT BUILT|FLAVOUR|LATER)/i.test(x.became));
@@ -335,7 +336,7 @@ export function asTyped(o: Outcome, typed: string, fixes: readonly (SpellFix | C
     if (prev && x.start < prev.end && !(x.start === prev.start && x.end === prev.end) && prev.status !== 'filler' && x.status !== 'filler') {
       const start = Math.min(prev.start, x.start), end = Math.max(prev.end, x.end);
       merged[merged.length - 1] = { ...prev, start, end, text: typed.slice(start, end), status: prev.status === 'applied' || x.status === 'applied' ? 'applied' : prev.status,
-        became: [...new Set([x, prev].sort((a, b) => Number(/^BASE GUN\b/.test(b.became)) - Number(/^BASE GUN\b/.test(a.became)))
+        became: [...new Set([x, prev].sort(rowOrder)
           .flatMap((y) => y.became.split(' · ')).filter((p) => p !== '' && !/^(?:ALREADY SAID|PART OF\b|JOINS WORDS)/.test(p)))].join(' · ') };
     } else merged.push(x);
   }
@@ -346,7 +347,7 @@ export function asTyped(o: Outcome, typed: string, fixes: readonly (SpellFix | C
     if (same[0] !== x) return [];
     const said = same.filter((y) => y.status === 'applied' || y.status === 'guess');
     if (said.length === 0) return [x];
-    const parts = [...new Set([...said].sort((a, b) => Number(/^BASE GUN\b/.test(b.became)) - Number(/^BASE GUN\b/.test(a.became)))
+    const parts = [...new Set([...said].sort(rowOrder)
       .flatMap((y) => y.became.split(' · ')).filter((p) => p !== '' && !/^(?:ALREADY SAID|PART OF\b)/.test(p)))];
     return [{ ...said[0]!, became: parts.join(' · ') }];
   });
@@ -371,6 +372,15 @@ export function asTyped(o: Outcome, typed: string, fixes: readonly (SpellFix | C
   const budget = o.budget ? { ...o.budget, items } : undefined;
   const notes = fixes.filter((f) => !('repeat' in f)).map((f) => ('note' in f && f.note ? `${f.from}: read as ${f.note}` : `${f.from}: read as "${f.to}" (a typo)`));
   return { ...o, ...(readback ? { readback } : {}), ...(budget ? { budget } : {}), readNotes: [...notes, ...o.readNotes.filter((n) => !notes.includes(n))] };
+}
+
+/**
+ * Rows folded into one, in the order their parts are said: a count first (the start cap reads it there), then the
+ * base, then the rest.
+ */
+function rowOrder(a: ReadSpan, b: ReadSpan): number {
+  const rank = (x: ReadSpan) => (/SHOTS \d+ → \d+|×\d+ NOW|\d+ PER SHOT/.test(x.became) ? 0 : /^BASE GUN\b/.test(x.became) ? 1 : 2);
+  return rank(a) - rank(b);
 }
 
 /**
@@ -514,8 +524,22 @@ function sayNegated(o: Outcome, negs: readonly Negated[], text: string): Outcome
   const recipe = finish(withoutNegated(o.recipe, negs));
   const gone = toName(before).filter((u) => !toName(recipe).includes(u));
   const clean = (became: string) => gone.reduce((b, u) => b.split(' · ').filter((p) => !unitSaid(u).re.test(p)).join(' · '), became);
-  const readback = negatedRows((o.readback ?? []).map((x) => (gone.length > 0 ? { ...x, became: clean(x.became) } : x)), negs, text);
-  const budget = o.budget && gone.length > 0 ? { ...o.budget, items: o.budget.items.map((it) => ({ ...it, became: clean(it.became) })) } : o.budget;
+  // A row left saying nothing once its effect is negated ("lightning shotgun without the lightning") says so.
+  const readback = negatedRows((o.readback ?? []).map((x) => {
+    if (gone.length === 0) return x;
+    const became = clean(x.became);
+    return became === '' && x.became !== '' ? { ...x, status: 'merged' as const, became: 'NOT BUILT · NEGATED' } : { ...x, became };
+  }), negs, text);
+  // Nor is the gun named for what is negated ("Lightning Shotgun" without the lightning).
+  const said = new Set(negs.flatMap((n) => n.words.toLowerCase().split(/\s+/)));
+  const ws = recipe.look.name.split(' ');
+  const kept = ws.filter((w) => !said.has(w.toLowerCase()) && !said.has(w.toLowerCase().replace(/s$/, '')));
+  if (kept.length > 0 && kept.length < ws.length) recipe.look = { ...recipe.look, name: kept.join(' ') };
+  const cleaned = o.budget && gone.length > 0 ? o.budget.items.map((it) => ({ ...it, became: clean(it.became) })) : undefined;
+  // An item left buying nothing goes; its price back to the base gun.
+  const empty = (cleaned ?? []).filter((it) => !it.base && it.became === '');
+  const refund = empty.reduce((a, it) => a + it.cost, 0);
+  const budget = o.budget && cleaned ? { ...o.budget, items: cleaned.filter((it) => !empty.includes(it)).map((it) => (it.base ? { ...it, cost: it.cost + refund } : it)) } : o.budget;
   return { ...o, recipe: { ...recipe, description: describe(recipe) }, readback, ...(budget ? { budget } : {}) };
 }
 
@@ -546,7 +570,16 @@ function sayBlanked(o: Outcome, blanked: readonly Blanked[], text: string): Outc
   const own = (b: Blanked) => old.find((x) => x.start <= b.start && x.end >= b.end && x.end - x.start <= b.end - b.start + 1);
   const inBlank = (p: number) => blanked.some((b) => p >= b.start && p < b.end);
   const wordsOf = (x: ReadSpan) => [...text.slice(x.start, x.end).matchAll(/[A-Za-z']+/g)].map((m) => x.start + m.index!);
-  const rows = old.filter((x) => !blanked.some((b) => x.start >= b.start && x.end <= b.end) && !(wordsOf(x).length > 0 && wordsOf(x).every(inBlank)));
+  const named = (x: ReadSpan) => /^NAME ONLY\b/.test(x.became) && wordsOf(x).some(inBlank);
+  const rows = old.filter((x) => !blanked.some((b) => x.start >= b.start && x.end <= b.end) && !(wordsOf(x).length > 0 && wordsOf(x).every(inBlank)) && !named(x));
+  // The other words of a name-only row that goes are each said as what they are: a look ("cheap").
+  for (const x of old.filter(named)) {
+    for (const m of text.slice(x.start, x.end).matchAll(/[A-Za-z']+/g)) {
+      const at = x.start + m.index!;
+      if (inBlank(at) || /^(?:gun|guns|weapon|a|an|the)$/i.test(m[0])) continue;
+      rows.push({ text: m[0], start: at, end: at + m[0].length, status: 'applied', became: `${m[0].toUpperCase()} · LOOK ONLY`, kind: 'look' });
+    }
+  }
   for (const b of blanked) {
     const W = b.word.toUpperCase();
     const mine = own(b);
@@ -687,6 +720,8 @@ function nameWithoutAmmo(o: Outcome, typed: string): Outcome {
 function namedAsTyped(o: Outcome, fixes: readonly CountFix[]): Outcome {
   let name = o.recipe.look.name;
   for (const f of fixes) if (f.note && /^[a-z]+$/.test(f.to)) name = name.replace(new RegExp(`\\b${titled(f.to)}\\b`), titled(f.from));
+  // A phrase read for a word ("slow" as "slower fire rate") never names the gun in the reading's words.
+  for (const f of fixes) if (f.note && /\s/.test(f.to) && /rate$/.test(f.to)) name = name.replace(new RegExp(`\\b${f.to.split(' ').slice(0, 2).map(titled).join(' ')}(?: Rate)?\\b`), titled(f.from));
   if (name === o.recipe.look.name) return o;
   const recipe = { ...o.recipe, look: { ...o.recipe.look, name } };
   return { ...o, recipe: { ...recipe, description: describe(recipe) } };
