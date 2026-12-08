@@ -44,7 +44,7 @@ import { capStartGun, type HeldIdea } from '../interpret/startcap';
 import type { ReadSpan } from '../interpret/readback';
 import { MAX_CHARS, MAX_WORDS } from '../interpret/name';
 import './render/gunframes';
-import { PICK_BY_ID, SHAPE_ROWS_MIN, carryTyped, familyOf, grantsBudget, heldId, offerPlan, shapeLoses, shapeRows, type PickCandidate, type PickCategory, type PickOption, type PickScreen } from './picks';
+import { PICK_BY_ID, SHAPE_ROWS_MIN, carryTyped, familyOf, grantsBudget, heldId, offerPlan, shapeLoses, shapeRows, tagsOf, type PickCandidate, type PickCategory, type PickOption, type PickScreen } from './picks';
 import { heldSay, ownRows, sayOf } from './picksay';
 import { changeRows, lostFlights, withDps } from './gundiff';
 import { statDiff } from '../balance/ledger';
@@ -242,7 +242,7 @@ export const ACT_HP_TRIM: Record<number, number> = { 1: 1, 2: 1.15, 3: 1.15 };
  * The rank and file's hp by map step on top of ACT_HP_TRIM (acts II and III): an act's first rooms are a step up
  * from the act before, and the act grows to its full hp by its fourth room (a boss keeps its own hp).
  */
-export const ACT_HP_RAMP: Readonly<Record<number, readonly number[]>> = { 2: [0.85, 0.95, 1, 1.1, 1.15, 1], 3: [1, 1.05, 1.1, 1.15, 1.2, 1] };
+export const ACT_HP_RAMP: Readonly<Record<number, readonly number[]>> = { 2: [0.85, 0.95, 1, 1.1, 1.15, 1], 3: [1.05, 1.1, 1.15, 1.2, 1.25, 1] };
 /** The rank and file's hp ramp at (act, step): 1 where there is none. */
 export const actHpRamp = (act: number, step: number): number => ACT_HP_RAMP[act]?.[Math.max(0, Math.min(5, Math.trunc(step)))] ?? 1;
 /** Swarm packs a SWARM SURGE adds by act (each within the room's caps). */
@@ -278,7 +278,7 @@ export const PICKUP_POINTS = 50;
 export const PLACED_PICKUPS_MAX = 3;
 /** An endless room's repeats are this light in act I (× its threat; 0.6 from act II): a first act's challenge never piles up. */
 /** Acts II and III's bosses hold out longer against a stacked gun (× BOSS_MIN_FIGHT_S): they must demand more of a run. */
-export const BOSS_FIGHT_MUL: Readonly<Record<number, number>> = { 1: 1, 2: 1.2, 3: 1.5 };
+export const BOSS_FIGHT_MUL: Readonly<Record<number, number>> = { 1: 1, 2: 1.2, 3: 2 };
 export const ACT1_LOOP_THREAT = 0.3;
 /** An endless room's repeats by act, × its threat (act I's is ACT1_LOOP_THREAT). */
 export const LOOP_THREAT: Readonly<Record<number, number>> = { 1: ACT1_LOOP_THREAT, 2: 0.4, 3: 0.5 };
@@ -292,6 +292,12 @@ export const GUN_HP_MUL_MAX = 2;
 export const BOSS_BURST_WINDOW_S = 2.8;
 /** Act III's boss room (its adds and burning floor pile on): one pip in any this many seconds. */
 export const CORE_BURST_WINDOW_S = 2.5;
+/**
+ * An ordinary room that has taken this much health (the judge's round: four lost in one act III room) bites slower from
+ * then on: at most one health in any MERCY_WINDOW_S seconds.
+ */
+export const MERCY_AFTER = 3;
+export const MERCY_WINDOW_S = 4;
 /** The Warden (act I's boss, a first-time player's first) is gentler still: one pip in any 2.5 s. */
 export const WARDEN_BURST_WINDOW_S = 2.5;
 /** An act I challenge drops one health pickup by the player when its clock is half run. */
@@ -414,15 +420,8 @@ export function gunDescription(r: Recipe, building: boolean): string {
   return building ? `BUILDING ${r.look.name.toUpperCase()}…` : `${r.look.name} · ${statLine(r)}`;
 }
 
-/** The tags of a typed gun the synergy perks read (progress/mods.ts GunTags). */
-export function gunTags(r: Recipe): GunTags {
-  return {
-    emitter: r.emitter.kind,
-    flights: [...r.projectile.flight],
-    effects: [...new Set(r.rules.map((x) => x.effect.kind))],
-    triggers: [...new Set(r.rules.map((x) => x.trigger))],
-  };
-}
+/** The tags of a typed gun the synergy perks read (progress/mods.ts GunTags; picks.ts tagsOf). */
+export const gunTags = (r: Recipe): GunTags => tagsOf(r);
 
 /** The sim's RunTune for these mods (the gun's synergies already applied) and the room's boss hp factor. */
 export function tuneFor(m: RunMods, maxPips: number, bossHpMul = 1): RunTune {
@@ -1303,6 +1302,13 @@ export class Run {
         this.breakCombo();
         if (fighting) {
           const lost = Math.max(0, this.progress.health.pips - e.pips);
+          this.roomLost += lost;
+          if (this.roomLost >= MERCY_AFTER && !this.setup?.boss) {
+            const t = worldOf(this.sim).tune;
+            t.burstPips = 1; t.burstWindowS = Math.max(t.burstWindowS, MERCY_WINDOW_S);
+            // The grace this hit started was the room's own: from here the next health is MERCY_WINDOW_S away.
+            if (lost > 0) this.sim.player.invulnS = Math.max(this.sim.player.invulnS, MERCY_WINDOW_S);
+          }
           this.tally({ t: 'hurt', act: this.progress.act, pips: lost });
           this.objective({ t: 'hurt' });
           this.hooks.fire('hurt', this.sim, events);
@@ -1653,6 +1659,8 @@ export class Run {
     w.tune.burstWindowS = act.burstWindowS;
     // A boss never lands hits in a quick run: one pip in any BOSS_BURST_WINDOW_S (three hits take 4 s or more).
     if (this.setup?.boss) { w.tune.burstPips = 1; w.tune.burstWindowS = this.progress.act === 1 ? WARDEN_BURST_WINDOW_S : this.progress.act === 3 ? CORE_BURST_WINDOW_S : BOSS_BURST_WINDOW_S; }
+    // A room that has already taken MERCY_AFTER health slows its bite: one health in any MERCY_WINDOW_S from then on.
+    else if (this.roomLost >= MERCY_AFTER) { w.tune.burstPips = 1; w.tune.burstWindowS = Math.max(w.tune.burstWindowS, MERCY_WINDOW_S); }
     w.tune.attackTokens = act.attackTokens;
     w.tune.approachS = act.approachS;
     w.tune.approachMul = act.approachMul;
@@ -1902,7 +1910,11 @@ export class Run {
     return [st[0], 0.5, st[2]];
   }
 
+  /** Health lost in this room's fight so far (MERCY_AFTER). */
+  private roomLost = 0;
+
   private startFight(): void {
+    this.roomLost = 0;
     const setup = this.setup;
     const rows: WaveEntry[] = (setup?.plan.rows ?? []).map((r) => ({
       kind: r.kind as SpawnKind, count: r.count, atS: r.atS, ...(r.rank ? { rank: r.rank } : {}), ...(r.affix ? { affix: r.affix } : {}),

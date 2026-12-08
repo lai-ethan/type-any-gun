@@ -169,7 +169,7 @@ export const ACT_SPECS: Readonly<Record<ActNumber, ActSpec>> = {
   1: {
     act: 1, name: 'Act I', roster: { chaser: 30, shooter: 20, swarm: 18, splitter: 10, charger: 8, bomber: 6, shield: 8 },
     // 12 threat ≈ 7 chasers and two shooters (the old room 1); 24 by step 4.
-    threat0: 19, threatPerStep: 2.6, eliteShare: 0, affixChance: 0, minibosses: ['shield', 'charger'], waves: 5, budget0: 100, boss: 'warden',
+    threat0: 19, threatPerStep: 3, eliteShare: 0, affixChance: 0, minibosses: ['shield', 'charger'], waves: 5, budget0: 100, boss: 'warden',
     // The first room is chasers and shooters; the rest a step or two after (shields need flanking: step 3).
     // Swarm from step 2 and one group a room at most: the second room is a step up, never 25 bodies at once.
     intro: { swarm: 3, splitter: 1, charger: 2, shield: 3, bomber: 3 }, enemyHpMul: 0.85, enemyFireMul: 1.15, enemySpeedMul: 0.9, maxSwarm: 1,
@@ -189,15 +189,15 @@ export const ACT_SPECS: Readonly<Record<ActNumber, ActSpec>> = {
     // 22 ≈ act I's last rooms in threat, but with half the bodies.
     // Ranged fire is the act's teacher, so it is spaced (0.8 s between shots across a room) and a little slower.
     // 12 at step 0 (act I's last rooms were 11 for a fast gun), +3 a step: a ramp through the act, not a wall at its door.
-    threat0: 33, threatPerStep: 10, eliteShare: 0.1, affixChance: 0.3, minibosses: ['bomber', 'shield', 'sniper'], waves: 7, budget0: 240, boss: 'lamplighter', maxSwarm: 2,
-    enemyHpMul: 1.35, enemyFireMul: 0.8, enemySpeedMul: 1, burstPips: 2, burstWindowS: 5, attackTokens: 2, approachS: 1.5, approachMul: 0.8, volleyGapS: 0.7, bossRestS: 3.2, bossCalmS: 8,
+    threat0: 33, threatPerStep: 8, eliteShare: 0.1, affixChance: 0.3, minibosses: ['bomber', 'shield', 'sniper'], waves: 7, budget0: 240, boss: 'lamplighter', maxSwarm: 2,
+    enemyHpMul: 1.35, enemyFireMul: 0.8, enemySpeedMul: 1, burstPips: 2, burstWindowS: 5, attackTokens: 2, approachS: 1.5, approachMul: 0.8, volleyGapS: 0.7, bossRestS: 2.8, bossCalmS: 8,
   },
   3: {
     act: 3, name: 'Act III', roster: { chaser: 8, shooter: 6, shield: 14, swarm: 12, sniper: 14, bomber: 12, splitter: 10, healer: 10, charger: 14 },
     // 26 at step 0, 38 by step 4: hard because of who comes, under 64 bodies.
     // 22 at step 0 (act II's last rooms 24), +3.5 a step.
-    threat0: 63, threatPerStep: 8, eliteShare: 0.18, affixChance: 0.5, minibosses: ['charger', 'healer', 'sniper'], waves: 8, budget0: 400, boss: 'foundry-mind', maxSwarm: 2,
-    enemyHpMul: 1.75, enemyFireMul: 1.2, enemySpeedMul: 1, burstPips: 2, burstWindowS: 3.2, attackTokens: 3, approachS: 0.8, approachMul: 0.9, volleyGapS: 0.4, bossRestS: 3.0, bossCalmS: 12,
+    threat0: 67, threatPerStep: 11, eliteShare: 0.18, affixChance: 0.5, minibosses: ['charger', 'healer', 'sniper'], waves: 9, budget0: 400, boss: 'foundry-mind', maxSwarm: 2,
+    enemyHpMul: 1.75, enemyFireMul: 1.2, enemySpeedMul: 1, burstPips: 1, burstWindowS: 1.8, attackTokens: 3, approachS: 0.8, approachMul: 0.9, volleyGapS: 0.4, bossRestS: 2.6, bossCalmS: 12,
   },
 };
 
@@ -325,7 +325,7 @@ export function roomThreat(o: ComposeOptions): number {
 export const STEP_THREAT: Readonly<Partial<Record<ActNumber, Readonly<Partial<Record<number, number>>>>>> = {
   // Act I's middle rooms (where shields and the swarm arrive) a little lighter: a first-time player loses about one health a room.
   1: { 2: 0, 3: -1.5, 4: -4 },
-  3: { 0: -3 },
+  3: { 0: -6 },
 };
 
 /** Act I's second step is a step up from the opener, not a wall: its base threat (15 by the act's slope) is held to this; node and run multipliers still apply. */
@@ -549,7 +549,7 @@ export interface BossSpec {
 
 export const BOSSES: readonly BossSpec[] = [
   {
-    id: 'warden', name: 'The Warden', title: 'Keeper of the Yards', act: 1, hpMul: 0.95, speed: 2.5, radius: 1.5, arena: 'warden-coliseum',
+    id: 'warden', name: 'The Warden', title: 'Keeper of the Yards', act: 1, hpMul: 1.2, speed: 2.5, radius: 1.5, arena: 'warden-coliseum',
     weakPoint: 'the glowing eye on its front face (crit ×1.5)',
     notes: 'The existing boss (sim/enemies.ts stepBoss), kept as act 1’s teacher. Changes: every pattern gets the tell below '
       + '(today rings fire with no wind-up), and the phase-2 swarm call respects maxAlive. Hovers, turns to face the player.',
@@ -603,7 +603,7 @@ export const BOSSES: readonly BossSpec[] = [
   {
     // hpMul 0.68: 1500 × 0.68 × 2.7 (room 18) × 2.6 (act III enemy hp) = 7160, ×1.7 the Lamplighter (it was 0.85: 8951,
     // a 35 s fight at perfect aim with a pistol at the act's budget; now ~28 s).
-    id: 'foundry-mind', name: 'The Foundry Mind', title: 'Heart of the Core', act: 3, hpMul: 1.15, speed: 0, radius: 2.2, arena: 'foundry-caldera',
+    id: 'foundry-mind', name: 'The Foundry Mind', title: 'Heart of the Core', act: 3, hpMul: 1.35, speed: 0, radius: 2.2, arena: 'foundry-caldera',
     weakPoint: 'the core, exposed only while an arm is down or during Overload (crit ×1.5; armored otherwise: 50% less damage)',
     notes: 'A stationary core with two arm turrets (separate targets, 25% of boss hp each). Destroying an arm exposes the core '
       + 'for 6 s and removes that arm’s patterns until the next phase rebuilds it. Phase 3 shrinks the safe floor: the outer '

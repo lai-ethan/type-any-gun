@@ -84,12 +84,14 @@ describe('boss hp', () => {
     const [a, b, c] = ACTS.map((act) => bossHp(act));
     // Act I's Warden is the gentle first boss: its hpMul and act I's ×0.85 enemy hp on the old 2250 (a fight of 45-60 s).
     expect(a).toBeCloseTo(2250 * bossFor(1).hpMul * 0.85, 3);
-    expect(b! / a!).toBeGreaterThan(3);
+    // ×2.5 or more: the Warden is a little sturdier now (hpMul 1.2), so act I's boss is a real gate for a decent player.
+    expect(b! / a!).toBeGreaterThan(2.5);
     // Acts II and III's bosses demand more than the gentle Warden: about ×3.8 from I to II (the cap keeps a stacked
     // gun at 25 s or more, a decent player's fight is 25-45 s).
     expect(b! / a!).toBeLessThan(4);
     expect(c! / b!).toBeGreaterThan(1.2);
-    expect(c! / b!).toBeLessThan(1.5);
+    // Under ×1.9: act III's boss is the run's last gate, a 60-90 s fight for a decent player (the judge's round).
+    expect(c! / b!).toBeLessThan(1.9);
   });
 
   it('the boss the run spawns has that hp', async () => {

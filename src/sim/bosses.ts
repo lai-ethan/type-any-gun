@@ -51,7 +51,7 @@ export const BOSS_REST_S = 0.7;
 export const BOSS_CALM_REST = 2.5;
 export const BOSS_CALM_TELL = 1.4;
 /** A boss attack is told at least this long, whatever shortens tells (a tier, a curse): its marker can be read and left. */
-export const BOSS_TELL_MIN_S = 0.6;
+export const BOSS_TELL_MIN_S = 0.8;
 /** The lull after an attack, and the tell's length, for this boss now (its calm opening stretches both). */
 const calmNow = (sim: Sim, b: BossBrain) => sim.time - b.bornS < worldOf(sim).tune.bossCalmS;
 const restOf = (sim: Sim, b: BossBrain) => (worldOf(sim).tune.bossRestS || BOSS_REST_S) * (calmNow(sim, b) ? BOSS_CALM_REST : 1);

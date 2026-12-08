@@ -5,7 +5,7 @@
 // most every BOSS_MIN_GAP_S; every health lost says what took it (the HUD's "HIT · …").
 
 import { describe, expect, it } from 'vitest';
-import { Run, BOSS_BURST_WINDOW_S, CORE_BURST_WINDOW_S, WARDEN_BURST_WINDOW_S } from '../../src/game/run';
+import { Run, BOSS_BURST_WINDOW_S, CORE_BURST_WINDOW_S, MERCY_AFTER, MERCY_WINDOW_S, WARDEN_BURST_WINDOW_S } from '../../src/game/run';
 import { DT } from '../../src/sim/sim';
 import { spawnEnemy, spawnOrb } from '../../src/sim/enemies';
 import { worldOf } from '../../src/sim/world';
@@ -57,6 +57,8 @@ describe('hit grace in the browser build (overlapping hits through the real Run)
         expect(lost.length, `${pr}: ${show(lost)}`).toBeGreaterThanOrEqual(3);
         for (const g of gaps(lost)) expect(g, `act ${act} ${pr}: ${show(lost)}`).toBeGreaterThanOrEqual(1 - 1e-6);
         for (const x of lost) expect(x.cause, `act ${act} ${pr}: ${show(lost)}`).toMatch(/^[A-Z]+$/);
+        // Past MERCY_AFTER health lost in the room, one health in MERCY_WINDOW_S at most (no room takes four quickly).
+        for (const g of gaps(lost).slice(MERCY_AFTER - 1)) expect(g, `act ${act} ${pr} after ${MERCY_AFTER}: ${show(lost)}`).toBeGreaterThanOrEqual(MERCY_WINDOW_S - 1e-6);
       }
     }, 60_000);
 
