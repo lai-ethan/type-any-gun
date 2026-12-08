@@ -9,10 +9,11 @@
 // Pure data apart from the registration: parts are built once per gun change, never per frame.
 
 import type { Emitter, Frame, Look } from '../../recipe/schema';
-import { registerFrameFamilies, registerHeldThings } from './gunfamily';
-import { registerGunFamily, type GunLayout, type PartPaint, type PartRole, type PartSpec } from './gunparts';
+import { playerTyped, registerFrameFamilies, registerHeldThings } from './gunfamily';
+import { familyDef, registerGunFamily, type GunLayout, type PartPaint, type PartRole, type PartSpec } from './gunparts';
 import { OBJECT_MODELS, fitModel } from './objectmodels';
 import { findShotModel, type ModelPart, type ShotModel } from './shotmodels';
+import { both, limb, spider } from './thingmodels';
 import { lookup } from '../../interpret/concepts/knowledge';
 
 const H = Math.PI / 2;
@@ -270,7 +271,22 @@ function wand(): GunLayout {
 }
 
 /** A gun that is a thing: the grip and a short barrel under an `object` part (GunView draws the thing's model in its box). */
-function objectGun(): GunLayout {
+function objectGun(e: Emitter, look?: Look): GunLayout {
+  // A creature (a cat, a spider) is held bigger and nearer, so its face, ears and legs read past the hand; so is a
+  // thing dressed in what it is made of (a cactus bristling with knives).
+  if (look && (creatureGunNoun(look, e, playerTyped(look.name)) || madeOf(playerTyped(look.name))?.detail)) {
+    return {
+      parts: [
+        part('box', [0.05, 0.11, 0.058], [0, -0.075, 0.05], 'dark', [-0.25, 0, 0]), // grip
+        part('box', [0.01, 0.035, 0.045], [0, -0.04, 0.0], 'dark'), // trigger guard
+        part('box', [0.3, 0.26, 0.34], [0, 0.07, -0.08], 'main', [0, 0, 0], 'object'), // the creature
+        tube(0.013, 0.1, [0, 0.03, -0.26], 'metal'), // barrel out under it
+        part('ring', [0.016, 0.016, 0.016], [0, 0.03, -0.31], 'glow'),
+      ],
+      muzzle: [0, 0.03, -0.32],
+      scale: 1,
+    };
+  }
   return {
     parts: [
       part('box', [0.05, 0.11, 0.058], [0, -0.075, 0.05], 'dark', [-0.25, 0, 0]), // grip
@@ -285,6 +301,88 @@ function objectGun(): GunLayout {
     scale: 1,
   };
 }
+
+/**
+ * A chainsaw, the saw family's own drawing: a chunky engine housing (cooling fins, the pull starter on its left, an
+ * air filter cover), a rear handle the hand grips, a wraparound front handle over the top for the other hand, a
+ * hand guard, and the long guide bar out front with its chain and a row of teeth along each edge and round the nose.
+ */
+function chainsaw(): GunLayout {
+  const bx = 0.022, by = -0.018, bz = -0.28, bl = 0.36; // the guide bar's centre and length
+  const teeth: PartSpec[] = [];
+  for (let i = 0; i < 12; i++) {
+    const z = bz + bl / 2 - 0.02 - i * 0.029;
+    teeth.push(part('box', [0.02, 0.018, 0.013], [bx, by + 0.039, z], 'metal', [0.55, 0, 0], 'slide')); // top teeth, raking back
+    teeth.push(part('box', [0.02, 0.018, 0.013], [bx, by - 0.039, z], 'metal', [-0.55, 0, 0], 'slide')); // bottom teeth
+  }
+  for (let i = 0; i < 5; i++) {
+    const a = -H + (i / 4) * Math.PI; // round the nose
+    teeth.push(part('box', [0.02, 0.018, 0.013], [bx, by + Math.sin(a) * 0.04, bz - bl / 2 - Math.cos(a) * 0.04], 'metal', [a, 0, 0], 'slide'));
+  }
+  return {
+    parts: [
+      part('box', [0.1, 0.105, 0.19], [0, 0.0, 0.0], 'primary'), // engine housing
+      part('ball', [0.05, 0.03, 0.095], [0, 0.05, -0.005], 'primary'), // its rounded top cover
+      part('box', [0.102, 0.014, 0.15], [0, -0.025, 0.0], 'glow'), // the stripe
+      ...[0, 1, 2, 3].map((i) => part('box', [0.008, 0.07, 0.012], [0.053, 0.008, -0.06 + i * 0.026], 'dark')), // cooling fins
+      part('cyl', [0.04, 0.016, 0.04], [-0.056, 0.0, 0.012], 'secondary', [0, 0, H]), // the pull starter
+      part('box', [0.012, 0.014, 0.05], [-0.066, 0.035, 0.012], 'dark'), // its pull handle
+      part('box', [0.072, 0.028, 0.07], [0, 0.072, 0.055], 'dark'), // air filter cover
+      part('cyl', [0.012, 0.016, 0.012], [-0.03, 0.06, -0.06], 'secondary'), // fuel cap
+      part('box', [0.03, 0.1, 0.036], [0, -0.075, 0.06], 'dark', [-0.2, 0, 0]), // rear handle (the grip)
+      part('box', [0.026, 0.016, 0.1], [0, -0.125, 0.025], 'dark'), // its loop under the trigger
+      part('box', [0.02, 0.06, 0.016], [0, -0.095, -0.02], 'dark'),
+      part('box', [0.016, 0.07, 0.016], [0.062, 0.05, -0.07], 'dark'), part('box', [0.016, 0.07, 0.016], [-0.062, 0.05, -0.07], 'dark'), // front handle
+      part('box', [0.14, 0.018, 0.018], [0, 0.085, -0.07], 'dark'),
+      part('box', [0.11, 0.075, 0.01], [0, 0.075, -0.105], 'secondary', [0.25, 0, 0]), // hand guard
+      part('box', [0.03, 0.075, 0.075], [0.04, -0.012, -0.09], 'dark'), // clutch cover where the bar bolts on
+      part('ball', [0.008, 0.008, 0.008], [0.057, 0.0, -0.08], 'metal'), part('ball', [0.008, 0.008, 0.008], [0.057, -0.025, -0.1], 'metal'), // bar nuts
+      part('box', [0.03, 0.026, 0.035], [-0.035, -0.04, -0.105], 'metal'), // the muffler
+      part('box', [0.012, 0.064, bl], [bx, by, bz], 'metal'), // the guide bar
+      part('cyl', [0.032, 0.012, 0.032], [bx, by, bz - bl / 2], 'metal', [0, 0, H]), // its round nose
+      part('box', [0.016, 0.008, bl], [bx, by + 0.033, bz], 'dark', [0, 0, 0], 'slide'), // the chain, top
+      part('box', [0.016, 0.008, bl], [bx, by - 0.033, bz], 'dark', [0, 0, 0], 'slide'), // and bottom
+      ...teeth,
+    ],
+    muzzle: [bx, by, bz - bl / 2 - 0.04],
+    scale: 1,
+  };
+}
+type Quat = [number, number, number, number];
+const quatOf = (r: readonly [number, number, number]): Quat => {
+  // Euler XYZ (three's): q = qx * qy * qz.
+  const [cx, cy, cz] = r.map((v) => Math.cos(v / 2)) as [number, number, number];
+  const [sx, sy, sz] = r.map((v) => Math.sin(v / 2)) as [number, number, number];
+  return [sx * cy * cz + cx * sy * sz, cx * sy * cz - sx * cy * sz, cx * cy * sz + sx * sy * cz, cx * cy * cz - sx * sy * sz];
+};
+const quatMul = (a: Quat, b: Quat): Quat => [
+  a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+  a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]];
+const eulerOf = (q: Quat): [number, number, number] => {
+  const [x, y, z, w] = q;
+  const m13 = 2 * (x * z + w * y), m11 = 1 - 2 * (y * y + z * z), m12 = 2 * (x * y - w * z);
+  const m23 = 2 * (y * z - w * x), m33 = 1 - 2 * (x * x + y * y), m22 = 1 - 2 * (x * x + z * z), m32 = 2 * (y * z + w * x);
+  const ry = Math.asin(Math.max(-1, Math.min(1, m13)));
+  return Math.abs(m13) < 0.9999999 ? [Math.atan2(-m23, m33), ry, Math.atan2(-m12, m11)] : [Math.atan2(m32, m22), ry, 0];
+};
+/** A layout turned by Euler XYZ `r` about `pivot` (every part, the muzzle): a held thing tipped to show its side. */
+export function turnLayout(l: GunLayout, r: readonly [number, number, number], pivot: readonly [number, number, number]): GunLayout {
+  const q = quatOf(r);
+  const at = (p: readonly [number, number, number]): [number, number, number] => {
+    const v = rotXYZ([p[0] - pivot[0], p[1] - pivot[1], p[2] - pivot[2]], r);
+    return [v[0] + pivot[0], v[1] + pivot[1], v[2] + pivot[2]];
+  };
+  return { ...l, parts: l.parts.map((p) => ({ ...p, pos: at(p.pos), rot: eulerOf(quatMul(q, quatOf(p.rot))) })), muzzle: at(l.muzzle) };
+}
+// Held tipped up and turned a little across, so the bar, its chain and the engine's side show from behind the hand.
+const SAW_TURN: [number, number, number] = [0.22, 0.38, 0];
+// The saw family (gunparts.ts) keeps its hold and what it shows; only its drawing is this one (and the off hand follows the front handle).
+const SAW_DEF = familyDef('saw');
+const SAW_GRIP = SAW_DEF.hold.grip;
+registerGunFamily('saw', {
+  ...SAW_DEF, layout: () => turnLayout(chainsaw(), SAW_TURN, SAW_GRIP),
+  hold: { ...SAW_DEF.hold, off: turnLayout({ parts: [], muzzle: [...SAW_DEF.hold.off] as [number, number, number], scale: 1 }, SAW_TURN, SAW_GRIP).muzzle },
+});
 
 const PISTOL_HOLD = { grip: [0, -0.085, 0.05] as [number, number, number], off: [-0.03, -0.11, 0.035] as [number, number, number], offPose: 'cup' as const };
 const LONG_HOLD = (offZ: number) => ({ grip: [0, -0.09, 0.09] as [number, number, number], off: [0, -0.05, offZ] as [number, number, number], offPose: 'cup' as const });
@@ -494,10 +592,203 @@ const piano = fitModel({
   motion: 'face',
 });
 
+// ------------------------------------------------------------------ creatures held as the gun
+// Seen from behind and above in first person, so each one is drawn by what shows from there: a spider's eight bent
+// legs, a cat's pointed ears, whiskers and raised tail, a dog's floppy ears, collar and wagging tail, a bird's spread
+// wings, a snake's S of a body and raised head, a bee's stripes and wings, a fish's tail and fins, a frog's eyes on
+// top and folded legs. Front is -z (the barrel leaves the mouth).
+
+/** A cat: a tabby body on four legs, a round head with tall pointed ears, green eyes, whiskers out each side, a tail curled up. */
+const CAT_DARK = '#8a4a14', CAT_WHITE = '#f6ead8', CAT_PINK = '#f0a0a8';
+const cat = fitModel({
+  parts: [
+    { s: 'ball', w: 0.58, h: 0.5, d: 1.05, y: 0.02, z: 0.12, c: 'p' }, // the body
+    { s: 'ball', w: 0.5, h: 0.5, d: 0.46, y: 0.08, z: -0.34, c: 'p' }, // the chest
+    ...[-0.1, 0.12, 0.34].map((z): ModelPart => ({ s: 'box', w: 0.46, h: 0.06, d: 0.08, y: 0.26, z, c: CAT_DARK })), // tabby stripes
+    { s: 'ball', w: 0.6, h: 0.52, d: 0.5, y: 0.42, z: -0.62, c: 'p' }, // the head
+    ...both({ s: 'cone', w: 0.22, h: 0.32, d: 0.14, x: 0.19, y: 0.78, z: -0.6, rz: -0.28, c: 'p' }, // ears
+      { s: 'cone', w: 0.12, h: 0.2, d: 0.04, x: 0.19, y: 0.75, z: -0.68, rz: -0.28, c: CAT_PINK }),
+    { s: 'ball', w: 0.32, h: 0.2, d: 0.16, y: 0.3, z: -0.86, c: CAT_WHITE }, // the muzzle
+    { s: 'box', w: 0.08, h: 0.06, d: 0.05, y: 0.38, z: -0.93, c: '#d86a7a' }, // the nose
+    ...both({ s: 'ball', w: 0.12, h: 0.14, d: 0.05, x: 0.14, y: 0.5, z: -0.85, c: '#68d040', glow: true }, // eyes
+      { s: 'box', w: 0.025, h: 0.11, d: 0.03, x: 0.14, y: 0.5, z: -0.88, c: '#101010' },
+      limb([0.12, 0.33, -0.9], [0.62, 0.38, -0.84], 0.016, '#ffffff'), // whiskers, out past the head
+      limb([0.12, 0.29, -0.9], [0.62, 0.24, -0.82], 0.016, '#ffffff')),
+    ...both({ s: 'box', w: 0.14, h: 0.42, d: 0.14, x: 0.17, y: -0.36, z: -0.38, c: 'p' }, // legs
+      { s: 'box', w: 0.15, h: 0.4, d: 0.16, x: 0.17, y: -0.36, z: 0.5, c: 'p' },
+      { s: 'ball', w: 0.17, h: 0.09, d: 0.2, x: 0.17, y: -0.57, z: -0.42, c: CAT_WHITE }, // paws
+      { s: 'ball', w: 0.17, h: 0.09, d: 0.2, x: 0.17, y: -0.57, z: 0.46, c: CAT_WHITE }),
+    limb([0, 0.12, 0.6], [0.16, 0.5, 0.84], 0.11, 'p'), // the tail, up and out to the side
+    limb([0.16, 0.5, 0.84], [0.3, 0.86, 0.72], 0.1, 'p'),
+    { s: 'ball', w: 0.13, h: 0.16, d: 0.13, x: 0.32, y: 0.92, z: 0.68, c: CAT_DARK }, // its tip
+  ],
+  motion: 'wobble',
+});
+
+/** A dog: a sturdy body, a long snout with a black nose and a pink tongue, floppy ears, a red collar with a tag, a wagging tail. */
+const DOG_EAR = '#6a4422';
+const dog = fitModel({
+  parts: [
+    { s: 'ball', w: 0.6, h: 0.52, d: 1.1, y: 0.02, z: 0.12, c: 'p' }, // the body
+    { s: 'ball', w: 0.52, h: 0.48, d: 0.5, y: 0.42, z: -0.58, c: 'p' }, // the head
+    { s: 'box', w: 0.3, h: 0.24, d: 0.34, y: 0.34, z: -0.92, c: 'p' }, // the snout
+    { s: 'ball', w: 0.14, h: 0.1, d: 0.08, y: 0.46, z: -1.08, c: '#141418' }, // the nose
+    { s: 'box', w: 0.12, h: 0.16, d: 0.06, y: 0.18, z: -0.98, rx: 0.3, c: '#e86a80' }, // the tongue
+    ...both({ s: 'box', w: 0.1, h: 0.4, d: 0.24, x: 0.3, y: 0.42, z: -0.52, rz: -0.25, c: DOG_EAR }, // floppy ears
+      { s: 'ball', w: 0.1, h: 0.1, d: 0.05, x: 0.13, y: 0.54, z: -0.8, c: '#141418' }, // eyes
+      { s: 'box', w: 0.15, h: 0.42, d: 0.15, x: 0.18, y: -0.38, z: -0.34, c: 'p' }, // legs
+      { s: 'box', w: 0.16, h: 0.42, d: 0.16, x: 0.18, y: -0.38, z: 0.5, c: 'p' }),
+    { s: 'cyl', w: 0.5, h: 0.1, d: 0.42, y: 0.28, z: -0.36, rx: 0.5, c: '#d02828' }, // the collar
+    { s: 'ball', w: 0.1, h: 0.1, d: 0.04, y: 0.12, z: -0.52, c: '#e8c040' }, // its tag
+    { s: 'ball', w: 0.26, h: 0.12, d: 0.3, y: 0.3, z: 0.2, c: DOG_EAR }, // a patch on the back
+    limb([0, 0.2, 0.62], [-0.2, 0.62, 0.86], 0.1, 'p'), // the tail, up and wagging
+    limb([-0.2, 0.62, 0.86], [-0.3, 0.86, 0.72], 0.08, 'p'),
+  ],
+  motion: 'wobble',
+});
+
+/** A bird: a round body and head, an orange beak, wings spread wide with fingered tips, a fanned tail. */
+const BIRD_BEAK = '#ff9a1f';
+const birdWing: ModelPart[] = [
+  { s: 'box', w: 0.64, h: 0.07, d: 0.44, x: 0.5, y: 0.2, z: 0.04, rz: 0.35, c: 'p' }, // the wing, raised outward
+  ...[-0.15, 0.0, 0.15].map((dz): ModelPart => ({ s: 'box', w: 0.36, h: 0.05, d: 0.13, x: 0.92, y: 0.36, z: 0.04 + dz * 1.2, rz: 0.35, ry: -dz * 1.4, c: 's' })), // its long feathers
+];
+const bird = fitModel({
+  parts: [
+    { s: 'ball', w: 0.56, h: 0.52, d: 0.9, y: 0.0, z: 0.1, c: 'p' }, // the body
+    { s: 'ball', w: 0.46, h: 0.4, d: 0.6, y: -0.08, z: -0.1, c: '#f2d27a' }, // the breast
+    { s: 'ball', w: 0.44, h: 0.44, d: 0.44, y: 0.3, z: -0.46, c: 'p' }, // the head
+    { s: 'cone', w: 0.16, h: 0.3, d: 0.14, y: 0.26, z: -0.78, rx: -H, c: BIRD_BEAK }, // the beak
+    ...both({ s: 'ball', w: 0.1, h: 0.11, d: 0.06, x: 0.15, y: 0.38, z: -0.58, c: '#141418' }), // eyes
+    ...both(...birdWing),
+    ...[-0.4, 0, 0.4].map((ry): ModelPart => ({ s: 'box', w: 0.14, h: 0.04, d: 0.46, x: ry * 0.4, y: 0.08, z: 0.74, ry, rx: -0.25, c: 's' })), // tail fan
+    ...both({ s: 'cyl', w: 0.04, h: 0.22, d: 0.04, x: 0.12, y: -0.36, z: 0.0, c: BIRD_BEAK }), // legs
+  ],
+  motion: 'flap',
+});
+
+/** A snake reared up to strike: coils on the ground, its body rising into a wide hood, a head with yellow eyes and a forked tongue. */
+const SNAKE_BELLY = '#e8e090', SNAKE_MARK = '#24441a';
+const snakeGun = fitModel({
+  parts: [
+    { s: 'ring', w: 1.0, h: 0.24, d: 0.9, y: -0.62, z: 0.12, c: 'p' }, // coils on the ground
+    { s: 'ring', w: 0.7, h: 0.22, d: 0.64, y: -0.44, z: 0.12, c: 'p' },
+    { s: 'ball', w: 0.2, h: 0.1, d: 0.2, x: 0.42, y: -0.52, z: 0.12, c: SNAKE_MARK }, // marks on the coils
+    { s: 'ball', w: 0.2, h: 0.1, d: 0.2, x: -0.3, y: -0.52, z: 0.42, c: SNAKE_MARK },
+    limb([0, -0.42, 0.14], [0.06, 0.06, 0.1], 0.22, 'p'), // the body, rising
+    limb([0.06, 0.06, 0.1], [0, 0.46, -0.06], 0.2, 'p'),
+    { s: 'ball', w: 0.74, h: 0.62, d: 0.16, y: 0.48, z: 0.0, c: 'p' }, // the hood
+    { s: 'box', w: 0.2, h: 0.62, d: 0.05, y: 0.34, z: -0.08, c: SNAKE_BELLY }, // its pale scales
+    ...both({ s: 'ball', w: 0.16, h: 0.2, d: 0.05, x: 0.22, y: 0.52, z: -0.08, c: SNAKE_MARK }), // marks on the hood
+    { s: 'ball', w: 0.38, h: 0.26, d: 0.46, y: 0.8, z: -0.22, c: 'p' }, // the head
+    ...both({ s: 'ball', w: 0.09, h: 0.09, d: 0.08, x: 0.13, y: 0.88, z: -0.38, c: '#f0e020', glow: true }, // eyes
+      limb([0, 0.74, -0.56], [0.05, 0.72, -0.68], 0.02, '#d02020'), // the tongue's fork
+      { s: 'cone', w: 0.04, h: 0.08, d: 0.04, x: 0.07, y: 0.68, z: -0.4, rx: Math.PI, c: '#f4f0e0' }), // fangs
+    { s: 'box', w: 0.025, h: 0.025, d: 0.14, y: 0.74, z: -0.5, c: '#d02020' }, // the tongue
+  ],
+  motion: 'scurry',
+});
+
+/** A bee: a striped yellow and black body, a fuzzy dark middle, big dark eyes and antennae, four clear wings, a stinger. */
+const BEE_BLACK = '#1a1a1a', WING = '#e6f6ff';
+const bee = fitModel({
+  parts: [
+    { s: 'ball', w: 0.66, h: 0.6, d: 0.9, y: 0.0, z: 0.32, c: 'p' }, // the striped abdomen
+    ...[0.12, 0.34, 0.56].map((z, i): ModelPart => ({ s: 'cyl', w: 0.68 - i * 0.08, h: 0.1, d: 0.62 - i * 0.08, z, rx: H, c: BEE_BLACK })),
+    { s: 'cone', w: 0.12, h: 0.24, d: 0.12, z: 0.86, rx: H, c: BEE_BLACK }, // the stinger
+    { s: 'ball', w: 0.48, h: 0.46, d: 0.42, y: 0.04, z: -0.24, c: '#3a2a14' }, // the fuzzy thorax
+    { s: 'ball', w: 0.4, h: 0.38, d: 0.32, y: 0.04, z: -0.56, c: BEE_BLACK }, // the head
+    ...both({ s: 'ball', w: 0.14, h: 0.2, d: 0.14, x: 0.16, y: 0.08, z: -0.64, c: '#2a2a3a' }, // eyes
+      limb([0.06, 0.2, -0.64], [0.16, 0.5, -0.86], 0.03, BEE_BLACK), // antennae
+      { s: 'ball', w: 0.07, h: 0.07, d: 0.07, x: 0.16, y: 0.5, z: -0.86, c: BEE_BLACK },
+      { s: 'ball', w: 0.62, h: 0.04, d: 0.32, x: 0.34, y: 0.36, z: -0.12, rz: -0.45, ry: -0.3, c: WING }, // wings
+      { s: 'ball', w: 0.44, h: 0.04, d: 0.24, x: 0.28, y: 0.3, z: 0.12, rz: -0.35, ry: 0.3, c: WING },
+      limb([0.18, -0.16, -0.24], [0.34, -0.46, -0.3], 0.04, BEE_BLACK)), // legs
+  ],
+  motion: 'flap',
+});
+
+/** A fish, side on (head to the left): a deep body with white bands, a forked tail, a tall dorsal fin, side fins, a round eye, an open mouth. */
+const FIN = '#ffb060';
+const fish = fitModel({
+  parts: [
+    { s: 'ball', w: 1.25, h: 0.8, d: 0.42, c: 'p' }, // the body
+    { s: 'ball', w: 0.9, h: 0.3, d: 0.36, x: 0.08, y: -0.2, c: '#ffd8a0' }, // the pale belly
+    ...[0.22, -0.22].map((x): ModelPart => ({ s: 'cyl', w: 0.76, h: 0.1, d: 0.44, x, rz: H, c: '#ffffff' })), // bands
+    { s: 'box', w: 0.5, h: 0.2, d: 0.05, x: -0.8, y: 0.2, rz: -0.75, c: FIN }, // the tail's fork
+    { s: 'box', w: 0.5, h: 0.2, d: 0.05, x: -0.8, y: -0.2, rz: 0.75, c: FIN },
+    { s: 'cone', w: 0.56, h: 0.34, d: 0.05, x: -0.05, y: 0.48, rz: 0.25, c: FIN }, // the dorsal fin
+    { s: 'cone', w: 0.3, h: 0.2, d: 0.05, x: -0.1, y: -0.46, rz: Math.PI - 0.3, c: FIN }, // the belly fin
+    ...[-1, 1].map((sz): ModelPart => ({ s: 'cone', w: 0.24, h: 0.26, d: 0.04, x: 0.18, y: -0.1, z: sz * 0.24, rz: 2.2, c: FIN })), // side fins
+    ...[-1, 1].flatMap((sz): ModelPart[] => [{ s: 'ball', w: 0.17, h: 0.17, d: 0.08, x: 0.4, y: 0.1, z: sz * 0.16, c: '#ffffff' }, // eyes
+      { s: 'ball', w: 0.09, h: 0.09, d: 0.05, x: 0.43, y: 0.1, z: sz * 0.2, c: '#101010' }]),
+    { s: 'ring', w: 0.2, h: 0.06, d: 0.2, x: 0.62, y: -0.04, rz: H, c: '#d85040' }, // the open mouth
+  ],
+  motion: 'wobble',
+});
+
+/** A frog: a squat wide body, two bulging eyes on top, a wide mouth, big folded back legs and webbed feet, spots. */
+const FROG_BELLY = '#e8f0a0', FROG_SPOT = '#2a6a1a';
+const frog = fitModel({
+  parts: [
+    { s: 'ball', w: 0.92, h: 0.5, d: 0.96, y: 0.0, z: 0.06, c: 'p' }, // the body
+    { s: 'ball', w: 0.8, h: 0.34, d: 0.6, y: -0.1, z: -0.2, c: FROG_BELLY }, // the pale throat
+    { s: 'box', w: 0.7, h: 0.03, d: 0.04, y: -0.02, z: -0.46, c: '#1a3a10' }, // the wide mouth
+    ...both({ s: 'ball', w: 0.3, h: 0.3, d: 0.3, x: 0.24, y: 0.28, z: -0.24, c: 'p' }, // eyes on top
+      { s: 'ball', w: 0.2, h: 0.2, d: 0.12, x: 0.26, y: 0.32, z: -0.36, c: '#f0e070' },
+      { s: 'box', w: 0.1, h: 0.05, d: 0.04, x: 0.26, y: 0.32, z: -0.42, c: '#101010' },
+      { s: 'ball', w: 0.32, h: 0.34, d: 0.6, x: 0.46, y: -0.1, z: 0.36, c: 'p' }, // folded back legs
+      { s: 'box', w: 0.26, h: 0.05, d: 0.36, x: 0.56, y: -0.28, z: 0.1, ry: 0.4, c: 'p' }, // webbed feet
+      limb([0.24, -0.1, -0.24], [0.36, -0.3, -0.4], 0.07, 'p'), // front legs
+      { s: 'ball', w: 0.14, h: 0.06, d: 0.1, x: 0.16, y: 0.24, z: 0.24, c: FROG_SPOT }), // spots
+    { s: 'ball', w: 0.16, h: 0.06, d: 0.12, y: 0.25, z: 0.0, c: FROG_SPOT },
+  ],
+  motion: 'wobble',
+});
+
+/** The creatures a gun can be (typed alone: "spider", "angry cat", "a frog gun"), each with a hand-made model. */
+export const CREATURE_GUNS: Readonly<Record<string, ShotModel>> = { spider, cat, dog, bird, snake: snakeGun, bee, fish, frog };
+/** The creature each typed word names (the first match wins). */
+const CREATURE_WORDS: readonly [string, RegExp][] = [
+  ['spider', /^(?:spiders?|tarantulas?)$/], ['cat', /^(?:cats?|kittens?|kitty|kitties|kitty ?cats?)$/],
+  ['dog', /^(?:dogs?|pupp(?:y|ies)|doggos?|doggies?|hounds?|pups?)$/], ['bird', /^(?:birds?|parrots?|sparrows?|pigeons?|crows?|robins?|songbirds?)$/],
+  ['snake', /^(?:snakes?|serpents?|cobras?|pythons?|vipers?|rattlesnakes?)$/], ['bee', /^(?:bees?|bumblebees?|honeybees?|wasps?|hornets?)$/],
+  ['fish', /^(?:fish(?:es)?|goldfish|piranhas?|clownfish)$/], ['frog', /^(?:frogs?|toads?)$/],
+];
+/** Words that may stand with the creature and still leave the gun the creature (role nouns, articles, what it is like). */
+const CREATURE_ROLE = /^(?:gun|guns|launcher|blaster|shooter|pistol)$/;
+const CREATURE_STOP = /^(?:that|which|shoots?|shooting|fires?|firing|throws?|launch(?:es|ing)?|spits?|of|with|made|and|or|plus|like|into|from|on|in|for|robot|robotic|mech|tank|drone|hot|corn|sea|star)$/;
+
+/**
+ * The creature a gun IS ("spider", "an angry cat", "frog gun"): what was typed is the creature, with only describing
+ * words and a plain role noun round it, nothing it shoots, no weapon class. Undefined otherwise.
+ */
+export function creatureGunNoun(look: Partial<Pick<Look, 'name' | 'frame' | 'object' | 'hold'>>, e: Pick<Emitter, 'kind'>, typed: string | undefined): string | undefined {
+  if (look.frame !== undefined || (look.hold !== undefined && look.hold !== 'gun')) return undefined;
+  if (e.kind === 'melee' || e.kind === 'beam' || e.kind === 'stream' || e.kind === 'thrown') return undefined;
+  const text = (typed ?? (look.name ?? '').replace(/\b(?:launcher|gun|blaster)\s*$/i, '')).toLowerCase();
+  const ws = text.split(/[^a-z]+/).filter((w) => w && !/^(?:a|an|the|my|some|big|giant|huge|tiny|little|small|angry|mad|cute|evil|baby|fat|furry|hairy|scary|crazy|wild|fluffy|mean|happy|sad|fierce|creepy)$/.test(w));
+  while (ws.length > 0 && CREATURE_ROLE.test(ws.at(-1)!)) ws.pop();
+  const head = ws.at(-1);
+  if (!head) return undefined;
+  const hit = CREATURE_WORDS.find(([, re]) => re.test(head));
+  if (!hit) return undefined;
+  // Another noun-ish word before it that changes what it is ("hot dog", "sea snake", "robot spider", "cat fish") or a clause.
+  if (ws.slice(0, -1).some((w) => CREATURE_STOP.test(w) || CREATURE_WORDS.some(([, re]) => re.test(w)))) return undefined;
+  if (look.object !== undefined && look.object !== hit[0] && !hit[1].test(look.object)) return undefined;
+  return hit[0];
+}
+
+/** The noun the gun in hand is drawn as when it is a thing: its object, else the creature it is (creatureGunNoun). */
+export function gunObjectNoun(look: Partial<Pick<Look, 'name' | 'frame' | 'object' | 'hold'>>, e: Pick<Emitter, 'kind'>, typed: string | undefined): string | undefined {
+  return creatureGunNoun(look, e, typed) ?? look.object;
+}
+
 /** The things a gun can be (interpret/frame.ts OBJECT_NOUNS, containers), each with a hand-made model. */
 export const OBJECT_GUNS: Readonly<Record<string, ShotModel>> = {
   duck, vacuum, mirror, umbrella, guitar, 'hair dryer': hairDryer, teapot, trumpet, toaster, jar, bottle, flask: bottle, vial: bottle,
   fridge, refrigerator: fridge, freezer: fridge, piano, 'grand piano': piano,
+  ...CREATURE_GUNS,
 };
 
 /** The model a gun that is `noun` is drawn as: a hand-made one, else a shot model or a typed tool's model of that name. */
@@ -587,23 +878,73 @@ function stick(head: 'knob' | 'bristles' | 'mop' | 'scoop' | 'flame' | 'tines' |
   };
 }
 
-/** An axe: a haft, a heavy head across its top and a broad blade with a bright edge (a pickaxe: a point each side). */
+/**
+ * An axe raised to chop: a haft rising forward from the hand, and at its top the head, its broad blade out to the
+ * left facing the eye (flared at both corners, a bright edge), the poll behind (a pickaxe: a long point each side).
+ */
 function axe(pick: boolean): () => GunLayout {
   return () => {
-    const a = 0.12, len = 0.34;
+    const a = 0.72, len = 0.33;
     const top = along(a, len);
-    const parts: PartSpec[] = [...GRIP_WRAP(), haft(a, 0, len + 0.03, 0.014, 'primary'),
-      part('box', [0.032, 0.05, 0.05], top, 'dark', [a, 0, 0])]; // the head's eye
+    const flat: [number, number, number] = [a - H, 0, 0]; // lying along the haft, its face to the eye
+    const parts: PartSpec[] = [...GRIP_WRAP(), haft(a, 0, len + 0.04, 0.015, 'primary'),
+      part('box', [0.04, 0.06, 0.034], top, 'dark', flat)]; // the head's eye round the haft
     if (pick) {
-      parts.push(part('cone', [0.018, 0.12, 0.018], [0, top[1] + 0.005, top[2] - 0.07], 'metal', [-H, 0, 0]));
-      parts.push(part('cone', [0.018, 0.1, 0.018], [0, top[1] + 0.005, top[2] + 0.06], 'metal', [H, 0, 0]));
+      parts.push(part('cone', [0.016, 0.15, 0.016], [top[0] - 0.09, top[1] - 0.01, top[2]], 'metal', [0, 0, H + 0.2]));
+      parts.push(part('cone', [0.016, 0.13, 0.016], [top[0] + 0.08, top[1] - 0.01, top[2]], 'metal', [0, 0, -H - 0.2]));
     } else {
-      parts.push(part('box', [0.012, 0.1, 0.075], [0, top[1] - 0.01, top[2] - 0.055], 'metal', [a, 0, 0])); // the blade
-      parts.push(part('box', [0.014, 0.11, 0.008], [0, top[1] - 0.01, top[2] - 0.095], 'glow', [a, 0, 0])); // its edge
-      parts.push(part('box', [0.02, 0.03, 0.03], [0, top[1], top[2] + 0.035], 'dark', [a, 0, 0])); // the poll behind
+      const bx = top[0] - 0.07;
+      parts.push(part('box', [0.1, 0.07, 0.012], [bx, top[1], top[2]], 'metal', flat)); // the blade
+      parts.push(part('box', [0.06, 0.05, 0.012], [bx - 0.04, top[1] + 0.03 * Math.sin(a), top[2] - 0.03 * Math.cos(a)], 'metal', [a - H, 0, -0.5])); // its flared corners
+      parts.push(part('box', [0.06, 0.05, 0.012], [bx - 0.04, top[1] - 0.03 * Math.sin(a), top[2] + 0.03 * Math.cos(a)], 'metal', [a - H, 0, 0.5]));
+      parts.push(part('box', [0.014, 0.13, 0.016], [bx - 0.072, top[1], top[2]], 'glow', flat)); // its bright edge
+      parts.push(part('box', [0.035, 0.045, 0.03], [top[0] + 0.035, top[1], top[2]], 'dark', flat)); // the poll behind
     }
-    return { parts, muzzle: [0, top[1], top[2] - 0.1], scale: 1 };
+    return { parts, muzzle: [top[0] - 0.13, top[1], top[2]], scale: 1 };
   };
+}
+
+/** An open-ended wrench raised in the hand: a flat steel handle, a jaw open at its top end, a ring at the other. */
+function wrench(): GunLayout {
+  const a = 0.72, len = 0.3;
+  const flat: [number, number, number] = [a - H, 0, 0];
+  const top = along(a, len + 0.02);
+  return {
+    parts: [
+      part('box', [0.026, 0.12, 0.016], [0, -0.06, 0.03], 'primary', [-0.25, 0, 0]), // the rubber grip
+      part('box', [0.024, len, 0.012], along(a, len / 2), 'metal', flat), // the handle
+      part('box', [0.04, 0.01, 0.014], along(a, len * 0.55), 'glow', flat), // a bright band
+      part('box', [0.075, 0.04, 0.016], top, 'metal', flat), // the jaw's head
+      part('box', [0.024, 0.055, 0.016], along(a, len + 0.055).map((v, i) => (i === 0 ? v - 0.026 : v)) as [number, number, number], 'metal', [a - H, 0, 0.18]), // its two prongs
+      part('box', [0.024, 0.055, 0.016], along(a, len + 0.055).map((v, i) => (i === 0 ? v + 0.026 : v)) as [number, number, number], 'metal', [a - H, 0, -0.18]),
+      part('ring', [0.024, 0.024, 0.024], [0, -0.13, 0.05], 'metal', [0, 0, 0]), // the ring end, below the hand
+    ],
+    muzzle: along(a, len + 0.09),
+    scale: 1,
+  };
+}
+
+/** A cordless drill: a pistol grip on a battery pack, a short fat motor body with vents, a big ridged chuck and a long spiral bit. */
+function drill(): GunLayout {
+  const parts: PartSpec[] = [
+    part('box', [0.042, 0.1, 0.05], [0, -0.07, 0.05], 'primary', [-0.18, 0, 0]), // the grip
+    part('box', [0.046, 0.06, 0.02], [0, -0.07, 0.072], 'dark', [-0.18, 0, 0]), // its rubber back
+    part('box', [0.064, 0.042, 0.095], [0, -0.135, 0.06], 'dark'), // the battery pack
+    part('box', [0.066, 0.006, 0.075], [0, -0.112, 0.06], 'glow'), // its charge light
+    tube(0.038, 0.12, [0, 0.0, 0.02], 'primary'), // the motor body
+    part('ball', [0.038, 0.038, 0.03], [0, 0.0, 0.08], 'dark'), // its rounded back cap
+    ...[0, 1, 2].map((i) => part('box', [0.08, 0.006, 0.01], [0, 0.014 - i * 0.014, 0.05], 'dark')), // vents
+    part('box', [0.08, 0.016, 0.03], [0, 0.03, -0.01], 'secondary'), // the speed switch on top
+    part('box', [0.012, 0.024, 0.014], [0, -0.038, -0.01], 'dark'), // the trigger
+    tube(0.033, 0.03, [0, 0.0, -0.055], 'dark'), // the clutch ring
+    tube(0.028, 0.05, [0, 0.0, -0.095], 'dark'), // the chuck
+    ...[0, 1, 2, 3, 4, 5].map((i) => { const t = (i / 6) * Math.PI * 2; return part('box', [0.008, 0.008, 0.048], [Math.cos(t) * 0.029, Math.sin(t) * 0.029, -0.095], 'metal'); }), // its ridges
+    part('cone', [0.02, 0.025, 0.02], [0, 0.0, -0.13], 'metal', [-H, 0, 0]), // its nose
+    tube(0.008, 0.19, [0, 0.0, -0.23], 'metal', 'slide'), // the bit
+  ];
+  for (let i = 0; i < 9; i++) parts.push(part('box', [0.024, 0.006, 0.008], [0, 0.0, -0.165 - i * 0.017], 'white', [0, 0, i * 0.7], 'slide')); // its spiral flutes
+  // Turned a little across, so its side (the T of grip and body, the chuck and bit) shows past the hand.
+  return turnLayout({ parts, muzzle: [0, 0.0, -0.33], scale: 1 }, [0.04, 0.42, 0], [0, -0.085, 0.05]);
 }
 
 /** A frying pan: a handle and a flat round pan facing what it hits. */
@@ -804,6 +1145,7 @@ const HELD_THING_DEFS: readonly [string, () => GunLayout, ThingHold][] = [
   ['pin', rollingPin, SWING_HOLD], ['stick', stick('knob'), SWING_HOLD], ['broom', stick('bristles'), SWING_HOLD], ['mop', stick('mop'), SWING_HOLD],
   ['shovel', stick('scoop'), SWING_HOLD], ['torch', stick('flame'), SWING_HOLD], ['rake', stick('tines'), SWING_HOLD], ['oar', stick('paddle'), SWING_HOLD],
   ['axe', axe(false), SWING_HOLD], ['pickaxe', axe(true), SWING_HOLD], ['pan', pan, SWING_HOLD],
+  ['wrench', wrench, SWING_HOLD], ['drill', drill, { grip: [0, -0.085, 0.05], off: [-0.03, -0.11, 0.035], offPose: 'cup' }],
   ['bottle', vessel('bottle'), CRADLE_HOLD], ['jar', vessel('jar'), CRADLE_HOLD], ['can', vessel('can'), CRADLE_HOLD], ['cup', vessel('cup'), CRADLE_HOLD],
   ['ball', () => ballThing(false), CRADLE_HOLD], ['bowling', () => ballThing(true), CRADLE_HOLD], ['brick', brick, CRADLE_HOLD],
   ['strings', instrument('strings'), CRADLE_HOLD], ['drum', instrument('drum'), CRADLE_HOLD], ['wind', instrument('wind'), CRADLE_HOLD],
@@ -817,6 +1159,7 @@ for (const [name, layout, hold] of HELD_THING_DEFS) registerGunFamily(`held-${na
 
 /** The kind of held thing each word names (the first match wins: "rolling pin" before "pin", "pickaxe" before "axe"). */
 const HELD_THING_WORDS: readonly [string, RegExp][] = [
+  ['drill', /\b(?:power[\s-]*|electric[\s-]*|cordless[\s-]*)?drills?\b(?![\s-]*(?:sergeants?|bits?|press))/i],
   ['pin', /\brolling[\s-]*pins?\b/i],
   ['pickaxe', /\b(?:pick[\s-]?axes?|picks)\b/i],
   ['axe', /\b(?:axes?|hatchets?|tomahawks?|battle[\s-]?axes?)\b/i],
@@ -832,6 +1175,7 @@ const HELD_THING_WORDS: readonly [string, RegExp][] = [
   ['drum', /\b(?:drums?|tambourines?|bongos?)\b/i],
   ['wind', /\b(?:flutes?|clarinets?|saxophones?|sax|tubas?|horns?|recorders?|oboes?|kazoos?|bagpipes?)\b/i],
 ];
+const WRENCH = /\b(?:wrench(?:es)?|spanners?)\b/i;
 /** Things with a hand-made model (thingmodels.ts) drawn as it when the gun IS the thing. */
 const OWN_MODEL_THINGS: ReadonlySet<string> = new Set(['violin', 'banjo', 'ukulele', 'fiddle', 'harpoon', 'dragon', 'shark', 'octopus', 'pumpkin',
   'cupcake', 'pineapple', 'burger', 'penguin', 'crab', 'snake', 'giraffe']);
@@ -848,10 +1192,14 @@ const GUN_AFTER = /^(?:[\s-]+[a-z]+){0,2}?[\s-]+(?:guns?|launchers?|blasters?|ca
  * model; undefined for a named weapon class or a thing that has its own model.
  */
 export function heldThingFamily(look: Partial<Look>, e: Pick<Emitter, 'kind'>, said: string): string | undefined {
+  // A creature typed as the gun ("spider", "an angry cat") is held as that creature, the barrel in its mouth.
+  if (creatureGunNoun(look, e, playerTyped(look.name))) return 'objectgun';
   // A thing with a hand-made model of its own (a guitar, a violin, a banjo) is drawn as that model, not by its kind,
   // swung or not (a banjo swung as a club is still a banjo).
   const ownModel = look.object !== undefined && (OBJECT_GUNS[look.object] !== undefined || (OWN_MODEL_THINGS.has(look.object) && objectGunModel(look.object) !== null));
   if (ownModel) return e.kind === 'melee' ? 'objectgun' : undefined;
+  // A wrench swung in melee is a wrench in the hand (a gun that IS a wrench keeps its own model).
+  if (e.kind === 'melee' && WRENCH.test(look.object ?? said)) return 'held-wrench';
   // A held thing drawn by its kind (a hatchet, a brick) stays that, even when a shot model of it exists.
   if (look.object) for (const [name, re] of HELD_THING_WORDS) if (re.test(look.object)) return `held-${name}`;
   if (look.object && objectGunModel(look.object)) return undefined;
@@ -879,3 +1227,213 @@ export function heldThingFamily(look: Partial<Look>, e: Pick<Emitter, 'kind'>, s
   return undefined;
 }
 registerHeldThings(heldThingFamily);
+
+// ------------------------------------------------------------------ "X made of Y": the look of what it is made of
+// "a cactus made of knives", "a sword made of lightning", "a gun made of ice": the material colours the body, and one
+// telling detail shows it (knives sticking out, a jagged glowing bolt for a blade, flames, ice crystals, spikes).
+
+/** What a gun is made of, as it is drawn. */
+export interface MadeOf {
+  word: string;
+  /** The body's colour. */
+  color: string;
+  /** It lights itself (lightning, fire, lava, crystal). */
+  glow: boolean;
+  /** Bare steel (knives, metal). */
+  metal: boolean;
+  detail?: 'blades' | 'bolt' | 'flames' | 'crystals' | 'spikes';
+}
+
+const MATERIALS: readonly [RegExp, Omit<MadeOf, 'word'>][] = [
+  [/^(?:knives|knife|blades?|swords?|daggers?|razors?|razor blades?|scissors|machetes?)$/, { color: '#c8ced6', glow: false, metal: true, detail: 'blades' }],
+  [/^(?:nails?|spikes?|needles?|thorns?|pins?|teeth|tooth|fangs?|claws?)$/, { color: '#b8bec6', glow: false, metal: true, detail: 'spikes' }],
+  [/^(?:lightning|electricity|thunder|thunderbolts?|plasma|sparks?|static)$/, { color: '#9fd4ff', glow: true, metal: false, detail: 'bolt' }],
+  [/^(?:fire|flames?|lava|magma|embers?|hellfire|the sun|sun|sunlight)$/, { color: '#ff6a1a', glow: true, metal: false, detail: 'flames' }],
+  [/^(?:ice|frost|snow|icicles?|glaciers?)$/, { color: '#bfe8ff', glow: false, metal: false, detail: 'crystals' }],
+  [/^(?:crystals?|diamonds?|glass|gems?|jewels?|quartz|rubies|ruby|emeralds?|sapphires?)$/, { color: '#cff4ff', glow: true, metal: false, detail: 'crystals' }],
+  [/^(?:gold|golden|solid gold|pure gold)$/, { color: '#e8b830', glow: false, metal: true }],
+  [/^(?:silver|steel|iron|metal|chrome|titanium|tin|aluminium|aluminum)$/, { color: '#c4cad2', glow: false, metal: true }],
+  [/^(?:wood|timber|planks?|sticks?|bamboo)$/, { color: '#9a6a3a', glow: false, metal: false }],
+  [/^(?:stone|rock|rocks|marble|granite|bricks?|concrete)$/, { color: '#8a8580', glow: false, metal: false }],
+  [/^(?:bones?|skulls?|ivory)$/, { color: '#eee6d0', glow: false, metal: false, detail: 'spikes' }],
+  [/^(?:chocolate|cocoa)$/, { color: '#5a341c', glow: false, metal: false }],
+  [/^(?:candy|sugar|lollipops?|gummy bears?|sweets)$/, { color: '#ff7ac8', glow: false, metal: false }],
+  [/^(?:water|bubbles?|jelly|jello)$/, { color: '#4aa0e8', glow: false, metal: false }],
+  [/^(?:slime|goo|toxic waste|acid)$/, { color: '#7ad040', glow: true, metal: false }],
+  [/^(?:shadows?|darkness|void|night)$/, { color: '#2a1a40', glow: false, metal: false }],
+];
+
+/** What the typed words say the gun is made of ("made of knives", "made out of pure lightning"), or undefined. */
+export function madeOf(text: string | undefined): MadeOf | undefined {
+  if (!text) return undefined;
+  const m = /\b(?:made|built|forged|carved|crafted|formed|constructed|sculpted)\s+(?:entirely\s+|completely\s+|only\s+)?(?:out\s+)?(?:of|from)\s+((?:(?:a|an|the|pure|solid|nothing\s+but|many|lots\s+of|tiny|little|sharp)\s+)*)([a-z]+(?:\s+[a-z]+)?)/i.exec(text);
+  if (!m) return undefined;
+  const words = m[2]!.toLowerCase().split(/\s+/);
+  for (const cand of [words.join(' '), words[0]!]) {
+    const hit = MATERIALS.find(([re]) => re.test(cand));
+    if (hit) return { word: cand, ...hit[1] };
+  }
+  return undefined;
+}
+
+/** A point rotated by Euler XYZ angles `r` (three's order: the matrix Rx·Ry·Rz). */
+function rotXYZ(v: readonly [number, number, number], r: readonly [number, number, number]): [number, number, number] {
+  let [x, y, z] = v;
+  let c = Math.cos(r[2]), s = Math.sin(r[2]);
+  [x, y] = [x * c - y * s, x * s + y * c];
+  c = Math.cos(r[1]); s = Math.sin(r[1]);
+  [x, z] = [x * c + z * s, -x * s + z * c];
+  c = Math.cos(r[0]); s = Math.sin(r[0]);
+  [y, z] = [y * c - z * s, y * s + z * c];
+  return [x, y, z];
+}
+/** A thin box `w` wide and `t` thick from `a` to `b` (its long side along z before the rotation). */
+function strut(a: readonly [number, number, number], b: readonly [number, number, number], t: number, paint: PartPaint, w = t): PartSpec {
+  const d: [number, number, number] = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+  const len = Math.hypot(...d);
+  const ry = Math.asin(Math.max(-1, Math.min(1, d[0] / len)));
+  const rx = Math.atan2(-d[1], d[2]);
+  return part('box', [w, t, len], [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2], paint, [rx, ry, 0]);
+}
+/** A small deterministic sequence in [0, 1). */
+const hashes = (n: number, seed: number): number[] => Array.from({ length: n }, (_, i) => { const v = Math.sin((i + 1) * 12.9898 + seed * 78.233) * 43758.5453; return v - Math.floor(v); });
+const pt = (v: readonly [number, number, number]) => ({ x: v[0], y: v[1], z: v[2] });
+
+/**
+ * The detail parts that show what a drawn gun is made of: along its longest body part (a sword's blade, a barrel)
+ * a jagged glowing bolt; or knives, spikes, flames or crystals sticking out along it.
+ */
+export function madeOfParts(parts: readonly PartSpec[], made: MadeOf): PartSpec[] {
+  if (!made.detail) return [];
+  const body = parts.filter((p) => (p.paint === 'primary' || p.paint === 'main') && p.role !== 'mod' && p.role !== 'object' && p.role !== 'loaded' && p.role !== 'crawl');
+  if (body.length === 0) return [];
+  const big = [...body].sort((a, b) => Math.max(...b.size) - Math.max(...a.size))[0]!;
+  const out: PartSpec[] = [];
+  // Along the longest part: its own long axis (a cylinder's y, a box's z).
+  const along = big.shape === 'cyl' ? 1 : 2;
+  const len = big.size[along];
+  const axis = (k: number, side: number, up: number): [number, number, number] => {
+    const local: [number, number, number] = along === 1 ? [side, k * len, up] : [side, up, k * len];
+    const r = rotXYZ(local, big.rot);
+    return [big.pos[0] + r[0], big.pos[1] + r[1], big.pos[2] + r[2]];
+  };
+  const thick = along === 1 ? big.size[0] : big.size[1];
+  if (made.detail === 'bolt') {
+    // A jagged bolt the length of it, zigzagging across, with two forks off it.
+    const n = 7, amp = Math.max(0.03, thick * 1.15);
+    const pts = Array.from({ length: n + 1 }, (_, i) => axis(-0.5 + (i / n) * 1.04, 0, i === 0 || i === n ? 0 : (i % 2 ? amp : -amp)));
+    for (let i = 0; i < n; i++) out.push(strut(pts[i]!, pts[i + 1]!, 0.02, 'fx-shock', 0.024));
+    for (const i of [2, 5]) {
+      const q = axis(-0.5 + ((i + 0.8) / n) * 1.04, 0.012, (i % 2 ? 1 : -1) * amp * 2.4);
+      out.push(strut(pts[i]!, q, 0.009, 'fx-shock', 0.012));
+    }
+    return out;
+  }
+  const n = made.detail === 'flames' ? 5 : 8;
+  const r = hashes(n * 3, made.word.length);
+  const reach = (along === 1 ? big.size[0] : Math.max(big.size[0], big.size[1])) * 0.5;
+  for (let i = 0; i < n; i++) {
+    const k = -0.42 + (i / (n - 1)) * 0.84;
+    const side = i % 2 ? 1 : -1;
+    const a = (r[i * 3]! - 0.5) * 1.2 + (side > 0 ? 0.6 : Math.PI - 0.6); // out to either side and up
+    const base = axis(k, Math.cos(a) * reach, Math.abs(Math.sin(a)) * reach);
+    const dir: [number, number, number] = [Math.cos(a) * 0.7, Math.abs(Math.sin(a)) + 0.25, (r[i * 3 + 1]! - 0.5) * 0.6];
+    const dl = Math.hypot(...dir);
+    const tipAt = (l: number): [number, number, number] => [base[0] + (dir[0] / dl) * l, base[1] + (dir[1] / dl) * l, base[2] + (dir[2] / dl) * l];
+    if (made.detail === 'blades') {
+      out.push(strut(base, tipAt(0.018), 0.012, 'dark', 0.014)); // the knife's handle, sunk in
+      out.push(strut(tipAt(0.016), tipAt(0.07), 0.016, 'metal', 0.004)); // its blade
+    } else if (made.detail === 'spikes') {
+      out.push(strut(base, tipAt(0.04), 0.008, 'metal', 0.008));
+    } else if (made.detail === 'crystals') {
+      out.push(strut(base, tipAt(0.05), 0.014, 'fx-frost', 0.014));
+    } else {
+      out.push(part('cone', [0.016, 0.05, 0.016], [base[0], base[1] + 0.025, base[2]], 'fx-fire'));
+    }
+  }
+  return out;
+}
+
+/**
+ * A thing's model dressed in what it is made of: knives sticking out of it, spikes, ice crystals, flames on top,
+ * or glowing bolts round it (model space, so it fits wherever the model is drawn).
+ */
+const dressed = new WeakMap<ShotModel, Map<string, ShotModel>>();
+export function madeOfModel(m: ShotModel, made: MadeOf): ShotModel {
+  if (!made.detail) return m;
+  let memo = dressed.get(m);
+  if (!memo) { memo = new Map(); dressed.set(m, memo); }
+  const key = made.word;
+  const hit = memo.get(key);
+  if (hit) return hit;
+  // The surface: the biggest parts, out from their centres.
+  const big = [...m.parts].filter((p) => !p.glow).sort((a, b) => b.w * b.h * b.d - a.w * a.h * a.d).slice(0, 4);
+  if (big.length === 0) return m;
+  const add: ModelPart[] = [];
+  const r = hashes(60, made.word.length + m.parts.length);
+  const n = made.detail === 'bolt' ? 4 : made.detail === 'flames' ? 6 : 12;
+  for (let i = 0; i < n; i++) {
+    const p = big[i % big.length]!;
+    const u = r[i * 3]! * Math.PI * 2, v = (r[i * 3 + 1]! - 0.5) * 1.4;
+    // A point on the part's ellipsoid, and the way out from it.
+    const dir: [number, number, number] = [Math.cos(u) * Math.cos(v), Math.sin(v) + 0.15, Math.sin(u) * Math.cos(v)];
+    const dl = Math.hypot(...dir);
+    const nd: [number, number, number] = [dir[0] / dl, dir[1] / dl, dir[2] / dl];
+    const at = (l: number): [number, number, number] => [(p.x ?? 0) + nd[0] * (p.w / 2 * 0.85 + l), (p.y ?? 0) + nd[1] * (p.h / 2 * 0.85 + l), (p.z ?? 0) + nd[2] * (p.d / 2 * 0.85 + l)];
+    const turn = { rx: Math.atan2(nd[2], nd[1]), rz: -Math.asin(Math.max(-1, Math.min(1, nd[0]))) };
+    if (made.detail === 'blades') {
+      add.push(limb(at(-0.06), at(0.14), 0.1, '#2a2a30')); // the handle, sunk in
+      add.push({ ...limb(at(0.14), at(0.62), 0.14, '#eef2f6'), d: 0.03 }); // the blade, flat
+    } else if (made.detail === 'spikes') {
+      add.push({ s: 'cone', w: 0.08, h: 0.3, d: 0.08, ...pt(at(0.12)), ...turn, c: '#d8dce2' });
+    } else if (made.detail === 'crystals') {
+      add.push({ s: 'gem', w: 0.12, h: 0.32, d: 0.12, ...pt(at(0.1)), ...turn, c: '#bff0ff', glow: true });
+    } else if (made.detail === 'flames') {
+      const top = at(0.05);
+      add.push({ s: 'cone', w: 0.2, h: 0.4, d: 0.2, x: top[0], y: Math.max(top[1], (p.y ?? 0) + p.h / 2) + 0.15, z: top[2], c: '#ffb020', glow: true });
+    } else {
+      // A bolt: a zigzag out from the surface.
+      let a = at(0.0);
+      for (let j = 0; j < 4; j++) {
+        const b: [number, number, number] = [a[0] + nd[0] * 0.14 + (j % 2 ? 0.08 : -0.08) * nd[2], a[1] + nd[1] * 0.14 + 0.04, a[2] + nd[2] * 0.14 - (j % 2 ? 0.08 : -0.08) * nd[0]];
+        add.push(limb(a, b, 0.05, '#fff6a0', true));
+        a = b;
+      }
+    }
+  }
+  const out = { ...m, parts: [...m.parts, ...add] };
+  memo.set(key, out);
+  return out;
+}
+
+/** `a` mixed toward `b` by `k` ('#rrggbb'). */
+export function mixHex(a: string, b: string, k: number): string {
+  const p = (h: string, i: number) => parseInt(h.replace('#', '').padEnd(6, '0').slice(i, i + 2), 16) || 0;
+  return '#' + [0, 2, 4].map((i) => Math.round(p(a, i) + (p(b, i) - p(a, i)) * k).toString(16).padStart(2, '0')).join('');
+}
+
+// ------------------------------------------------------------------ the mark of what a named gun fires
+// "pizza cannon", "a banana launcher": a named weapon keeps its own silhouette, so the thing it fires is shown on it,
+// a badge of the thing tilted up to the eye on top of the body near the hand.
+
+const MARKED_FAMILIES: ReadonlySet<string> = new Set(['launcher', 'rifle', 'pistol', 'smg', 'shotgun', 'sniper', 'heavy', 'minigun', 'pump', 'double', 'revolver', 'bolt', 'rail', 'crossbow', 'flamer']);
+const MARK_WORDS = /\b(?:cannons?|launchers?|blasters?|bazookas?|mortars?|guns?|shooters?)\b/i;
+
+/** Where the mark of the thing a named gun fires sits (a model, its place, turn and size), or undefined. */
+export function thingMark(parts: readonly PartSpec[], family: string, named: boolean, typed: string | undefined, thing: string | undefined):
+  { model: ShotModel; pos: [number, number, number]; rot: [number, number, number]; size: number } | undefined {
+  if (!named || !thing || !typed || !MARKED_FAMILIES.has(family) || !MARK_WORDS.test(typed)) return undefined;
+  if (!new RegExp(`\\b${thing.split(/\s+/).at(-1)!.replace(/[^a-z]/gi, '')}`, 'i').test(typed)) return undefined;
+  const model = objectGunModel(thing);
+  if (!model) return undefined;
+  // On the body's biggest part (a launcher's tube, a rifle's receiver): on top of it, toward the hand.
+  const vol = (p: PartSpec) => p.size[0] * p.size[1] * p.size[2] * (p.shape === 'cyl' ? 3 : 1);
+  const body = parts.filter((p) => !p.role && (p.paint === 'primary' || p.paint === 'main' || p.paint === 'secondary' || p.paint === 'accent') && p.pos[1] > -0.03)
+    .sort((a, b) => vol(b) - vol(a))[0];
+  if (!body) return undefined;
+  const lying = body.shape === 'cyl' && Math.abs(Math.abs(body.rot[0]) - H) < 0.4;
+  const top = body.pos[1] + (body.shape === 'cyl' ? body.size[0] : body.size[1] / 2);
+  const half = lying ? body.size[1] / 2 : body.size[2] / 2;
+  const size = 0.06;
+  return { model, pos: [body.pos[0], top + size * 0.55, body.pos[2] + half * 0.35], rot: [0.85, 0, 0], size };
+}

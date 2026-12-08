@@ -613,6 +613,51 @@ const cutlass = fit({
   ],
 });
 
+// ------------------------------------------------------------------ creatures (also the gun when typed alone: gunframes.ts)
+
+export type V3 = readonly [number, number, number];
+/** A cylinder of radius `r` from `a` to `b` (a leg, a tail, a whisker). */
+export function limb(a: V3, b: V3, r: number, c: string, glow = false): ModelPart {
+  const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
+  const len = Math.hypot(dx, dy, dz);
+  // Euler XYZ taking +y onto the limb: rz tips it sideways, rx forward.
+  const rz = Math.asin(Math.max(-1, Math.min(1, -dx / len)));
+  const rx = Math.atan2(dz, dy);
+  return { s: 'cyl', w: r, h: len, d: r, x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2, z: (a[2] + b[2]) / 2, rx, rz, c, ...(glow ? { glow } : {}) };
+}
+/** The same part mirrored to the other side (x → -x). */
+export const mirrorX = (p: ModelPart): ModelPart => ({ ...p, ...(p.x !== undefined ? { x: -p.x } : {}), ...(p.ry !== undefined ? { ry: -p.ry } : {}), ...(p.rz !== undefined ? { rz: -p.rz } : {}) });
+export const both = (...ps: ModelPart[]): ModelPart[] => [...ps, ...ps.map(mirrorX)];
+
+/** A spider: a round abdomen with a red mark, a small head with fangs and a cluster of red eyes, eight long bent legs with orange knees. */
+const SPIDER_KNEE = '#e0701c', SPIDER_EYE = '#ff3030';
+const spiderLegs: ModelPart[] = [];
+for (const [i, hz] of [-0.4, -0.24, -0.08, 0.08].entries()) {
+  const spread = [-0.42, -0.14, 0.1, 0.36][i]!;
+  const hip: V3 = [0.2, 0.02, hz], knee: V3 = [0.62, 0.46, hz + spread], foot: V3 = [0.98, -0.42, hz + spread * 1.75];
+  spiderLegs.push(...both(limb(hip, knee, 0.075, 'p'), limb(knee, foot, 0.06, 'p'),
+    { s: 'ball', w: 0.11, h: 0.11, d: 0.11, x: knee[0], y: knee[1], z: knee[2], c: SPIDER_KNEE },
+    { s: 'ball', w: 0.07, h: 0.05, d: 0.07, x: foot[0], y: foot[1], z: foot[2], c: SPIDER_KNEE }));
+}
+export const spider = fit({
+  parts: [
+    { s: 'ball', w: 0.82, h: 0.66, d: 0.92, y: 0.12, z: 0.46, c: 'p' }, // the abdomen
+    { s: 'cone', w: 0.2, h: 0.14, d: 0.06, y: 0.45, z: 0.36, rx: -H, c: '#d02020' }, // its red hourglass
+    { s: 'cone', w: 0.2, h: 0.14, d: 0.06, y: 0.45, z: 0.52, rx: H, c: '#d02020' },
+    { s: 'ball', w: 0.56, h: 0.38, d: 0.6, y: 0.03, z: -0.2, c: 'p' }, // the body the legs grow from
+    { s: 'ball', w: 0.36, h: 0.28, d: 0.3, y: 0.06, z: -0.5, c: 'p' }, // the head
+    ...both({ s: 'ball', w: 0.08, h: 0.08, d: 0.06, x: 0.07, y: 0.16, z: -0.63, c: SPIDER_EYE, glow: true }, // eyes
+      { s: 'ball', w: 0.05, h: 0.05, d: 0.04, x: 0.15, y: 0.12, z: -0.58, c: SPIDER_EYE, glow: true },
+      { s: 'cone', w: 0.07, h: 0.16, d: 0.07, x: 0.07, y: -0.12, z: -0.62, rx: Math.PI - 0.3, c: '#e8dcc0' }), // fangs
+    ...spiderLegs,
+  ],
+  motion: 'scurry', rate: 9, trail: '#3a2a20',
+});
+/** The same part turned end for end (z → -z): a gun's creature faces the player, the one in flight faces where it flies. */
+const flipZ = (p: ModelPart): ModelPart => ({ ...p, ...(p.z !== undefined ? { z: -p.z } : {}), ...(p.rx !== undefined ? { rx: -p.rx } : {}), ...(p.ry !== undefined ? { ry: -p.ry } : {}) });
+/** In flight, small: no knees, feet, fangs or little eyes (the legs and the red eyes still read). */
+const spiderShot: ShotModel = { ...spider, parts: spider.parts.filter((p) => p.c !== SPIDER_KNEE && p.c !== '#e8dcc0' && !(p.glow && p.w < 0.06)).map(flipZ) };
+
 /** Every thing here, by noun and emoji. */
 export const THING_MODELS: Readonly<Record<string, { keys: readonly string[]; model: ShotModel }>> = {
   skateboard: { keys: ['skateboard', 'skateboards', 'skate board', 'longboard', '🛹'], model: skateboard },
@@ -661,6 +706,7 @@ export const THING_MODELS: Readonly<Record<string, { keys: readonly string[]; mo
   crab: { keys: ['crab', 'crabs', '🦀'], model: crab },
   cupcake: { keys: ['cupcake', 'cupcakes', 'muffin', 'muffins', '🧁'], model: cupcake },
   pineapple: { keys: ['pineapple', 'pineapples', '🍍'], model: pineapple },
+  spider: { keys: ['spider', 'spiders', 'tarantula', 'tarantulas', '🕷️', '🕷'], model: spiderShot },
   burger: { keys: ['burger', 'burgers', 'hamburger', 'hamburgers', 'cheeseburger', '🍔'], model: burger },
 };
 

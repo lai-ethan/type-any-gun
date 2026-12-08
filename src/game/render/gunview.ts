@@ -42,7 +42,7 @@ import { GuardPlate } from './guardplate';
 import { GUARD_REARM_S } from '../../sim/guard';
 import { recipeModel } from './conceptlook';
 import { typedObject } from './objectmodels';
-import { objectGunModel, paintModel } from './gunframes';
+import { creatureGunNoun, gunObjectNoun, madeOf, madeOfModel, madeOfParts, mixHex, objectGunModel, paintModel, thingMark } from './gunframes';
 import { buildTrapModel, trapKindOf } from './traps3d';
 import { modelGeometries } from './shotmesh';
 import type { ShotModel } from './shotmodels';
@@ -318,6 +318,8 @@ export class GunView implements GunDrawer {
   /** Materials of thrown-out builds, disposed once their parts are gone. */
   private oldMaterials: { mats: THREE.Material[]; left: number }[] = [];
   private mats: THREE.MeshStandardMaterial[] = [];
+  /** Materials that light themselves (a gun made of lightning or fire): their own emissive, kept under the desperation pulse. */
+  private selfLit = new Map<THREE.MeshStandardMaterial, THREE.Color>();
   /** An invisible gun's (look.faint) see-through copies of unlit materials, disposed with the gun. */
   private faintMats: THREE.Material[] = [];
   private glow: THREE.MeshStandardMaterial | null = null;
@@ -581,6 +583,9 @@ export class GunView implements GunDrawer {
     const full = { look, emitter, ...(recipe ?? {}) };
     const theme = gunTheme(full);
     this.theme = theme;
+    const typedText = typedOf(full);
+    // What it is made of ("a sword made of lightning"): its colour, and one telling detail on a drawn gun (a thing's model is dressed).
+    const made = madeOf(typedText);
     // Paints: the look's colours toned toward gunmetal (no toy plastic), the accent from the element (gunmats.ts);
     // a payload's theme paints the body in the payload's own colours and finish.
     const typedPaint = (look.paint ?? 0) > 0;
@@ -623,9 +628,29 @@ export class GunView implements GunDrawer {
     };
     this.glow = paint('glow');
     this.chargeMat.color.copy(pal.accent);
+    // Made of something: the body is that colour (lit from within when it glows: lightning, fire, crystal).
+    this.selfLit = new Map();
+    if (made) {
+      for (const k of ['primary', 'main'] as const) {
+        const m = paint(k);
+        m.color.set(made.color);
+        m.metalness = made.metal ? 0.75 : 0.15;
+        m.roughness = made.metal ? 0.25 : 0.5;
+        if (made.glow) { m.emissive.set(made.color); m.emissiveIntensity = 0.85; this.selfLit.set(m, m.emissive.clone()); }
+      }
+      // A bolt of lightning is white hot, not a yellow paint.
+      if (made.detail === 'bolt') { const m = paint('fx-shock'); m.color.set(0xfffbe8); m.emissive.set(0xfff4b0); m.emissiveIntensity = 1.6; this.selfLit.set(m, m.emissive.clone()); }
+      // Flames and ice crystals sticking out of it light themselves too.
+      const fx = made.detail === 'flames' ? 'fx-fire' : made.detail === 'crystals' ? 'fx-frost' : undefined;
+      if (fx) { const m = paint(fx); this.selfLit.set(m, m.emissive.clone().multiplyScalar(0.8)); }
+    }
 
     this.holdWith(look, emitter, recipe, pal.accent);
-    const layout = themeLayout(gunLayout(look, emitter, recipe, this.family), this.family, familyDef(this.family).hold.grip, theme);
+    const layout0 = themeLayout(gunLayout(look, emitter, recipe, this.family), this.family, familyDef(this.family).hold.grip, theme);
+    // A creature held as the gun (a spider, a cat): nothing crawls over it, and its element cells sit under it, not over its face.
+    const creature = this.family === 'objectgun' ? creatureGunNoun(look, emitter, typedText) : undefined;
+    const layoutParts = creature ? layout0.parts.filter((p) => p.role !== 'crawl').map((p) => p.role === 'mod' ? { ...p, pos: [p.pos[0] * 0.5 + 0.05, -0.03, p.pos[2] * 0.5 - 0.02] as [number, number, number], size: p.size.map((v) => v * 0.6) as [number, number, number] } : p) : layout0.parts;
+    const layout = { ...layout0, parts: made && this.family !== 'objectgun' ? [...layoutParts, ...madeOfParts(layoutParts, made)] : layoutParts };
     this.signature = viewSignature(this.family, theme, layout);
     this.rig.scale.setScalar(layout.scale * gunViewScale(look.scale));
     this.muzzle.position.set(...layout.muzzle);
@@ -656,19 +681,23 @@ export class GunView implements GunDrawer {
       return m;
     };
     // A gun that is a thing (a duck cannon, a vacuum) is drawn as that thing, in a typed colour when one was typed.
-    const own0 = this.family === 'objectgun' ? objectGunModel(look.object) : null;
-    const thing = own0 ? paintModel(own0, look.primary, !!look.paint, look.object) : null;
+    const objNoun = this.family === 'objectgun' ? gunObjectNoun(look, emitter, typedText) : undefined;
+    const own0 = objNoun ? objectGunModel(objNoun) : null;
+    const thing0 = own0 ? (made ? paintModel(own0, mixHex(look.primary, made.color, made.detail === 'blades' || made.detail === 'spikes' ? 0.45 : 0.8), true, `${objNoun}|${made.word}`) : paintModel(own0, look.primary, !!look.paint, objNoun)) : null;
+    const thing = thing0 && made ? madeOfModel(thing0, made) : thing0;
     this.parts = specs.map((spec, i) => {
       const model = spec.role === 'loaded' || spec.role === 'crawl';
       const body = spec.role === 'object' ? (this.family === 'objectgun' ? thing : obj ? obj.body ?? obj.shot : null) : null;
       const mesh = body ? heldMesh(body) : model ? heldMesh(payload) : new THREE.Mesh(GEO[spec.shape], rainbow && BODY_PAINTS.has(spec.paint) ? rainbowMat(i) : paint(spec.paint));
       // A typed tool fills its box: the model (radius 1) as long as the box, facing down the barrel.
-      if (body) mesh.scale.setScalar(objectScale(body, spec.size));
+      // A thing dressed in what it is made of (knives sticking out) is sized by the thing itself.
+      const fitBy = body && body === thing && thing0 ? thing0 : body;
+      if (body) mesh.scale.setScalar(objectScale(fitBy!, spec.size));
       else if (model) mesh.scale.setScalar(spec.size[0]);
       else mesh.scale.set(...spec.size);
       const restPos = new THREE.Vector3(...spec.pos);
       // A tall thing stands on the bottom of its box (a lava lamp on the frame, not floating above it).
-      if (body) restPos.y += -spec.size[1] / 2 - modelFloor(body) * mesh.scale.y - (tallModel(body) ? 0.035 : 0);
+      if (body) restPos.y += -spec.size[1] / 2 - modelFloor(fitBy!) * mesh.scale.y - (tallModel(fitBy!) ? 0.035 : 0);
       const restQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(spec.rot[0], spec.rot[1] + (body ? Math.PI : 0), spec.rot[2]));
       // Off-screen: below, to the right and behind the view, tumbled.
       const [awayPos, awayQuat] = away();
@@ -708,6 +737,21 @@ export class GunView implements GunDrawer {
       this.parts.push({
         mesh, restPos, restQuat, awayPos, awayQuat, p: new Spring(PART_K, PART_C), delay: 0,
         spin: 0, spinAngle: 0, spinAxis: Y_AXIS, phase: rand(0, Math.PI * 2), role: 'payload', baseScale: mesh.scale.clone(),
+      });
+    }
+    // A named weapon firing a thing ("pizza cannon"): a badge of the thing on top of the body, tilted up to the eye.
+    const mark = !trapKind && !held ? thingMark(layout.parts, this.family, !!theme.named && !theme.object, typedText, recipe?.projectile?.thing) : undefined;
+    if (mark) {
+      const mesh = heldMesh(paintModel(mark.model, look.primary, false, `mark|${recipe?.projectile?.thing ?? ''}`));
+      mesh.scale.setScalar(mark.size);
+      const restPos = new THREE.Vector3(...mark.pos);
+      const restQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(...mark.rot));
+      const [awayPos, awayQuat] = away();
+      mesh.position.copy(awayPos);
+      this.rig.add(mesh);
+      this.parts.push({
+        mesh, restPos, restQuat, awayPos, awayQuat, p: new Spring(PART_K, PART_C), delay: FLY_IN_STAGGER_S,
+        spin: 0, spinAngle: 0, spinAxis: Y_AXIS, phase: rand(0, Math.PI * 2), role: undefined, baseScale: mesh.scale.clone(),
       });
     }
     // What a pick added since the last gun: those parts snap on with a spark once the gun is together.
@@ -997,7 +1041,12 @@ export class GunView implements GunDrawer {
       const pulse = this.assembleS > 0 ? 0.6 + 0.6 * Math.sin(this.time * 12) : 0;
       this.glow.emissiveIntensity = (0.9 + 3 * c + pulse + 1.5 * this.flare + 2 * shimmer + 2.5 * despPulse) * (1 - 0.95 * Math.max(0, Math.min(1, this.rearm.x)));
     }
-    for (const m of this.mats) if (m !== this.glow) m.emissive.setRGB(0.55 * despPulse, 0.08 * despPulse, 0);
+    for (const m of this.mats) {
+      if (m === this.glow) continue;
+      m.emissive.setRGB(0.55 * despPulse, 0.08 * despPulse, 0);
+      const own = this.selfLit.get(m);
+      if (own) m.emissive.add(own);
+    }
     this.despOrb.visible = dl > 0.01;
     if (this.despOrb.visible) {
       this.despOrb.scale.setScalar(0.02 + 0.045 * dl + 0.012 * despPulse);
