@@ -58,11 +58,11 @@ function allFinite(s: Sim): boolean {
   return s.shots.every((sh) => [...sh.pos, ...sh.vel].every(Number.isFinite));
 }
 
-const HOMING_TURN_RAD_PER_STEP = (Math.PI / 180) * 1.5; // the player's 90°/s at 60 steps/s
+const HOMING_TURN_RAD_PER_STEP = (Math.PI / 180) * 0.75; // the player's 45°/s at 60 steps/s
 
 describe('homing', () => {
   it('homing bends toward an off-axis dummy and hits it', () => {
-    const target: Vec3 = [1.5, 1.6, -11]; // about 8 degrees off the aim, within 12 m
+    const target: Vec3 = [0.9, 1.6, -7.5]; // about 7 degrees off the aim, within 8 m
     const straight = sim(recipe(['straight']));
     straight.addTarget({ kind: 'dummy', pos: target });
     expect(ofType(fireOnce(straight, 60), 'hit')).toHaveLength(0);
@@ -77,11 +77,11 @@ describe('homing', () => {
     expect(s.shots).toHaveLength(0);
   });
 
-  it('turns at most 1.5 degrees per step and keeps speed', () => {
+  it('turns at most 0.75 degrees per step and keeps speed', () => {
     const s = sim(recipe(['homing'], { speed: 10 }));
-    s.addTarget({ kind: 'dummy', pos: [2.5, 1.6, -9] }); // about 15 degrees off the aim, within 12 m
+    s.addTarget({ kind: 'dummy', pos: [1, 1.6, -6] }); // about 9 degrees off the aim, within 8 m
     s.step(PRESS);
-    expect(PLAYER_HOMING_TURN_DEG_PER_S).toBe(90);
+    expect(PLAYER_HOMING_TURN_DEG_PER_S).toBe(45);
     expect(HOMING_TURN_DEG_PER_S).toBe(180);
     let prev: Vec3 = [...s.shots[0]!.vel];
     for (let i = 0; i < 10; i++) {
@@ -95,7 +95,7 @@ describe('homing', () => {
   });
 
   it('flies straight with no living target within range ahead, and picks the nearest', () => {
-    expect(PLAYER_HOMING_RANGE).toBe(12);
+    expect(PLAYER_HOMING_RANGE).toBe(8);
     const s = sim(recipe(['homing'], { speed: 10 }));
     s.addTarget({ kind: 'dummy', pos: [3, 1.6, -20] }); // ahead, out of range
     s.addTarget({ kind: 'dummy', pos: [-3, 1.6, -2], alive: false }); // dead
@@ -104,8 +104,8 @@ describe('homing', () => {
     expect(s.shots[0]!.vel).toEqual([0, 0, -10]);
 
     const t = sim(recipe(['homing'], { speed: 10 }));
-    t.addTarget({ kind: 'dummy', pos: [2, 1.6, -6] });
-    t.addTarget({ kind: 'dummy', pos: [-1.5, 1.6, -5] }); // nearer, to the left
+    t.addTarget({ kind: 'dummy', pos: [1, 1.6, -6] });
+    t.addTarget({ kind: 'dummy', pos: [-0.8, 1.6, -5] }); // nearer, to the left
     t.step(PRESS);
     t.step(IDLE);
     expect(t.shots[0]!.vel[0]).toBeLessThan(0);
@@ -140,12 +140,12 @@ describe('homing', () => {
   it('homing + piercing goes on to the next target after the first', () => {
     const straight = sim(recipe(['piercing']));
     straight.addTarget({ kind: 'dummy', pos: [0, 1.6, -6] });
-    straight.addTarget({ kind: 'dummy', pos: [1.5, 1.6, -15] });
+    straight.addTarget({ kind: 'dummy', pos: [0.9, 1.6, -13.5] });
     expect(ofType(fireOnce(straight, 60), 'hit')).toHaveLength(1);
 
     const s = sim(recipe(['homing', 'piercing']));
     const a = s.addTarget({ kind: 'dummy', pos: [0, 1.6, -6] });
-    const b = s.addTarget({ kind: 'dummy', pos: [1.5, 1.6, -15] });
+    const b = s.addTarget({ kind: 'dummy', pos: [0.9, 1.6, -13.5] });
     const ev = fireOnce(s, 60);
     expect(ofType(ev, 'hit').map((h) => h.target)).toEqual([a, b]);
     expect(s.targets.map((t) => t.hp)).toEqual([88, 88]);

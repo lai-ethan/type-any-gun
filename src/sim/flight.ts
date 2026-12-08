@@ -63,9 +63,9 @@ export const HOMING_TURN_DEG_PER_S = 180;
  * flying now, turning at most PLAYER_HOMING_TURN_DEG_PER_S. No U-turns: an enemy that leaves the cone is let
  * go (the target is chosen afresh each step), so a shot fired well off its target still misses.
  */
-export const PLAYER_HOMING_RANGE = 12;
-export const PLAYER_HOMING_CONE_DEG = 25;
-export const PLAYER_HOMING_TURN_DEG_PER_S = 90;
+export const PLAYER_HOMING_RANGE = 8;
+export const PLAYER_HOMING_CONE_DEG = 12;
+export const PLAYER_HOMING_TURN_DEG_PER_S = 45;
 // (Per-step values are computed inside functions: sim.ts imports this module, so
 // its constants such as DT are not yet defined while this module's top level runs.)
 /** Bounces before the next solid contact expires the shot. */
