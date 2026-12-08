@@ -5,7 +5,7 @@
 
 import {
   ACT_SPECS, ARENA_MODIFIERS, BIOME_BY_ID, CHALLENGES, CHIPS, EMPTY_DRAFT_SCRAP, NODE_INFO, OBJECTIVES, PERK_BY_ID, START_BONUSES, STEPS_PER_ACT, TIERS, UNLOCK_TRACK,
-  bossFor, bossNext, clockText, HEAT_SAY, heatRunLine, cannotBuy, curseLine, restBothPrice, tuneTarget, TUNE_EFFECT_MUL, TUNE_DAMAGE_MUL, waveGroups, rollArenaModifiers, roomSetup, dailyBoard, nextUnlock, nodeRisk, currentPrompt, dailySpec, mapChoices, nextUnlockOf, priceOf, profileOf, twistsUpTo, validateLoadout,
+  bossFor, bossNext, clockText, HEAT_SAY, heatRunLine, cannotBuy, curseLine, restBothPrice, tuneTarget, TUNE_EFFECT_MUL, TUNE_DAMAGE_MUL, waveGroups, rollArenaModifiers, roomSetup, dailyBoard, nextUnlock, nodeRisk, currentPrompt, dailySpec, mapChoices, workshopPrices, nextUnlockOf, priceOf, profileOf, twistsUpTo, validateLoadout,
   type MapNode, type NodeType, type Rarity, type RevealStep, type DailyBoardView, type RunProgress, type RunReport, type RunSummary, type SaveData, type TutorialContext, type WorkshopBuy,
 } from './progress/index';
 
@@ -182,6 +182,29 @@ export interface MapView {
   curses: string;
   /** The run's HEAT and exactly what it changes (heatRunLine), or null on HEAT 0. */
   heat: string | null;
+  /** A workshop is one of the next rooms: the cheapest useful buy there with the scrap held ("WORKSHOP NEXT · HEAL 40"), else null. */
+  shop: string | null;
+}
+
+/**
+ * The cheapest useful buy at a workshop in act `act` for this run: a heal while hurt, else an EXTRA PICK, a TUNE-UP or a
+ * common perk, whichever costs least; with its price.
+ */
+export function cheapestBuy(p: Pick<RunProgress, 'act' | 'mods' | 'health'>): { label: string; price: number } {
+  const pr = workshopPrices(p.act, p.mods.priceMul);
+  // A heal first while hurt (the first of equal prices is the one said).
+  const opts: { label: string; price: number }[] = [
+    ...(p.health.pips < p.health.maxPips ? [{ label: 'HEAL', price: pr.heal }] : []),
+    { label: 'TUNE-UP', price: pr.tune }, { label: 'EXTRA PICK', price: pr.change }, { label: 'PERK', price: pr.perk.common },
+  ];
+  return opts.reduce((a, b) => (b.price < a.price ? b : a));
+}
+
+/** The map header's workshop line when a workshop is one of the next rooms ("WORKSHOP NEXT · HEAL 40 SCRAP"), else null. */
+export function mapShopLine(p: RunProgress): string | null {
+  if (!mapChoices(p).some((n) => n.type === 'workshop')) return null;
+  const c = cheapestBuy(p);
+  return `WORKSHOP NEXT · ${c.label} ${c.price} SCRAP${p.scrap >= c.price ? '' : ` · ${c.price - p.scrap} SHORT`}`;
 }
 
 export function mapView(p: RunProgress): MapView {
@@ -228,6 +251,7 @@ export function mapView(p: RunProgress): MapView {
     boss: { name: b.name, title: b.title, next: bossNext(p) },
     pips: p.health.pips, maxPips: p.health.maxPips, scrap: p.scrap, perks: perksLine(p.perks), where: whereLine(p), curses: curseLine(p.curses),
     heat: (p.tier ?? 0) > 0 ? heatRunLine(p.tier) : null,
+    shop: mapShopLine(p),
   };
 }
 
@@ -293,6 +317,8 @@ export function draftView(p: RunProgress): DraftView | null {
 export interface ShopItem { key: string; buy: WorkshopBuy; label: string; blurb: string; price: number; why: string | null; card?: PerkCard }
 export interface WorkshopView {
   scrap: number; items: ShopItem[]; pips: number; maxPips: number;
+  /** Leaving with scrap enough for something useful: said once on the way out ("120 SCRAP LEFT · ENTER TO LEAVE"), else null. */
+  leaveNote: string | null;
   /** What the Workshop is, how it differs from the perk pick, and where gun changes are typed. */
   sub: string;
   where: string;
@@ -325,7 +351,15 @@ export function workshopView(p: RunProgress): WorkshopView | null {
   ];
   // A fixed order for the whole visit: an item bought or out of reach stays in its place as a disabled row, so
   // its key never moves (TUNE-UP is the same key before and after a buy).
-  return { scrap: p.scrap, items: [...perks, ...services], pips: p.health.pips, maxPips: p.health.maxPips, sub: WORKSHOP_SUB, where: whereLine(p) };
+  const all = [...perks, ...services];
+  // Something useful still affordable (a new shelf is not): the way out says what is left, once.
+  const useful = all.some((it) => it.why === null && it.buy.t !== 'reroll');
+  return { scrap: p.scrap, items: all, pips: p.health.pips, maxPips: p.health.maxPips, sub: WORKSHOP_SUB, where: whereLine(p), leaveNote: leaveNote(p.scrap, useful) };
+}
+
+/** The workshop's way-out note: "120 SCRAP LEFT · ENTER TO LEAVE" while something useful is affordable, else null. */
+export function leaveNote(scrap: number, useful: boolean): string | null {
+  return useful && scrap > 0 ? `${scrap} SCRAP LEFT · ENTER TO LEAVE` : null;
 }
 
 export interface RestView {

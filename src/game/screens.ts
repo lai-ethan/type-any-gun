@@ -289,7 +289,7 @@ export class Screens {
     this.head(panel, v.title, v.biomeBlurb, v.where);
     if (v.heat) panel.appendChild(el('div', 'scr-heat', v.heat));
     this.hintBox(panel, hint);
-    this.stats(panel, v.pips, v.maxPips, v.scrap, [v.curses ? `☠ ${v.curses}` : '', v.perks ? `Perks: ${v.perks}` : ''].filter(Boolean).join(' · '));
+    this.stats(panel, v.pips, v.maxPips, v.scrap, [v.shop ?? '', v.curses ? `☠ ${v.curses}` : '', v.perks ? `Perks: ${v.perks}` : ''].filter(Boolean).join(' · '));
     const grid = el('div', 'scr-map');
     let n = 0;
     const picks: (() => void)[] = [];
@@ -483,7 +483,19 @@ export class Screens {
       svc.appendChild(b);
     }
     panel.appendChild(svc);
-    this.footer(panel, n >= 10 ? '1–9, 0 · buy' : `1–${n} · buy`, null, { label: 'Leave', f: h.leave });
+    // Leaving with scrap enough for something useful: the first Leave says what is left (the keys line, in amber), the
+    // second leaves.
+    let warned = false;
+    const leave = () => {
+      if (v.leaveNote && !warned) {
+        warned = true;
+        const keys = panel.querySelector('.scr-actions .scr-keys');
+        if (keys) { keys.textContent = v.leaveNote; keys.classList.add('scr-leave-note'); }
+        return;
+      }
+      h.leave();
+    };
+    this.footer(panel, n >= 10 ? '1–9, 0 · buy' : `1–${n} · buy`, null, { label: 'Leave', f: leave });
     this.keys.Escape = this.keys.Enter!;
   }
 

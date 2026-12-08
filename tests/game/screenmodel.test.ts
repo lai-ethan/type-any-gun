@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  cacheView, challengesView, restView, dailyView, depthText, draftView, hangarView, mapView, perksLine, runEndView, statsLines, tutorialLine, workshopView,
+  cacheView, cheapestBuy, challengesView, mapShopLine, restView, dailyView, depthText, draftView, hangarView, mapView, perksLine, runEndView, statsLines, tutorialLine, workshopView,
 } from '../../src/game/screenmodel';
 import {
   CHIPS, STEPS_PER_ACT, applyRun, buy, chooseNode, clearRoom, emptySummary, freshSave, leaveCache, mapChoices, pickTaken, startRun, xpForLevel, type RunProgress,
@@ -74,6 +74,21 @@ describe('screen models', () => {
     // Full health: repair is closed, and broke: perks are too.
     expect(v.items.find((i) => i.key === 'heal')!.why).toBeTruthy();
     expect(v.items.filter((i) => i.buy.t === 'perk').every((i) => i.why !== null && i.price > 0)).toBe(true);
+  });
+
+  it('leaving a workshop with scrap for something useful says so once ("120 SCRAP LEFT · ENTER TO LEAVE"); broke, it says nothing', () => {
+    let p: RunProgress = startRun({ seed: 3 });
+    p = { ...p, phase: 'map' };
+    const node = { ...p.map.steps[0]![0]!, type: 'workshop' as const };
+    p = { ...p, map: { ...p.map, steps: p.map.steps.map((r, i) => (i === 0 ? [node, ...r.slice(1)] : r)) } };
+    // The map before it: the workshop is a next room, so the header says the cheapest useful buy there.
+    const onMap = { ...p, scrap: 120 };
+    expect(mapView(onMap).shop).toMatch(/^WORKSHOP NEXT · [A-Z -]+ \d+ SCRAP$/);
+    expect(mapShopLine({ ...onMap, scrap: 0 })).toMatch(/SHORT$/);
+    expect(cheapestBuy({ ...onMap, health: { pips: 2, maxPips: 5, patches: 0 } }).label).toBe('HEAL');
+    p = chooseNode(p, node.id);
+    expect(workshopView({ ...p, scrap: 120 })!.leaveNote).toBe('120 SCRAP LEFT · ENTER TO LEAVE');
+    expect(workshopView({ ...p, scrap: 0 })!.leaveNote).toBeNull();
   });
 
   it('the workshop keeps every item in its place for the visit: a buy leaves a disabled row, no key moves', () => {
