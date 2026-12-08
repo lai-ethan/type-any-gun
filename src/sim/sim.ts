@@ -111,6 +111,8 @@ export const SWING_GUARD_S = 0.5;
 
 /** A bow (Recipe.cls 'bow') let go before full draw looses an arrow this strong at no draw (full at full draw). */
 export const BOW_TAP_MUL = 0.25;
+/** A single-shot gun firing this slowly or slower (pulls a second) carries a kill's overkill on (Shot.carry). */
+export const SLOW_CARRY_RATE = 1.5;
 /** The least draw, seconds, that looses a tap arrow. */
 export const BOW_TAP_MIN_S = 0.3;
 
@@ -556,6 +558,7 @@ export class Sim {
     const critMul = crit ? critMultiplier(tg) * tune.critMul * (1 + (s.recipe.emitter.critBonus ?? 0) * CRIT_BONUS_SHARE) : 1;
     const damage = s.damage * (s.hostile ? 1 : this.damageBoostMult * this.playerDamageMult() * tune.damageMul) * targetDamageTaken(tg) * critMul;
     const dealt = bossCap(tg, tg.affix === 'armored' && !crit ? damage * ARMORED_TAKEN : damage, this.time);
+    this.lastDealt = dealt;
     tg.hp -= dealt;
     tg.hurtAt = this.time;
     if (!s.hostile) staggerHit(tg, dealt, s.vel);
@@ -644,7 +647,7 @@ export class Sim {
       const bow = this.recipe.cls === 'bow';
       if (down && (this.charging || ready)) {
         this.charging = true;
-        this.chargeLeft = Math.max(0, this.chargeLeft - DT);
+        this.chargeLeft = Math.max(0, this.chargeLeft - DT * tuneOf(this).chargeDrawMul);
         // A short charge fires by itself once full (hold to charge); a long typed one waits for the release.
         if (this.chargeLeft <= EPS && ready && e.chargeS <= CHARGE_AUTO_S + EPS) {
           this.charging = false;
@@ -692,6 +695,9 @@ export class Sim {
     for (const x of this.pending) if (!x.dead && x.recipe === r && x.depth === 1 && (x.flightFlags & FLIGHT_BOOMERANG) !== 0) return true;
     return false;
   }
+
+  /** The damage the last damageTarget call took off its target (before the target's hp floored at 0). */
+  lastDealt = 0;
 
   /** A bow's tap as its arrows leave: the share of full damage they carry (1 otherwise). */
   private drawMul = 1;
@@ -795,6 +801,10 @@ export class Sim {
       const shot = this.spawnShot(r, muzzle, this.dir, 1, false, events, i, n);
       if (volley) shot.volley = volley;
       shot.damage *= hurt * this.drawMul;
+      // A full draw carries its overkill on to the next enemy (flight.ts flightHitTarget).
+      // So does a slow heavy single shot (a cannon, a musket) that sets off no blast.
+      if ((e.kind === 'charge' && this.drawMul >= 1) || (n === 1 && (e.kind === 'single' || e.kind === 'thrown') && e.rate <= SLOW_CARRY_RATE
+        && !r.rules.some((x) => x.effect.kind === 'explode'))) shot.carry = true;
       // A sniper's round goes through: one heavy shot clears a line.
       if (r.cls === 'sniper') shot.flightFlags |= FLIGHT_PIERCING;
       if (e.trap) layTrap(this, shot, i, n, events);

@@ -257,7 +257,7 @@ function fire(sim: Sim, t: Target, b: BossBrain, p: BossPatternDef, events: SimE
     case 'circles':
     case 'slam': {
       const r = p.shape === 'slam' ? (q.radius ?? 3) : (q.radius ?? 2.5);
-      for (let i = 0; i < b.points.length; i += 2) w.blasts.push({ pos: [b.points[i]!, 0.5, b.points[i + 1]!], radius: r, leftS: 0, damage: 0, src: causeFor(p) });
+      for (let i = 0; i < b.points.length; i += 2) w.blasts.push({ pos: [b.points[i]!, 0.5, b.points[i + 1]!], radius: r, leftS: 0, damage: 0, src: causeFor(p), floor: true });
       // Arm Slam's shock ring: a low, slow ring from the impact (jumpable).
       if (p.shape === 'slam' && (q.shockRing ?? 0) > 0) {
         const n = SLAM_RING_ORBS;

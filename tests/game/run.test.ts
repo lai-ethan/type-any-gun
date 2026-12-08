@@ -10,7 +10,7 @@ import {
 } from '../../src/game/run';
 import { MIN_SPAWN_DIST, LAYOUTS, entryUnits, layoutNamed, type Layout } from '../../src/game/rooms';
 import { ACT_HP_TRIM, EARLY_GAP_S, SPAWN_TELL_S, actHpRamp } from '../../src/game/run';
-import { ACT_SPECS, OPENER_FIRE_MUL, STEPS_PER_ACT, bossFor, roomSetup, liveCapAt, roomUnitsAt, liveWeight } from '../../src/game/progress/index';
+import { ACT_SPECS, ONBOARD_GUARD_ROOMS, OPENER_FIRE_MUL, STEPS_PER_ACT, bossFor, roomSetup, liveCapAt, roomUnitsAt, liveWeight } from '../../src/game/progress/index';
 import { BOUNTY_SCORE, LAST_STAND_S, kindOf, shieldBlocks, spawnEnemy } from '../../src/sim/enemies';
 import { buff, buffsOf, perksOf } from '../../src/sim/buffs';
 import { companionsOf, summon } from '../../src/sim/companions';
@@ -467,15 +467,28 @@ describe('Run: pips and death', () => {
     expect(r.run.sim.player.pips).toBe(3);
   });
 
+  it('the run\'s first rooms never end it: a lethal hit leaves one health (acts.ts ONBOARD_GUARD_ROOMS)', async () => {
+    const r = rig();
+    await reach(r, ONBOARD_GUARD_ROOMS);
+    const ev: SimEvent[] = [];
+    r.run.sim.hurtPlayer(99, ev);
+    r.run.onSimEvents(ev);
+    r.run.update();
+    expect(r.run.state.phase).toBe('fighting');
+    expect(r.run.sim.player.pips).toBe(1);
+    expect(r.run.progress.health.pips).toBe(1);
+  });
+
   it('death at 0 pips sets dead, says where, stops spawning and takes no answer', async () => {
     const r = rig();
-    await reach(r, 2);
+    // Past the onboarding rooms (which never end a run).
+    await reach(r, ONBOARD_GUARD_ROOMS + 1);
     const ev: SimEvent[] = [];
     r.run.sim.hurtPlayer(99, ev);
     r.run.onSimEvents(ev);
     expect(r.run.state.phase).toBe('dead');
     expect(r.run.progress.phase).toBe('dead');
-    expect(r.hud.banner).toBe('DEAD · ACT I · ROOM 2 · ENTER');
+    expect(r.hud.banner).toMatch(/^DEAD · ACT I · ROOM \d+ · ENTER$/);
     expect(r.run.prompt()).toBeNull();
     const before = enemies(r.run.sim).length + worldOf(r.run.sim).spawns.length;
     for (let i = 0; i < 60 * 12; i++) tick(r.run);
@@ -492,11 +505,13 @@ describe('Run: pips and death', () => {
     });
     await run.start(SEED, 0);
     await run.answer('a pistol');
+    // Past the onboarding rooms (which never end a run).
+    while (run.state.room <= ONBOARD_GUARD_ROOMS) run.debugJump(1, 'fight', 3);
     const ev: SimEvent[] = [];
     run.sim.hurtPlayer(99, ev);
     run.onSimEvents(ev);
     run.update();
-    expect(dead).toEqual([{ phase: 'dead', room: 1, prompts: ['a pistol'] }]);
+    expect(dead).toEqual([{ phase: 'dead', room: ONBOARD_GUARD_ROOMS + 1, prompts: ['a pistol'] }]);
   });
 
   it('a gun that finishes building after the player died is dropped', async () => {
@@ -603,6 +618,19 @@ describe('Run: fight time (the death card)', () => {
     expect(r.run.state.fightS).toBeCloseTo(steps * DT, 6);
     tick(r.run, 300);
     await next(r.run);
+    // Through the onboarding rooms (which never end a run): their fights count too.
+    const fighting = (run: Run) => run.state.phase === 'fighting';
+    while (r.run.state.room <= ONBOARD_GUARD_ROOMS) {
+      while (fighting(r.run)) {
+        r.run.sim.player.invulnS = 1e9;
+        killAll(r.run);
+        if (!fighting(r.run)) break;
+        tick(r.run);
+        steps++;
+      }
+      tick(r.run, 300);
+      await next(r.run);
+    }
     r.run.sim.player.invulnS = 0;
     tick(r.run, 60);
     const ev: SimEvent[] = [];

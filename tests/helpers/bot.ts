@@ -187,6 +187,14 @@ export const DECENT_SKILL: Skill = { reactS: 0.25, aimTauS: 0.09, maxTurnDegS: 5
 /** The player that does not dodge at all (the judge's "a bot that never dodged" check): good aim, still feet. */
 export const NO_DODGE_SKILL: Skill = { reactS: 0.25, aimTauS: 0.09, maxTurnDegS: 540, noiseDeg: 0.7, fireSlackDeg: 0.8, noDodge: { standM: 7 } };
 export const NOVICE_SKILL: Skill = { reactS: 0.45, aimTauS: 0.16, maxTurnDegS: 360, noiseDeg: 1.6, fireSlackDeg: 1.2, novice: { dashEveryS: 6, flipS: 2.5 } };
+/**
+ * A very bad aimer on a first run (the judge's round: ±30° of aim noise, a lagging view): slow to react and turn, a
+ * wobble of 15° (±30° at two deviations), holds the trigger whenever the target is roughly ahead, strafes like the
+ * novice and dashes even less.
+ */
+export const TERRIBLE_SKILL: Skill = { reactS: 0.7, aimTauS: 0.35, maxTurnDegS: 220, noiseDeg: 15, fireSlackDeg: 30, novice: { dashEveryS: 10, flipS: 2.5 } };
+/** A mediocre aimer (the judge's ±13°): a novice's feet and a 6.5° wobble. */
+export const MEDIOCRE_SKILL: Skill = { reactS: 0.5, aimTauS: 0.2, maxTurnDegS: 300, noiseDeg: 6.5, fireSlackDeg: 13, novice: { dashEveryS: 8, flipS: 2.5 } };
 
 /** Per-run state of the imperfect aim (seeded, deterministic). */
 interface Hands {

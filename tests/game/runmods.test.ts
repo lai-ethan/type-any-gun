@@ -10,7 +10,7 @@ import { NEUTRAL_BODY, PLAYER, motionOf, refillDash, resetMotion, setBody, stepP
 import { ARENA_BOUNDS } from '../../src/game/rooms';
 import {
   BASE_MODS, MOD_FIELDS, applyRun, buy, freshSave, emptySummary, workshopPrices, foldMods, healAfterClear, modsForGun, restAt, roomSetup,
-  startRun, type Hook, type ModField, type RunProgress,
+  ONBOARD_GUARD_ROOMS, startRun, type Hook, type ModField, type RunProgress,
 } from '../../src/game/progress/index';
 import { STARTER, normalize, type Recipe } from '../../src/recipe/schema';
 import { Sim, DT } from '../../src/sim/sim';
@@ -527,6 +527,8 @@ describe('RunMods: hooks (on the sim rng) and synergies', () => {
 
   it('a lethal revive is carried by the sim\'s spare lives, once per run', async () => {
     const run = await fighting();
+    // Past the onboarding rooms (which never end a run).
+    while (run.state.room <= ONBOARD_GUARD_ROOMS) run.debugJump(1, 'fight', 3);
     withHooks(run, [{ on: 'lethal', do: 'revive', amount: 2, perRun: 1, source: 'rewind' }]);
     run.hooks.armLethal(run.sim);
     const ev: SimEvent[] = [];

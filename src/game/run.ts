@@ -30,7 +30,7 @@ import { statLine } from '../recipe/statline';
 import { ENEMY_STATS, HP_PER_ROOM, deathsPending, endFight, kindOf, LAST_STAND_S, pendingUnits, SPLIT_COUNT, queueSpawn, setupRoom, type SpawnKind } from '../sim/enemies';
 import { buffsOf, perksOf, power } from '../sim/buffs';
 import { clearCompanions } from '../sim/companions';
-import type { Sim } from '../sim/sim';
+import { DT, type Sim } from '../sim/sim';
 import type { EnemyRank, SimEvent, Target, Vec3 } from '../sim/types';
 import { bossBrain } from '../sim/bosses';
 import { BOSS_MIN_FIGHT_S } from '../sim/effect-handlers';
@@ -60,7 +60,7 @@ import {
   startRun, stepObjective, tally, buy as buyP, bossNext, composeRoom, subRng, generateActMap, nodeById, applyDelta, clampMods, grantPerk,
   type ActNumber, type GunTags, type ObjectiveEvent, type ObjectiveKind, type ObjectiveState, type RestChoice, type RoomSetup, type RunMods, type RunProgress,
   type RunStart, type RunSummary, type TallyEvent, type WorkshopBuy, type NodeType, type ModDelta,
-  ARENA_TUNE, AFFIXES, CURSES, OPENER_FIRE_MUL, isOpener, isEased, waveGroups, EASE_SPEED_MUL, EASE_APPROACH_S, objectiveScrap, chooseEvent as chooseEventP, curseLine, hashSeed, lavaTideState, LAVA_WARN_S, withSwarmSurge, ACT1_SURGE_PACKS, TUNE_EFFECT_MUL, TUNE_DAMAGE_MUL, tuneTarget,
+  ARENA_TUNE, AFFIXES, CURSES, OPENER_FIRE_MUL, OPENER_ORB_SPEED_MUL, OPENER_HP_MUL, SECOND_ROOM_HP_MUL, ONBOARD_GUARD_ROOMS, CHARGE_DRAW_MUL, ACT1_LOW_HEALTH_PIP_BOOST, EASE_BURST_S, EASE_ORB_SPEED_MUL, isOpener, isEased, waveGroups, EASE_SPEED_MUL, EASE_APPROACH_S, objectiveScrap, chooseEvent as chooseEventP, curseLine, hashSeed, lavaTideState, LAVA_WARN_S, withSwarmSurge, ACT1_SURGE_PACKS, TUNE_EFFECT_MUL, TUNE_DAMAGE_MUL, tuneTarget,
   liveCapAt, roomUnitsAt, liveWeight, ENDLESS_LOOPS, WAVE_GAP_S, SCRAP_POINTS,
 } from './progress/index';
 import {
@@ -242,7 +242,7 @@ export const ACT_HP_TRIM: Record<number, number> = { 1: 1, 2: 1.15, 3: 1.15 };
  * The rank and file's hp by map step on top of ACT_HP_TRIM (acts II and III): an act's first rooms are a step up
  * from the act before, and the act grows to its full hp by its fourth room (a boss keeps its own hp).
  */
-export const ACT_HP_RAMP: Readonly<Record<number, readonly number[]>> = { 2: [0.85, 0.95, 1, 1.1, 1.15, 1], 3: [1.05, 1.1, 1.15, 1.2, 1.25, 1] };
+export const ACT_HP_RAMP: Readonly<Record<number, readonly number[]>> = { 1: [OPENER_HP_MUL, SECOND_ROOM_HP_MUL, 1, 1, 1, 1], 2: [0.85, 0.95, 1, 1.1, 1.15, 1], 3: [1.05, 1.1, 1.15, 1.2, 1.25, 1] };
 /** The rank and file's hp ramp at (act, step): 1 where there is none. */
 export const actHpRamp = (act: number, step: number): number => ACT_HP_RAMP[act]?.[Math.max(0, Math.min(5, Math.trunc(step)))] ?? 1;
 /** Swarm packs a SWARM SURGE adds by act (each within the room's caps). */
@@ -290,6 +290,8 @@ export const GUN_HITS: Readonly<Record<number, number>> = { 3: 1.2 };
 export const GUN_HP_MUL_MAX = 2;
 /** In a boss room at most one pip goes in any this many seconds (the burst grace): three hits take 4 s or more. */
 export const BOSS_BURST_WINDOW_S = 2.8;
+/** A LAVA TIDE room's enemies fire this much as often as the act's (the act's later pressure is for open floors). */
+export const LAVA_FIRE_MUL = 0.85;
 /** Act III's boss room (its adds and burning floor pile on): one pip in any this many seconds. */
 export const CORE_BURST_WINDOW_S = 2.5;
 /**
@@ -1333,7 +1335,9 @@ export class Run {
         // A spare life (a perk's revive) brings the player back in the same step: not a death.
         if (e.pips <= 0 && !events.some((x) => x.t === 'revive')) {
           // The boss fell earlier in this step: the room is already won (bossFell), so the hit is forgiven.
-          if (this.bossFalling || (this.setup?.boss && !this.sim.targets.some((t) => t.alive && t.kind === 'boss') && worldOf(this.sim).mods.harmless)) {
+          // Act I's first rooms are where a new player learns: they never end the run (ONBOARD_GUARD_ROOMS).
+          const onboarding = fighting && !this.setup?.boss && this.progress.act === 1 && this.state.room <= ONBOARD_GUARD_ROOMS;
+          if (onboarding || this.bossFalling || (this.setup?.boss && !this.sim.targets.some((t) => t.alive && t.kind === 'boss') && worldOf(this.sim).mods.harmless)) {
             this.sim.player.pips = 1;
             this.progress = setPips(this.progress, 1);
             continue;
@@ -1493,6 +1497,10 @@ export class Run {
         if (k === 'sniper' || k === 'bomber' || k === 'healer') t.ai.rush = true;
       }
     }
+    // A fight paces itself (ActSpec.waveHold): while more than the hold are alive or arriving, the room's clock waits.
+    const hold = ACT_SPECS[this.progress.act].waveHold;
+    if (hold !== undefined && (this.state.kind === 'fight' || this.state.kind === 'elite') && !this.state.objective && this.nextWave < this.waves.length
+      && this.waves[this.nextWave]!.atS <= this.fightClock() + EPS && alive + this.queued.length + pendingUnits(this.sim) > hold) this.skipS -= DT;
     const clock = this.fightClock();
     while (this.nextWave < this.waves.length && this.waves[this.nextWave]!.atS <= clock + EPS) {
       const e = this.waves[this.nextWave]!;
@@ -1672,7 +1680,8 @@ export class Run {
     w.tune.enemyHpMul *= this.gunHpMul;
     w.tune.bossHpMul /= this.gunHpMul;
     w.tune.enemyFireRateMul *= act.enemyFireMul;
-    if (this.setup && isOpener({ act: this.progress.act, step: this.state.step, node: this.setup.node })) w.tune.enemyFireRateMul *= OPENER_FIRE_MUL;
+    const opener = !!this.setup && isOpener({ act: this.progress.act, step: this.state.step, node: this.setup.node });
+    if (opener) { w.tune.enemyFireRateMul *= OPENER_FIRE_MUL; w.tune.orbSpeedMul *= OPENER_ORB_SPEED_MUL; }
     w.tune.burstPips = act.burstPips;
     w.tune.burstWindowS = act.burstWindowS;
     // A boss never lands hits in a quick run: one pip in any BOSS_BURST_WINDOW_S (three hits take 4 s or more).
@@ -1688,14 +1697,24 @@ export class Run {
     if (this.state.modifiers.includes('lavaTide')) w.tune.volleyGapS *= LAVA_VOLLEY_MUL;
     if (this.progress.act === 3 && this.setup?.objective) w.tune.volleyGapS *= ACT3_CHALLENGE_VOLLEY_MUL;
     w.tune.enemySpeedMul *= act.enemySpeedMul;
+    // The act's orb speed is its rank and file's (a boss's attacks keep the speeds its patterns were drawn for).
+    // A lava room's floor is its pressure: its orbs keep their own speed and its shooters fire LAVA_FIRE_MUL as often.
+    const lava = this.state.modifiers.includes('lavaTide');
+    if (!this.setup?.boss && !lava) w.tune.orbSpeedMul *= act.orbSpeedMul;
+    if (lava) w.tune.enemyFireRateMul *= LAVA_FIRE_MUL;
     w.tune.bossRestS = act.bossRestS;
     w.tune.bossCalmS = act.bossCalmS;
+    w.tune.chargeDrawMul = CHARGE_DRAW_MUL[this.progress.act];
+    w.tune.lowHealthPipBoost = this.progress.act === 1 ? ACT1_LOW_HEALTH_PIP_BOOST : 0;
     // An act's first two rooms commit one rusher fewer at a time (act II's door is a step, not a wall).
     if (this.setup && this.setup.node !== 'boss' && this.progress.act > 1 && this.state.step < 2) w.tune.attackTokens = Math.max(1, w.tune.attackTokens - 1);
     if (this.setup && this.setup.node !== 'boss' && isEased(this.progress.act, this.state.step)) {
       w.tune.attackTokens = 1;
       w.tune.enemySpeedMul *= EASE_SPEED_MUL;
       w.tune.approachS = Math.max(w.tune.approachS, EASE_APPROACH_S);
+      // The onboarding rooms bite slowly: one health in any EASE_BURST_S (the mercy rule may lengthen it further).
+      w.tune.burstWindowS = Math.max(w.tune.burstWindowS, EASE_BURST_S[Math.trunc(this.state.step)] ?? 0);
+      if (!opener) w.tune.orbSpeedMul *= EASE_ORB_SPEED_MUL;
     }
     if (this.state.modifiers.includes('overcharged')) w.tune.dropChanceMul *= ARENA_TUNE.overchargedDropMul;
     w.tune.summonBudget = budget;

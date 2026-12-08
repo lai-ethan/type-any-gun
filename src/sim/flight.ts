@@ -24,7 +24,7 @@
 // airdrop shots may hit the target their parent hit (they are the strike on it).
 
 import type { Recipe } from '../recipe/schema';
-import { PUSH_SPEED } from './effect-handlers';
+import { PUSH_SPEED, dealDamage } from './effect-handlers';
 import { knockDownTarget } from './matter';
 import { floorAt } from './nav';
 import { stepTrap } from './traps';
@@ -341,11 +341,41 @@ export function flightHitTarget(sim: Sim, s: Shot, tg: Target, events: SimEvent[
       return 'remove';
     }
     sim.damageTarget(s, tg, events);
+    if (s.carry && s.hitIds.length === 1 && s.recipe.emitter.kind === 'charge') chargeShock(sim, s, tg, events);
     s.pierced++;
     return 'keep';
   }
+  const before = tg.hp;
   sim.damageTarget(s, tg, events);
+  if (s.carry && s.hitIds.length === 1 && s.recipe.emitter.kind === 'charge') chargeShock(sim, s, tg, events);
+  // A fully drawn charge shot that kills flies on with what the kill did not need (Shot.carry).
+  if (s.carry && !tg.alive && before > 0 && sim.lastDealt > before) {
+    const share = 1 - before / sim.lastDealt;
+    if (share >= CARRY_MIN_SHARE) {
+      s.damage *= share;
+      return 'keep';
+    }
+  }
   return 'remove';
+}
+
+/** A charge shot's overkill carries on only while it keeps at least this share of its damage. */
+export const CARRY_MIN_SHARE = 0.15;
+/** A fully drawn charge shot's first hit sends a small shock: enemies within CHARGE_SHOCK_M of it take CHARGE_SHOCK_SHARE of the shot. */
+export const CHARGE_SHOCK_M = 2.5;
+export const CHARGE_SHOCK_SHARE = 0.3;
+
+/** The small shock round a full draw's first hit (a crowd round one heavy bolt feels it). */
+function chargeShock(sim: Sim, s: Shot, tg: Target, events: SimEvent[]): void {
+  const p = tg.pos;
+  events.push({ t: 'effect', kind: 'push', pos: [p[0], p[1], p[2]], radius: CHARGE_SHOCK_M });
+  const amount = s.damage * CHARGE_SHOCK_SHARE;
+  for (const o of sim.targets) {
+    if (o === tg || !o.alive || !isEnemyTarget(o)) continue;
+    const r = CHARGE_SHOCK_M + o.radius;
+    if ((o.pos[0] - p[0]) ** 2 + (o.pos[1] - p[1]) ** 2 + (o.pos[2] - p[2]) ** 2 > r * r) continue;
+    dealDamage(sim, o, amount, events, true);
+  }
 }
 
 /** Orbiting shots and stuck sticky shots pass through solids and the bounds. */

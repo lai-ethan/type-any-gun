@@ -198,13 +198,21 @@ export interface Health {
 }
 
 /**
+ * Act I's cleared combat rooms heal to at least this much health (on top of their own +1): the first act's catch-up,
+ * so a player still learning to dodge reaches the Warden (acts II and III ask for the dodging).
+ */
+export const CLEAR_HEAL_FLOOR = 3;
+
+/**
  * After a cleared combat room: add healOnClear patches; whole patches become pips. Nothing banks while full: a clear
  * heals its own +1 and never more (a row of clean rooms does not save up a refill).
  */
-export function healAfterClear(h: Health, mods: Pick<ModNumbers, 'healOnClear'>): Health {
+export function healAfterClear(h: Health, mods: Pick<ModNumbers, 'healOnClear'>, floor = 0): Health {
   let { pips, patches } = h;
   patches += Math.max(0, mods.healOnClear);
   while (patches >= 1 - 1e-9 && pips < h.maxPips) { pips++; patches -= 1; }
+  // A player the room hurt badly leaves it with `floor` at least (one who was barely touched sees no change).
+  if (pips > 0) pips = Math.max(pips, Math.min(h.maxPips, floor));
   return { pips, maxPips: h.maxPips, patches: pips >= h.maxPips ? 0 : Math.max(0, Math.min(1 - 1e-9, patches)) };
 }
 

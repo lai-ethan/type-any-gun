@@ -62,7 +62,11 @@ export interface FeedItem { t: 'pickup' | 'blast' | 'split' | 'phase' | 'heal' |
 
 /** A blast waiting on its fuse: hurts the player within `radius`, and enemies too if `damage` > 0. */
 /** `src`: what it is, as a hit's caps cause ('BOMB', 'BARREL', 'SLAM'). */
-export interface Blast { pos: Vec3; radius: number; leftS: number; damage: number; src?: string }
+/**
+ * `floor`: a landing ring drawn on the floor first (a boss's stomp, mortar, slam): it hits a player whose feet are
+ * inside the drawn ring, never one whose body only brushes its edge from outside (stepping out of the ring escapes it).
+ */
+export interface Blast { pos: Vec3; radius: number; leftS: number; damage: number; src?: string; floor?: boolean }
 
 /** `carrier`: a challenge's carrier (the target it becomes is marked Target.carrier). */
 export interface PendingSpawn { kind: string; pos: Vec3; room: number; rank?: EnemyRank; affix?: Affix; leftS: number; units: number; carrier?: boolean }
@@ -125,12 +129,16 @@ export interface RunTune {
   bossRestS: number;
   /** A boss's first this-many seconds are calm: rests × BOSS_CALM_REST, tells × BOSS_CALM_TELL (0 = none). */
   bossCalmS: number;
+  /** A charge gun draws this much faster than its chargeS (the run's later acts: its few heavy shots keep up with the crowds). */
+  chargeDrawMul: number;
+  /** A hurt player's kills drop pips more often: the pip chance × (1 + this × the share of health missing); 0 = never. */
+  lowHealthPipBoost: number;
 }
 
 export const NEUTRAL_TUNE: Readonly<RunTune> = Object.freeze({
   maxPips: 5, damageMul: 1, fireRateMul: 1, reloadSpeedMul: 1, magazineMul: 1, critMul: 1, spreadMul: 1, shotSpeedMul: 1,
   effectPowerMul: 1, effectRadiusMul: 1, enemyHpMul: 1, bossHpMul: 1, enemySpeedMul: 1, enemyFireRateMul: 1, orbSpeedMul: 1,
-  telegraphMul: 1, dropChanceMul: 1, summonBudget: Infinity, liveCap: Infinity, burstPips: 0, burstWindowS: 0,
+  chargeDrawMul: 1, lowHealthPipBoost: 0, telegraphMul: 1, dropChanceMul: 1, summonBudget: Infinity, liveCap: Infinity, burstPips: 0, burstWindowS: 0,
   attackTokens: Infinity, approachS: 0, approachMul: 1, volleyGapS: 0, bossRestS: 0, bossCalmS: 0,
 });
 

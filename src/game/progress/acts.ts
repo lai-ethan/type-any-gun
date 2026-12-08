@@ -129,6 +129,11 @@ export interface ActSpec {
   minibosses: readonly RosterKind[];
   /** Waves a room is split into (more waves = longer, more varied rooms). */
   waves: number;
+  /**
+   * A fight paces itself to the player: its next wave waits while more than this many enemies are alive or arriving
+   * (absent: waves come on their clock). A slow killer meets the room a few at a time, not all of it at once.
+   */
+  waveHold?: number;
   /** Gun power budget at step 0 (run.ts arm()); +BUDGET_PER_STEP a step. */
   budget0: number;
   boss: string;
@@ -143,6 +148,8 @@ export interface ActSpec {
   enemyFireMul: number;
   /** Enemy move speed in this act (on top of the run's mods). */
   enemySpeedMul: number;
+  /** Straight enemy orbs' speed in this act (bosses' included; on top of the run's mods). */
+  orbSpeedMul: number;
   /**
    * Burst grace (sim RunTune.burstPips / burstWindowS): at most this many pips lost within
    * burstWindowS seconds; 0 = only the usual second of invulnerability after a hit.
@@ -169,18 +176,18 @@ export const ACT_SPECS: Readonly<Record<ActNumber, ActSpec>> = {
   1: {
     act: 1, name: 'Act I', roster: { chaser: 30, shooter: 20, swarm: 18, splitter: 10, charger: 8, bomber: 6, shield: 8 },
     // 12 threat ≈ 7 chasers and two shooters (the old room 1); 24 by step 4.
-    threat0: 19, threatPerStep: 3, eliteShare: 0, affixChance: 0, minibosses: ['shield', 'charger'], waves: 5, budget0: 100, boss: 'warden',
+    threat0: 19, threatPerStep: 3, eliteShare: 0, affixChance: 0, minibosses: ['shield', 'charger'], waves: 5, waveHold: 4, budget0: 100, boss: 'warden',
     // The first room is chasers and shooters; the rest a step or two after (shields need flanking: step 3).
     // Swarm from step 2 and one group a room at most: the second room is a step up, never 25 bodies at once.
-    intro: { swarm: 3, splitter: 1, charger: 2, shield: 3, bomber: 3 }, enemyHpMul: 0.85, enemyFireMul: 1.15, enemySpeedMul: 0.9, maxSwarm: 1,
+    intro: { swarm: 3, splitter: 1, charger: 2, shield: 3, bomber: 3 }, enemyHpMul: 0.85, enemyFireMul: 0.85, enemySpeedMul: 0.9, orbSpeedMul: 0.85, maxSwarm: 1,
     // The first wave is the smallest: a starting gun meets a few, then more.
     waveRamp: 0.6,
     // Act I never takes the health bar in a few seconds: one pip in any 3 s at most (5 health lasts 12 s of the worst).
-    burstPips: 1, burstWindowS: 3,
+    burstPips: 1, burstWindowS: 4,
     // One rusher commits at a time; a new arrival walks in for its first 2.5 s (a slow gun has time to reload).
     attackTokens: 1, approachS: 2.5, approachMul: 0.6,
     // Ranged fire is spaced: at most one orb or shell a second across the room, so it can be read and dodged.
-    volleyGapS: 0.5,
+    volleyGapS: 1,
     // The Warden teaches: a real lull between attacks, and its first 10 s are slow and clearly told.
     bossRestS: 2.6, bossCalmS: 12,
   },
@@ -190,16 +197,30 @@ export const ACT_SPECS: Readonly<Record<ActNumber, ActSpec>> = {
     // Ranged fire is the act's teacher, so it is spaced (0.8 s between shots across a room) and a little slower.
     // 12 at step 0 (act I's last rooms were 11 for a fast gun), +3 a step: a ramp through the act, not a wall at its door.
     threat0: 33, threatPerStep: 8, eliteShare: 0.1, affixChance: 0.3, minibosses: ['bomber', 'shield', 'sniper'], waves: 7, budget0: 240, boss: 'lamplighter', maxSwarm: 2,
-    enemyHpMul: 1.35, enemyFireMul: 0.8, enemySpeedMul: 1, burstPips: 2, burstWindowS: 5, attackTokens: 2, approachS: 1.5, approachMul: 0.8, volleyGapS: 0.7, bossRestS: 2.8, bossCalmS: 8,
+    enemyHpMul: 1.35, enemyFireMul: 0.95, enemySpeedMul: 1, orbSpeedMul: 1.25, burstPips: 2, burstWindowS: 5, attackTokens: 2, approachS: 1.5, approachMul: 0.8, volleyGapS: 0.7, bossRestS: 2.1, bossCalmS: 8,
   },
   3: {
     act: 3, name: 'Act III', roster: { chaser: 8, shooter: 6, shield: 14, swarm: 12, sniper: 14, bomber: 12, splitter: 10, healer: 10, charger: 14 },
     // 26 at step 0, 38 by step 4: hard because of who comes, under 64 bodies.
     // 22 at step 0 (act II's last rooms 24), +3.5 a step.
     threat0: 67, threatPerStep: 11, eliteShare: 0.18, affixChance: 0.5, minibosses: ['charger', 'healer', 'sniper'], waves: 9, budget0: 400, boss: 'foundry-mind', maxSwarm: 2,
-    enemyHpMul: 1.75, enemyFireMul: 1.2, enemySpeedMul: 1, burstPips: 1, burstWindowS: 1.8, attackTokens: 3, approachS: 0.8, approachMul: 0.9, volleyGapS: 0.4, bossRestS: 2.6, bossCalmS: 12,
+    enemyHpMul: 1.75, enemyFireMul: 1.35, enemySpeedMul: 1, orbSpeedMul: 1.15, burstPips: 1, burstWindowS: 1.8, attackTokens: 3, approachS: 0.8, approachMul: 0.9, volleyGapS: 0.4, bossRestS: 2, bossCalmS: 12,
   },
 };
+
+/**
+ * A charge gun (a bow, a crossbow, a railgun) draws this much faster by act (sim RunTune.chargeDrawMul): its few heavy
+ * shots are capped in damage, so in acts II and III's crowds it fell furthest behind (the judge's round: a crossbow
+ * died in an act II room of thirty). Never slower than its own draw.
+ */
+export const CHARGE_DRAW_MUL: Readonly<Record<ActNumber, number>> = { 1: 1.15, 2: 1.4, 3: 1.5 };
+
+/**
+ * Act I's hurt player finds health more often (sim RunTune.lowHealthPipBoost): a kill's pip chance × (1 + this × the
+ * share of health missing), so at one health of five about one kill in five drops a pip. A player who is barely hit
+ * sees no change; acts II and III have none.
+ */
+export const ACT1_LOW_HEALTH_PIP_BOOST = 5;
 
 /** Gun budget gained per map step inside an act (the act jump is the big one). */
 export const BUDGET_PER_STEP = 15;
@@ -329,14 +350,29 @@ export const STEP_THREAT: Readonly<Partial<Record<ActNumber, Readonly<Partial<Re
 };
 
 /** Act I's second step is a step up from the opener, not a wall: its base threat (15 by the act's slope) is held to this; node and run multipliers still apply. */
-export const SECOND_ROOM_THREAT = 13;
+export const SECOND_ROOM_THREAT = 10;
 
-/** The run's first room (act 1, step 0): at most this many threat points (about 5 enemies). */
-export const OPENER_THREAT = 6;
+/**
+ * The run's first room (act 1, step 0) is the onboarding room: at most this many threat points (three or four
+ * enemies), its rank and file at OPENER_HP_MUL, their shots slow and few (OPENER_FIRE_MUL, OPENER_ORB_SPEED_MUL), and
+ * at most one health in any EASE_BURST_S[0] seconds: a player who cannot aim yet gets through it and learns.
+ */
+export const OPENER_THREAT = 4.5;
+/** The first room's enemies have this share of their hp (a wild aim still kills them). */
+export const OPENER_HP_MUL = 0.7;
+/** The first room's straight orbs fly at this share of their speed (seen coming, stepped out of). */
+export const OPENER_ORB_SPEED_MUL = 0.7;
+/**
+ * The run's first this many rooms (act I) never end it: a hit that would take the last health leaves one (a first-time
+ * player who cannot aim yet gets through them and learns; from the third room on health is the run's).
+ */
+export const ONBOARD_GUARD_ROOMS = 2;
+/** The second room's enemies have this share of their hp. */
+export const SECOND_ROOM_HP_MUL = 0.85;
 /** The run's first room comes in this many waves (the act's other rooms in ActSpec.waves). */
 export const OPENER_WAVES = 3;
 /** The run's first room: enemy fire rate × this (its shooters teach dodging before they punish standing still). */
-export const OPENER_FIRE_MUL = 0.55;
+export const OPENER_FIRE_MUL = 0.45;
 /**
  * Act I's first EASE_STEPS rooms are where a new player learns: one rusher commits at a time, enemies move at
  * EASE_SPEED_MUL and walk in slowly for their first EASE_APPROACH_S seconds.
@@ -344,6 +380,10 @@ export const OPENER_FIRE_MUL = 0.55;
 export const EASE_STEPS = 3;
 export const EASE_SPEED_MUL = 0.85;
 export const EASE_APPROACH_S = 4;
+/** Act I's eased rooms by step: at most one health in any this many seconds (the act's own is ActSpec.burstWindowS). */
+export const EASE_BURST_S: readonly number[] = [6, 5, 4];
+/** Act I's eased rooms after the first: straight orbs at this share of their speed. */
+export const EASE_ORB_SPEED_MUL = 0.85;
 export const isEased = (act: number, step: number): boolean => act === 1 && Math.trunc(step) < EASE_STEPS;
 /** The only kinds the first room sends. */
 export const OPENER_KINDS: readonly RosterKind[] = ['chaser', 'shooter'];
@@ -579,7 +619,7 @@ export const BOSSES: readonly BossSpec[] = [
   {
     // hpMul 0.8: 1500 × 0.8 × 2.1 (room 12) × 1.7 (act II enemy hp) = 4284, ×1.9 the Warden (it was 0.79 at ×2: 4977, a
     // 29 s fight at perfect aim with a pistol at the act's budget, ~45 s for a player; now ~25 s / ~38 s).
-    id: 'lamplighter', name: 'The Lamplighter', title: 'Tender of the Works', act: 2, hpMul: 1.45, speed: 4, radius: 1.3, arena: 'lamplighter-bastion',
+    id: 'lamplighter', name: 'The Lamplighter', title: 'Tender of the Works', act: 2, hpMul: 1.52, speed: 4, radius: 1.3, arena: 'lamplighter-bastion',
     weakPoint: 'the lantern it carries (crit ×1.5; hitting it during Lantern Toss staggers it for 1.5 s)',
     notes: 'A walking boss that controls space with fire. It moves between the arena’s quadrants, leaves burning trails, '
       + 'and lobs mortars whose landing circles are drawn first. Burning ground uses the existing hazard tiles (lava kind, '
@@ -607,7 +647,7 @@ export const BOSSES: readonly BossSpec[] = [
   {
     // hpMul 0.68: 1500 × 0.68 × 2.7 (room 18) × 2.6 (act III enemy hp) = 7160, ×1.7 the Lamplighter (it was 0.85: 8951,
     // a 35 s fight at perfect aim with a pistol at the act's budget; now ~28 s).
-    id: 'foundry-mind', name: 'The Foundry Mind', title: 'Heart of the Core', act: 3, hpMul: 1.35, speed: 0, radius: 2.2, arena: 'foundry-caldera',
+    id: 'foundry-mind', name: 'The Foundry Mind', title: 'Heart of the Core', act: 3, hpMul: 1.42, speed: 0, radius: 2.2, arena: 'foundry-caldera',
     weakPoint: 'the core, exposed only while an arm is down or during Overload (crit ×1.5; armored otherwise: 50% less damage)',
     notes: 'A stationary core with two arm turrets (separate targets, 25% of boss hp each). Destroying an arm exposes the core '
       + 'for 6 s and removes that arm’s patterns until the next phase rebuilds it. Phase 3 shrinks the safe floor: the outer '

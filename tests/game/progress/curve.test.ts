@@ -26,7 +26,8 @@ describe('room 1 is a gentle opener', () => {
         expect(plan.elites, why).toBe(0);
         expect(plan.minibosses, why).toBe(0);
         expect(plan.units, why).toBeLessThanOrEqual(OPENER_MAX_UNITS);
-        expect(plan.units, why).toBeGreaterThanOrEqual(4);
+        // The onboarding room sends three at least (it was four before the judge's round made it lighter).
+        expect(plan.units, why).toBeGreaterThanOrEqual(3);
         for (const r of plan.rows) {
           expect(OPENER_KINDS.has(r.kind), why).toBe(true);
           expect(r.rank, why).toBeUndefined();

@@ -17,7 +17,7 @@
 import { ACT_SPECS, STEPS_PER_ACT, actBudget, composeRoom, scalingRoom, type ActNumber, type CombatNode, type RoomPlan } from './acts';
 import { draftPerks, rerollDraft, takePerk, type Draft, type DraftContext } from './draft';
 import {
-  EMPTY_DRAFT_SCRAP, cacheReward, cannotBuy, clearScrap, healAfterBoss, healAfterClear, objectiveScrap, openWorkshop, pickRerollScrap as rerollScrap, priceOf, rest, restBothPrice,
+  EMPTY_DRAFT_SCRAP, cacheReward, cannotBuy, CLEAR_HEAL_FLOOR, clearScrap, healAfterBoss, healAfterClear, objectiveScrap, openWorkshop, pickRerollScrap as rerollScrap, priceOf, rest, restBothPrice,
   setMaxPips, type Health, type RestChoice, type Workshop, type WorkshopBuy,
 } from './economy';
 import { foldMods, type GunTags, type RunMods } from './mods';
@@ -245,7 +245,7 @@ export function clearRoom(p: RunProgress, r: ClearResult): RunProgress {
   const node: CombatNode = boss ? 'boss' : (p.node!.type as CombatNode);
   let scrap = p.scrap + clearScrap(node, p.act, r.clean, p.mods.scrapMul);
   if (r.objectiveWon) scrap += objectiveScrap(p.act, p.mods.scrapMul);
-  const health = boss ? healAfterBoss(p.health, p.mods) : healAfterClear(p.health, p.mods);
+  const health = boss ? healAfterBoss(p.health, p.mods) : healAfterClear(p.health, p.mods, p.act === 1 ? CLEAR_HEAL_FLOOR : 0);
   // A combat room done: curses lose a room (the ones that lift stop folding).
   const curses = tickCurses(p.curses);
   const cleared: RunProgress = { ...p, scrap, health, curses };

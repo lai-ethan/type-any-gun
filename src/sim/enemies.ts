@@ -186,7 +186,12 @@ export const SHOOTER_STRAFE = 0.7;
  * ground and keeps shooting, so a short reach can close on it (it used to keep 8-40 m and a sword chased shooters round
  * the room for minutes).
  */
-export const BLADE_BAND_MIN = 4;
+export const BLADE_BAND_MIN = 6;
+/**
+ * Against a blade a shooter still fires down to this (m; SHOOTER_POINT_BLANK otherwise): its wind-up ring is shown for
+ * SHOOTER_TELL_S, so a blade that walks straight in is shot on the way, and one that sidesteps the tell is not.
+ */
+export const BLADE_POINT_BLANK = 2;
 export const SHOOTER_FIRE_S = 1.2;
 /** The last this many seconds before a shooter's orb, it shows a wind-up ring (world telegraph 'lunge'). */
 export const SHOOTER_TELL_S = 0.45;
@@ -1052,7 +1057,8 @@ function stepEnemy(sim: Sim, w: World, t: Target, edt: number, events: SimEvent[
         ai.fireS -= dt;
         if (ai.fireS <= EPS) {
           // Never point-blank: a shot from this close could not be read or dodged (it backs off first).
-          if (seen && d >= SHOOTER_POINT_BLANK && volleyOpen(sim, w)) {
+          const k = sim.recipe.emitter.kind;
+          if (seen && d >= (k === 'melee' ? BLADE_POINT_BLANK : SHOOTER_POINT_BLANK) && volleyOpen(sim, w)) {
             w.volleyAt = sim.time;
             ai.fireS += SHOOTER_FIRE_S / fireMul;
             fireAimed(sim, t, ORB_SPEED, ORB_RADIUS, SHOOTER_LEAD, t.rank ? 3 : 1, 0.12, events);
@@ -1826,7 +1832,9 @@ function dropFactor(sim: Sim, w: World): number {
 function rollDrop(sim: Sim, w: World): DropKind | null {
   const f = dropFactor(sim, w);
   const r = w.rng.next();
-  const pip = DROP_PIP_CHANCE * f;
+  const top = maxPips(sim);
+  const missing = top > 1 ? Math.max(0, Math.min(1, (top - sim.player.pips) / (top - 1))) : 0;
+  const pip = DROP_PIP_CHANCE * f * (1 + w.tune.lowHealthPipBoost * missing);
   const over = DROP_OVERCHARGE_CHANCE * f;
   const pow = DROP_POWERUP_CHANCE * f;
   if (r < pip) return 'pip';
@@ -2159,7 +2167,7 @@ function stepBlasts(sim: Sim, w: World, edt: number, events: SimEvent[]): void {
     const p = b.pos;
     w.feed.push({ t: 'blast', pos: [p[0], p[1], p[2]], value: b.radius });
     events.push({ t: 'effect', kind: 'explode', pos: [p[0], p[1], p[2]], radius: b.radius });
-    const hr = b.radius + PLAYER_RADIUS;
+    const hr = b.floor ? b.radius : b.radius + PLAYER_RADIUS;
     if (capsuleD2(sim, p[0], p[1], p[2]) <= hr * hr) hitPlayer(sim, events, p, undefined, b.src ?? 'BLAST');
     if (b.damage <= 0) continue;
     for (const t of sim.targets) {

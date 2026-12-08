@@ -163,6 +163,11 @@ export interface Shot {
   hitAt: number[];
   /** Targets damaged so far by a piercing shot; not reset when a boomerang turns. */
   pierced: number;
+  /**
+   * A fully drawn charge shot (a bow, a crossbow, a railgun): a kill does not stop it; it flies on with the damage the
+   * kill did not need (flight.ts CARRY_MIN_SHARE), so one heavy bolt can clear a line of light enemies.
+   */
+  carry?: boolean;
   /** Boomerang: true once it has turned back toward the player. */
   returning: boolean;
   /** Orbiting: angle around the player in the xz plane, radians (x = cos, z = sin). */

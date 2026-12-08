@@ -96,9 +96,10 @@ describe('composeRoom', () => {
     expect(avg(3, (p) => p.elites)).toBeGreaterThan(avg(1, (p) => p.elites));
     expect(avg(3, heavy)).toBeGreaterThan(avg(1, heavy) * 1.5);
     expect(avg(3, (p) => p.units)).toBeLessThanOrEqual(MAX_ROOM_UNITS);
-    // Rooms are not empty either: act 1 step 0 (the gentle opener) has at least 5 enemies on average, step 1 at least 8.
+    // Rooms are not empty either: act 1 step 0 (the onboarding room: three or four enemies since the judge's round, it
+    // was five) has at least 3.5 enemies on average, step 1 at least 8.
     const first = all.filter((x) => x.act === 1 && x.node === 'fight' && x.step === 0).map((x) => x.plan.units);
-    expect(first.reduce((a, b) => a + b, 0) / first.length).toBeGreaterThanOrEqual(5);
+    expect(first.reduce((a, b) => a + b, 0) / first.length).toBeGreaterThanOrEqual(3.5);
     const second = all.filter((x) => x.act === 1 && x.node === 'fight' && x.step === 1).map((x) => x.plan.units);
     expect(second.reduce((a, b) => a + b, 0) / second.length).toBeGreaterThanOrEqual(8);
   });
