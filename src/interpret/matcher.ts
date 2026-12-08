@@ -25,6 +25,7 @@ import { applyStats, readStats, type StatChange } from './stats';
 import { mechanicsOf, meleeBody, onlyFiller as onlyMechanicFiller, plainEffects } from './mechanics';
 import { readIntent, shortTypo, type IntentNote } from './intent';
 import { inWordList, loadWords } from './words';
+import { adjClass } from './adjectives';
 import { creatureFlight, letLoose, withCritter } from './creatures';
 import { thingColours, thingOfName } from './oneeffect';
 import { EFFECT_FLIGHTS, traceToWords } from './trace';
@@ -798,6 +799,8 @@ export async function correctSpelling(text: string): Promise<{ text: string; fix
     const m = words[k]!;
     const typed = m[0];
     const w = typed.toLowerCase();
+    // A contraction ("doesn't", "won't", "it's") is spelt as typed: neither half is a word of its own.
+    if (/^['’]\p{L}/u.test(text.slice(m.index! + typed.length, m.index! + typed.length + 2)) || /\p{L}['’]$/u.test(text.slice(Math.max(0, m.index! - 2), m.index!))) continue;
     let to = shortTypo(w, (x) => knownWord(x) || realWord(x));
     // A weapon or effect word one slip off ("pistle", "frezes", "bonces", "canon", "riffle"): the word it stands for,
     // even when the slip is itself some rare word; after a shooting verb a word one letter off an effect is the
@@ -826,6 +829,8 @@ export async function correctSpelling(text: string): Promise<{ text: string; fix
     // "an d": the split "and".
     if (to === undefined && w === 'd' && words[k - 1]?.[0].toLowerCase() === 'an') to = 'and';
     if (core !== undefined) to = core;
+    // A word the adjective table knows ("rare", "lust", "grandpa") is that word.
+    if (to !== undefined && adjClass(w) !== undefined && core === undefined) to = undefined;
     if (to === undefined || to === w) continue;
     out += text.slice(at, m.index!) + to;
     at = m.index! + typed.length;

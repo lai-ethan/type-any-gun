@@ -8,17 +8,18 @@ import { describe } from '../recipe/describe';
 import { lostIdeas, nameWithout } from './replaced';
 import { creatureSaid } from './creatures';
 import type { Budget } from '../balance/ledger';
-import { LASER_SHOTS, correctSpelling, genericName, withoutRename, knowsWord, matchDetailed, type Embedder, type MatchDetail, type SpellFix } from './matcher';
+import { LASER_SHOTS, correctSpelling, genericName, withoutRename, knowsWord, isThingWord, matchDetailed, type Embedder, type MatchDetail, type SpellFix } from './matcher';
 import { readBack, type ReadSpan } from './readback';
 import { EFFECT_FLIGHTS, unitSaid, unitsOf, wordsOf } from './trace';
 import type { StatKey } from './stats';
 import type { GunModel } from './model';
 import { canonCounts, composeFixes, type CountFix } from './numbers';
+import { blankLooks, canonSpeed, type Blanked } from './adjectives';
 import { mergeTags, parseTags, withDescriptions, type TagRead } from './tags';
 import { typedName } from './typedname';
 import { chatterRows, isChatter } from './chatter';
 import { inWordList } from './words';
-import { negatedRows, readNegations, withoutNegated, type Negated } from './negation';
+import { isWeaponNoun, negatedRows, readNegations, withoutNegated, type Negated } from './negation';
 
 /**
  * `coverage` is the matcher's share of understood content words; `modelMs` is how long
@@ -485,6 +486,88 @@ function sayNegated(o: Outcome, negs: readonly Negated[], text: string): Outcome
   return { ...o, recipe: { ...recipe, description: describe(recipe) }, readback, ...(budget ? { budget } : {}) };
 }
 
+/** What a gun does (not how it looks): two readings with the same are the same gun. */
+function gunSig(r: Recipe): string {
+  const e = r.emitter, p = r.projectile;
+  return JSON.stringify([e.kind, e.count, e.rate, e.magazine, e.spreadDeg, e.reloadS, e.chargeS, e.hands, p.damage, p.size, p.speed, p.lifeS, p.gravity,
+    p.flight, p.thing ?? '', r.rules.map((x) => `${x.trigger}:${x.effect.kind}`).sort(), r.look.scale ?? 1, r.look.object ?? '', r.look.companion ?? '', r.look.frame ?? '']);
+}
+
+/** `r` wearing the colours (and glow) of `full`, the reading with the describing words: a look-only tint. */
+function tinted(r: Recipe, full: Recipe, blanked: readonly Blanked[]): Recipe {
+  const looks = blanked.filter((b) => b.cls === 'look');
+  const l = { ...r.look, primary: full.look.primary, secondary: full.look.secondary,
+    ...(full.look.glow ? { glow: full.look.glow } : {}), ...(full.look.paint ? { paint: full.look.paint } : {}) };
+  void looks;
+  const out = { ...r, look: l };
+  return { ...out, description: describe(out) };
+}
+
+/**
+ * Each blanked word's row: "PRETTY · LOOK ONLY" (or the reader's own "FLAVOUR ONLY"), an abstract noun its look or
+ * "NOT BUILT · JUSTICE", a person "FLAVOUR ONLY · \"GRANDPA\"". An abstract noun, a person or a question word never
+ * names a gun when anything else was typed.
+ */
+function sayBlanked(o: Outcome, blanked: readonly Blanked[], text: string): Outcome {
+  const old = o.readback ?? [];
+  const own = (b: Blanked) => old.find((x) => x.start <= b.start && x.end >= b.end && x.end - x.start <= b.end - b.start + 1);
+  const rows = old.filter((x) => !blanked.some((b) => x.start >= b.start && x.end <= b.end));
+  for (const b of blanked) {
+    const W = b.word.toUpperCase();
+    const mine = own(b);
+    // The reader's own NOT BUILT or FLAVOUR row stays; an abstract noun's own look too ("DOOM LOOK").
+    const keep = mine && (mine.status === 'unknown' || /^(?:FLAVOUR ONLY|NOT BUILT)/.test(mine.became) || (b.cls === 'abstract' && /^[A-Z ]+ LOOK$/.test(mine.became)));
+    rows.push(keep ? mine! : b.cls === 'look' ? { text: text.slice(b.start, b.end), start: b.start, end: b.end, status: 'applied', became: `${W} · LOOK ONLY`, kind: 'look' }
+      : b.cls === 'abstract' ? { text: text.slice(b.start, b.end), start: b.start, end: b.end, status: 'unknown', became: `NOT BUILT · ${W}` }
+        : b.cls === 'filler' ? { text: text.slice(b.start, b.end), start: b.start, end: b.end, status: 'filler', became: '' }
+          : { text: text.slice(b.start, b.end), start: b.start, end: b.end, status: 'merged', became: `FLAVOUR ONLY · "${W}"` });
+  }
+  rows.sort((a, b) => a.start - b.start);
+  // A plain gun is named for its first describing word ("pretty" → "Pretty Gun"), never for an abstract word or a person.
+  const first = blanked.find((b) => b.cls === 'look')?.word;
+  const gone = new Set(blanked.filter((b) => b.cls !== 'look').map((b) => b.word));
+  const ws = o.recipe.look.name.split(' ');
+  const kept = ws.filter((w) => !gone.has(w.toLowerCase()) && !gone.has(w.toLowerCase().replace(/s$/, '')));
+  let name = kept.length === ws.length ? o.recipe.look.name : kept.length === 0 || NAME_GENERIC.test(kept.join(' ')) ? 'Gun' : kept.join(' ');
+  // A name of describing words only ("Cool") names no gun: "Cool Gun".
+  if (first && (name === 'Gun' || name.split(' ').every((w) => blanked.some((b) => b.word === w.toLowerCase())))) name = `${titled(first)} Gun`;
+  if (name !== o.recipe.look.name) {
+    const was = o.recipe.look.name.toLowerCase();
+    const recipe = { ...o.recipe, look: { ...o.recipe.look, name } };
+    const budget = o.budget ? { ...o.budget, items: o.budget.items.map((it) => (it.base && (it.words.toLowerCase() === 'gun' || it.words.toLowerCase() === was) ? { ...it, words: recipe.look.name.toLowerCase() } : it)) } : undefined;
+    return { ...o, readback: rows, recipe: { ...recipe, description: describe(recipe) }, ...(budget ? { budget } : {}) };
+  }
+  return { ...o, readback: rows };
+}
+
+/** Speed words on the shots ("fast bullets") say the shots' speed, never a range: "FASTER SHOTS". */
+const SHOT_SPEED = /^(?:fast|faster|quick|quicker|rapid|speedy|swift|hasty|zippy|snappy|supersonic|hypersonic|slow|slower|sluggish|lazy)\s+(?:bullets?|shots?|rounds?|projectiles?|ammo|pellets?|slugs?|darts?|arrows?|bolts?|missiles?|rockets?|lasers?|beams?|balls?|orbs?|shells?)$/i;
+function sayShotSpeed(o: Outcome, text: string): Outcome {
+  if (!o.readback) return o;
+  let changed = false;
+  const readback = o.readback.map((x) => {
+    const m = SHOT_SPEED.exec(x.text.trim()) ?? SHOT_SPEED.exec(`${x.text.trim()} ${/^\s+(\S+)/.exec(text.slice(x.end))?.[1] ?? ''}`);
+    if (!m || !/RANGE/.test(x.became)) return x;
+    changed = true;
+    const slow = /^(?:slow|slower|sluggish|lazy)/i.test(x.text.trim());
+    return { ...x, became: x.became.split(' · ').map((p) => (/^RANGE /.test(p) ? (slow ? 'SLOWER SHOTS' : 'FASTER SHOTS') : p)).join(' · ') };
+  });
+  // The ammo word never names the gun ("Fast Bullets Pistol" is a pistol).
+  const name = changed ? o.recipe.look.name.replace(/\s*\b(?:Fast|Faster|Quick|Slow|Slower)(?:\s+(?:Bullets?|Shots?|Rounds?|Ammo|Pellets?))?\b/g, '').trim() || 'Gun' : o.recipe.look.name;
+  if (!changed && name === o.recipe.look.name) return o;
+  const recipe = { ...o.recipe, look: { ...o.recipe.look, name } };
+  return { ...o, readback, recipe: { ...recipe, description: describe(recipe) } };
+}
+
+/** A word read as another ("heavy" as "powerful") names the gun as typed ("Heavy Pistol"). */
+function namedAsTyped(o: Outcome, fixes: readonly CountFix[]): Outcome {
+  let name = o.recipe.look.name;
+  for (const f of fixes) if (f.note && /^[a-z]+$/.test(f.to)) name = name.replace(new RegExp(`\\b${titled(f.to)}\\b`), titled(f.from));
+  if (name === o.recipe.look.name) return o;
+  const recipe = { ...o.recipe, look: { ...o.recipe.look, name } };
+  return { ...o, recipe: { ...recipe, description: describe(recipe) } };
+}
+
 /** Row parts that move one stat, each way: never both on one gun's rows. */
 const BOTH_WAYS: readonly { up: RegExp; down: RegExp }[] = [
   { up: /^(?:BIGGER SHOTS|DRAWN BIGGER)$/, down: /^(?:SMALLER SHOTS|DRAWN SMALLER)$/ },
@@ -554,7 +637,10 @@ export async function interpret(text: string, previous: Recipe | undefined, deps
     // exactly what its right spelling builds. The rows keep the words as typed.
     // Counts said any way ("quintuple barrel", "thirteen", "two-barrel") are read as the one form the reader
     // reads exactly (numbers.ts), and a word typed again ("tiny tiny tiny") once, more strongly.
-    const counted = canonCounts(typed);
+    const counted0 = canonCounts(typed);
+    // A speed word on the gun is its fire rate ("speedy pistol"), said the reader's way (adjectives.ts).
+    const sped = isObj(previous) ? { text: counted0.text, fixes: [] } : canonSpeed(counted0.text);
+    const counted = { text: sped.text, fixes: composeFixes(counted0.fixes, sped.fixes) as CountFix[] };
     const spelt0 = counted.text !== '' ? await correctSpelling(counted.text) : { text: counted.text, fixes: [] };
     const spelt = { text: spelt0.text, fixes: composeFixes(counted.fixes, spelt0.fixes) };
     // A question or a greeting that names nothing a gun is made of: the plain default gun, every word NOT BUILT.
@@ -567,7 +653,30 @@ export async function interpret(text: string, previous: Recipe | undefined, deps
     // What a negation negates is not read at all ("not a pistol, a bazooka", "doesn't explode"): blanked, and said
     // on a row of its own (negation.ts).
     const neg = readNegations(spelt.text);
+    // Nothing left once the negated words go ("not a pistol"): the plain default gun, its base row says so.
+    if (neg.negs.length > 0 && !isObj(previous) && !/[\p{L}\d]/u.test(neg.text)) neg.text = `gun${neg.text.slice(3)}`;
+    // Describing words with no stat of their own, abstract nouns and people in a sentence are read as nothing (adjectives.ts):
+    // blanked, said on rows of their own, the gun tinted by them.
+    const kb = await import('./concepts/knowledge');
+    const looks = isObj(previous) || (d as InterpretDeps).model?.ready ? { text: neg.text, blanked: [] as Blanked[] } : blankLooks(neg.text,
+      (w) => isThingWord(w) || kb.lookup(w, 'n')?.stem === w, (ph) => kb.lookup(ph, 'n') !== undefined);
     result = await run(neg.negs.length > 0 ? neg.text : spelt.fixes.length > 0 ? spelt.text : text, previous, d);
+    if (looks.blanked.length > 0) {
+      const plainText = /[\p{L}\d]/u.test(looks.text) ? looks.text : `gun${looks.text.slice(3)}`;
+      const plain = await run(plainText, previous, d);
+      // Only when the words did something beyond a look (a stat, an effect, a thing) is the reading without them taken,
+      // wearing their tint; either way each says on its row that it is a look only.
+      if (gunSig(result.recipe) !== gunSig(plain.recipe)) {
+        neg.text = plainText;
+        result = { ...plain, recipe: tinted(plain.recipe, result.recipe, looks.blanked) };
+      }
+    }
+    // A negated weapon is never the base, even when what is left names no weapon ("not a pistol, something cool").
+    if (neg.negs.length > 0 && !isObj(previous) && neg.negs.some((n) => n.units.length === 0 && n.words.split(/\s+/).some((w) => isWeaponNoun(w)
+      && new RegExp(`\\b${w.replace(/s$/, '')}`, 'i').test(`${result.recipe.look.name} ${result.recipe.look.frame ?? ''}`)))) {
+      const plain = await run(`${neg.text} gun`, previous, d);
+      result = { ...plain, recipe: finish({ ...plain.recipe, look: { ...plain.recipe.look, frame: undefined, name: plain.recipe.look.name.replace(/\b(?:Pistol)\b/, 'Gun') } }) };
+    }
     const t = neg.text;
     if (t !== '') result = await withReadback(result, t, isObj(previous) ? finish(previous) : undefined, d);
     if (t !== '' && isObj(previous)) result = sayReplaced(result, t, finish(previous));
@@ -587,7 +696,8 @@ export async function interpret(text: string, previous: Recipe | undefined, deps
       }
     }
     if (neg.negs.length > 0) result = sayNegated(result, neg.negs, spelt.text);
-    result = oneWay(result, spelt.text);
+    if (looks.blanked.length > 0) result = sayBlanked(result, looks.blanked, spelt.text);
+    result = namedAsTyped(sayShotSpeed(oneWay(result, spelt.text), spelt.text), sped.fixes);
     if (spelt.fixes.length > 0) result = sayRepeats(asTyped(result, typed, spelt.fixes), counted.fixes, typed);
     // A word no one knows never reads as built ("PISTLE LOOK"): it tints the gun, said so.
     if (result.readback) {
