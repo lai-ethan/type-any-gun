@@ -23,6 +23,12 @@ export const LUNGE_STEPS = 7;
 /** The swing's band above and below the aim line, at the player and widening with distance (tan). */
 export const SWING_BAND_M = 0.9;
 export const SWING_BAND_TAN = 0.45;
+/**
+ * The swing reaches this much further up than down: an overhead arc. A flier hovering over the player's head (a
+ * shooter on a crate, a carrier above) is cut by a level swing without looking up at it. Height only: it never
+ * reaches further out.
+ */
+export const SWING_UP_M = 1.4;
 /** A bayonet stabs an enemy within this far (body surface) and this half-angle of the aim. */
 export const BAYONET_REACH_M = 2.6;
 export const BAYONET_HALF_DEG = 35;
@@ -70,7 +76,7 @@ export function swingTouches(eye: Vec3, aim: Vec3, reach: number, arcDeg: number
   // Inside the band: the aim line's height out at that distance, give or take the band.
   const pitchY = al > EPS ? (aim[1] / al) * hd : 0;
   const band = SWING_BAND_M + SWING_BAND_TAN * hd + r;
-  if (Math.abs(dy - pitchY) > band) return false;
+  if (dy - pitchY > band + SWING_UP_M || pitchY - dy > band) return false;
   // The cut lands on the body's near side, toward the eye.
   const d = Math.hypot(dx, dy, dz);
   const k = d > EPS ? Math.max(0, d - r) / d : 0;

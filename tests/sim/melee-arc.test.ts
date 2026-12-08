@@ -78,6 +78,22 @@ describe('a melee swing', () => {
     expect(behind.hp).toBe(1000);
   });
 
+  it('a level swing reaches up over the head (a flier on a crate, a carrier above), never further out', () => {
+    const s = sim(blade());
+    // A shooter hovering 2.6 m over the eye, 2 m out: a level swing cuts it (the overhead arc), no looking up.
+    const over = dummy(s, [0, EYE_HEIGHT + 2.6, -2], 0.45);
+    // Far up (a sniper on a tower) it does not.
+    const high = dummy(s, [1, EYE_HEIGHT + 6, -1.5], 0.45);
+    run(s, PRESS, 1);
+    expect(over.hp).toBeLessThan(1000);
+    expect(high.hp).toBe(1000);
+    // Below the aim the band is what it was: a level swing does not reach the floor 3 m down.
+    const t = sim(blade({ lunge: 0 }));
+    const low = dummy(t, [0, EYE_HEIGHT - 3.6, -2], 0.3);
+    run(t, PRESS, 1);
+    expect(low.hp).toBe(1000);
+  });
+
   it('lunges at an enemy under the crosshair out of reach, over a few steps, and cuts it where it lands', () => {
     const s = sim(blade());
     const t = dummy(s, [0, 1, -6.5]);

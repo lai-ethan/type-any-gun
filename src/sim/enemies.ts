@@ -950,6 +950,8 @@ function stepEnemy(sim: Sim, w: World, t: Target, edt: number, events: SimEvent[
     const az = pos[2] - rp[2];
     const al = Math.hypot(ax, az);
     if (al > EPS) { wx = ax / al; wz = az / al; fx = wx; fz = wz; }
+    // A challenge's carrier runs from a blade at a jog it can be caught at (a gun shoots it; a blade must reach it).
+    if (t.carrier && sim.recipe.emitter.kind === 'melee') sp = Math.min(sp, CARRIER_VS_BLADE_MS);
   } else if (charmed) {
     other = nearestOther(sim, t);
     if (other) {
@@ -1711,6 +1713,9 @@ function spawnSwarm(sim: Sim, t: Target, ai: EnemyAI): number {
 }
 
 // ---------------------------------------------------------------- affixes
+
+/** A carrier fleeing a melee weapon runs no faster than this, m/s (the player walks 8.5): it can be run down. */
+export const CARRIER_VS_BLADE_MS = 4;
 
 /** hasted: moves and winds up this much faster. */
 export const HASTED_MUL = 1.25;

@@ -756,7 +756,9 @@ function decide(targets: readonly Target[], me: PlayerState, sim: Run['sim'], so
     // Circle the nearest enemy (tangent), leaning away when closer than KEEP and in when
     // further; a facing shield is circled close (FLANK), where the bot turns faster than it.
     const flank = seen.kind === 'shield' && shieldFacing(seen, me) && near.kind !== 'swarm';
-    const c = flank ? seen : near;
+    // A blade goes after a challenge's carrier (it cannot shoot it from here).
+    const carrier = melee && goal.carrier >= 0 ? enemies.find((t) => t.id === goal.carrier) ?? null : null;
+    const c = flank ? seen : carrier ?? near;
     const l = Math.max(1e-9, Math.hypot(me.pos[0] - c.pos[0], me.pos[2] - c.pos[2]));
     const ux = (me.pos[0] - c.pos[0]) / l;
     const uz = (me.pos[2] - c.pos[2]) / l;

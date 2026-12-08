@@ -4,7 +4,9 @@
 
 import { describe, expect, it } from 'vitest';
 import { Run } from '../../src/game/run';
-import { spawnEnemy, applyAffix } from '../../src/sim/enemies';
+import { CARRIER_VS_BLADE_MS, spawnEnemy, applyAffix } from '../../src/sim/enemies';
+import { Sim } from '../../src/sim/sim';
+import { STARTER, normalize } from '../../src/recipe/schema';
 import { worldOf } from '../../src/sim/world';
 import type { FireInput, SimEvent } from '../../src/sim/types';
 import { fakeHud, fakeInterpreter, makeSim } from './fakes';
@@ -69,5 +71,27 @@ describe('an escaped carrier leaves the room', () => {
     const other = run.sim.targets.find((t) => t.id === id)!;
     expect(other.carrier).toBeFalsy();
     expect(carriers(run)).toHaveLength(1);
+  });
+});
+
+describe('a blade can run the carrier down', () => {
+  function chase(kind: 'melee' | 'single'): number {
+    const s = new Sim({ seed: 1, bounds: { min: [-30, 0, -30], max: [30, 20, 30] }, solids: [] });
+    s.setRecipe(normalize({ ...STARTER, emitter: { ...STARTER.emitter, kind } }));
+    s.player.pos = [0, 0, 0];
+    s.player.invulnS = 1e9;
+    const id = spawnEnemy(s, 'shooter', [0, 0, -6], 1, 'elite');
+    applyAffix(s, id, 'hasted');
+    const t = s.targets.find((x) => x.id === id)!;
+    t.carrier = true;
+    t.status.fear = 1e6;
+    for (let i = 0; i < 60; i++) s.step(IDLE);
+    const z0 = t.pos[2];
+    for (let i = 0; i < 60; i++) s.step(IDLE);
+    return Math.abs(t.pos[2] - z0);
+  }
+  it('it flees a blade no faster than CARRIER_VS_BLADE_MS (the player walks 8.5 m/s), a gun at its full haste', () => {
+    expect(chase('melee')).toBeLessThanOrEqual(CARRIER_VS_BLADE_MS + 0.05);
+    expect(chase('single')).toBeGreaterThan(CARRIER_VS_BLADE_MS + 0.5);
   });
 });
