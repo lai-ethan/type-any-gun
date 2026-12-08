@@ -13,6 +13,7 @@ import { registerFrameFamilies, registerHeldThings } from './gunfamily';
 import { registerGunFamily, type GunLayout, type PartPaint, type PartRole, type PartSpec } from './gunparts';
 import { OBJECT_MODELS, fitModel } from './objectmodels';
 import { findShotModel, type ModelPart, type ShotModel } from './shotmodels';
+import { lookup } from '../../interpret/concepts/knowledge';
 
 const H = Math.PI / 2;
 
@@ -275,12 +276,13 @@ function objectGun(): GunLayout {
       part('box', [0.05, 0.11, 0.058], [0, -0.075, 0.05], 'dark', [-0.25, 0, 0]), // grip
       part('box', [0.01, 0.035, 0.045], [0, -0.04, 0.0], 'dark'), // trigger guard
       part('box', [0.04, 0.045, 0.12], [0, -0.03, -0.03], 'dark'), // the mount the thing sits on
-      part('box', [0.12, 0.12, 0.22], [0, 0.02, -0.07], 'main', [0, 0, 0], 'object'), // the thing
-      tube(0.014, 0.1, [0, 0.03, -0.23], 'metal'), // barrel out of its front
-      part('ring', [0.017, 0.017, 0.017], [0, 0.03, -0.28], 'glow'),
+      // The thing, big enough to read past the hand at a glance (a guitar, a piano, a shoe).
+      part('box', [0.17, 0.16, 0.3], [0, 0.05, -0.1], 'main', [0, 0, 0], 'object'), // the thing
+      tube(0.014, 0.08, [0, 0.04, -0.28], 'metal'), // barrel out of its front
+      part('ring', [0.017, 0.017, 0.017], [0, 0.04, -0.32], 'glow'),
     ],
-    muzzle: [0, 0.03, -0.29],
-    scale: 0.95,
+    muzzle: [0, 0.04, -0.33],
+    scale: 1,
   };
 }
 
@@ -627,6 +629,111 @@ function instrument(kind: 'strings' | 'drum' | 'wind'): () => GunLayout {
   };
 }
 
+// ------------------------------------------------------------------ shape classes (known things, no hand model)
+// A thing the knowledge base knows but nothing draws by hand (a chair, a bicycle, a fridge, a remote, a horse) is drawn
+// by its class, in its own colours: an animal (a body, a head, legs, a tail), a vehicle (a body, a cab, wheels; a
+// boat a hull; a plane wings), an appliance (a box, a door, knobs), a device (a slab, a screen, buttons), furniture
+// (a seat, a back, legs). Original, generic shapes that read at a glance.
+
+/** An animal held out by its middle, its head forward (the muzzle at its mouth). */
+function animalThing(): GunLayout {
+  const parts: PartSpec[] = [
+    part('ball', [0.075, 0.06, 0.12], [0, 0.0, -0.06], 'primary'), // the body
+    part('ball', [0.05, 0.05, 0.05], [0, 0.04, -0.18], 'primary'), // the head
+    part('ball', [0.026, 0.022, 0.03], [0, 0.03, -0.225], 'secondary'), // the snout
+    part('cone', [0.016, 0.035, 0.016], [-0.025, 0.085, -0.17], 'primary'), // ears
+    part('cone', [0.016, 0.035, 0.016], [0.025, 0.085, -0.17], 'primary'),
+    part('ball', [0.009, 0.009, 0.009], [-0.02, 0.055, -0.222], 'black'), // eyes
+    part('ball', [0.009, 0.009, 0.009], [0.02, 0.055, -0.222], 'black'),
+    part('cone', [0.012, 0.07, 0.012], [0, 0.03, 0.05], 'secondary', [-1.0, 0, 0]), // the tail
+  ];
+  for (const [x, z] of [[-0.04, -0.11], [0.04, -0.11], [-0.04, -0.01], [0.04, -0.01]] as const) parts.push(part('cyl', [0.014, 0.06, 0.014], [x, -0.06, z], 'secondary'));
+  return { parts, muzzle: [0, 0.03, -0.25], scale: 1.35 };
+}
+
+/** A vehicle held out nose first: a car (a body, a cab, four wheels), a boat (a hull, a deck house), a plane (a body, wings, a tail). */
+function vehicleThing(kind: 'car' | 'boat' | 'plane' | 'bike' | 'tank'): () => GunLayout {
+  return () => {
+    if (kind === 'bike') {
+      // Two big wheels, the frame between them, a seat and the handlebars.
+      return { parts: [part('ring', [0.06, 0.06, 0.06], [0, -0.01, -0.17], 'black', [0, H, 0]), part('ring', [0.06, 0.06, 0.06], [0, -0.01, 0.02], 'black', [0, H, 0]),
+        part('box', [0.012, 0.012, 0.18], [0, 0.03, -0.075], 'primary', [0.25, 0, 0]), part('box', [0.012, 0.07, 0.012], [0, 0.02, -0.02], 'primary'),
+        part('box', [0.012, 0.07, 0.012], [0, 0.02, -0.15], 'primary'), part('box', [0.03, 0.01, 0.04], [0, 0.06, -0.02], 'secondary'),
+        part('box', [0.08, 0.01, 0.01], [0, 0.07, -0.16], 'secondary')], muzzle: [0, 0.03, -0.24], scale: 1.35 };
+    }
+    if (kind === 'tank') {
+      // Tracks, a hull, a turret and its long gun forward.
+      return { parts: [part('box', [0.03, 0.04, 0.22], [-0.05, -0.02, -0.07], 'black'), part('box', [0.03, 0.04, 0.22], [0.05, -0.02, -0.07], 'black'),
+        part('box', [0.08, 0.035, 0.2], [0, 0.01, -0.07], 'primary'), part('box', [0.06, 0.03, 0.07], [0, 0.04, -0.06], 'secondary'),
+        tube(0.01, 0.14, [0, 0.045, -0.16], 'secondary')], muzzle: [0, 0.045, -0.24], scale: 1.35 };
+    }
+    if (kind === 'plane') {
+      return { parts: [tube(0.03, 0.26, [0, 0.01, -0.08], 'primary'), part('cone', [0.03, 0.05, 0.03], [0, 0.01, -0.235], 'secondary', [-H, 0, 0]),
+        part('box', [0.26, 0.008, 0.06], [0, 0.01, -0.09], 'primary'), part('box', [0.1, 0.006, 0.035], [0, 0.015, 0.03], 'primary'),
+        part('box', [0.006, 0.05, 0.035], [0, 0.04, 0.03], 'secondary')], muzzle: [0, 0.01, -0.26], scale: 1.3 };
+    }
+    if (kind === 'boat') {
+      return { parts: [part('box', [0.08, 0.04, 0.24], [0, -0.01, -0.07], 'primary'), part('cone', [0.04, 0.06, 0.02], [0, -0.01, -0.21], 'primary', [-H, 0, 0]),
+        part('box', [0.05, 0.035, 0.08], [0, 0.03, -0.03], 'secondary'), part('cyl', [0.008, 0.05, 0.008], [0, 0.07, -0.04], 'dark')],
+      muzzle: [0, 0.0, -0.25], scale: 1.3 };
+    }
+    const parts: PartSpec[] = [part('box', [0.09, 0.04, 0.22], [0, 0.0, -0.07], 'primary'), part('box', [0.075, 0.035, 0.1], [0, 0.035, -0.04], 'secondary'),
+      part('box', [0.07, 0.025, 0.004], [0, 0.035, -0.092], 'glow'), // the windscreen
+      part('box', [0.06, 0.012, 0.004], [0, 0.0, -0.182], 'white')]; // the grille
+    for (const [x, z] of [[-0.05, -0.14], [0.05, -0.14], [-0.05, 0.0], [0.05, 0.0]] as const) parts.push(part('cyl', [0.025, 0.018, 0.025], [x, -0.02, z], 'black', [0, 0, H]));
+    return { parts, muzzle: [0, 0.0, -0.19], scale: 1.35 };
+  };
+}
+
+/** An appliance held out: a box, its door with a window and a handle, two knobs on top. */
+function applianceThing(): GunLayout {
+  return {
+    parts: [part('box', [0.1, 0.09, 0.15], [0, 0.0, -0.06], 'primary'), part('box', [0.08, 0.07, 0.004], [0, 0.0, -0.137], 'secondary'),
+      part('box', [0.05, 0.04, 0.004], [-0.008, 0.005, -0.14], 'dark'), part('box', [0.008, 0.05, 0.008], [0.032, 0.0, -0.143], 'metal'),
+      part('cyl', [0.012, 0.01, 0.012], [-0.025, 0.05, -0.1], 'metal'), part('cyl', [0.012, 0.01, 0.012], [0.025, 0.05, -0.1], 'metal')],
+    muzzle: [0, 0.0, -0.15], scale: 1.35,
+  };
+}
+
+/** A hand-held device: a slab, its screen and a row of buttons. */
+function deviceThing(): GunLayout {
+  const parts: PartSpec[] = [part('box', [0.05, 0.018, 0.17], [0, 0.0, -0.06], 'primary'), part('box', [0.04, 0.004, 0.06], [0, 0.011, -0.1], 'glow')];
+  for (let i = 0; i < 3; i++) parts.push(part('ball', [0.008, 0.006, 0.008], [(i - 1) * 0.013, 0.012, -0.03], 'secondary'));
+  return { parts, muzzle: [0, 0.0, -0.15], scale: 1.3 };
+}
+
+/** Furniture held out: a seat, its back, four legs (a chair, a stool, a sofa). */
+function furnitureThing(): GunLayout {
+  // Side on (its back to the left), so the seat, the back and the legs all show from behind the hand.
+  const parts: PartSpec[] = [part('box', [0.11, 0.02, 0.11], [0, 0.0, -0.07], 'primary'), part('box', [0.02, 0.1, 0.11], [-0.045, 0.06, -0.07], 'primary'),
+    part('box', [0.1, 0.012, 0.1], [0, 0.015, -0.07], 'secondary')];
+  for (const [x, z] of [[-0.045, -0.115], [0.045, -0.115], [-0.045, -0.025], [0.045, -0.025]] as const) parts.push(part('box', [0.012, 0.07, 0.012], [x, -0.045, z], 'secondary'));
+  return { parts, muzzle: [0, 0.0, -0.13], scale: 1.35 };
+}
+
+/** The shape class a known thing is drawn by, from what the knowledge base says it is (its kinds, its shape). */
+export function thingClass(e: { word?: string; chain: readonly string[]; props: { shape?: string } } | undefined): string | undefined {
+  if (!e) return undefined;
+  const c = new Set(e.chain);
+  if (c.has('animal') || c.has('creature') || c.has('bird') || c.has('fish') || c.has('insect') || c.has('reptile')) return 'animal';
+  if (c.has('aircraft') || c.has('plane')) return 'plane';
+  if (c.has('boat') || c.has('ship')) return 'boat';
+  if (c.has('vehicle') && /^(?:bicycle|bike|motorbike|motorcycle|scooter|moped|tricycle|unicycle|dirt bike)$/.test((e as { word?: string }).word ?? '')) return 'bike';
+  if (c.has('vehicle') && /^(?:tank|army tank|battle tank)$/.test((e as { word?: string }).word ?? '')) return 'tank';
+  if (c.has('vehicle')) return 'vehicle';
+  if (c.has('instrument')) return 'strings';
+  if (c.has('furniture')) return 'furniture';
+  if (c.has('appliance')) return 'appliance';
+  if (c.has('electronic') || c.has('device')) return 'device';
+  const s = e.props.shape;
+  if (s === 'stick') return 'stick';
+  if (s === 'ball' || s === 'drop' || s === 'blob' || s === 'egg') return 'ball';
+  if (s === 'slab' || s === 'disc') return 'device';
+  if (s === 'box' || s === 'cube') return 'brick';
+  if (s === 'creature') return 'animal';
+  return undefined;
+}
+
 type ThingHold = { grip: [number, number, number]; off: [number, number, number]; offPose: 'flat' | 'cup'; offHidden?: boolean };
 const SWING_HOLD: ThingHold = { grip: [0, -0.06, 0.03], off: [-0.04, -0.22, 0.1], offPose: 'flat', offHidden: true };
 const CRADLE_HOLD: ThingHold = { grip: [0, -0.05, 0.02], off: [-0.04, -0.03, -0.08], offPose: 'cup' };
@@ -637,6 +744,9 @@ const HELD_THING_DEFS: readonly [string, () => GunLayout, ThingHold][] = [
   ['bottle', vessel('bottle'), CRADLE_HOLD], ['jar', vessel('jar'), CRADLE_HOLD], ['can', vessel('can'), CRADLE_HOLD], ['cup', vessel('cup'), CRADLE_HOLD],
   ['ball', () => ballThing(false), CRADLE_HOLD], ['bowling', () => ballThing(true), CRADLE_HOLD], ['brick', brick, CRADLE_HOLD],
   ['strings', instrument('strings'), CRADLE_HOLD], ['drum', instrument('drum'), CRADLE_HOLD], ['wind', instrument('wind'), CRADLE_HOLD],
+  ['animal', animalThing, CRADLE_HOLD], ['vehicle', vehicleThing('car'), CRADLE_HOLD], ['boat', vehicleThing('boat'), CRADLE_HOLD],
+  ['plane', vehicleThing('plane'), CRADLE_HOLD], ['bike', vehicleThing('bike'), CRADLE_HOLD], ['tank', vehicleThing('tank'), CRADLE_HOLD], ['appliance', applianceThing, CRADLE_HOLD], ['device', deviceThing, CRADLE_HOLD],
+  ['furniture', furnitureThing, CRADLE_HOLD],
 ];
 /** The held-thing families, by name ("held-pin", "held-axe", ...). */
 export const HELD_THING_FAMILIES: readonly string[] = HELD_THING_DEFS.map(([n]) => `held-${n}`);
@@ -697,6 +807,11 @@ export function heldThingFamily(look: Partial<Look>, e: Pick<Emitter, 'kind'>, s
     for (const m of text.matchAll(g)) {
       if (e.kind === 'melee' || look.object || !GUN_AFTER.test(text.slice(m.index! + m[0].length))) return `held-${name}`;
     }
+  }
+  // A gun that IS a known thing nothing draws by hand: drawn by the thing's class (an animal, a vehicle, furniture ...).
+  if (look.object) {
+    const cls = thingClass(lookup(look.object, 'n')?.entry);
+    if (cls) return `held-${cls}`;
   }
   return undefined;
 }
