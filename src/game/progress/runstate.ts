@@ -28,7 +28,7 @@ import { choicesAfter, generateActMap, type ActMap, type MapNode } from './runma
 import { START_BONUS_BY_ID } from './starts';
 import { dailySpec } from './daily';
 import { CURSES, addCurse, tickCurses, type ActiveCurse } from './curses';
-import { EVENT_BY_ID, eventScrap, gambleStake, optionBlocked, rollEvent, type GameEvent } from './events';
+import { EVENT_BY_ID, eventScrap, gambleStake, needsConfirm, optionBlocked, rollEvent, type GameEvent } from './events';
 
 export type ProgressPhase = 'map' | 'room' | 'boss' | 'pick' | 'draft' | 'cache' | 'workshop' | 'rest' | 'event' | 'won' | 'dead';
 
@@ -100,6 +100,8 @@ export interface RunProgress {
   eventsSeen: string[];
   /** What the last event choice did ("You won 38 scrap"), for a toast; cleared at the next node. */
   eventResult: string | null;
+  /** The open event's option armed by a first press (events.ts needsConfirm: a permanent cost), or null/absent. */
+  eventConfirm?: number | null;
   /** Curses on the run (curses.ts): folded into `mods` while they last. */
   curses: ActiveCurse[];
 }
@@ -436,6 +438,8 @@ export function chooseEvent(p: RunProgress, i: number): RunProgress {
   const why = eventBlocked(p, i);
   if (why) throw new Error(why);
   const o = ev.options[i]!;
+  // A permanent cost takes two presses of the same option: the first only arms it.
+  if (needsConfirm(o) && p.eventConfirm !== i) return { ...p, eventConfirm: i };
   const step = p.node?.step ?? 0;
   const said: string[] = [];
   let health = p.health;
@@ -465,7 +469,7 @@ export function chooseEvent(p: RunProgress, i: number): RunProgress {
   const result = i === ev.options.length - 1 && !o.cost.pips && !o.cost.maxPip && !o.cost.scrap && !o.cost.curse && Object.keys(g).length === 0
     ? 'You walk away' : said.join(', ');
   let q: RunProgress = {
-    ...p, health, scrap: Math.max(0, scrap), curses, event: null, eventResult: `${ev.title}: ${result}`,
+    ...p, health, scrap: Math.max(0, scrap), curses, event: null, eventConfirm: null, eventResult: `${ev.title}: ${result}`,
     extraPicks: p.extraPicks + (g.extraPicks ?? 0) + wonPicks, rerolls: p.rerolls + (g.rerolls ?? 0),
   };
   if (curses !== p.curses) q = refold(q, q.perks);

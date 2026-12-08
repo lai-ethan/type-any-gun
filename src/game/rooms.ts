@@ -634,8 +634,8 @@ export function layoutNamed(name: string | null | undefined): Layout | null {
  * act 1's first three steps or a boss room; else usually one, more often in later acts. The act's
  * biome `bias` modifier is twice as likely as any other. Hashed from the seed, act, step and lane.
  */
-export function actModifiers(seed: number, act: number, step: number, lane: number, boss: boolean, bias?: string): RoomModifier[] {
-  return rollArenaModifiers(seed, Math.min(3, Math.max(1, Math.trunc(act))) as 1 | 2 | 3, step, lane, boss, bias);
+export function actModifiers(seed: number, act: number, step: number, lane: number, boss: boolean, bias?: string, elite = false): RoomModifier[] {
+  return rollArenaModifiers(seed, Math.min(3, Math.max(1, Math.trunc(act))) as 1 | 2 | 3, step, lane, boss, bias, elite);
 }
 
 /** Units one wave entry brings (a splitter counts with its two splitlings). */

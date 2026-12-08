@@ -5,10 +5,11 @@
 import { describe, expect, it } from 'vitest';
 import { ACTS, MUTATORS, composeRoom } from '../../../src/game/progress/acts';
 import {
-  ARENA_MODIFIERS, ARENA_MODIFIER_IDS, ARENA_TUNE, MODIFIER_CHANCE, lavaTideWidth, rollArenaModifiers, withSwarmSurge,
+  ARENA_MODIFIERS, ARENA_MODIFIER_IDS, ARENA_TUNE, ELITE_LIGHT_ACTS, MODIFIER_CHANCE, isHeavy, lavaTideWidth, rollArenaModifiers, withSwarmSurge,
 } from '../../../src/game/progress/arena';
 import { CURSES, CURSE_IDS, addCurse, curseLine, tickCurses } from '../../../src/game/progress/curses';
-import { EVENTS, optionBlocked, rollEvent } from '../../../src/game/progress/events';
+import { CONFIRM_SAY, EVENTS, needsConfirm, optionBlocked, rollEvent } from '../../../src/game/progress/events';
+import { eventView } from '../../../src/game/eventview';
 import { foldMods } from '../../../src/game/progress/mods';
 import { makeRng } from '../../../src/game/progress/rng';
 import { generateActMap } from '../../../src/game/progress/runmap';
@@ -273,6 +274,32 @@ describe('events and curses', () => {
     expect(() => chooseEvent(low, 0)).toThrow();
   });
 
+  it('a permanent cost is never taken by accident: The Black Pact arms on the first press and takes on a second', () => {
+    const p = atEvent('pact');
+    const pact = EVENTS.find((e) => e.id === 'pact')!;
+    expect(needsConfirm(pact.options[0]!)).toBe(true);
+    // Only max health lasts the run: no other event option asks twice.
+    for (const e of EVENTS) for (const o of e.options) expect(needsConfirm(o), `${e.id} ${o.label}`).toBe((o.cost.maxPip ?? 0) > 0);
+    const armed = chooseEvent(p, 0);
+    expect(armed.phase).toBe('event');
+    expect(armed.eventConfirm).toBe(0);
+    expect(armed.health).toEqual(p.health);
+    expect(armed.eventResult).toBeNull();
+    const v = eventView(armed)!;
+    expect(v.options[0]!.confirm).toBe(true);
+    expect(v.options[0]!.gets[0]).toBe(CONFIRM_SAY);
+    expect(v.options[0]!.costs.join(' ')).toMatch(/MAX HEALTH · FOREVER/);
+    // Walking away instead takes nothing.
+    const left = chooseEvent(armed, pact.options.length - 1);
+    expect(left.phase).toBe('map');
+    expect(left.health.maxPips).toBe(p.health.maxPips);
+    // A second press of the same option takes it.
+    const took = chooseEvent(armed, 0);
+    expect(took.health.maxPips).toBe(p.health.maxPips - 1);
+    expect(took.phase).toBe('draft');
+    expect(took.eventConfirm).toBeNull();
+  });
+
   it('a bet is settled by the seed: the same run always wins or always loses it', () => {
     const p = atEvent('dice', { scrap: 100 });
     const a = chooseEvent(p, 0);
@@ -312,12 +339,28 @@ describe('events and curses', () => {
       e.options.forEach((_, i) => {
         const p = atEvent(e.id, { scrap: 200 });
         expect(eventBlocked(p, i), `${e.id} #${i}`).toBeNull();
-        const q = chooseEvent(p, i);
+        // A permanent cost (needsConfirm) takes a second press of the same option.
+        const first = chooseEvent(p, i);
+        const q = needsConfirm(e.options[i]!) ? chooseEvent(first, i) : first;
         expect(['map', 'draft']).toContain(q.phase);
         expect(q.health.pips).toBeGreaterThanOrEqual(1);
         expect(q.scrap).toBeGreaterThanOrEqual(0);
       });
     }
+  });
+});
+
+describe('elite rooms are risky but fair (the judge\'s round: act II elites with BLACKOUT, DOUBLE TROUBLE or PLATED ended decent runs)', () => {
+  it('an act I or II elite never rolls a heavy twist; no room stacks two heavy twists; every twist says how to play it', () => {
+    expect(ELITE_LIGHT_ACTS).toEqual([1, 2]);
+    for (let seed = 1; seed <= 400; seed++) for (const act of [1, 2, 3] as const) for (const step of [3, 4]) {
+      const elite = rollArenaModifiers(seed, act, step, seed % 3, false, undefined, true);
+      if (act < 3) expect(elite.filter(isHeavy), `seed ${seed} act ${act}`).toEqual([]);
+      expect(elite.filter(isHeavy).length, `seed ${seed} act ${act} elite`).toBeLessThanOrEqual(1);
+      expect(rollArenaModifiers(seed, act, step, seed % 3, false).filter(isHeavy).length).toBeLessThanOrEqual(1);
+    }
+    // Each twist's line names it and what to do about it ("· KEEP MOVING", "· HIT WEAK POINTS").
+    for (const id of ARENA_MODIFIER_IDS) expect(ARENA_MODIFIERS[id].blurb, id).toMatch(/^[^a-z]+ · [^a-z]+$/);
   });
 });
 

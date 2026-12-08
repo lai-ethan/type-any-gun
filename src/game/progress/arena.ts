@@ -30,19 +30,19 @@ const m = (id: ArenaModifier, label: string, blurb: string, minAct: ActNumber, w
   ({ id, label, blurb, minAct, weight, leans });
 
 export const ARENA_MODIFIERS: Readonly<Record<ArenaModifier, ArenaModifierSpec>> = {
-  darkness: m('darkness', 'BLACKOUT', 'LIGHTS OUT · ENEMIES HARD TO SEE', 1, 8, 'harder'),
+  darkness: m('darkness', 'BLACKOUT', 'LIGHTS LOW · WATCH THE GLOWING EYES', 1, 8, 'harder'),
   double: m('double', 'DOUBLE TROUBLE', '2× ENEMIES · KEEP MOVING', 2, 6, 'harder'),
   explosive: m('explosive', 'VOLATILE', 'ENEMIES BLOW UP · KILL THEM AT RANGE', 2, 8, 'mixed'),
   swift: m('swift', 'OVERCLOCKED', 'ENEMIES 25% FASTER · BACK UP', 2, 8, 'harder'),
-  elites: m('elites', 'ELITE SQUAD', 'MORE ELITE ENEMIES', 2, 6, 'harder'),
+  elites: m('elites', 'ELITE SQUAD', 'MORE ELITES · KILL THEM FIRST', 2, 6, 'harder'),
   barrels: m('barrels', 'POWDER KEG', 'BARRELS EXPLODE · SHOOT THEM NEAR ENEMIES', 1, 9, 'mixed'),
-  overcharged: m('overcharged', 'OVERCHARGED', '2× PICKUPS', 1, 8, 'easier'),
-  salvage: m('salvage', 'SALVAGE RUSH', '2× SCRAP', 1, 8, 'easier'),
-  plated: m('plated', 'PLATED', 'ENEMIES +30% HEALTH', 1, 7, 'harder'),
-  swarm: m('swarm', 'SWARM SURGE', '+1 SWARM EACH WAVE', 1, 7, 'harder'),
-  spring: m('spring', 'MENDING SPRING', 'STAND IN THE SPRING TO HEAL', 1, 7, 'easier'),
+  overcharged: m('overcharged', 'OVERCHARGED', '2× PICKUPS · GRAB THEM', 1, 8, 'easier'),
+  salvage: m('salvage', 'SALVAGE RUSH', '2× SCRAP · SPEND IT', 1, 8, 'easier'),
+  plated: m('plated', 'PLATED', 'ENEMIES +30% HEALTH · HIT WEAK POINTS', 1, 7, 'harder'),
+  swarm: m('swarm', 'SWARM SURGE', '+1 SWARM EACH WAVE · KEEP YOUR BACK CLEAR', 1, 7, 'harder'),
+  spring: m('spring', 'MENDING SPRING', 'A SPRING HEALS · STAND IN IT', 1, 7, 'easier'),
   lavaTide: m('lavaTide', 'LAVA TIDE', 'LAVA CREEPS IN FROM THE WALLS · STAY CENTRE', 2, 6, 'harder'),
-  warded: m('warded', 'WARDED', 'ENEMIES BLOCK 1 HIT EACH', 2, 6, 'harder'),
+  warded: m('warded', 'WARDED', 'ENEMIES BLOCK 1 HIT · TAP, THEN KILL', 2, 6, 'harder'),
 };
 export const ARENA_MODIFIER_IDS = Object.keys(ARENA_MODIFIERS) as ArenaModifier[];
 
@@ -74,21 +74,29 @@ export const MODIFIER_CHANCE: Readonly<Record<ActNumber, number>> = { 1: 0.65, 2
 /** Chance of a second modifier in act III's last two steps. */
 export const SECOND_MODIFIER_CHANCE = 0.4;
 
+/** A twist that makes the room harder (ArenaModifierSpec.leans 'harder'). */
+export const isHeavy = (id: ArenaModifier): boolean => ARENA_MODIFIERS[id].leans === 'harder';
+/** Acts where an Elite room rolls no heavy twist: its mini-boss and mutator are the room's danger (the judge's round). */
+export const ELITE_LIGHT_ACTS: readonly ActNumber[] = [1, 2];
+
 /**
  * The modifiers of a combat room on the act map: none in a boss room or act I's first three
  * steps; else one with MODIFIER_CHANCE[act] (two, sometimes, late in act III). The biome's
  * `bias` modifier is twice as likely. Deterministic in (seed, act, step, lane).
+ * An `elite` room never stacks two heavy things (the judge's round: three act II elites with BLACKOUT, DOUBLE TROUBLE
+ * or PLATED ended decent runs): in acts I and II its twist is never a heavy one, and no room's second twist (act III)
+ * is heavy beside a heavy first, or in an elite room.
  */
-export function rollArenaModifiers(seed: number, act: ActNumber, step: number, lane: number, boss: boolean, bias?: string): ArenaModifier[] {
+export function rollArenaModifiers(seed: number, act: ActNumber, step: number, lane: number, boss: boolean, bias?: string, elite = false): ArenaModifier[] {
   if (boss || (act === 1 && step < QUIET_STEPS_ACT1)) return [];
   const rng = makeRng(hashSeed(seed, 'arena', act, step, lane));
   if (rng.next() >= MODIFIER_CHANCE[act]) return [];
-  const pool = ARENA_MODIFIER_IDS.filter((id) => ARENA_MODIFIERS[id].minAct <= act);
+  const pool = ARENA_MODIFIER_IDS.filter((id) => ARENA_MODIFIERS[id].minAct <= act && !(elite && ELITE_LIGHT_ACTS.includes(act) && isHeavy(id)));
   const weight = (id: ArenaModifier) => ARENA_MODIFIERS[id].weight * (id === bias ? 2 : 1);
   const first = pickWeighted(rng, pool, weight)!;
   const out: ArenaModifier[] = [first];
   if (act === 3 && step >= 3 && rng.next() < SECOND_MODIFIER_CHANCE) {
-    const second = pickWeighted(rng, pool.filter((id) => id !== first && !clashes(first, id)), weight);
+    const second = pickWeighted(rng, pool.filter((id) => id !== first && !clashes(first, id) && !((elite || isHeavy(first)) && isHeavy(id))), weight);
     if (second) out.push(second);
   }
   return out;

@@ -236,7 +236,7 @@ export function mapView(p: RunProgress): MapView {
     try { blurb = nodeRisk(n, p.act, p.mods); } catch { blurb = n.type === 'challenge' && n.objective ? OBJECTIVES[n.objective].brief(OBJECTIVES[n.objective].goal(p.act)) : info.blurb; }
     const state = path.has(n.id) ? 'done' : choices.has(n.id) ? 'choice' : !last || reach.has(n.id) ? 'open' : 'closed';
     const combat = n.type === 'fight' || n.type === 'elite' || n.type === 'challenge';
-    const rolled = combat ? rollArenaModifiers(p.seed, p.act, n.step, n.lane, false, bias) : [];
+    const rolled = combat ? rollArenaModifiers(p.seed, p.act, n.step, n.lane, false, bias, n.type === 'elite') : [];
     const mods = rolled.map((m) => ARENA_MODIFIERS[m]?.label ?? m);
     // How long the room is, roughly: its waves (the run's own room plan for this node; the fight's WAVE n/N counts the same rows).
     let waves: number | null = null;

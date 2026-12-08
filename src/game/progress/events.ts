@@ -123,6 +123,14 @@ export function optionBlocked(o: EventOption, act: ActNumber, held: { pips: numb
   return null;
 }
 
+/**
+ * An option with a cost that lasts the run (max health) is never taken by accident: the first press arms it, a second
+ * press of the same option takes it (runstate.ts chooseEvent, RunProgress.eventConfirm).
+ */
+export const needsConfirm = (o: EventOption): boolean => (o.cost.maxPip ?? 0) > 0;
+/** What an armed option's button says first. */
+export const CONFIRM_SAY = 'PRESS AGAIN TO CONFIRM';
+
 /** The option's label with the act's scrap numbers ("Pay 46 scrap …" in act II). */
 export function optionLabel(o: EventOption, act: ActNumber): string {
   return act === 1 ? o.label : o.label.replace(/(\d+) scrap/g, (_, n: string) => `${eventScrap(Number(n), act)} scrap`);
