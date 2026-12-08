@@ -9,6 +9,28 @@ const read = (t: string) => interpret(t, undefined, {});
 const start = async (t: string) => capStartGun(t, await read(t), read);
 const rowsOf = (r: Awaited<ReturnType<typeof read>>) => (r.readback ?? []).map((x) => `${x.text}=${x.became}`).join(' | ');
 
+describe('self-judge pass 4', () => {
+  it('"shotgun, no spread": the pellets fly tight', async () => {
+    const [r, plain] = [await read('shotgun, no spread'), await read('shotgun')];
+    expect(r.recipe.emitter.spreadDeg).toBeLessThan(plain.recipe.emitter.spreadDeg);
+  });
+  it('"small shiny silver revolver": shiny is a look, no stat', async () => {
+    const r = await read('small shiny silver revolver');
+    expect((r.readback ?? []).find((x) => x.text === 'shiny')?.became).toBe('SHINY · LOOK ONLY');
+  });
+  it('"um so like a gun that shoots ice i think": a hedge never names the gun', async () => {
+    expect((await read('um so like a gun that shoots ice i think')).recipe.look.name).not.toMatch(/Think/);
+  });
+  it('"shotgn with explosiv shells": shells are the ammo word, no turtle shell fired', async () => {
+    const r = (await read('shotgn with explosiv shells')).recipe;
+    expect(r.projectile.thing ?? '').not.toMatch(/shell/);
+    expect(toName(r)).toContain('explode');
+  });
+  it('"poisonous dart gun": named in the typed word', async () => {
+    expect((await read('poisonous dart gun')).recipe.look.name).toBe('Poisonous Dart Gun');
+  });
+});
+
 describe('self-judge pass 3', () => {
   it('"nine bees at a time": bees, nine a pull (×3 now)', async () => {
     const { result, held } = await start('nine bees at a time');

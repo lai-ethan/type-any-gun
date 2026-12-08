@@ -18,6 +18,7 @@ import { blankLooks, canonSpeed, type Blanked } from './adjectives';
 import { canonAmmo, canonModels, canonSayings } from './ammo';
 import { mergeTags, parseTags, withDescriptions, type TagRead } from './tags';
 import { typedName } from './typedname';
+import { EFFECT_ADJ } from './name';
 import { chatterRows, isChatter } from './chatter';
 import { inWordList } from './words';
 import { isWeaponNoun, negatedRows, readNegations, withoutNegated, type Negated } from './negation';
@@ -716,6 +717,28 @@ function nameWithoutAmmo(o: Outcome, typed: string): Outcome {
   return { ...o, recipe: { ...recipe, description: describe(recipe) }, ...(budget ? { budget } : {}) };
 }
 
+/** An effect's name word the reader chose ("Venomous") said as the word typed for it ("Poisonous Pistol"). */
+function effectNamedAsTyped(o: Outcome, typed: string): Outcome {
+  const said = new Set(typed.toLowerCase().split(/[^a-z]+/));
+  const ws = o.recipe.look.name.split(' ');
+  let changed = false;
+  const out = ws.map((w) => {
+    const lw = w.toLowerCase();
+    if (said.has(lw)) return w;
+    const unit = (Object.entries(EFFECT_ADJ) as [string, string][]).find(([, adj]) => adj === w)?.[0];
+    const re = unit ? wordsOf(unit) : undefined;
+    // Only a describing word typed for it ("poisonous", "toxic"), never a verb ("freezes") or a slip ("freezign").
+    const t = re ? typed.split(/[^A-Za-z]+/).find((x) => x.length > 2 && /(?:ous|ic|y|al|ive|ful)$/i.test(x) && knowsWord(x.toLowerCase())
+      && new RegExp(`^(?:${re.source})$`, 'i').test(x)) : undefined;
+    if (!t) return w;
+    changed = true;
+    return titled(t.toLowerCase());
+  });
+  if (!changed) return o;
+  const recipe = { ...o.recipe, look: { ...o.recipe.look, name: out.join(' ') } };
+  return { ...o, recipe: { ...recipe, description: describe(recipe) } };
+}
+
 /** A word read as another ("heavy" as "powerful") names the gun as typed ("Heavy Pistol"). */
 function namedAsTyped(o: Outcome, fixes: readonly CountFix[]): Outcome {
   let name = o.recipe.look.name;
@@ -866,7 +889,7 @@ export async function interpret(text: string, previous: Recipe | undefined, deps
     if (neg.negs.length > 0) result = sayNegated(result, neg.negs, spelt.text);
     if (looks.blanked.length > 0) result = sayBlanked(result, looks.blanked, spelt.text);
     result = sayOneShot(sayOwnUnits(namedAsTyped(sayShotSpeed(oneWay(result, spelt.text), spelt.text), sped.fixes)));
-    if (!isObj(previous)) result = nameWithoutAmmo(result, typed);
+    if (!isObj(previous)) result = effectNamedAsTyped(nameWithoutAmmo(result, typed), typed);
     if (spelt.fixes.length > 0) result = sayRepeats(asTyped(result, typed, spelt.fixes), counted.fixes, typed);
     // A word no one knows never reads as built ("PISTLE LOOK"): it tints the gun, said so.
     if (result.readback) {

@@ -208,6 +208,9 @@ const PATTERNS: Pat[] = [
   // Charge removal: "remove the charge", "no charge", "no charge time", "without charging", "fires instantly".
   { re: re(`(?:remove|removes|get\\s+rid\\s+of|no\\s+more|without|ditch|drop|lose|no|skip|disable)\\s+${DET}(?:charge|charging|charge\\s+up|charge\\s+time|wind\\s*up|windup)(?:\\s+time)?`),
     make: () => ({ stat: 'charge', factor: 0 }) },
+  // Spread removal: "no spread", "without the spread", "zero spread": the pellets fly tight.
+  { re: re(`(?<!(?:remove|removes|drop|lose|ditch)\\s+(?:the\\s+)?)(?:without|no|zero)\\s+${DET}(?:bullet\\s+)?(?:spread|scatter)`),
+    make: () => ({ stat: 'spread', factor: 0.2 }) },
   // Recoil removal.
   { re: re(`(?:remove|removes|get\\s+rid\\s+of|no\\s+more|without|ditch|drop|lose|no|zero)\\s+${DET}(?:recoil|kick|kickback)`),
     make: () => ({ stat: 'recoil', factor: 0 }) },

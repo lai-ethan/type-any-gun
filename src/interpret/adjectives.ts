@@ -42,7 +42,7 @@ const EFFECT = new RegExp(String.raw`^(?:fir(?:e|ey|y)|fiery|flam\w*|burn\w*|bla
 const COLOUR = new RegExp(String.raw`^(?:red|orange|yellow|green|blue|purple|violet|pink|black|white|grey|gray|brown|cyan|teal|magenta|`
   + String.raw`gold|golden|silver|chrome|bronze|copper|brass|steel|iron|platinum|rainbow|neon|pastel|crimson|scarlet|maroon|navy|`
   + String.raw`indigo|lime|olive|beige|tan|turquoise|aqua|lavender|lilac|amber|ivory|ebony|onyx|obsidian|ruby|emerald|sapphire|`
-  + String.raw`camo|camouflage|wooden|wood|metal|metallic|glass|crystal|plastic|stone|paper|shiny|matte|glossy|dark|light|bright)$`);
+  + String.raw`camo|camouflage|wooden|wood|metal|metallic|glass|crystal|plastic|stone|paper|dark|light|bright)$`);
 /** Counts the number reader reads ("double", "twin", "triple"). */
 const COUNTISH = /^(?:single|double|twin|dual|triple|quad|quadruple|multi|many|several|more|extra|less|fewer|no|every|each|all|both)$/;
 
@@ -52,6 +52,7 @@ const PLAIN = new Set(('pretty old used new cool nice awesome amazing great good
   + 'mythic mythical magical magic mystical ancient vintage antique retro classic modern futuristic sci fi scifi alien '
   + 'evil holy divine cursed blessed royal noble fierce brutal savage vicious nasty mean friendly kind gentle soft hard tough '
   + 'flimsy wimpy puny weak lame boring basic plain normal regular simple standard default stupid dumb clever cheap expensive pricey rusted '
+  + 'shiny glossy matte polished '
   + 'sparkly sparkling glittery glitter shimmering shimmery twinkly dazzling gleaming fluffy fuzzy furry hairy squishy '
   + 'dirty clean dusty muddy rotten stinky smelly fresh sweet sour bitter salty tasty yummy delicious '
   + 'loud noisy rowdy chaotic random lucky unlucky sneaky stealthy tactical military rugged sturdy durable reliable trusty '
@@ -237,6 +238,19 @@ export function blankLooks(text: string, isThing: (w: string) => boolean, isComp
     if (phrases.some((ph) => isCompound(ph))) continue;
     blanked.push({ start: m.index!, end: m.index! + m[0].length, word: w, cls });
     out = out.slice(0, m.index!) + ' '.repeat(m[0].length) + out.slice(m.index! + m[0].length);
+  }
+  // Hedges anywhere ("... i think", "or something", "you know"): filler.
+  for (const m of text.matchAll(/\b(?:i\s+(?:think|guess|suppose|reckon)|or\s+(?:something|whatever|so)|you\s+know|i\s+dunno)\b/gi)) {
+    for (const w of m[0].matchAll(/[A-Za-z]+/g)) {
+      const at = m.index! + w.index!;
+      if (!blanked.some((b) => b.start === at)) blank({ start: at, end: at + w[0].length, word: w[0].toLowerCase(), cls: 'filler' });
+    }
+  }
+  // Ammo words are never a thing fired ("explosive shells", "incendiary rounds"): what they say is the word before.
+  for (const m of text.matchAll(/\b([a-z]+)\s+(shells|cartridges)\b/gi)) {
+    if (/^(?:sea|turtle|snail|clam|egg|coconut|nut|peanut|tortoise|oyster|crab|shoots?|fires?|launch(?:es)?|throws?|of|with|the|a|some)$/i.test(m[1]!)) continue;
+    const at = m.index! + m[0].length - m[2]!.length;
+    if (!blanked.some((b) => b.start === at)) blank({ start: at, end: at + m[2]!.length, word: m[2]!.toLowerCase(), cls: 'filler' });
   }
   // A question or a greeting about a gun ("hello whats the best weapon in this game", "what kind of gun shoots the
   // farthest"): its asking words are filler, the rest is read.
