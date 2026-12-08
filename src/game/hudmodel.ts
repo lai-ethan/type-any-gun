@@ -454,7 +454,9 @@ function laterSaid(became: string, r?: Recipe | null, words = ''): string {
 function baseSaid(said: string, base: boolean, r?: Recipe | null): string {
   if (!base || !r || !/^BASE · PLAIN GUN\b/.test(said)) return said;
   const thing = r.look.object ?? r.look.companion;
-  return thing ? said.replace('PLAIN GUN', thing.toUpperCase()) : said;
+  if (thing) return said.replace('PLAIN GUN', thing.toUpperCase());
+  // A plain gun that fires a thing says so ("BASE · FIRES BEE").
+  return r.projectile.thing ? said.replace('PLAIN GUN', `FIRES ${r.projectile.thing.toUpperCase()}`) : said;
 }
 
 /** How long a status lasts, said after its name ("BURN 3 S"), for the effects whose time is what they are. */
@@ -645,7 +647,9 @@ export function budgetPanel(result: { readback?: readonly ReadSpan[]; budget?: B
     // The base row says what its own words built too ("BASE HAMMER · PUSH"), when they have a row of their own.
     // (A row that is the base's too says only this item's own part: "bouncy balls" BOUNCING, the base row LAUNCHER.)
     const shared = it.base && items.some((o) => !o.base && o.words.toLowerCase() === it.words.toLowerCase());
-    const became = sp && !shared && (it.base ? /^BASE GUN · /.test(sp.became) : !/^BASE GUN\b/.test(sp.became)) ? sp.became : it.became;
+    const became0 = sp && !shared && (it.base ? /^BASE GUN · /.test(sp.became) : !/^BASE GUN\b/.test(sp.became)) ? sp.became : it.became;
+    // An item's own row never says the base's part ("3 rockets": SHOTS 1 → 3, not BASE · ROCKET LAUNCHER as well).
+    const became = it.base ? became0 : became0.split(' · ').filter((f, i, all) => f !== 'BASE GUN' && !(i > 0 && all[i - 1] === 'BASE GUN')).join(' · ') || became0;
     const c = costOf(it);
     return {
       words: it.base ? (/\(base\)$/.test(it.words) ? it.words : `${it.words} (base)`) : guess ? `${it.words} → ${became.replace(/ \(guess\)$/i, '')} (guess)` : capped.has(it.words) ? `${it.words} (capped)` : it.words,

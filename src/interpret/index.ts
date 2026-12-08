@@ -584,7 +584,7 @@ function sayBlanked(o: Outcome, blanked: readonly Blanked[], text: string): Outc
     const W = b.word.toUpperCase();
     const mine = own(b);
     // The reader's own NOT BUILT or FLAVOUR row stays; an abstract noun's own look too ("DOOM LOOK").
-    const keep = mine && (mine.status === 'unknown' || /^(?:FLAVOUR ONLY|NOT BUILT)/.test(mine.became) || (b.cls === 'abstract' && /^[A-Z ]+ LOOK$/.test(mine.became)));
+    const keep = mine && b.cls !== 'filler' && (mine.status === 'unknown' || /^(?:FLAVOUR ONLY|NOT BUILT)/.test(mine.became) || (b.cls === 'abstract' && /^[A-Z ]+ LOOK$/.test(mine.became)));
     rows.push(keep ? mine! : b.cls === 'look' || b.cls === 'theme' ? { text: text.slice(b.start, b.end), start: b.start, end: b.end, status: 'applied', became: `${W} · LOOK ONLY`, kind: 'look' }
       : b.cls === 'abstract' ? { text: text.slice(b.start, b.end), start: b.start, end: b.end, status: 'unknown', became: `NOT BUILT · ${W}` }
         : b.cls === 'filler' ? { text: text.slice(b.start, b.end), start: b.start, end: b.end, status: 'filler', became: '' }

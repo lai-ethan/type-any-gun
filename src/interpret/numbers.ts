@@ -84,7 +84,9 @@ const BARREL_RE = new RegExp(`(?<![\\p{L}\\p{N}])(${COUNT})[\\s-]+(barrel(?:l?ed
 const SHOT_NOUNS = 'shots?|rounds?|bullets?|pellets?|projectiles?|bolts?|arrows?|darts?|shells?|missiles?|rockets?|lasers?|orbs?|nails?|blasts?';
 const SHOT_RE = new RegExp(`(?<![\\p{L}\\p{N}])(${COUNT})[\\s-]+(${SHOT_NOUNS})(?![\\p{L}\\p{N}])`, 'giu');
 /** A count fired in one pull, said any way ("12 bullets per shot", "4 at once", "3 each pull", "2 at a time"). */
-const PER_SHOT_RE = new RegExp(`(?<![\\p{L}\\p{N}])(${COUNT})(?:[\\s-]+(?:${SHOT_NOUNS}))?\\s+(?:(?:per|each|every|a|an|with\\s+each|on\\s+each|in\\s+(?:one|a|each))\\s+(?:shot|pull|trigger(?:\\s+pull)?|click|press|squeeze|blast|go|fire)|(?:all\\s+)?at\\s+once|at\\s+a\\s+time|simultaneously|in\\s+one\\s+go)(?![\\p{L}\\p{N}])`, 'giu');
+const PER_SHOT_RE = new RegExp(`(?<![\\p{L}\\p{N}])(${COUNT}|twice|thrice)(?:[\\s-]+(?:${SHOT_NOUNS}))?\\s+(?:(?:per|each|every|a|an|with\\s+each|on\\s+each|in\\s+(?:one|a|each))\\s+(?:shot|pull|trigger(?:\\s+pull)?|click|press|squeeze|blast|go|fire)|(?:all\\s+)?at\\s+once|at\\s+a\\s+time|simultaneously|in\\s+one\\s+go)(?![\\p{L}\\p{N}])`, 'giu');
+/** The pull words at the end of a count fired at once ("per shot", "at a time"). */
+const PULL_TAIL = /\s*(?:(?:per|each|every|a|an|with\s+each|on\s+each|in\s+(?:one|a|each))\s+(?:shot|pull|trigger(?:\s+pull)?|click|press|squeeze|blast|go|fire)|(?:all\s+)?at\s+once|at\s+a\s+time|simultaneously|in\s+one\s+go)\s*$/i;
 /** A multiplicative the reader does not read, before a gun noun ("quintuple pistol", "tripple shotgun"). */
 const GUN_NOUNS = 'pistols?|revolvers?|rifles?|shotguns?|smgs?|snipers?|miniguns?|gatlings?|cannons?|launchers?|blasters?|crossbows?|bows?|guns?|lasers?|uzis?|magnums?|railguns?|carbines?';
 const MULTI_GUN_RE = new RegExp(`(?<![\\p{L}\\p{N}])([A-Za-z]+)(?=[\\s-]+(?:[A-Za-z]+\\s+)?(?:${GUN_NOUNS})(?![\\p{L}\\p{N}]))`, 'giu');
@@ -137,20 +139,22 @@ export function canonCounts(text: string): { text: string; fixes: CountFix[] } {
   for (const m of text.matchAll(PER_SHOT_RE)) {
     // The count is somewhere in the words before the pull ("fires 5 bullets per shot", "a dozen bullets per shot").
     const toks = [...m[0].matchAll(/[A-Za-z]+|\d{1,4}/g)];
-    let n: number | undefined, at = -1;
+    let n: number | undefined, at = -1, after = -1;
     for (let k = 0; k < toks.length && n === undefined; k++) {
       const two = toks[k + 1] ? countPhrase(`${toks[k]![0]} ${toks[k + 1]![0]}`) : undefined;
-      const one = countPhrase(toks[k]![0]);
-      if (two !== undefined && !/^an?$/i.test(toks[k]![0])) { n = two; at = toks[k]!.index!; }
-      else if (one !== undefined && !/^an?$/i.test(toks[k]![0])) { n = one; at = toks[k]!.index!; }
-      else if (/^an?$/i.test(toks[k]![0]) && toks[k + 1] && /^(?:dozen|couple|hundred|thousand)$/i.test(toks[k + 1]![0])) { n = countPhrase(`a ${toks[k + 1]![0]}`); at = toks[k]!.index!; }
+      const one = countPhrase(toks[k]![0]) ?? ({ twice: 2, thrice: 3 } as Record<string, number>)[toks[k]![0].toLowerCase()];
+      if (two !== undefined && !/^an?$/i.test(toks[k]![0])) { n = two; at = toks[k]!.index!; after = toks[k + 1]!.index! + toks[k + 1]![0].length; }
+      else if (one !== undefined && !/^an?$/i.test(toks[k]![0])) { n = one; at = toks[k]!.index!; after = at + toks[k]![0].length; }
+      else if (/^an?$/i.test(toks[k]![0]) && toks[k + 1] && /^(?:dozen|couple|hundred|thousand)$/i.test(toks[k + 1]![0])) { n = countPhrase(`a ${toks[k + 1]![0]}`); at = toks[k]!.index!; after = toks[k + 1]!.index! + toks[k + 1]![0].length; }
     }
     if (n === undefined || n < 2) continue;
+    // The words between the count and the pull are what is fired ("nine bees at a time"): kept.
+    const between = m[0].slice(after).replace(PULL_TAIL, '').replace(/^\s*of\s+/i, '').trim();
     // Before a revolver "<n> shot" is its cylinder (stats.ts): "<n> shot each" is that many a pull.
     const cyl = /^\s+(?:revolvers?|six[\s-]?shooters?)\b/i.test(text.slice(m.index! + m[0].length));
     // A thing fired ("rockets", "darts", "arrows") stays what is fired: "<n> rockets".
-    const noun = new RegExp(`(?:^|\\s)(${SHOT_NOUNS})(?=\\s)`, 'i').exec(m[0].slice(at))?.[1]?.toLowerCase();
-    const thing = noun && !/^(?:shots?|rounds?|bullets?|pellets?|projectiles?|blasts?|shells?|bolts?)$/.test(noun) ? noun : undefined;
+    const noun = between !== '' ? between.toLowerCase() : undefined;
+    const thing = noun && !/^(?:shots?|rounds?|bullets?|pellets?|projectiles?|blasts?|shells?|bolts?|times?)$/.test(noun) ? noun : undefined;
     add({ start: m.index! + at, end: m.index! + m[0].length, to: thing ? `${n} ${thing}` : `${n} shot${cyl ? ' each' : ''}`, note: `${n} per shot` });
   }
   // "3-shot", "quintuple shot", "thirteen rounds", "a dozen bullets": "<n> shot".

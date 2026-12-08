@@ -9,6 +9,30 @@ const read = (t: string) => interpret(t, undefined, {});
 const start = async (t: string) => capStartGun(t, await read(t), read);
 const rowsOf = (r: Awaited<ReturnType<typeof read>>) => (r.readback ?? []).map((x) => `${x.text}=${x.became}`).join(' | ');
 
+describe('self-judge pass 3', () => {
+  it('"nine bees at a time": bees, nine a pull (×3 now)', async () => {
+    const { result, held } = await start('nine bees at a time');
+    expect(result.recipe.projectile.thing).toMatch(/bee/);
+    expect(result.recipe.emitter.count).toBe(3);
+    expect(held.some((h) => h.count === 9)).toBe(true);
+  });
+  it('"a revolver that fires twice per pull": two a pull, no name from it', async () => {
+    const r = await read('a revolver that fires twice per pull');
+    expect(r.recipe.emitter.count).toBe(2);
+    expect(r.recipe.look.name).toBe('Revolver');
+  });
+  it('"massive rusty iron cannon": rusty is a look', async () => {
+    const r = await read('massive rusty iron cannon');
+    expect((r.readback ?? []).find((x) => x.text === 'rusty')?.became).toBe('RUSTY · LOOK ONLY');
+  });
+  it('asking words are filler: "whats up can u make a bow", "i was thinking maybe a sword or something"', async () => {
+    for (const t of ['whats up can u make a bow', 'i was thinking maybe a sword or something']) {
+      const r = await read(t);
+      expect((r.readback ?? []).filter((x) => x.status === 'unknown').map((x) => x.text), t).toEqual([]);
+    }
+  });
+});
+
 describe('self-judge pass 2', () => {
   it('"lightning shotgun without the lightning": no lightning, not in the name, no empty row', async () => {
     const r = await read('lightning shotgun without the lightning');
