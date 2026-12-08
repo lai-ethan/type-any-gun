@@ -202,14 +202,14 @@ export const ACT_SPECS: Readonly<Record<ActNumber, ActSpec>> = {
     // The pressure is ranged fire a player dodges (half a second between shots across the room, quick orbs): standing
     // still costs health, moving answers it.
     threat0: 33, threatPerStep: 8, eliteShare: 0.1, affixChance: 0.3, minibosses: ['bomber', 'shield', 'sniper'], waves: 4, waveGapS: 6, budget0: 240, boss: 'lamplighter', maxSwarm: 2,
-    enemyHpMul: 1.35, enemyFireMul: 1.25, enemySpeedMul: 1, orbSpeedMul: 1.4, burstPips: 2, burstWindowS: 5, attackTokens: 2, approachS: 1.5, approachMul: 0.8, volleyGapS: 0.5, bossRestS: 2.1, bossCalmS: 8,
+    enemyHpMul: 1.35, enemyFireMul: 1.25, enemySpeedMul: 1, orbSpeedMul: 1.4, burstPips: 2, burstWindowS: 5, attackTokens: 2, approachS: 1.5, approachMul: 0.8, volleyGapS: 0.5, bossRestS: 1.9, bossCalmS: 8,
   },
   3: {
     act: 3, name: 'Act III', roster: { chaser: 8, shooter: 6, shield: 14, swarm: 12, sniper: 14, bomber: 12, splitter: 10, healer: 10, charger: 14 },
     // 26 at step 0, 38 by step 4: hard because of who comes, under 64 bodies.
     // 22 at step 0 (act II's last rooms 24), +3.5 a step.
     threat0: 67, threatPerStep: 11, eliteShare: 0.18, affixChance: 0.5, minibosses: ['charger', 'healer', 'sniper'], waves: 5, waveGapS: 6, budget0: 400, boss: 'foundry-mind', maxSwarm: 2,
-    enemyHpMul: 1.75, enemyFireMul: 1.45, enemySpeedMul: 1, orbSpeedMul: 1.15, burstPips: 1, burstWindowS: 1.8, attackTokens: 4, approachS: 0.8, approachMul: 0.9, volleyGapS: 0.4, bossRestS: 2, bossCalmS: 12,
+    enemyHpMul: 1.75, enemyFireMul: 1.45, enemySpeedMul: 1, orbSpeedMul: 1.15, burstPips: 1, burstWindowS: 1.8, attackTokens: 4, approachS: 0.8, approachMul: 0.9, volleyGapS: 0.4, bossRestS: 1.8, bossCalmS: 12,
   },
 };
 

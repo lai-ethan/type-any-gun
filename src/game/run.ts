@@ -313,8 +313,11 @@ export const GUN_TTK_S: Readonly<Record<number, number>> = { 1: 0, 2: 0.25, 3: 0
 export const GUN_HITS: Readonly<Record<number, number>> = { 3: 1.2 };
 /** The most scaleToGun multiplies enemy hp by. */
 export const GUN_HP_MUL_MAX = 2;
-/** In a boss room at most one pip goes in any this many seconds (the burst grace): three hits take 4 s or more. */
-export const BOSS_BURST_WINDOW_S = 2.8;
+/**
+ * In a boss room at most one pip goes in any this many seconds (the burst grace): three hits take 5 s or more. It was
+ * 2.8: a boss is the skill check that ends a good player's run, while a struggling player keeps PITY_BURST_S there.
+ */
+export const BOSS_BURST_WINDOW_S = 2.5;
 /** A LAVA TIDE room's enemies fire this much as often as the act's (the act's later pressure is for open floors). */
 export const LAVA_FIRE_MUL = 0.85;
 /** Act III's boss room (its adds and burning floor pile on): one pip in any this many seconds. */
