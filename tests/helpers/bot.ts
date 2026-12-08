@@ -140,8 +140,8 @@ export interface BotResult {
 export interface BotOptions {
   /** Sim seconds across the whole run at most (default 20 minutes). */
   maxSimS?: number;
-  /** Which PICK A CHANGE card it takes: a seeded random one (default), or always the first. */
-  picks?: 'random' | 'first';
+  /** Which PICK A CHANGE card it takes: a seeded random one (default), always the first, or the signature card when there is one. */
+  picks?: 'random' | 'first' | 'signature';
   /** Changes read onto the start gun before the first fight, as if taken at picks (a built gun from room 1). */
   build?: readonly string[];
   /** A human-like aim (lag, wobble, reaction time): see Skill. Absent: the perfect aimer. */
@@ -314,7 +314,10 @@ export async function playRun(gun: string, seed: number, opts: BotOptions = {}):
         if (run.progress.phase === 'pick') {
           const cards = await run.offersReady();
           if (!cards || cards.length === 0) throw new Error('a pick with no cards');
-          run.pick(opts.picks === 'first' ? 0 : Math.floor(pickRng() * cards.length));
+          const roll = opts.picks === 'first' ? 0 : Math.floor(pickRng() * cards.length);
+          // 'signature': the gun's own card when the screen has one (signature.ts), else the seeded random one.
+          const sig = opts.picks === 'signature' ? cards.findIndex((c) => c.cat === 'sig') : -1;
+          run.pick(sig >= 0 ? sig : roll);
           picks++;
           continue;
         }

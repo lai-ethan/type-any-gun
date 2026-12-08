@@ -39,9 +39,12 @@ import { AKIMBO_RATE } from '../recipe/schema';
 import { hashSeed, makeRng, pickWeighted } from './progress/rng';
 import type { HeldIdea } from '../interpret/startcap';
 import { effectLine, effectSay, flightLine, newRule, num, type Say, type SayCtx } from './picksay';
+import { SIG_POOL, sigCardsFor, isSigId, type SigKeys } from './signature';
 
-export type PickCategory = 'held' | 'effect' | 'flight' | 'more' | 'shape' | 'wild';
-export const PICK_CATEGORIES: readonly PickCategory[] = ['held', 'effect', 'flight', 'more', 'shape', 'wild'];
+export type PickCategory = 'held' | 'sig' | 'effect' | 'flight' | 'more' | 'shape' | 'wild';
+export const PICK_CATEGORIES: readonly PickCategory[] = ['held', 'sig', 'effect', 'flight', 'more', 'shape', 'wild'];
+/** The categories drawn by weight (held-back ideas and signature cards have their own places on a screen). */
+export type DrawnCategory = Exclude<PickCategory, 'held' | 'sig'>;
 
 export interface PickOption {
   id: string;
@@ -76,10 +79,16 @@ export interface PickOption {
   frame?: string;
   /** The card's own number rows (default: what its new rules and flights say, picksay.ts ownRows). */
   numbers?: (c: SayCtx) => string[];
+  /** A signature card (signature.ts): the start gun's handling class it deepens, or "fx:<effect>" for its intrinsic effect. */
+  sig?: string;
+  /** A signature card about the gun's numbers: it grants the run's budget step as a MORE card does. */
+  budget?: boolean;
+  /** The stat rows (gundiff labels) the card is about: they move as it says, the rest stay put (run.ts aboutOf). */
+  about?: readonly string[];
 }
 
 /** A card about the gun's numbers (MORE, a held-back idea, a shape) grants the run's budget step; the rest add only what they say. */
-export const grantsBudget = (o: Pick<PickOption, 'cat'>): boolean => o.cat === 'more' || o.cat === 'held' || o.cat === 'shape';
+export const grantsBudget = (o: Pick<PickOption, 'cat'> & { budget?: boolean }): boolean => o.cat === 'more' || o.cat === 'held' || o.cat === 'shape' || o.budget === true;
 
 // ------------------------------------------------------------------ helpers
 
@@ -339,15 +348,16 @@ export const PICK_POOL: readonly PickOption[] = [
     gun: withRules(rule('onExpire', 'split', { power: 0.5, count: 4 })), fits: (r) => room(r) && flies(r) && !hasEffect(r, 'split', 'spawn') && !hasTrigger(r, 'onExpire') },
   { id: 'bounce-blast', title: 'BOUNCE BLAST', rule: 'Shots bounce off walls and burst at each bounce', say: (c) => `SHOTS BOUNCE · EACH BLASTS ${num(newRule(c, 'explode')?.effect.radius ?? 2.5)} M`, cat: 'flight',
     units: ['flight:bouncing'], gun: (r) => withRules(rule('onBounce', 'explode', { power: 0.4, radius: 2.5 }))(hasFlight(r, 'bouncing', 'sliding') ? r : withFlight('bouncing')(r)),
-    fits: (r) => room(r) && flies(r) && !hasTrigger(r, 'onBounce') && !hasFlight(r, 'orbiting', 'homing', 'boomerang') },
+    // A gun that already bounces and blasts would look the same with it: not offered.
+    fits: (r) => room(r) && flies(r) && !hasTrigger(r, 'onBounce') && !hasFlight(r, 'orbiting', 'homing', 'boomerang') && !(hasFlight(r, 'bouncing', 'sliding') && hasEffect(r, 'explode')) },
   { id: 'blink', title: 'BLINK ON DASH', rule: 'A dash blinks you a few metres forward', say: effectLine('blink'), units: ['blink'], cat: 'flight', gun: withRules(rule('onDash', 'blink')),
     fits: (r) => room(r) && !hasEffect(r, 'blink') },
 
   // ---------------------------------------------------------------- more
   { id: 'barrel', title: '+1 BARREL', rule: 'One more barrel: one more shot every pull', say: (c) => `${c.after.emitter.count} SHOTS EVERY PULL`, cat: 'more', gun: addBarrel,
-    fits: (r) => flies(r) && r.emitter.count < 12, weight: 1.3 },
+    fits: (r) => flies(r) && r.emitter.count < 12 },
   { id: 'mag', title: 'BIGGER MAG', rule: 'Twice the rounds before a reload', say: '×2 ROUNDS BEFORE A RELOAD', cat: 'more', edit: 'bigger magazine', fits: (r) => notMelee(r) && r.emitter.magazine < 100 },
-  { id: 'rate', title: 'FASTER FIRE', rule: 'Fires faster', say: (c) => (c.after.emitter.kind === 'melee' ? 'MORE SWINGS EVERY SECOND' : 'MORE SHOTS EVERY SECOND'), cat: 'more', edit: 'fires faster', fits: (r) => r.emitter.rate < 15, weight: 1.2 },
+  { id: 'rate', title: 'FASTER FIRE', rule: 'Fires faster', say: (c) => (c.after.emitter.kind === 'melee' ? 'MORE SWINGS EVERY SECOND' : 'MORE SHOTS EVERY SECOND'), cat: 'more', edit: 'fires faster', fits: (r) => r.emitter.rate < 15 },
   { id: 'reload', title: 'FASTER RELOAD', rule: 'Reloads faster', say: 'LESS TIME STUCK RELOADING', cat: 'more', edit: 'reloads faster', fits: (r) => notMelee(r) && r.emitter.reloadS > 0.5 },
   { id: 'range', title: 'MORE RANGE', rule: 'Shots fly further', say: 'SHOTS FLY FURTHER BEFORE FADING', cat: 'more', edit: 'more range', fits: (r) => flies(r) && r.projectile.speed * r.projectile.lifeS < 300 },
   { id: 'big', title: 'BIGGER SHOTS', rule: 'Shots are bigger and easier to land', say: 'WIDER SHOTS · EASIER TO LAND', cat: 'more', edit: 'bigger bullets', fits: (r) => flies(r) && r.projectile.size < 1 },
@@ -461,7 +471,8 @@ export const PICK_POOL: readonly PickOption[] = [
   perkCard('scrap-leech', 'scrap-leech', 'SCRAP LEECH', 'Elite kills sometimes mend one health', 'ELITE KILLS · 25% CHANCE OF +1 HP', { numbers: () => ['CHANCE 25%', '+1 HEALTH', 'ONCE A ROOM'] }),
 ];
 
-export const PICK_BY_ID: ReadonlyMap<string, PickOption> = new Map(PICK_POOL.map((o) => [o.id, o]));
+/** Every card by id: the pool's and the signature cards (signature.ts SIG_POOL). */
+export const PICK_BY_ID: ReadonlyMap<string, PickOption> = new Map([...PICK_POOL, ...SIG_POOL].map((o) => [o.id, o]));
 
 // ------------------------------------------------------------------ offers
 
@@ -486,6 +497,8 @@ export interface OfferContext {
   history?: readonly PickScreen[];
   /** A RARE PICK (bought at a workshop): WILD and FRAME cards first, the other kinds only to fill the screen. */
   rare?: boolean;
+  /** What the run's start gun is (signature.ts sigKeys): its signature cards are offered from SIG_FROM_SCREEN on. */
+  sig?: Pick<SigKeys, 'cls' | 'fx'>;
 }
 
 /** One PICK A CHANGE screen as it went: the cards it showed and the one taken. */
@@ -493,6 +506,19 @@ export interface PickScreen { offered: readonly string[]; taken: string | null }
 
 /** A card shown and passed over is not offered again for this many screens (a held-back idea always comes back). */
 export const DECLINE_SCREENS = 4;
+/** A signature card passed over comes back after this many screens (the pool's cards after DECLINE_SCREENS). */
+export const SIG_DECLINE_SCREENS = 2;
+/** A card taken is not offered again for this many screens (a stat card's next stack waits). */
+export const TAKEN_REST = 2;
+/** Signature cards come from the run's this-many-th pick screen on (0 = the first): from room 2's clear. */
+export const SIG_FROM_SCREEN = 1;
+/**
+ * Generic flight cards that flatten a gun into the same stack (the judge: every thing ended Homing + Pierce + Through
+ * walls + Bounce + Split): once FLATTEN_HELD of them are taken, the rest come up FLATTEN_WEIGHT as often.
+ */
+export const FLATTENERS: readonly string[] = ['homing', 'phase', 'pierce', 'split', 'bounce'];
+export const FLATTEN_HELD = 2;
+export const FLATTEN_WEIGHT = 0.25;
 /** A card (by family: its title before " · ") is shown at most this many times a run while the pool has others. */
 export const SHOWN_MAX = 2;
 /** No shape card on the run's first screens: the typed gun is played as it is first. */
@@ -530,11 +556,14 @@ export function historyBlock(id: string, history: readonly PickScreen[]): string
     if (history.some((h) => h.offered.includes(id))) return 'shown';
   }
   if (id === 'shape-creature' && history.some((h) => h.offered.includes(id) && h.taken !== id)) return 'declined';
-  for (let k = Math.max(0, n - DECLINE_SCREENS); k < n; k++) {
+  // A signature card is taken once; one passed over comes back sooner (it is the gun's own).
+  if (isSigId(id) && history.some((h) => h.taken === id)) return 'taken';
+  for (let k = Math.max(0, n - (isSigId(id) ? SIG_DECLINE_SCREENS : DECLINE_SCREENS)); k < n; k++) {
     const h = history[k]!;
     if (h.offered.includes(id) && h.taken !== id) return 'declined';
   }
-  if (n > 0 && history[n - 1]!.taken === id) return 'just taken';
+  // A card taken rests TAKEN_REST screens (the judge's round: +1 BARREL and FASTER FIRE came up on 17 screens of 160).
+  for (let k = Math.max(0, n - TAKEN_REST); k < n; k++) if (history[k]!.taken === id) return 'just taken';
   const taken = history.filter((h) => h.taken === id).length;
   if (taken >= (STACK_MAX[id] ?? STACK_DEFAULT)) return 'stacked';
   return '';
@@ -548,7 +577,7 @@ export type PickCandidate = { cat: Exclude<PickCategory, 'held'>; option: PickOp
  * out as the run goes on (the judge's round: a run's picks felt like card luck, not a build): by act III a screen is
  * mostly new effects, flights, frames and rules.
  */
-export const CATEGORY_WEIGHTS: Readonly<Record<number, Readonly<Record<Exclude<PickCategory, 'held'>, number>>>> = {
+export const CATEGORY_WEIGHTS: Readonly<Record<number, Readonly<Record<DrawnCategory, number>>>> = {
   1: { more: 22, effect: 24, flight: 16, shape: 19, wild: 19 },
   2: { more: 12, effect: 22, flight: 19, shape: 20, wild: 24 },
   3: { more: 7, effect: 21, flight: 18, shape: 23, wild: 28 },
@@ -558,7 +587,7 @@ export const CATEGORY_WEIGHTS: Readonly<Record<number, Readonly<Record<Exclude<P
  * Build-defining categories: a card that gives the gun a new effect, a new way to fly or a new frame (an idea the
  * player typed and the start held back is one too). Every screen shows at least one (offerPlan, run.ts planCards).
  */
-export const BUILD_CATS: readonly PickCategory[] = ['held', 'effect', 'flight', 'shape'];
+export const BUILD_CATS: readonly PickCategory[] = ['held', 'sig', 'effect', 'flight', 'shape'];
 export const buildsGun = (cat: PickCategory): boolean => BUILD_CATS.includes(cat);
 
 /** How a gun plays, for which cards suit it (suitsGun). */
@@ -589,7 +618,7 @@ export const COMBOS: Readonly<Partial<Record<EffectKind, readonly string[]>>> = 
 };
 /** True when a card plays to this gun as built: its kind of handling, or an effect it already has. A held-back idea always does. */
 export function suitsGun(id: string, r: Recipe): boolean {
-  if (id.startsWith('held:')) return true;
+  if (id.startsWith('held:') || isSigId(id)) return true;
   if (SUITS[gunProfile(r)].includes(id)) return true;
   return r.rules.some((x) => COMBOS[x.effect.kind]?.includes(id) ?? false);
 }
@@ -633,9 +662,17 @@ export function offerPlan(ctx: OfferContext): OfferPlan {
   const screen = history.length;
   const rng = makeRng(hashSeed(ctx.seed, 'pick', ctx.act, ctx.step, ctx.source, ctx.draws, screen));
   const act = Math.max(1, Math.min(3, ctx.act));
-  const weights = { ...CATEGORY_WEIGHTS[act]! };
+  const weights: Record<DrawnCategory, number> = { ...CATEGORY_WEIGHTS[act]! };
+  // Two flattening flights held: the flight category comes up less (the gun's own cards take the room).
+  const flattened = history.filter((h) => h.taken !== null && FLATTENERS.includes(h.taken)).length >= FLATTEN_HELD;
+  if (flattened) weights.flight *= 0.5;
   const order: PickCategory[] = [];
   if (ctx.held.length > 0) order.push('held');
+  // The run's signature cards (signature.ts): one on every screen from SIG_FROM_SCREEN while any remain.
+  const sigs = !ctx.rare && ctx.sig && screen >= SIG_FROM_SCREEN
+    ? sigCardsFor(ctx.sig).filter((o) => offerable(o, ctx.gun, act, ctx.perks) && historyBlock(o.id, history) === '')
+    : [];
+  if (sigs.length > 0) order.push('sig');
   const wildFirst = ctx.source === 'elite' || ctx.source === 'boss' || ctx.rare === true;
   // Shape cards are rare (shapeAllowed: one screen in four at most, three a run): on other screens the slot goes
   // to an effect, a flight or a wild card.
@@ -648,15 +685,18 @@ export function offerPlan(ctx: OfferContext): OfferPlan {
     if (shapes) order.push('shape');
   } else if (wildFirst) order.push('wild');
   else if (oddOne) order.push(shapes && rng.next() < 0.5 ? 'shape' : 'wild');
-  const rest = (Object.keys(weights) as Exclude<PickCategory, 'held'>[]).filter((c) => !order.includes(c) && (shapes || c !== 'shape'));
+  const rest = (Object.keys(weights) as DrawnCategory[]).filter((c) => !order.includes(c) && (shapes || c !== 'shape'));
   while (rest.length > 0) {
     const c = pickWeighted(rng, rest, (k) => weights[k])!;
     order.push(c);
     rest.splice(rest.indexOf(c), 1);
   }
+  const cards = ctx.cards ?? 3;
+  // A signature card keeps its place on the screen: the held-back ideas take what is left.
+  const heldMax = Math.max(1, cards - (sigs.length > 0 ? 1 : 0));
   // Every screen has a build-defining card (BUILD_CATS): when the screen's first categories are all stat bumps and
   // rules, the first effect, flight or frame category moves up to its last card.
-  const slots = (ctx.cards ?? 3) - (order[0] === 'held' ? Math.min(ctx.held.length, heldPerScreen(ctx.held.length)) : 0);
+  const slots = cards - (order[0] === 'held' ? Math.min(ctx.held.length, heldPerScreen(ctx.held.length), heldMax) : 0);
   if (slots > 0 && order[0] !== 'held') {
     const front = order.slice(0, slots);
     if (!front.some(buildsGun)) {
@@ -664,8 +704,14 @@ export function offerPlan(ctx: OfferContext): OfferPlan {
       if (at >= 0) { const [c] = order.splice(at, 1); order.splice(slots - 1, 0, c!); }
     }
   }
-  const candidates = { held: [], effect: [], flight: [], more: [], shape: [], wild: [] } as Record<PickCategory, PickCandidate[]>;
+  const candidates = { held: [], sig: [], effect: [], flight: [], more: [], shape: [], wild: [] } as Record<PickCategory, PickCandidate[]>;
   candidates.held = heldTurns(ctx.held, history).map((index) => ({ cat: 'held' as const, held: ctx.held[index]!, index }));
+  // The signature cards in a seeded order, the class's and the effect's taking turns (the effect's first when the last
+  // one taken was the class's).
+  const lastSig = [...history].reverse().find((h) => h.taken !== null && isSigId(h.taken))?.taken ?? '';
+  const lastWasFx = SIG_POOL.find((o) => o.id === lastSig)?.sig?.startsWith('fx:') ?? false;
+  candidates.sig = sigs.map((o) => ({ o, k: rng.next() + (o.sig!.startsWith('fx:') === lastWasFx ? 0 : 1) }))
+    .sort((a, b) => b.k - a.k).map(({ o }) => ({ cat: 'sig' as const, option: o }));
   // A held-back idea comes as its own YOURS card: the pool does not offer it again.
   const heldUnits = new Set(ctx.held.flatMap((h) => h.units));
   // How often each family was shown this run: one shown SHOWN_MAX times goes to the back (offered only when nothing else is left).
@@ -681,12 +727,13 @@ export function offerPlan(ctx: OfferContext): OfferPlan {
     // A weighted shuffle: each option keyed by u^(1/w); a family shown SHOWN_MAX times comes last.
     // From act II a stat bump that does not suit the gun (suitsGun) comes after the ones that do.
     const off = (o: PickOption) => (cat === 'more' && act >= 2 && !suitsGun(o.id, ctx.armed ?? ctx.gun) ? 1 : 0);
-    const keyed = opts.map((o) => ({ o, worn: (shown.get(familyOf(o)) ?? 0) >= SHOWN_MAX ? 1 : 0, off: off(o), k: Math.pow(rng.next(), 1 / Math.max(0.05, o.weightFor?.(ctx.gun) ?? o.weight ?? 1)) }))
+    const flat = (o: PickOption) => (flattened && FLATTENERS.includes(o.id) ? FLATTEN_WEIGHT : 1);
+    const keyed = opts.map((o) => ({ o, worn: (shown.get(familyOf(o)) ?? 0) >= SHOWN_MAX ? 1 : 0, off: off(o), k: Math.pow(rng.next(), 1 / Math.max(0.05, (o.weightFor?.(ctx.gun) ?? o.weight ?? 1) * flat(o))) }))
       .sort((a, b) => a.worn - b.worn || a.off - b.off || b.k - a.k);
     candidates[cat] = keyed.map(({ o }) => ({ cat, option: o }));
   }
   const worn = new Set([...shown].filter(([, n]) => n >= SHOWN_MAX).map(([f]) => f));
-  return { order, candidates, heldCards: Math.min(candidates.held.length, heldPerScreen(ctx.held.length)), oddOne, worn };
+  return { order, candidates, heldCards: Math.min(candidates.held.length, heldPerScreen(ctx.held.length), heldMax), oddOne, worn };
 }
 
 /** YOURS cards a screen shows: two, three while four or more ideas are held (each comes up within three screens). */

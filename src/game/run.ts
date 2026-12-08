@@ -44,6 +44,7 @@ import { capStartGun, type HeldIdea } from '../interpret/startcap';
 import type { ReadSpan } from '../interpret/readback';
 import { MAX_CHARS, MAX_WORDS } from '../interpret/name';
 import './render/gunframes';
+import { sigKeys, sigTag, type SigKeys } from './signature';
 import { PICK_BY_ID, SHAPE_ROWS_MIN, buildsGun, suitsGun, carryTyped, familyOf, grantsBudget, heldId, offerPlan, shapeLoses, shapeRows, tagsOf, type PickCandidate, type PickCategory, type PickOption, type PickScreen } from './picks';
 import { heldSay, ownRows, sayOf } from './picksay';
 import { changeRows, lostFlights, withDps } from './gundiff';
@@ -118,6 +119,8 @@ export interface PickCard {
   rows: { text: string; better: boolean }[];
   /** The card states a trade (it may lower what it names). */
   trade: boolean;
+  /** The card's own small tag in place of its category's (a signature card names the gun: "YOUR FRIDGE"). */
+  tag?: string;
 }
 
 /** A card with the change it makes, worked out on a copy of the gun (taking it commits exactly this). */
@@ -568,7 +571,7 @@ export function lavaEdge(w: number): Telegraph[] {
 }
 
 /** A pick's category as the card's small tag ("YOU TYPED" for an idea typed at the start). */
-export const PICK_TAG: Readonly<Record<PickCategory, string>> = { held: 'YOU TYPED', effect: 'EFFECT', flight: 'FLIGHT', more: 'MORE', shape: 'SHAPE', wild: 'WILD' };
+export const PICK_TAG: Readonly<Record<PickCategory, string>> = { held: 'YOU TYPED', sig: 'YOURS', effect: 'EFFECT', flight: 'FLIGHT', more: 'MORE', shape: 'SHAPE', wild: 'WILD' };
 
 /** The most candidates of one category tried before the next category is asked. */
 const TRIES_PER_CATEGORY = 6;
@@ -599,7 +602,7 @@ const CARD_ABOUT: Readonly<Record<string, readonly string[]>> = {
 const ASKED_LABEL: Partial<Record<string, string>> = { rate: 'rate', magazine: 'mag', reload: 'reload', count: 'shots', spread: 'spread', range: 'range', size: 'size' };
 /** What a card is about: its own stats, and the stats its words asked for. */
 function aboutOf(o: PickOption, asked: readonly { stat: string }[]): Set<string> {
-  const out = new Set<string>(CARD_ABOUT[o.id] ?? []);
+  const out = new Set<string>(CARD_ABOUT[o.id] ?? o.about ?? []);
   for (const a of asked) { const l = ASKED_LABEL[a.stat]; if (l) out.add(l); }
   return out;
 }
@@ -735,6 +738,13 @@ export class Run {
   heldBack: HeldIdea[] = [];
   /** The run's PICK A CHANGE screens so far (cards shown, the one taken): a passed-over card rests, a stat card stacks a few times. */
   pickHistory: PickScreen[] = [];
+  /** What the run's start gun is (signature.ts): its class, its intrinsic effect and its noun, for the signature cards. */
+  private sig: SigKeys | null = null;
+  /** The start gun's signature keys (worked out from the gun in hand when the run did not record them). */
+  sigKeys(): SigKeys {
+    if (!this.sig) this.sig = sigKeys(this.typed);
+    return this.sig;
+  }
   /** The frame noun the last frame card grafted on ("minigun"), replaced by the next one; null with none. */
   graft: string | null = null;
   /** The open pick's cards (null while they are drawn, or with no pick open), and what they were drawn for. */
@@ -808,6 +818,7 @@ export class Run {
     this.tunes = 0;
     this.heldBack = [];
     this.pickHistory = [];
+    this.sig = null;
     this.graft = null;
     this.taught = new Set();
     this.lessons = [];
@@ -929,6 +940,7 @@ export class Run {
     this.shown = { result, text: t, before: null, after: recipe, tuning: 0 };
     this.state.prompts.push(t);
     this.typed = result.recipe;
+    this.sig = sigKeys(result.recipe);
     this.tally({ t: 'prompt', text: t, act: this.progress.act, first: true });
     this.gunTyped = true;
     this.sim.setRecipe(recipe);
@@ -958,7 +970,7 @@ export class Run {
   /** The open pick's cards; null while they are being drawn or when no pick is open. */
   offers(): PickCard[] | null {
     if (this.progress.phase !== 'pick' || !this.cards) return null;
-    return this.cards.map(({ id, cat, title, say, cost, rows, trade }) => ({ id, cat, title, say, ...(cost ? { cost } : {}), rows, trade }));
+    return this.cards.map(({ id, cat, title, say, cost, rows, trade, tag }) => ({ id, cat, title, say, ...(cost ? { cost } : {}), rows, trade, ...(tag ? { tag } : {}) }));
   }
 
   /** Resolves once the open pick's cards are drawn (at once when they are, or no pick is open). */
@@ -1080,7 +1092,7 @@ export class Run {
     const k = p.pick!;
     const plan = offerPlan({
       seed: p.seed, act: p.act, step: k.step, source: k.source, draws: k.draws, gun: this.typed, armed: this.sim.recipe, perks: p.perks, held: this.heldBack,
-      history: this.pickHistory, ...(k.rare ? { rare: true } : {}),
+      history: this.pickHistory, ...(k.rare ? { rare: true } : {}), sig: this.sigKeys(),
     });
     const want = pickCards(p);
     const out: PlannedCard[] = [];
@@ -1088,7 +1100,8 @@ export class Run {
     const ideas = new Set<string>();
     const order = [...plan.order];
     let oddDone = !plan.oddOne;
-    const worn = (c: PickCandidate) => c.cat !== 'held' && plan.worn.has(familyOf(c.option));
+    // A signature card is the gun's own: never worn out by being shown (it rests SIG_DECLINE_SCREENS when passed over).
+    const worn = (c: PickCandidate) => c.cat !== 'held' && c.cat !== 'sig' && plan.worn.has(familyOf(c.option));
     for (let i = 0; i < order.length; i++) {
       const cat = order[i]!;
       if (out.length >= want) break;
@@ -1156,7 +1169,7 @@ export class Run {
     const builds = out.filter((c) => buildsGun(c.cat)).length;
     for (let i = out.length - 1; i >= 0; i--) {
       const gone = out[i]!;
-      if (gone.cat === 'held') continue;
+      if (gone.cat === 'held' || gone.cat === 'sig') continue;
       const keepBuild = buildsGun(gone.cat) && builds <= 1;
       const others = out.filter((_, j) => j !== i);
       const ideas = new Set(others.flatMap(cardIdeas));
@@ -1196,7 +1209,7 @@ export class Run {
   /** The gun after option `o` (read as an edit, or changed directly), armed through the edit path; null for no change. */
   private async planChange(o: PickOption, trade: boolean): Promise<PlannedCard | null> {
     const before = this.sim.recipe;
-    const base = { id: o.id, cat: o.cat, title: o.title, trade, ...(o.cost ? { cost: o.cost } : {}) };
+    const base = { id: o.id, cat: o.cat, title: o.title, trade, ...(o.cost ? { cost: o.cost } : {}), ...(o.cat === 'sig' ? { tag: sigTag(this.sigKeys()) } : {}) };
     // A trade's cost has its own line: its rows keep the stats it raises.
     const kept = (rows: PickCard['rows']) => (o.cost || trade ? rows.filter((r) => r.better) : rows);
     if (o.perk) {
@@ -1263,7 +1276,7 @@ export class Run {
     if (!trade) {
       const typedNow = result.recipe;
       // The card's budget is felt: dps grows with it even when the shot's damage is at its limit (then the rate gives).
-      const growth = (o.cat === 'more' || o.cat === 'held') && edits > this.edits ? 1 + (tuningMul(edits) / tuningMul(edits - 1) - 1) * 0.8 : 1;
+      const growth = (o.cat === 'more' || o.cat === 'held' || (o.cat === 'sig' && o.budget === true)) && edits > this.edits ? 1 + (tuningMul(edits) / tuningMul(edits - 1) - 1) * 0.8 : 1;
       ({ boost, recipe: armed } = floorBoost(before, boost, (b) => this.armAt(typedNow, edits, pins, b), growth));
     }
     // A shape that would keep everything but still hit softer (the floor at its cap) is not offered.
@@ -1292,6 +1305,12 @@ export class Run {
       // A MORE card whose stat is at its limit gave its budget elsewhere (the fire rate): it says the damage a second.
       const a = sustainedDps(ctx.before), b = sustainedDps(ctx.after);
       if (b > a * 1.01) rows = [{ text: `DAMAGE/S ${Math.round(a)} → ${Math.round(b)}`, better: true }];
+    } else if (o.cat === 'sig') {
+      // A signature card says its own numbers (the effect it adds or deepens, the stat it pushes), then the damage
+      // it gained when it is about the gun's numbers.
+      const own = (o.numbers ? o.numbers(ctx) : ownRows(ctx)).map((text) => ({ text, better: true }));
+      const dmg = o.budget ? kept(all).filter((r) => r.better && !own.some((x) => x.text === r.text)) : [];
+      rows = [...own, ...dmg].slice(0, 3);
     } else if (o.cat === 'effect' || o.cat === 'flight' || o.cat === 'wild') {
       // A behaviour card's rows are its own numbers (radius, damage, duration...), never a stat the budget moved.
       const own = o.numbers ? o.numbers(ctx) : ownRows(ctx);

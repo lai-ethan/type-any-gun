@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { CATEGORY_WEIGHTS, PICK_BY_ID, PICK_CATEGORIES, PICK_POOL, offerPlan, offerable, type PickCategory, type PickScreen } from '../../src/game/picks';
 import { SAY_MAX } from '../../src/game/picksay';
+import { SIG_POOL } from '../../src/game/signature';
 import { PERK_BY_ID } from '../../src/game/progress/perks';
 import { Run } from '../../src/game/run';
 import { sustainedDps } from '../../src/balance/budget';
@@ -23,7 +24,8 @@ export const BASE_GUNS: readonly string[] = [
 describe('the pick pool', () => {
   it('has at least sixty options, unique ids, each in a category, terse caps titles, perks that exist', () => {
     expect(PICK_POOL.length).toBeGreaterThanOrEqual(60);
-    expect(PICK_BY_ID.size).toBe(PICK_POOL.length);
+    // The pool's cards and the signature cards (signature.ts).
+    expect(PICK_BY_ID.size).toBe(PICK_POOL.length + SIG_POOL.length);
     for (const o of PICK_POOL) {
       expect(PICK_CATEGORIES, o.id).toContain(o.cat);
       expect(o.cat, o.id).not.toBe('held');

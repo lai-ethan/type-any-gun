@@ -4,7 +4,8 @@
 // gun (the model or the numbers) and never lowers its damage a second unless it states a trade.
 
 import { describe, expect, it } from 'vitest';
-import { DECLINE_SCREENS, STACK_DEFAULT, STACK_MAX, historyBlock, offerPlan, type PickScreen } from '../../src/game/picks';
+import { DECLINE_SCREENS, SIG_DECLINE_SCREENS, STACK_DEFAULT, STACK_MAX, historyBlock, offerPlan, type PickScreen } from '../../src/game/picks';
+import { isSigId } from '../../src/game/signature';
 import { NAME_MODIFIERS, Run, keptName } from '../../src/game/run';
 import { MAX_CHARS, MAX_WORDS } from '../../src/interpret/name';
 import { sustainedDps } from '../../src/balance/budget';
@@ -23,8 +24,8 @@ function checkHistory(hist: readonly PickScreen[], where: string): void {
     expect(new Set(h.offered).size, `${where} screen ${i}: one card per id`).toBe(h.offered.length);
     for (const id of h.offered) {
       if (id.startsWith('held:')) continue;
-      // Declined within the last DECLINE_SCREENS screens: not back.
-      for (let k = Math.max(0, i - DECLINE_SCREENS); k < i; k++) {
+      // Declined within the last DECLINE_SCREENS screens: not back (a signature card rests SIG_DECLINE_SCREENS).
+      for (let k = Math.max(0, i - (isSigId(id) ? SIG_DECLINE_SCREENS : DECLINE_SCREENS)); k < i; k++) {
         const p = hist[k]!;
         expect(p.offered.includes(id) && p.taken !== id, `${where} screen ${i}: ${id} declined on screen ${k}`).toBe(false);
       }
