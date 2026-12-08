@@ -120,6 +120,8 @@ export interface HudFrame {
   boostS: number;
   /** Desperation gun: 0..1 of health missing (0 for any other gun); the screen edge pulses red with it. */
   desp01: number;
+  /** Standing in a floor tell that is about to go off (hudmodel.floorTellTag: "STOMP · MOVE"); empty for none. */
+  floorTell?: string;
 }
 
 export function emptyFrame(): HudFrame {
@@ -274,8 +276,10 @@ export function budgetNodes(p: BudgetPanel, maxRows = 6, changesFirst = false): 
   if (p.unknown.length > 0) parts.push(el('div', 'hud-budget-unknown', `NOT BUILT · ${p.unknown.join(' · ').toUpperCase()}`));
   // Held back by the start gun's cap: a row each, offered again at the picks.
   // The typed words held back, said plainly first: "HELD FOR LATER · FREEZING · ICE".
-  if (p.heldWords && p.heldWords.length > 0) parts.push(el('div', 'hud-budget-later', heldLine(p.heldWords)));
-  for (const l of p.later) parts.push(el('div', 'hud-budget-later', l));
+  // The LATER rows say the same words again ("LATER · FREEZE" under "HELD FOR LATER · FREEZING"): said once, by that line.
+  const held = p.heldWords && p.heldWords.length > 0;
+  if (held) parts.push(el('div', 'hud-budget-later', heldLine(p.heldWords!)));
+  else for (const l of p.later) parts.push(el('div', 'hud-budget-later', l));
   // Built free, or a count the gun already fires: said, so nothing typed goes missing.
   for (const n of p.notes) parts.push(el('div', 'hud-budget-note', n.said));
   parts.push(list);
@@ -396,6 +400,10 @@ export function createHud(root: HTMLElement): GameHud {
   const hurtTagEl = div(root, 'hud-hurttag');
   hurtTagEl.hidden = true;
   let hurtTagAnim: Animation | null = null;
+  // Standing in a landing zone ("STOMP · MOVE"): held while the player is in it, under the hurt tag, the hazard look.
+  const floorTellEl = div(root, 'hud-floortell');
+  floorTellEl.hidden = true;
+  let floorTellShown = '';
   const arrowLayer = div(root, 'hud-arrows');
   const arrowEls = Array.from({ length: ARROWS }, () => { const a = div(arrowLayer, 'hud-arrow'); a.hidden = true; return a; });
   const arrowShown = Array.from({ length: ARROWS }, () => ({ on: false, x: NaN, y: NaN, a: NaN }));
@@ -593,6 +601,8 @@ export function createHud(root: HTMLElement): GameHud {
       cross.classList.toggle('idle', sinceShot > RING_IDLE_S);
       if (f.maxPips) pipBars(f.maxPips);
       pips(f.pips);
+      const ft = f.floorTell ?? '';
+      if (ft !== floorTellShown) { floorTellShown = ft; floorTellEl.textContent = ft; floorTellEl.hidden = ft === ''; }
       const grace = f.grace === true;
       if (grace !== shown.grace) { shown.grace = grace; health.classList.toggle('grace', grace); }
       const extras = extrasShown(f.simple === true);

@@ -145,13 +145,15 @@ function wrapWhole(text: string, px: number, bold: boolean, maxLines: number, me
 /** Title sizes tried, largest first: one line, then two lines, before ever cutting. */
 const TITLE_ONE = [64, 58, 52, 46];
 const TITLE_TWO = [52, 46, 40, 36];
+/** Lines the typed gun may take on the card: enough for anything the gun box takes, so it is never cut. */
+export const FIRST_PROMPT_LINES = 8;
 /** Body scales tried, largest first (prompts 30 px and description 22 px at 1). */
-const BODY_SCALES = [1, 0.9, 0.8, 0.72, 0.65, 0.58, 0.52];
+const BODY_SCALES = [1, 0.9, 0.8, 0.72, 0.65, 0.58, 0.52, 0.46, 0.41];
 
 /**
  * Where every line of the card goes, without a canvas. The title shrinks to fit
  * one line, then two, and is cut only if it cannot fit two lines at 36 px. The
- * prompts (the first up to 3 lines, each change up to 2) and the description
+ * prompts (the typed gun whole, up to FIRST_PROMPT_LINES; each change up to 2) and the description
  * (up to 2) shrink together until they end above the stats panel; at the
  * smallest scale anything still too long is cut with an ellipsis, so the text
  * never reaches the panel.
@@ -216,7 +218,8 @@ function bodyBoxes(p: CardParts, k: number, top: number, measure: Measure): Card
   };
   p.prompts.forEach((prompt, i) => {
     const role: CardRole = i === 0 ? 'first' : /^\+\d+ more$/.test(prompt) ? 'more' : 'change';
-    add(role, prompt, promptSize, i === 0 ? 3 : role === 'more' ? 1 : 2);
+    // The typed gun is said whole (wrapped, the body shrinking for it); a change keeps to two lines.
+    add(role, prompt, promptSize, i === 0 ? FIRST_PROMPT_LINES : role === 'more' ? 1 : 2);
   });
   y += Math.round(12 * k);
   add('description', p.description, descSize, 2);

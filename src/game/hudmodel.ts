@@ -9,7 +9,7 @@
 
 import type { SpawnKind } from '../sim/enemies';
 import type { EnemyRank, Vec3 } from '../sim/types';
-import type { FeedItem } from '../sim/world';
+import type { FeedItem, Telegraph } from '../sim/world';
 import { CHARGE_AUTO_S, normalize, type Recipe } from '../recipe/schema';
 import { statDiff, type Budget, type BudgetItem, type BudgetKind } from '../balance/ledger';
 import { sustainedDps } from '../balance/budget';
@@ -193,6 +193,23 @@ export function hurtAngle(px: number, pz: number, yaw: number, sx: number, sz: n
 export function hurtTag(cause: string | undefined): string {
   const c = (cause ?? '').trim().toUpperCase();
   return c ? `HIT · ${c}` : 'HIT';
+}
+
+/** A floor tell counts the player as standing in it this far (m) past its edge (the body is not a point). */
+export const FLOOR_TELL_MARGIN_M = 0.4;
+
+/**
+ * The caps label held near the crosshair while the player stands in a landing zone about to go off ("STOMP · MOVE"),
+ * in the LAVA · MOVE style: `cause` names it (the boss pattern's hit name, sim/bosses.causeFor), BLAST when unknown.
+ * Null when the player stands in none.
+ */
+export function floorTellTag(tells: readonly Pick<Telegraph, 'kind' | 'pos' | 'radius' | 'leftS'>[], px: number, pz: number, cause?: string): string | null {
+  for (const t of tells) {
+    if (t.kind !== 'bomb' || !(t.leftS > 0)) continue;
+    const r = Math.max(0.6, t.radius || 1) + FLOOR_TELL_MARGIN_M;
+    if ((t.pos[0] - px) ** 2 + (t.pos[2] - pz) ** 2 <= r * r) return `${(cause ?? '').trim().toUpperCase() || 'BLAST'} · MOVE`;
+  }
+  return null;
 }
 
 // ---------------------------------------------------------------- combo, toasts
@@ -668,11 +685,20 @@ export function budgetPanel(result: { readback?: readonly ReadSpan[]; budget?: B
     unknown: notBuiltLine(spans),
     later: [...new Set(spans.filter((s) => /^later\b/i.test(s.became)).map((s) => s.became.toUpperCase()))],
     heldWords: [...new Set(spans.filter((s) => /^later\b/i.test(s.became) || / · LATER · /.test(s.became)).map((s) => text.slice(s.start, s.end).trim().toUpperCase()).filter((w) => w !== ''))],
-    notes: ideaNotes(spans, sentence, after ?? null),
+    notes: notOnRows(ideaNotes(spans, sentence, after ?? null), rows),
     diff,
     trade: [limitTrade(spans, items), before && after ? payLine(statLines, shownLabels(statLines)) : ''].filter((x) => x !== '').join(' · '),
     room: roomLeft(items),
   };
+}
+
+/**
+ * Notes whose words already have a priced row ("twin" and "one in each hand" under the row "twin + one in each hand ·
+ * TWIN GUN"): the row says the idea, so the note would only say it again.
+ */
+function notOnRows(notes: BudgetPanel['notes'], rows: readonly { words: string; base: boolean }[]): BudgetPanel['notes'] {
+  const onRows = new Set(rows.filter((r) => !r.base).flatMap((r) => r.words.replace(/\s*\((?:guess|capped)\)$/, '').split(' + ').map((w) => w.trim().toLowerCase())));
+  return notes.filter((n) => !onRows.has(n.words.trim().toLowerCase()));
 }
 
 /**
@@ -691,6 +717,7 @@ function ideaNotes(spans: readonly ReadSpan[], sentence: BudgetPanel['sentence']
     if (idea.rows.some((r) => priced.has(r.text.toLowerCase()) || /^LATER\b/i.test(r.became))) continue;
     const row = idea.rows[0]!;
     const words = idea.rows.map((r) => r.text).join(' ');
+    if (namedTwin(words, row.became, after)) continue;
     const did = laterSaid(row.became, after, words);
     add(words, did.startsWith(words.toUpperCase()) ? did : `${words.toUpperCase()} · ${did}`);
   }
@@ -706,9 +733,16 @@ function ideaNotes(spans: readonly ReadSpan[], sentence: BudgetPanel['sentence']
     if (capped) { add(s.text, laterSaid(s.became, after, s.text)); continue; }
     if (/\bLATER\b/i.test(s.became) || spans.some((o) => o !== s && (o.became === s.became || (/^LATER\b/i.test(o.became) && !look)) && (priced.has(o.text.toLowerCase()) || /^LATER\b/i.test(o.became))
       && (o.became === s.became || Math.abs(o.start - s.end) <= 1 || Math.abs(s.start - o.end) <= 1))) continue;
+    if (namedTwin(s.text, s.became, after)) continue;
     add(s.text, freeSaid(s.text, s.became, after));
   }
   return out;
+}
+
+/** A second gun's word ("twin", "akimbo") the gun's name already says: said once, by the name, with no note of its own. */
+function namedTwin(words: string, became: string, after: Recipe): boolean {
+  const w = words.replace(/[^a-z0-9 ]/gi, '').trim();
+  return (after.emitter.hands ?? 1) > 1 && /\bAKIMBO\b/i.test(became) && w !== '' && new RegExp(`\\b${w}\\b`, 'i').test(after.look.name ?? '');
 }
 
 /** A free word's note: its words and what it did, in a few caps ("SILENT · QUIET SHOT", "NO RECOIL · STEADY"). */

@@ -424,6 +424,35 @@ const duck = fitModel({
   ],
   motion: 'face',
 });
+/**
+ * A rubber chicken, the gag kind: a long plucked pale-yellow body, a skinny neck stretched forward, a big red comb and
+ * wattle, the beak wide open mid-squawk (the muzzle), stubby wings and skinny legs trailing back to splayed toes.
+ */
+const RC_BODY = '#f2d64b', RC_SHADE = '#d9b832', RC_RED = '#e0281e', RC_BEAK = '#f39a1c';
+const rubberChicken = fitModel({
+  parts: [
+    { s: 'ball', w: 0.5, h: 0.46, d: 1.0, y: -0.05, z: 0.22, c: RC_BODY }, // the body
+    { s: 'ball', w: 0.42, h: 0.26, d: 0.78, y: -0.2, z: 0.24, c: RC_SHADE }, // its sagging belly
+    { s: 'cone', w: 0.2, h: 0.3, d: 0.16, y: 0.14, z: 0.78, rx: H - 0.7, c: RC_BODY }, // the tail nub, cocked up
+    limb([0, 0.08, -0.2], [0, 0.46, -0.52], 0.13, RC_BODY), // the long neck, stretched forward
+    { s: 'ball', w: 0.3, h: 0.32, d: 0.38, y: 0.56, z: -0.62, c: RC_BODY }, // the head
+    { s: 'ball', w: 0.1, h: 0.18, d: 0.13, y: 0.77, z: -0.5, c: RC_RED }, // the comb: three bumps
+    { s: 'ball', w: 0.11, h: 0.22, d: 0.14, y: 0.8, z: -0.62, c: RC_RED },
+    { s: 'ball', w: 0.1, h: 0.18, d: 0.13, y: 0.77, z: -0.74, c: RC_RED },
+    { s: 'ball', w: 0.09, h: 0.17, d: 0.09, y: 0.36, z: -0.74, c: RC_RED }, // the wattle
+    { s: 'cone', w: 0.15, h: 0.3, d: 0.11, y: 0.62, z: -0.88, rx: -H + 0.4, c: RC_BEAK }, // the beak, open wide
+    { s: 'cone', w: 0.13, h: 0.26, d: 0.09, y: 0.5, z: -0.86, rx: -H - 0.45, c: RC_BEAK },
+    { s: 'ball', w: 0.1, h: 0.1, d: 0.06, y: 0.56, z: -0.82, c: '#5a1010' }, // its open throat
+    ...both({ s: 'ball', w: 0.1, h: 0.11, d: 0.05, x: 0.13, y: 0.64, z: -0.7, c: '#ffffff' }, // eyes, bulging
+      { s: 'ball', w: 0.05, h: 0.06, d: 0.04, x: 0.16, y: 0.64, z: -0.72, c: '#141418' },
+      { s: 'ball', w: 0.12, h: 0.24, d: 0.46, x: 0.26, y: 0.02, z: 0.16, rz: -0.3, c: RC_SHADE }, // stubby wings
+      limb([0.1, -0.2, 0.4], [0.14, -0.46, 0.62], 0.055, RC_BEAK), // skinny legs, trailing back
+      { s: 'box', w: 0.04, h: 0.03, d: 0.22, x: 0.14, y: -0.48, z: 0.66, c: RC_BEAK }, // splayed toes
+      { s: 'box', w: 0.04, h: 0.03, d: 0.2, x: 0.19, y: -0.48, z: 0.68, ry: 0.55, c: RC_BEAK },
+      { s: 'box', w: 0.04, h: 0.03, d: 0.2, x: 0.09, y: -0.48, z: 0.68, ry: -0.55, c: RC_BEAK }),
+  ],
+  motion: 'face',
+});
 const vacuum = fitModel({
   parts: [
     { s: 'cyl', w: 0.9, h: 1.0, d: 0.9, z: 0.45, rx: H, c: 'p' }, // canister
@@ -779,15 +808,30 @@ export function creatureGunNoun(look: Partial<Pick<Look, 'name' | 'frame' | 'obj
   return hit[0];
 }
 
-/** The noun the gun in hand is drawn as when it is a thing: its object, else the creature it is (creatureGunNoun). */
+/** "rubber chicken" in what was typed. */
+const RUBBER_CHICKEN = /\brubber[\s-]*chick(?:en|ens)?\b/i;
+/**
+ * True when the gun IS a rubber chicken ("rubber chicken", "a red rubber chicken that squeaks"): typed as the gun,
+ * not as what it shoots ("a gun that shoots rubber chickens", "rubber chicken launcher") nor under a weapon class.
+ */
+export function rubberChickenGun(look: Partial<Pick<Look, 'name' | 'frame' | 'object' | 'hold'>>, e: Pick<Emitter, 'kind'>, typed: string | undefined): boolean {
+  if (look.object === 'rubber chicken') return true;
+  if (look.frame !== undefined || (look.hold !== undefined && look.hold !== 'gun')) return false;
+  if (e.kind === 'beam' || e.kind === 'stream' || e.kind === 'thrown') return false;
+  const text = (typed ?? look.name ?? '').replace(AMMO_CLAUSE, ' ');
+  const m = RUBBER_CHICKEN.exec(text);
+  return !!m && !GUN_AFTER.test(text.slice(m.index + m[0].length));
+}
+
+/** The noun the gun in hand is drawn as when it is a thing: the creature it is (creatureGunNoun), a rubber chicken, else its object. */
 export function gunObjectNoun(look: Partial<Pick<Look, 'name' | 'frame' | 'object' | 'hold'>>, e: Pick<Emitter, 'kind'>, typed: string | undefined): string | undefined {
-  return creatureGunNoun(look, e, typed) ?? look.object;
+  return creatureGunNoun(look, e, typed) ?? (rubberChickenGun(look, e, typed) ? 'rubber chicken' : undefined) ?? look.object;
 }
 
 /** The things a gun can be (interpret/frame.ts OBJECT_NOUNS, containers), each with a hand-made model. */
 export const OBJECT_GUNS: Readonly<Record<string, ShotModel>> = {
   duck, vacuum, mirror, umbrella, guitar, 'hair dryer': hairDryer, teapot, trumpet, toaster, jar, bottle, flask: bottle, vial: bottle,
-  fridge, refrigerator: fridge, freezer: fridge, piano, 'grand piano': piano,
+  fridge, refrigerator: fridge, freezer: fridge, piano, 'grand piano': piano, 'rubber chicken': rubberChicken,
   ...CREATURE_GUNS,
 };
 
@@ -1193,7 +1237,7 @@ const GUN_AFTER = /^(?:[\s-]+[a-z]+){0,2}?[\s-]+(?:guns?|launchers?|blasters?|ca
  */
 export function heldThingFamily(look: Partial<Look>, e: Pick<Emitter, 'kind'>, said: string): string | undefined {
   // A creature typed as the gun ("spider", "an angry cat") is held as that creature, the barrel in its mouth.
-  if (creatureGunNoun(look, e, playerTyped(look.name))) return 'objectgun';
+  if (creatureGunNoun(look, e, playerTyped(look.name)) || rubberChickenGun(look, e, playerTyped(look.name))) return 'objectgun';
   // A thing with a hand-made model of its own (a guitar, a violin, a banjo) is drawn as that model, not by its kind,
   // swung or not (a banjo swung as a club is still a banjo).
   const ownModel = look.object !== undefined && (OBJECT_GUNS[look.object] !== undefined || (OWN_MODEL_THINGS.has(look.object) && objectGunModel(look.object) !== null));

@@ -42,7 +42,7 @@ import { GuardPlate } from './guardplate';
 import { GUARD_REARM_S } from '../../sim/guard';
 import { recipeModel } from './conceptlook';
 import { typedObject } from './objectmodels';
-import { creatureGunNoun, gunObjectNoun, madeOf, madeOfModel, madeOfParts, mixHex, objectGunModel, paintModel, thingMark } from './gunframes';
+import { creatureGunNoun, gunObjectNoun, rubberChickenGun, madeOf, madeOfModel, madeOfParts, mixHex, objectGunModel, paintModel, thingMark } from './gunframes';
 import { buildTrapModel, trapKindOf } from './traps3d';
 import { modelGeometries } from './shotmesh';
 import type { ShotModel } from './shotmodels';
@@ -73,6 +73,16 @@ export const VIEW_COVER_CAP = 0.17;
 export const VIEW_CENTRE_NDC = 0.4;
 /** Most of that central region the gun's estimated cover may take (the estimate errs high, by part boxes). */
 export const VIEW_CENTRE_CAP = 0.2;
+/**
+ * The gun fades to this opacity while something the player could aim at sits behind it on screen (setBehind): a big
+ * held thing never hides an enemy or the boss. Eased in and out at GUN_FADE_RATE (1/s).
+ */
+export const GUN_BEHIND_OPACITY = 0.55;
+const GUN_FADE_RATE = 8;
+/** The crosshair's own square (± NDC) is kept clear of the gun outside aiming down sights: a gun reaching it shrinks. */
+export const VIEW_CROSS_NDC = 0.12;
+/** The crosshair rule shrinks a gun no further than this (its fit): past it the fade (setBehind) does the rest. */
+export const VIEW_CROSS_MIN_FIT = 0.45;
 const ADS_ANCHOR: readonly [number, number, number] = [0.02, -0.12, -0.36];
 const ADS_RATE = 12;
 
@@ -301,7 +311,7 @@ export class GunView implements GunDrawer {
   /** Muzzle point, a child of the moving gun; Fx hangs the flash and light here. */
   readonly muzzle = new THREE.Object3D();
   private readonly anchor = new THREE.Group();
-  /** The whole held gun (debug.measure). */
+  /** The whole held gun (debug.measure; the twin is marked measure 'gun' itself). */
   get root(): THREE.Object3D { return this.anchor; }
   /** Shows or hides the whole held gun (debug.view's parked camera hides it). */
   setVisible(on: boolean): void { this.anchor.visible = on; }
@@ -441,6 +451,22 @@ export class GunView implements GunDrawer {
   /** The last frame's estimated cover of the central region (VIEW_CENTRE_NDC), for checks. */
   viewCentre = 0;
   private centreEst = 0;
+  /** Each visible part's on-screen box from the last estimate (NDC), the first `nBoxes` in use. */
+  private readonly boxes: { x0: number; x1: number; y0: number; y1: number }[] = [];
+  private nBoxes = 0;
+  /** The last estimate found a part reaching into the crosshair's square (VIEW_CROSS_NDC). */
+  private crossHit = false;
+  /** Seconds since the crosshair rule last shrank the gun: it grows back only once this has stayed clear a while. */
+  private sinceCross = 10;
+  /** Screen points (NDC) of what could be aimed at this frame (setBehind), and the eased opacity they set. */
+  private behind: readonly { x: number; y: number }[] = [];
+  private fade = 1;
+  /** The last frame's gun opacity (1: solid), for checks. */
+  viewOpacity = 1;
+  private readonly fadeOrig = new Map<THREE.Material, { transparent: boolean; opacity: number }>();
+
+  /** What could be aimed at this frame, as on-screen points (NDC, y up): the gun fades while one is behind it. */
+  setBehind(points: readonly { x: number; y: number }[]): void { this.behind = points; }
 
   /** Aiming down sights (eased), and whether a scope overlay hides the gun once in. */
   setAds(on: boolean, scope = false): void { this.adsOn = on; this.scopeHide = scope; }
@@ -505,6 +531,8 @@ export class GunView implements GunDrawer {
     camera.add(this.anchor);
     this.twinAnchor.add(this.twinRig);
     this.twinAnchor.visible = false;
+    // debug.measure counts the twin as the gun too.
+    this.twinAnchor.userData.measure = 'gun';
     camera.add(this.twinAnchor);
     camera.add(this.guard.node, ...this.guard.rearmBar);
   }
@@ -648,7 +676,8 @@ export class GunView implements GunDrawer {
     this.holdWith(look, emitter, recipe, pal.accent);
     const layout0 = themeLayout(gunLayout(look, emitter, recipe, this.family), this.family, familyDef(this.family).hold.grip, theme);
     // A creature held as the gun (a spider, a cat): nothing crawls over it, and its element cells sit under it, not over its face.
-    const creature = this.family === 'objectgun' ? creatureGunNoun(look, emitter, typedText) : undefined;
+    // A rubber chicken firing chickens is the chicken: no little chickens crawl over it either.
+    const creature = this.family === 'objectgun' ? creatureGunNoun(look, emitter, typedText) ?? (rubberChickenGun(look, emitter, typedText) ? 'rubber chicken' : undefined) : undefined;
     const layoutParts = creature ? layout0.parts.filter((p) => p.role !== 'crawl').map((p) => p.role === 'mod' ? { ...p, pos: [p.pos[0] * 0.5 + 0.05, -0.03, p.pos[2] * 0.5 - 0.02] as [number, number, number], size: p.size.map((v) => v * 0.6) as [number, number, number] } : p) : layout0.parts;
     const layout = { ...layout0, parts: made && this.family !== 'objectgun' ? [...layoutParts, ...madeOfParts(layoutParts, made)] : layoutParts };
     this.signature = viewSignature(this.family, theme, layout);
@@ -1119,27 +1148,84 @@ export class GunView implements GunDrawer {
       this.anchor.rotation.set(ANCHOR_TURN.x * (1 - w), ANCHOR_TURN.y * (1 - w), ANCHOR_TURN.z * (1 - w));
       this.anchor.scale.setScalar(ANCHOR_SCALE * this.fit * r * (1 - 0.12 * w));
       this.anchor.updateMatrixWorld(true);
+      this.syncTwin(w);
+      if (this.twinPairs.length > 0) this.twinAnchor.updateMatrixWorld(true);
     };
-    // Ease back toward full size, then shrink at once if this pose is over the budget.
-    this.fit = Math.min(1, this.fit + dt * 0.6);
+    // Ease back toward full size, then shrink at once if this pose is over the budget (both hands' guns together).
+    this.sinceCross += dt;
+    if (this.sinceCross > 0.6) this.fit = Math.min(1, this.fit + dt * 0.6);
     pose();
-    let cover = this.estimateCover();
+    let cover = this.estimateCover(w);
     if (cover > VIEW_COVER_CAP) {
       this.fit *= Math.sqrt(VIEW_COVER_CAP / cover) * 0.98;
       pose();
-      cover = this.estimateCover();
+      cover = this.estimateCover(w);
     }
     // The middle of the view is where the enemies are: a gun reaching into it is drawn smaller (it shrinks toward its grip, low right).
     if (this.centreEst > VIEW_CENTRE_CAP && !(this.scopeHide && w > 0.85)) {
       this.fit *= Math.max(0.6, Math.sqrt(VIEW_CENTRE_CAP / this.centreEst)) * 0.99;
       pose();
-      cover = this.estimateCover();
+      cover = this.estimateCover(w);
+    }
+    // The crosshair itself is never under the gun (outside ADS): an oversized thing shrinks until it clears it.
+    for (let i = 0; i < 16 && this.crossHit && w < 0.5 && this.fit > VIEW_CROSS_MIN_FIT; i++) {
+      this.sinceCross = 0;
+      this.fit *= 0.96;
+      pose();
+      cover = this.estimateCover(w);
     }
     this.viewCover = cover;
     this.viewCentre = this.centreEst;
+    this.fadeBehind(dt, w);
     // Fully scoped in: the overlay is the sight.
     this.rig.visible = !(this.scopeHide && w > 0.85);
     this.syncTwin(w);
+  }
+
+  /**
+   * Fades the gun (GUN_BEHIND_OPACITY) while a point to aim at lies inside its on-screen box, and back once none
+   * does; aiming down sights keeps it solid. Materials are made see-through only while faded, then restored.
+   */
+  private fadeBehind(dt: number, w: number): void {
+    const pad = 0.04;
+    let covered = false;
+    if (w < 0.5) {
+      for (const p of this.behind) {
+        for (let i = 0; i < this.nBoxes && !covered; i++) {
+          const b = this.boxes[i]!;
+          covered = p.x > b.x0 - pad && p.x < b.x1 + pad && p.y > b.y0 - pad && p.y < b.y1 + pad;
+        }
+        if (covered) break;
+      }
+    }
+    const target = covered ? GUN_BEHIND_OPACITY : 1;
+    this.fade += (target - this.fade) * Math.min(1, dt * GUN_FADE_RATE);
+    if (Math.abs(this.fade - target) < 0.01) this.fade = target;
+    this.viewOpacity = this.fade;
+    if (this.fade >= 1) {
+      if (this.fadeOrig.size > 0) {
+        for (const [m, o] of this.fadeOrig) { m.transparent = o.transparent; m.opacity = o.opacity; }
+        this.fadeOrig.clear();
+      }
+      return;
+    }
+    const walk = (o: THREE.Object3D): void => {
+      if (o.userData.measure === 'fx') return;
+      const mesh = o as THREE.Mesh;
+      if (mesh.isMesh) {
+        for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+          // Effects on the gun (additive glows) keep their own opacity.
+          if (m.blending === THREE.AdditiveBlending) continue;
+          let o0 = this.fadeOrig.get(m);
+          if (!o0) { o0 = { transparent: m.transparent, opacity: m.opacity }; this.fadeOrig.set(m, o0); }
+          m.transparent = true;
+          m.opacity = o0.opacity * this.fade;
+        }
+      }
+      for (const c of o.children) walk(c);
+    };
+    walk(this.anchor);
+    walk(this.twinAnchor);
   }
 
   /** Builds the left-hand twin from the right gun's parts and grip hand (shared geometry and materials), or clears it. */
@@ -1181,18 +1267,21 @@ export class GunView implements GunDrawer {
    * The gun's screen cover, estimated: every visible mesh's box projected (its 2D hull, clipped to
    * the screen), summed, and never more than the union's box. Overlaps count twice, so it errs high.
    */
-  private estimateCover(): number {
+  private estimateCover(w = 0): number {
     const cam = this.camera as THREE.PerspectiveCamera;
     this.centreEst = 0;
+    this.crossHit = false;
+    this.nBoxes = 0;
     if (!cam.isPerspectiveCamera) return 0;
     cam.updateMatrixWorld();
     // Camera space → clip: the projection alone (the anchor hangs on the camera).
     let sum = 0, ux0 = 1, ux1 = -1, uy0 = 1, uy1 = -1, csum = 0;
     const C = VIEW_CENTRE_NDC;
     this.viewM.copy(cam.matrixWorldInverse);
-    this.anchor.traverseVisible((o) => {
+    const X = VIEW_CROSS_NDC;
+    const each = (o: THREE.Object3D) => {
       const m = o as THREE.Mesh;
-      if (!m.isMesh || o.userData.measure === 'fx' || !m.geometry) return;
+      if (!m.isMesh || !m.geometry) return;
       if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
       const b = m.geometry.boundingBox!;
       for (let i = 0; i < 8; i++) {
@@ -1211,7 +1300,20 @@ export class GunView implements GunDrawer {
       const ix = Math.min(mx1, C) - Math.max(mx0, -C), iy = Math.min(my1, C) - Math.max(my0, -C);
       const bx = (mx1 - mx0) * (my1 - my0);
       if (ix > 0 && iy > 0 && bx > 0) csum += (a * (ix * iy)) / bx;
-    });
+      if (this.nBoxes >= this.boxes.length) this.boxes.push({ x0: 0, x1: 0, y0: 0, y1: 0 });
+      const pb = this.boxes[this.nBoxes++]!;
+      pb.x0 = mx0; pb.x1 = mx1; pb.y0 = my0; pb.y1 = my1;
+      // A part whose box reaches into the crosshair's square (a big thing's corner can, a sliver of barrel need not).
+      if (w < 0.5 && Math.min(mx1, X) - Math.max(mx0, -X) > X * 0.25 && Math.min(my1, X) - Math.max(my0, -X) > X * 0.25) this.crossHit = true;
+    };
+    // Effects hung on the gun (the muzzle flash group, the charge orb) are skipped with everything under them.
+    const walk = (o: THREE.Object3D): void => {
+      if (!o.visible || o.userData.measure === 'fx') return;
+      each(o);
+      for (const c of o.children) walk(c);
+    };
+    walk(this.anchor);
+    if (this.twinPairs.length > 0) walk(this.twinAnchor);
     const box = ux1 > ux0 && uy1 > uy0 ? ((ux1 - ux0) * (uy1 - uy0)) / 4 : 0;
     this.centreEst = Math.min(1, csum / (4 * C * C));
     return Math.min(sum, box);

@@ -36,7 +36,7 @@ import { colorOf, type ShotDrawer } from './scene';
 import { sharedFx, type SharedFx } from './particles';
 import { trailScale, trailWidth } from './feel';
 import { shotLookOf, type ShotLook } from './shotstyle';
-import { BLEND_M, beamLength, endOnWidth, muzzleBlend, nearScale } from './muzzleblend';
+import { BLEND_M, beamLength, endOnWidth, muzzleBlend, nearScale, ownNearGlow, ownShotRgb } from './muzzleblend';
 import { FLIGHT_BOOMERANG, FLIGHT_BOUNCING, FLIGHT_HOMING, FLIGHT_ORBITING, FLIGHT_PIERCING, FLIGHT_STICKY } from '../../sim/flight';
 import { modelDrawRadius, shotModelFor, type ShotModel } from './shotmodels';
 import './shotmodeltable';
@@ -55,6 +55,11 @@ import { trapRadius } from '../../sim/traps';
 const Y_UP = new THREE.Vector3(0, 1, 0);
 const CAP = LIMITS.maxLive;
 const HOSTILE = '#ff3030';
+/** Moves `c` (in place) off the enemies' danger hue (muzzleblend.ownShotRgb). */
+function awayFromDanger(c: THREE.Color): THREE.Color {
+  const [r, g, b] = ownShotRgb(c.r, c.g, c.b);
+  return c.setRGB(r, g, b);
+}
 const HOSTILE_STREAK = '#ff9a30';
 /**
  * The smallest a shot is drawn: SHOT_MIN_ANG radians of radius (about 3 px at 576 px high, 5 at 1080), from
@@ -494,6 +499,8 @@ export class ShotLayer implements ShotDrawer {
       const tint = s.hostile ? null : thingTint(r);
       const color = tint ? this.c.copy(tint) : this.c.copy(colorOf(s.hostile ? HOSTILE : r.look.primary));
       const second = tint ? this.c2.copy(tint).multiplyScalar(0.6) : this.c2.copy(colorOf(s.hostile ? HOSTILE_STREAK : r.look.secondary));
+      // The gun's own shots never wear the enemies' hot magenta (muzzleblend.ownShotRgb).
+      if (!s.hostile) { awayFromDanger(color); awayFromDanger(second); }
       const vx = s.vel[0], vy = s.vel[1], vz = s.vel[2];
       const speed = Math.sqrt(vx * vx + vy * vy + vz * vz);
       if (speed > 1e-4) this.dir.set(vx / speed, vy / speed, vz / speed);
@@ -748,7 +755,9 @@ export class ShotLayer implements ShotDrawer {
           const gw = w * 3 * (bn > 0 ? 1.2 : 1) * trailWidth(busy);
           this.sc.set(gw, gw, len * 1.1);
           this.m.compose(this.p, this.q, this.sc);
-          this.put(this.tracerGlow, this.white.copy(beam ? color : second).multiplyScalar((fast ? 1.8 : 1) * bg.gain * (1 - 0.45 * busy)));
+          // The gun's own glow dims right by the eye (muzzleblend.ownNearGlow): never a bright smear over the view.
+          const near = s.hostile ? 1 : ownNearGlow(vd);
+          this.put(this.tracerGlow, this.white.copy(beam ? color : second).multiplyScalar((fast ? 1.8 : 1) * bg.gain * (1 - 0.45 * busy) * near));
           if (beam) {
             // The beam's sheath: a wide faint skin round the core, breathing.
             const sw = w * (5 + Math.sin(this.time * 18 + s.id));

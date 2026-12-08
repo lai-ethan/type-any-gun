@@ -58,7 +58,8 @@ import { Fx } from './render/fx';
 import { MultiKill, clutter01, hitMarkerScale, multiKillName } from './render/feel';
 import { GunView, viewKey } from './render/gunview';
 import { setPlayerTyped } from './render/guntheme';
-import { CONTROLS_CARD_S, FIGHT_HINT_S, bossLabel, extrasShown, gunNote, type BannerItem } from './hudmodel';
+import { CONTROLS_CARD_S, FIGHT_HINT_S, bossLabel, extrasShown, floorTellTag, gunNote, type BannerItem } from './hudmodel';
+import { causeFor } from '../sim/bosses';
 import { GameScene, type ArenaLayout } from './render/scene';
 import { ShotLayer } from './render/shots';
 import { desperationLook } from './render/flightfx';
@@ -589,6 +590,12 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     // Desperation (flightfx.ts): the gun's heat and the screen edge, by missing health.
     const desp = desperationLook(sim.recipe.emitter.desperation ?? 0, sim.player.pips, MAX_PIPS);
     hf.desp01 = desp.level;
+    // Standing in a landing zone about to go off: "STOMP · MOVE" by the crosshair (the boss's pattern names it).
+    const wd = worldOf(sim);
+    let tellCause: string | undefined;
+    for (const b of wd.bosses.values()) if (b.state === 'tell' && b.pattern && (b.pattern.shape === 'circles' || b.pattern.shape === 'slam')) { tellCause = causeFor(b.pattern); break; }
+    // Lava underfoot marks the player's feet the same way (sim/enemies.ts): it says LAVA, as its toast does.
+    hf.floorTell = wd.lavaStoodS > 0 ? 'LAVA · MOVE' : floorTellTag(wd.telegraphs, sim.player.pos[0], sim.player.pos[2], tellCause) ?? '';
     gun.setDesperation(desp.level, desp.rate);
     gun.setTunes(mode === 'run' ? run.tunes : 0);
     hf.ammo = sim.ammo;
@@ -745,7 +752,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
       case 'pause': {
         const st = run.state;
         screens.pause({
-          depth: whereLine(p), scrap: p.scrap, perks: perksLine(p.perks), prompts: st.prompts, objective: run.objectiveText(),
+          depth: whereLine(p), scrap: p.scrap, perks: perksLine(p.perks), prompts: st.prompts, gun: active().sim.recipe.look.name, objective: run.objectiveText(),
           volume: { ...audio.settings }, howTo: pauseHowTo,
         }, {
           howTo: () => { pauseHowTo = !pauseHowTo; shownScreen = ''; },
@@ -876,6 +883,28 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   }
   const padPt: ScreenPoint = { onScreen: true, x: 0, y: 0, angle: 0, dist: 0 };
 
+  /** On-screen points of what could be aimed at (each enemy's centre, a boss's top and bottom too): the gun fades over them. */
+  const behindPts: { x: number; y: number }[] = [];
+  const behindSp: ScreenPoint = { onScreen: true, x: 0, y: 0, angle: 0, dist: 0 };
+  function updateBehind(eyeAt: Vec3, yaw: number, pitch: number): void {
+    const sim = active().sim;
+    const aspect = window.innerWidth / Math.max(1, window.innerHeight);
+    let n = 0;
+    for (const t of sim.targets) {
+      if (!t.alive || n >= 24) continue;
+      const ys = t.kind === 'boss' ? [-0.7, 0, 0.7] : [0];
+      for (const k of ys) {
+        enemyPos[0] = t.pos[0]; enemyPos[1] = t.pos[1] + k * t.radius; enemyPos[2] = t.pos[2];
+        screenPoint(behindSp, eyeAt, yaw, pitch, enemyPos, view.camera.fov, aspect);
+        if (!behindSp.onScreen) continue;
+        const p = behindPts[n] ?? (behindPts[n] = { x: 0, y: 0 });
+        p.x = behindSp.x; p.y = behindSp.y; n++;
+      }
+    }
+    behindPts.length = n;
+    gun.setBehind(behindPts);
+  }
+
   /** Charge gun being held: 0..1 of the way to full; 0 otherwise. */
   function chargeFraction(): number {
     const sim = active().sim;
@@ -957,6 +986,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     speedLines.update(dt, dead() ? 0 : camFeel.lines, mo.hSpeed, Math.tan((view.camera.fov * Math.PI) / 360), view.camera.aspect);
     view.setDarkness(mode === 'run' && run.dark());
     updateArrows(eye, input.yaw, input.pitch);
+    updateBehind(eye, input.yaw, input.pitch);
     // The shots are drawn against this frame's camera and gun: a gun's shot leaves its barrel.
     let yaw = input.yaw + fx.shakeYaw, pitch = input.pitch + fx.shakePitch + camFeel.pitch;
     // debug.view: a parked camera for captures (the gun hides).

@@ -9,7 +9,9 @@
 //               charge    a lane on the floor: fill, two bright edge rails and chevrons
 //                         racing down it the way the charger will dash
 //               lunge     a yellow ring under the chaser
-//               bomb      a filled blast disc with a fixed rim and a ring closing in
+//               bomb      a landing zone on the floor (a mortar, a bomber's shell, the Warden's STOMP): amber
+//                         caution stripes, unlike any bullet, filling from the centre as the wind-up runs
+//                         out, inside a fixed white rim and a dark edge
 //               fuse      a sphere pulsing faster over a red ring
 //               heal      a thick green beam with beads flowing to the healed enemy
 //               boss      a boss winding up: a flaring floor ring and a ring closing on it
@@ -29,6 +31,7 @@ const FUSES = 16;
 const DISCS = 32;
 const CHEVRONS = 96;
 const BEADS = 48;
+const ZONES = 24;
 
 /**
  * The one warning colour: everything about to hurt the player is marked in it (an aim line, a landing circle, a fuse,
@@ -36,6 +39,16 @@ const BEADS = 48;
  * of the gun's own sparks and blasts. Arrivals are cyan, heals green.
  */
 export const WARN_COLOR = 0xff2a6a;
+/**
+ * A landing zone on the floor (bomb telegraphs: mortars, shells, the Warden's STOMP) is drawn in caution amber
+ * stripes over a dark ground, never in the bullets' magenta: a floor tell must not read as more bullets.
+ */
+export const FLOOR_TELL_COLOR = 0xffb01e;
+/** How far a floor landing zone has filled (0 → 1) with `leftS` of a `spanS` wind-up to go. */
+export function floorTellFill(leftS: number, spanS = 1.2): number {
+  if (!(spanS > 0)) return 1;
+  return Math.max(0, Math.min(1, 1 - leftS / spanS));
+}
 const TELL_COLOR: Record<Telegraph['kind'], number> = {
   spawn: 0x9ff0ff, sniper: WARN_COLOR, charge: WARN_COLOR, lunge: WARN_COLOR, bomb: WARN_COLOR, fuse: WARN_COLOR, heal: 0x5aff9a, boss: WARN_COLOR, aim: WARN_COLOR,
 };
@@ -57,6 +70,8 @@ export class MarksLayer {
   private readonly discs: { m: THREE.Mesh; mat: THREE.MeshBasicMaterial }[] = [];
   private readonly chevrons: { m: THREE.Mesh; mat: THREE.MeshBasicMaterial }[] = [];
   private readonly beads: { m: THREE.Mesh; mat: THREE.MeshBasicMaterial }[] = [];
+  /** Landing zones: a striped fill (normal blending, so its dark stripes show) and its dark edge. */
+  private readonly zones: { fill: THREE.Mesh; fillMat: THREE.MeshBasicMaterial; base: THREE.Mesh; baseMat: THREE.MeshBasicMaterial; edge: THREE.Mesh }[] = [];
   private readonly q = new THREE.Quaternion();
   private time = 0;
   private readonly a = new THREE.Vector3();
@@ -130,6 +145,25 @@ export class MarksLayer {
     ], 3));
     pool(CHEVRONS, chev, this.chevrons, 3);
     pool(BEADS, new THREE.IcosahedronGeometry(1, 0), this.beads, 6);
+    // Landing zones: caution stripes (amber on near-black), a faint whole-zone ground from the start, the stripes
+    // filling from the centre, and a dark edge so the zone's line holds on a bright floor.
+    const stripes = cautionStripes();
+    const zoneGeo = new THREE.CircleGeometry(1, 40).rotateX(-Math.PI / 2);
+    const edgeGeo = new THREE.RingGeometry(1, 1.08, 40).rotateX(-Math.PI / 2);
+    const edgeMat = new THREE.MeshBasicMaterial({ color: 0x120800, transparent: true, opacity: 0.7, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    for (let i = 0; i < ZONES; i++) {
+      const zm = (op: number, map: THREE.Texture) => new THREE.MeshBasicMaterial({
+        map, transparent: true, opacity: op, depthWrite: false, side: THREE.DoubleSide,
+        polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+      });
+      // The fill's stripes stay put on the floor as it grows (its own repeat and offset follow its size).
+      const fillMap = stripes.clone();
+      const baseMat = zm(0.3, stripes), fillMat = zm(0.85, fillMap);
+      const base = new THREE.Mesh(zoneGeo, baseMat), fill = new THREE.Mesh(zoneGeo, fillMat), edge = new THREE.Mesh(edgeGeo, edgeMat);
+      base.renderOrder = 1; fill.renderOrder = 2; edge.renderOrder = 2;
+      for (const m of [base, fill, edge]) { m.visible = false; scene.add(m); }
+      this.zones.push({ fill, fillMat, base, baseMat, edge });
+    }
     for (let i = 0; i < FUSES; i++) {
       const mat = new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
       const m = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 1), mat);
@@ -175,7 +209,7 @@ export class MarksLayer {
 
     // Warnings.
     this.ri = 0; this.li = 0; this.di = 0;
-    let f = 0, cI = 0, bI = 0;
+    let f = 0, cI = 0, bI = 0, zI = 0;
     const tells = world?.telegraphs ?? [];
     const pulse = 0.6 + 0.4 * Math.sin(this.time * 18);
     for (const t of tells) {
@@ -230,16 +264,27 @@ export class MarksLayer {
           break;
         }
         case 'bomb': {
+          // A landing zone: caution stripes on the floor, filling from the centre (full when it lands), a white
+          // rim at the blast's edge and an amber ring closing on it. Nothing magenta: the bullets keep that colour.
           const rad = Math.max(0.6, t.radius || 1);
-          const k = 1 + Math.min(1, t.leftS) * 1.2; // the ring closes on the blast's edge as the shell falls
+          const k = 1 + Math.min(1, t.leftS) * 1.2;
           const y = Math.max(0.05, t.pos[1] + 0.05);
-          this.disc(t.pos[0], y, t.pos[2], rad, col, 0.22 + 0.18 * pulse);
-          // The landing zone fills from the centre as the shell nears: full when it lands.
-          const fill = 1 - Math.min(1, t.leftS / 1.2);
-          if (fill > 0.02) this.disc(t.pos[0], y + 0.005, t.pos[2], rad * fill, col, 0.25 + 0.35 * fill);
+          const fill = floorTellFill(t.leftS);
+          if (zI < ZONES) {
+            const z = this.zones[zI++]!;
+            // Turning slowly, so the zone reads as live, not as a floor decal.
+            const spin = this.time * 0.6;
+            z.base.visible = true; z.base.position.set(t.pos[0], y, t.pos[2]); z.base.scale.set(rad, 1, rad); z.base.rotation.y = spin;
+            z.baseMat.opacity = 0.28 + 0.12 * pulse;
+            z.edge.visible = true; z.edge.position.set(t.pos[0], y + 0.004, t.pos[2]); z.edge.scale.set(rad, 1, rad);
+            z.fill.visible = fill > 0.02;
+            z.fill.position.set(t.pos[0], y + 0.006, t.pos[2]); z.fill.scale.set(rad * Math.max(0.02, fill), 1, rad * Math.max(0.02, fill)); z.fill.rotation.y = spin;
+            z.fillMat.opacity = 0.55 + 0.35 * fill;
+            const f = Math.max(0.02, fill), map = z.fillMat.map!;
+            map.repeat.set(2 * f, 2 * f); map.offset.set(1 - f, 1 - f);
+          }
           this.ring(t.pos[0], y + 0.01, t.pos[2], rad, 0xffffff, 0.9);
-          this.ring(t.pos[0], y + 0.02, t.pos[2], rad * k, col, 0.95);
-          this.ring(t.pos[0], y + 0.02, t.pos[2], 0.35, 0xffffff, pulse);
+          this.ring(t.pos[0], y + 0.02, t.pos[2], rad * k, FLOOR_TELL_COLOR, 0.95);
           break;
         }
         case 'sniper':
@@ -334,6 +379,7 @@ export class MarksLayer {
     for (let i = this.ri; i < RINGS; i++) this.rings[i]!.m.visible = false;
     for (let i = this.li; i < LINES; i++) this.lines[i]!.m.visible = false;
     for (; f < FUSES; f++) this.fuses[f]!.m.visible = false;
+    for (; zI < ZONES; zI++) { const z = this.zones[zI]!; z.fill.visible = z.base.visible = z.edge.visible = false; }
   }
 
   /** Pool cursors for one sync. */
@@ -374,6 +420,25 @@ export class MarksLayer {
     ln.mat.color.setHex(col);
     ln.mat.opacity = op;
   }
+}
+
+/** Caution stripes: amber and near-black diagonal bands with a bright border, pixel-crisp (a landing zone's fill). */
+function cautionStripes(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 64;
+  const c = canvas.getContext('2d')!;
+  c.fillStyle = '#1a0f00';
+  c.fillRect(0, 0, 64, 64);
+  c.fillStyle = '#ffb01e';
+  for (let i = -64; i < 128; i += 16) {
+    c.beginPath(); c.moveTo(i, 0); c.lineTo(i + 8, 0); c.lineTo(i + 8 - 64, 64); c.lineTo(i - 64, 64); c.closePath(); c.fill();
+  }
+  const t = new THREE.CanvasTexture(canvas);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.magFilter = THREE.NearestFilter;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(2, 2);
+  return t;
 }
 
 /** A soft round glow (white centre fading to nothing), for additive floor pools. */

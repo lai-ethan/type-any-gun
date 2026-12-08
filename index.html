@@ -149,6 +149,8 @@
     .hud-arrow::before { content: ''; position: absolute; inset: 0; background: #ff5a3c;
       clip-path: polygon(100% 50%, 0 0, 25% 50%, 0 100%); filter: drop-shadow(0 0 3px #000) drop-shadow(0 0 6px #ffb020); animation: hud-pulse 0.6s infinite alternate; }
     /* Toasts and the modifier banner. */
+    .hud-floortell { position: absolute; left: 50%; top: calc(50% + 54px); transform: translateX(-50%); font-weight: 800; font-size: 16px; letter-spacing: 0.1em; white-space: nowrap; color: #ffb01e; padding: 1px 10px; background: rgba(26, 15, 0, 0.72); border: 1px solid rgba(255, 176, 30, 0.75); border-radius: 3px; pointer-events: none; text-shadow: 0 1px 2px #000; animation: floortell 0.3s steps(2) infinite alternate; }
+    @keyframes floortell { from { border-color: rgba(255, 176, 30, 0.75); } to { border-color: rgba(255, 240, 200, 1); } }
     .hud-toasts { position: absolute; left: 50%; top: 60%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 4px; }
     .hud-toast { font-weight: 800; font-size: 18px; letter-spacing: 0.08em; white-space: nowrap; padding: 2px 12px; background: rgba(0, 0, 0, 0.5); border-radius: 4px; }
     .hud-toast.pip { color: #6aff8a; }
@@ -187,6 +189,9 @@
     /* A long typed gun is two lines at most, then an ellipsis (the panel's sentence below says it all). */
     .hud-prompts div:first-child { font-size: 17px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
     .hud-prompts div + div { color: #9fe3a8; }
+    /* The build panel open (a new gun, the start of a run): the whole typed gun, wrapped in smaller type, never cut. */
+    .hud-corner:not(.quiet) .hud-prompts { max-height: none; }
+    .hud-corner:not(.quiet) .hud-prompts div:first-child { font-size: 14px; -webkit-line-clamp: unset; display: block; overflow-wrap: anywhere; }
     .hud-description { margin-top: 6px; opacity: 0.8; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .hud-corner.quiet .hud-prompts, .hud-corner.quiet .hud-gunnote, .hud-corner.quiet .hud-budget { display: none; }
     .hud-tl.quiet .hud-model { display: none; }
@@ -285,7 +290,7 @@
     /* Screens (screens.ts): the hangar, map, draft, workshop, rest, cache, pause, run end. */
     /* Any screen up: the fight HUD (room header, gun line, health, ammo, callouts) is hidden under it. */
     #hud:has(> .scr:not([hidden])) > :is(.hud-tl, .hud-tr, .hud-corner, .hud-health, .hud-move, .hud-ammo, .hud-mods, .hud-controls, .hud-banner,
-      .hud-boss, .hud-defeated, .hud-callout, .hud-arrows, .hud-toasts, .hud-wedges, .hud-hurttag, .hud-desp, .hud-hit, .hud-dashburst, .scr-objective, .scr-tutorial) { visibility: hidden; }
+      .hud-boss, .hud-defeated, .hud-callout, .hud-arrows, .hud-toasts, .hud-wedges, .hud-hurttag, .hud-floortell, .hud-desp, .hud-hit, .hud-dashburst, .scr-objective, .scr-tutorial) { visibility: hidden; }
     .scr { position: absolute; inset: 0; pointer-events: auto; display: flex; align-items: center; justify-content: center;
       background: radial-gradient(ellipse at center, rgba(8, 10, 16, 0.55), rgba(4, 5, 9, 0.85)); }
     /* Map stops (Cache, Rest, Workshop): the diorama behind shows through (render/diorama.ts); the small panels sit left of it. */
@@ -381,7 +386,7 @@
     .scr-recap { margin: 8px 0; text-align: center; border-color: #ffd23f66; }
     .scr-recap .scr-news-chips { justify-content: center; }
     .scr-recap-gun { font-size: 20px; font-weight: 900; letter-spacing: 0.06em; color: #ffd23f; }
-    .scr-news-chip.typed { border-color: #ffd23f; color: #ffe9a0; }
+    .scr-news-chip.typed { border-color: #ffd23f; color: #ffe9a0; white-space: normal; overflow-wrap: anywhere; max-width: 100%; text-align: left; }
     .scr-recap-nums { margin-top: 6px; font-size: 12px; font-weight: 800; letter-spacing: 0.08em; color: #dfe6f5; }
     .scr-p-hangar .scr-hangar-top { position: sticky; top: -18px; z-index: 3; margin-top: -18px; padding: 14px 0 10px; background: rgba(10, 12, 18, 0.98); }
     .scr-cards { display: grid !important; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
@@ -570,6 +575,9 @@
     .scr-perks { margin-top: 10px; font-size: 13px; color: #9fe3a8; }
     .scr-prompts { margin-top: 8px; font-size: 13px; max-height: 22vh; overflow: auto; }
     .scr-prompts div + div { color: #9fe3a8; }
+    .scr-prompts .scr-gun-now { color: #fff; font-weight: 800; letter-spacing: 0.06em; }
+    .scr-typed, .scr-prompts div.scr-typed { color: #ffe9a0; font-size: 12px; opacity: 0.9; overflow-wrap: anywhere; }
+    .scr-recap .scr-typed { margin-top: 2px; text-align: center; }
     .scr-volume { margin-top: 12px; display: grid; gap: 6px; }
     .scr-slider { display: grid; grid-template-columns: 70px 1fr; align-items: center; gap: 10px; font-size: 13px; }
     .scr-slider input { width: 100%; accent-color: #ffd23f; }

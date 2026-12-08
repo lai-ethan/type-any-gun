@@ -578,6 +578,8 @@ export class Screens {
 
   pause(d: {
     depth: string; scrap: number; perks: string; prompts: readonly string[]; objective: string | null;
+    /** The gun's name now (cards can change its frame): shown with the typed words under it, so neither is lost. */
+    gun?: string;
     volume: { master: number; music: number; sfx: number; muted: boolean };
     /** The How to play section is open. */
     howTo?: boolean;
@@ -593,7 +595,8 @@ export class Screens {
     if (d.prompts.length) {
       const list = el('div', 'scr-prompts');
       list.appendChild(el('div', 'scr-stat-k', 'Gun'));
-      d.prompts.forEach((p, i) => list.appendChild(el('div', '', i === 0 ? `“${p}”` : `+ ${p}`)));
+      if (d.gun) list.appendChild(el('div', 'scr-gun-now', d.gun.toUpperCase()));
+      d.prompts.forEach((p, i) => list.appendChild(el('div', i === 0 ? 'scr-typed' : '', i === 0 ? `TYPED · “${p}”` : `+ ${p}`)));
       panel.appendChild(list);
     }
     if (d.howTo) this.howToPlay(panel, h.resetTips ?? null);
@@ -636,8 +639,9 @@ export class Screens {
     if (v.recap) {
       const rc = el('div', 'scr-box scr-recap');
       rc.appendChild(el('div', 'scr-recap-gun', v.recap.gun));
+      // The words the player typed, whole, under the gun's name now (picks may have changed its frame).
+      rc.appendChild(el('div', 'scr-typed', `TYPED · ${v.recap.typed}`));
       const chips = el('div', 'scr-news-chips');
-      chips.appendChild(el('span', 'scr-news-chip typed', v.recap.typed));
       for (const p of v.recap.picks) chips.appendChild(el('span', 'scr-news-chip', p));
       rc.appendChild(chips);
       rc.appendChild(el('div', 'scr-recap-nums', v.recap.line));

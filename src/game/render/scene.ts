@@ -215,6 +215,10 @@ function bullseye(): THREE.CanvasTexture {
  * effect (after the sparks, smoke and the gun's tracers) inside a dark rim, so an orb reads in the busiest fight.
  */
 export const ORB_RENDER_ORDER = 20;
+/** The dark outline round every hostile orb, as a multiple of its radius: wider than the spiky shell at its pulse's peak. */
+export const ORB_RIM = 1.6;
+/** Up to this many orbs all trail sparks; past it only about this many do at a time. */
+export const ORB_TRAIL_FULL = 12;
 class OrbLayer {
   private readonly core: THREE.InstancedMesh;
   private readonly shell: THREE.InstancedMesh;
@@ -242,8 +246,8 @@ class OrbLayer {
     );
     // A dark rim behind the shell (back faces of a larger ball): the orb's outline against bright effects.
     this.rim = new THREE.InstancedMesh(
-      new THREE.IcosahedronGeometry(1.45, 1),
-      new THREE.MeshBasicMaterial({ color: 0x1a0008, transparent: true, opacity: 0.85, depthWrite: false, side: THREE.BackSide }),
+      new THREE.IcosahedronGeometry(ORB_RIM, 1),
+      new THREE.MeshBasicMaterial({ color: 0x14000a, transparent: true, opacity: 0.95, depthWrite: false, side: THREE.BackSide }),
       MAX_ORBS,
     );
     this.rim.renderOrder = ORB_RENDER_ORDER;
@@ -271,7 +275,8 @@ class OrbLayer {
       this.shell.setMatrixAt(i, this.m);
       this.m.makeScale(o.radius * this.glow, o.radius * this.glow, o.radius * this.glow).setPosition(o.pos[0], o.pos[1], o.pos[2]);
       this.rim.setMatrixAt(i, this.m);
-      if (dt > 0 && (this.frame + o.id) % 3 === 0) {
+      // Each orb trails sparks; a hail of them trails fewer (ORB_TRAIL_FULL), so a spiral is orbs, not a pink fog.
+      if (dt > 0 && (this.frame + o.id) % 3 === 0 && (n <= ORB_TRAIL_FULL || (o.id * 7 + this.frame) % n < ORB_TRAIL_FULL)) {
         this.fx.sparks.spawn(o.pos[0], o.pos[1], o.pos[2], 0, 0, 0, this.c, 0.22, o.radius * 0.9, 0, 0, 0.1);
       }
     }
