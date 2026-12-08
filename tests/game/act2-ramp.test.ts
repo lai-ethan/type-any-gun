@@ -20,14 +20,16 @@ describe('act II ramp (plans)', () => {
     expect(actHpRamp(2, 0)).toBeLessThanOrEqual(0.85);
   });
 
-  it('caps the alive (a dozen in act II, 14 in act III) and the room\'s total; the plan stays under the total', () => {
+  it('caps the alive (14 in act II, 17 in act III) and the room\'s total; the plan stays under the total', () => {
     for (let s = 0; s <= STEPS_PER_ACT; s++) {
-      expect(liveCapAt(2, s)).toBeLessThanOrEqual(12);
-      expect(liveCapAt(3, s)).toBeLessThanOrEqual(14);
-      // Fewer, denser waves (the judge's pacing round: act II rooms were 40-60 s of waves): a room sends at most two and
-      // a half times what it keeps alive in act II, three times in act III (it was four and four and a half).
-      expect(roomUnitsAt(2, s)).toBeLessThanOrEqual(Math.min(MAX_ROOM_UNITS, 2.5 * liveCapAt(2, s)));
-      expect(roomUnitsAt(3, s)).toBeLessThanOrEqual(Math.min(MAX_ROOM_UNITS, 3 * liveCapAt(3, s)));
+      // Fewer, denser waves (the judge's pacing round: act II rooms were 40-60 s of waves): more alive at once (it was
+      // a dozen in act II and 14 in act III), and an ordinary room sends at most two and a half times what it keeps
+      // alive (it was four and four and a half). A boss room keeps its old caps.
+      expect(liveCapAt(2, s)).toBeLessThanOrEqual(s < STEPS_PER_ACT ? 14 : 12);
+      expect(liveCapAt(3, s)).toBeLessThanOrEqual(s < STEPS_PER_ACT ? 17 : 14);
+      const k = s < STEPS_PER_ACT ? [2.5, 2.7] : [4, 4.5];
+      expect(roomUnitsAt(2, s)).toBeLessThanOrEqual(Math.min(MAX_ROOM_UNITS, k[0]! * liveCapAt(2, s)));
+      expect(roomUnitsAt(3, s)).toBeLessThanOrEqual(Math.min(MAX_ROOM_UNITS, k[1]! * liveCapAt(3, s)));
     }
     expect(liveCapAt(2, 0)).toBeLessThan(liveCapAt(2, 4));
     for (const act of [2, 3] as const) for (let s = 0; s < STEPS_PER_ACT; s++) for (const node of ['fight', 'elite', 'challenge'] as const) {

@@ -327,12 +327,15 @@ export const MERCY_AFTER = 3;
 /** Acts II and III's first room: enemies fire this much as often as the act's. */
 export const ACT_DOOR_FIRE_MUL = 0.8;
 /**
- * A struggling player's lifeline (the judge's round: a first-time player wins one run in twenty): once a room, when a
- * hit leaves them at one health, a health pickup drops at their feet, if they lost PITY_LOST or more health over the
- * PITY_ROOMS rooms before this one. A player who dodges well (about a health a room) rarely qualifies.
+ * A struggling player's lifeline (the judge's round: a first-time player wins one run in twenty): once a room (once a
+ * phase of a boss), when a hit leaves them at one health, a health pickup drops at their feet, and their rooms take one
+ * health at a time (PITY_BURST_S), if they lost PITY_LOST or more health over the PITY_ROOMS rooms before this one. A
+ * player who dodges well (about a health a room) rarely qualifies.
  */
 export const PITY_ROOMS = 2;
 export const PITY_LOST = 3;
+/** A struggling player's room takes at most one health in any this many seconds (never two in one burst). */
+export const PITY_BURST_S = 3.5;
 /** How far from the player the lifeline drops, m (within reach: it is theirs at once). */
 export const PITY_DROP_M = 0.8;
 export const MERCY_WINDOW_S = 4;
@@ -1555,6 +1558,8 @@ export class Run {
             addDrop(worldOf(this.sim), 'pip', [p[0] + 1.5, 0.5, p[2]]);
           }
           this.bossPhaseSeen = boss.phase;
+          // A boss's new phase is a new chance at the lifeline (PITY_*): a long fight is several rooms' worth of hits.
+          this.pityUsed = false;
         }
         break;
       }
@@ -1780,6 +1785,8 @@ export class Run {
     if (this.setup?.boss) { w.tune.burstPips = 1; w.tune.burstWindowS = this.progress.act === 1 ? WARDEN_BURST_WINDOW_S : this.progress.act === 3 ? CORE_BURST_WINDOW_S : BOSS_BURST_WINDOW_S; }
     // A room that has already taken MERCY_AFTER health slows its bite: one health in any MERCY_WINDOW_S from then on.
     else if (this.roomLost >= MERCY_AFTER) { w.tune.burstPips = 1; w.tune.burstWindowS = Math.max(w.tune.burstWindowS, MERCY_WINDOW_S); }
+    // A struggling player (PITY_*) loses one health at a time: one in any PITY_BURST_S at least, boss rooms included.
+    if (this.struggling()) { w.tune.burstPips = 1; w.tune.burstWindowS = Math.max(w.tune.burstWindowS, PITY_BURST_S); }
     // Act III's challenges: one health in any ACT3_CHALLENGE_BURST_S at most (the act's fights 1.8 s).
     if (this.progress.act === 3 && this.setup?.objective && !this.setup.boss) { w.tune.burstPips = 1; w.tune.burstWindowS = Math.max(w.tune.burstWindowS, ACT3_CHALLENGE_BURST_S); }
     w.tune.attackTokens = act.attackTokens;

@@ -3,7 +3,7 @@
 // (about a health a room) never gets it, so it lifts the first-time player without lifting the skilled one.
 
 import { describe, expect, it } from 'vitest';
-import { PITY_LOST, PITY_ROOMS, Run } from '../../src/game/run';
+import { PITY_BURST_S, PITY_LOST, PITY_ROOMS, Run } from '../../src/game/run';
 import { hitPlayer } from '../../src/sim/enemies';
 import { worldOf } from '../../src/sim/world';
 import type { SimEvent } from '../../src/sim/types';
@@ -48,5 +48,21 @@ describe('the lifeline', () => {
     expect((await hurtTo1([1, 1])).pips).toBe(0);
     expect((await hurtTo1([5, 0, 1])).pips).toBe(0);
     expect((await hurtTo1([])).pips).toBe(0);
+  });
+
+  it('a struggling player\'s next room takes one health at a time; a steady player\'s keeps the act\'s own grace', async () => {
+    const tuneAfter = async (lost: number[]) => {
+      const run = new Run({ hud: fakeHud(), interpretDeps: {}, makeSim });
+      await run.start(5, 0);
+      await run.answer('pistol');
+      (run as unknown as { lostByRoom: number[] }).lostByRoom = lost;
+      run.debugJump(2, 'fight', 2);
+      return worldOf(run.sim).tune;
+    };
+    const hard = await tuneAfter([2, 2]);
+    expect(hard.burstPips).toBe(1);
+    expect(hard.burstWindowS).toBeGreaterThanOrEqual(PITY_BURST_S);
+    const easy = await tuneAfter([1, 1]);
+    expect(easy.burstPips).toBeGreaterThan(1);
   });
 });

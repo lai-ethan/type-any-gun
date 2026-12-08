@@ -37,15 +37,16 @@ export const LIVE_CAP = 40;
  */
 export const ACT_LIVE_CAP: Readonly<Record<ActNumber, readonly number[]>> = {
   1: [12, 12, 12, 12, 12, 12],
-  2: [10, 11, 12, 12, 12, 12],
-  3: [12, 13, 14, 14, 14, 14],
+  2: [11, 12, 13, 14, 14, 12],
+  3: [14, 15, 16, 17, 17, 14],
 };
-// Acts II and III are fewer, denser waves (the judge's round: act II rooms took 40-60 s of waves): a room sends about
-// two and a half to three times what it keeps alive, so an ordinary room is 30-40 s, never minutes.
+// Acts II and III are fewer, denser waves (the judge's round: act II rooms took 40-60 s of waves): a room keeps more
+// alive at once and sends about twice what it keeps alive, so an ordinary room is 30-40 s, never minutes. A boss room
+// (index 5) keeps its old caps: its adds and summons are as they were.
 export const ACT_ROOM_UNITS: Readonly<Record<ActNumber, readonly number[]>> = {
   1: [20, 28, 34, 36, 38, 38],
-  2: [20, 22, 24, 26, 27, 27],
-  3: [30, 32, 35, 38, 40, 40],
+  2: [22, 24, 26, 28, 29, 46],
+  3: [33, 36, 39, 42, 44, 60],
 };
 const stepOf = (step: number) => Math.max(0, Math.min(STEPS_PER_ACT, Math.trunc(step)));
 /** Most enemies alive (and arriving) at once in a room at (act, step), a swarm unit or splitling counting half. */
@@ -208,7 +209,7 @@ export const ACT_SPECS: Readonly<Record<ActNumber, ActSpec>> = {
     // 26 at step 0, 38 by step 4: hard because of who comes, under 64 bodies.
     // 22 at step 0 (act II's last rooms 24), +3.5 a step.
     threat0: 67, threatPerStep: 11, eliteShare: 0.18, affixChance: 0.5, minibosses: ['charger', 'healer', 'sniper'], waves: 5, waveGapS: 6, budget0: 400, boss: 'foundry-mind', maxSwarm: 2,
-    enemyHpMul: 1.75, enemyFireMul: 1.45, enemySpeedMul: 1, orbSpeedMul: 1.15, burstPips: 1, burstWindowS: 1.8, attackTokens: 3, approachS: 0.8, approachMul: 0.9, volleyGapS: 0.4, bossRestS: 1.8, bossCalmS: 12,
+    enemyHpMul: 1.75, enemyFireMul: 1.45, enemySpeedMul: 1, orbSpeedMul: 1.15, burstPips: 1, burstWindowS: 1.8, attackTokens: 4, approachS: 0.8, approachMul: 0.9, volleyGapS: 0.4, bossRestS: 2, bossCalmS: 12,
   },
 };
 
