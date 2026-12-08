@@ -1054,7 +1054,8 @@ function stepEnemy(sim: Sim, w: World, t: Target, edt: number, events: SimEvent[
         break;
       }
       case 'bomber': {
-        band(BOMBER_MIN, BOMBER_MAX, d <= BOMBER_MAX + 2);
+        if (ai.rush) band(RUSH_MIN * 1.5, RUSH_MAX * 1.5, d <= BOMBER_MAX + 2);
+        else band(BOMBER_MIN, BOMBER_MAX, d <= BOMBER_MAX + 2);
         ai.fireS -= dt;
         if (ai.fireS <= EPS) {
           if (d <= BOMBER_MAX + 4 && !blinded(sim) && volleyOpen(sim, w)) { w.volleyAt = sim.time; ai.fireS += BOMBER_FIRE_S / fireMul; lob(sim, t, events); }
@@ -1077,7 +1078,8 @@ function stepEnemy(sim: Sim, w: World, t: Target, edt: number, events: SimEvent[
           }
         } else {
           const seen = canSee(sim, t);
-          band(SNIPER_MIN, SNIPER_MAX, seen);
+          if (ai.rush) band(RUSH_MIN * 2, RUSH_MAX * 2, seen);
+          else band(SNIPER_MIN, SNIPER_MAX, seen);
           ai.fireS -= dt;
           if (ai.fireS <= 0 && seen && d <= SNIPER_MAX + 6) {
             ai.act = ACT_TELL; ai.actS = tellOf(w.tune, SNIPER_TELL_S);

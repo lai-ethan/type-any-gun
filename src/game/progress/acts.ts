@@ -197,7 +197,7 @@ export const ACT_SPECS: Readonly<Record<ActNumber, ActSpec>> = {
     // 26 at step 0, 38 by step 4: hard because of who comes, under 64 bodies.
     // 22 at step 0 (act II's last rooms 24), +3.5 a step.
     threat0: 63, threatPerStep: 8, eliteShare: 0.18, affixChance: 0.5, minibosses: ['charger', 'healer', 'sniper'], waves: 8, budget0: 400, boss: 'foundry-mind', maxSwarm: 2,
-    enemyHpMul: 1.75, enemyFireMul: 1.2, enemySpeedMul: 1, burstPips: 2, burstWindowS: 3.2, attackTokens: 3, approachS: 0.8, approachMul: 0.9, volleyGapS: 0.4, bossRestS: 3.0, bossCalmS: 8,
+    enemyHpMul: 1.75, enemyFireMul: 1.2, enemySpeedMul: 1, burstPips: 2, burstWindowS: 3.2, attackTokens: 3, approachS: 0.8, approachMul: 0.9, volleyGapS: 0.4, bossRestS: 3.0, bossCalmS: 12,
   },
 };
 
@@ -300,13 +300,13 @@ export const ACT1_CHALLENGE_SKIP: readonly RosterKind[] = ['shield', 'bomber'];
 export const CHALLENGE_SKIP_ACTS: readonly ActNumber[] = [1, 2];
 export const LATE_CHALLENGE_THREAT: Readonly<Partial<Record<ActNumber, number>>> = { 2: 0.85, 3: 0.9 };
 /** How loosely a room's kinds keep their seeded order across its waves (composeRoom): 0 one kind a wave, larger more mixed. */
-export const WAVE_MIX = 2.5;
+export const WAVE_MIX = 5;
 /** Seconds between waves. */
 export const WAVE_GAP_S = 7;
 /** The Warden's escorts are lighter still (act I's boss is the first one a player meets). */
 export const ACT1_ESCORT_MUL = 0.5;
 /** Acts II and III's boss escorts (× NODE_THREAT.boss): the boss and its own adds are the fight; a plain gun can win it by dodging. */
-export const LATE_ESCORT_MUL: Readonly<Partial<Record<ActNumber, number>>> = { 2: 0.65, 3: 0.6 };
+export const LATE_ESCORT_MUL: Readonly<Partial<Record<ActNumber, number>>> = { 2: 0.65, 3: 0.45 };
 
 /** The threat points for a room. */
 export function roomThreat(o: ComposeOptions): number {
@@ -599,7 +599,7 @@ export const BOSSES: readonly BossSpec[] = [
   {
     // hpMul 0.68: 1500 × 0.68 × 2.7 (room 18) × 2.6 (act III enemy hp) = 7160, ×1.7 the Lamplighter (it was 0.85: 8951,
     // a 35 s fight at perfect aim with a pistol at the act's budget; now ~28 s).
-    id: 'foundry-mind', name: 'The Foundry Mind', title: 'Heart of the Core', act: 3, hpMul: 1.3, speed: 0, radius: 2.2, arena: 'foundry-caldera',
+    id: 'foundry-mind', name: 'The Foundry Mind', title: 'Heart of the Core', act: 3, hpMul: 1.15, speed: 0, radius: 2.2, arena: 'foundry-caldera',
     weakPoint: 'the core, exposed only while an arm is down or during Overload (crit ×1.5; armored otherwise: 50% less damage)',
     notes: 'A stationary core with two arm turrets (separate targets, 25% of boss hp each). Destroying an arm exposes the core '
       + 'for 6 s and removes that arm’s patterns until the next phase rebuilds it. Phase 3 shrinks the safe floor: the outer '
@@ -613,10 +613,10 @@ export const BOSSES: readonly BossSpec[] = [
     ],
     patterns: [
       { id: 'mind-lattice', name: 'Lattice', shape: 'line', tellS: 1.2, tellVisual: 'thin red guide lines cross the floor, then thicken into beams',
-        tellAudio: 'charging whine, pitch rises to the fire', damagePips: 1, cooldownS: 5, params: { lines: 3, rotateDegPerS: 16, durationS: 2.5 },
+        tellAudio: 'charging whine, pitch rises to the fire', damagePips: 1, cooldownS: 5, params: { lines: 3, rotateDegPerS: 16, durationS: 2 },
         counterplay: 'stand in a gap between guide lines and walk with the rotation' },
       { id: 'mind-rivets', name: 'Rivet Burst', shape: 'fan', tellS: 0.7, tellVisual: 'the arm’s muzzle glows and recoils back',
-        tellAudio: 'pneumatic hiss', damagePips: 1, cooldownS: 3, params: { orbs: 7, spreadDeg: 50, speed: 14 }, counterplay: 'break line of sight or strafe' },
+        tellAudio: 'pneumatic hiss', damagePips: 1, cooldownS: 3, params: { orbs: 6, spreadDeg: 50, speed: 14 }, counterplay: 'break line of sight or strafe' },
       { id: 'mind-slam', name: 'Arm Slam', shape: 'slam', tellS: 1.0, tellVisual: 'an arm rises over the player’s position; its shadow marks the impact',
         tellAudio: 'hydraulic groan', damagePips: 1, cooldownS: 6, params: { radius: 3.5, shockRing: 1 }, counterplay: 'dash out of the shadow; jump the ring' },
       { id: 'mind-overload', name: 'Overload', shape: 'ring', tellS: 1.5, tellVisual: 'the core opens and pulses three times, brighter each time',
