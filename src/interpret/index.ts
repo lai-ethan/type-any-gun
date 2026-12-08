@@ -620,10 +620,11 @@ function sayBlanked(o: Outcome, blanked: readonly Blanked[], text: string): Outc
   let name = kept.length === ws.length ? o.recipe.look.name : kept.length === 0 || NAME_GENERIC.test(kept.join(' ')) ? 'Gun' : kept.join(' ');
   // A name of describing words only ("Cool") names no gun: "Cool Gun".
   if (first && (name === 'Gun' || name.split(' ').every((w) => blanked.some((b) => b.word === w.toLowerCase())))) name = `${titled(first)} Gun`;
+  const VES_SINGULAR: Readonly<Record<string, string>> = { knives: 'knife', wolves: 'wolf', leaves: 'leaf', loaves: 'loaf', shelves: 'shelf', elves: 'elf', scarves: 'scarf', hooves: 'hoof', dwarves: 'dwarf' };
   // What it is made of names it ("pistol made of cheese": "Cheese Pistol").
   const made = blanked.find((b) => b.madeOf)?.word;
   if (made && !name.toLowerCase().includes(made.replace(/([^s])s$/, '$1'))) {
-    const named = `${made.split(' ').map((w) => titled(/[^s]s$/.test(w) ? w.slice(0, -1) : w)).join(' ')} ${name}`;
+    const named = `${made.split(' ').map((w) => titled(/ves$/.test(w) && VES_SINGULAR[w] ? VES_SINGULAR[w]! : /[^s]s$/.test(w) ? w.slice(0, -1) : w)).join(' ')} ${name}`;
     if (named.split(' ').length <= 4 && named.length <= 28) name = named;
   }
   if (name !== o.recipe.look.name) {
