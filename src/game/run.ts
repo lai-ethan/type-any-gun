@@ -325,6 +325,21 @@ export const RUSH_LEFT = 2;
 export const SPAWN_TELL_S = 1;
 /** A holdPad room keeps at most this share of the act's live cap alive at once. */
 export const PAD_LIVE_SHARE = 0.7;
+/**
+ * Act III's challenge rooms keep at most this many alive at once (the act's fights 12-14): the goal is the room's
+ * pressure, so the crowd is not (the judge lost three health in 18 s to 29 of them).
+ */
+export const ACT3_CHALLENGE_LIVE = 9;
+/** Act III's challenge rooms take one health in any this many seconds at most (its fights: 1.8 s). */
+export const ACT3_CHALLENGE_BURST_S = 2.5;
+/** Act III's challenge rooms send at most this many all told (splitlings counted). */
+export const ACT3_CHALLENGE_UNITS = 36;
+/** A LAVA TIDE room keeps this many fewer alive at once (the floor shrinks; the crowd shrinks with it). */
+export const LAVA_LIVE_LESS = 3;
+/** A LAVA TIDE room's ranged fire comes this many times further apart (eyes go to the floor as well). */
+export const LAVA_VOLLEY_MUL = 1.6;
+/** Act III's challenge rooms space their ranged fire this many times further apart. */
+export const ACT3_CHALLENGE_VOLLEY_MUL = 1.5;
 /** A holdPad objective's pad: radius in metres. */
 export const PAD_RADIUS = 3;
 /** Chance a plain spawn is made elite in an ELITE SQUAD room (the act's own elites come from the plan). */
@@ -1664,10 +1679,14 @@ export class Run {
     if (this.setup?.boss) { w.tune.burstPips = 1; w.tune.burstWindowS = this.progress.act === 1 ? WARDEN_BURST_WINDOW_S : this.progress.act === 3 ? CORE_BURST_WINDOW_S : BOSS_BURST_WINDOW_S; }
     // A room that has already taken MERCY_AFTER health slows its bite: one health in any MERCY_WINDOW_S from then on.
     else if (this.roomLost >= MERCY_AFTER) { w.tune.burstPips = 1; w.tune.burstWindowS = Math.max(w.tune.burstWindowS, MERCY_WINDOW_S); }
+    // Act III's challenges: one health in any ACT3_CHALLENGE_BURST_S at most (the act's fights 1.8 s).
+    if (this.progress.act === 3 && this.setup?.objective && !this.setup.boss) { w.tune.burstPips = 1; w.tune.burstWindowS = Math.max(w.tune.burstWindowS, ACT3_CHALLENGE_BURST_S); }
     w.tune.attackTokens = act.attackTokens;
     w.tune.approachS = act.approachS;
     w.tune.approachMul = act.approachMul;
     w.tune.volleyGapS = act.volleyGapS;
+    if (this.state.modifiers.includes('lavaTide')) w.tune.volleyGapS *= LAVA_VOLLEY_MUL;
+    if (this.progress.act === 3 && this.setup?.objective) w.tune.volleyGapS *= ACT3_CHALLENGE_VOLLEY_MUL;
     w.tune.enemySpeedMul *= act.enemySpeedMul;
     w.tune.bossRestS = act.bossRestS;
     w.tune.bossCalmS = act.bossCalmS;
@@ -1919,8 +1938,11 @@ export class Run {
   private startFight(): void {
     this.roomLost = 0;
     const setup = this.setup;
+    // A LAVA TIDE room sends chasers for its bombers: a shell's ring pushing the player toward the lava is two floors
+    // to read at once (the judge lost five health in 49 s in one).
+    const lava = this.state.modifiers.includes('lavaTide');
     const rows: WaveEntry[] = (setup?.plan.rows ?? []).map((r) => ({
-      kind: r.kind as SpawnKind, count: r.count, atS: r.atS, ...(r.rank ? { rank: r.rank } : {}), ...(r.affix ? { affix: r.affix } : {}),
+      kind: (lava && r.kind === 'bomber' ? 'chaser' : r.kind) as SpawnKind, count: r.count, atS: r.atS, ...(r.rank ? { rank: r.rank } : {}), ...(r.affix ? { affix: r.affix } : {}),
     }));
     if (setup?.boss) rows.unshift({ kind: 'boss', count: 1, atS: 0 });
     // A twist adds bodies only within the room's own caps (act II's first rooms stay small).
@@ -2247,14 +2269,17 @@ export class Run {
 
   /** Most enemies alive at once in this room (progress/acts.ts liveCapAt; every body counts). */
   liveCap(): number {
-    const cap = liveCapAt(this.progress.act, this.state.step);
+    let cap = liveCapAt(this.progress.act, this.state.step);
+    if (this.progress.act === 3 && this.setup?.objective) cap = Math.min(cap, ACT3_CHALLENGE_LIVE);
+    if (this.state.modifiers.includes('lavaTide')) cap = Math.max(4, cap - LAVA_LIVE_LESS);
     // Holding a pad: the room never crowds it past PAD_LIVE_SHARE of the act's cap (standing on it is the room's pressure).
     return this.state.objective?.kind === 'holdPad' ? Math.max(4, Math.floor(cap * PAD_LIVE_SHARE)) : cap;
   }
 
   /** Most enemies this room sends all told (progress/acts.ts roomUnitsAt). */
   roomUnitCap(): number {
-    return Math.min(MAX_ROOM_UNITS, roomUnitsAt(this.progress.act, this.state.step));
+    const cap = Math.min(MAX_ROOM_UNITS, roomUnitsAt(this.progress.act, this.state.step));
+    return this.progress.act === 3 && this.setup?.objective ? Math.min(cap, ACT3_CHALLENGE_UNITS) : cap;
   }
 
   /** Opens the text box, unless the range has it (setActive asks again later). */

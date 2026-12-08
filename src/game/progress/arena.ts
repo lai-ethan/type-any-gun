@@ -61,7 +61,8 @@ export const ARENA_TUNE = {
   springEveryS: 5,
   springRadiusM: 2.5,
   /** lavaTide: strips along every wall grow to lavaMaxM wide over lavaFullS seconds, in lavaStepM steps. */
-  lavaMaxM: 4.5,
+  // 4 m: every arena's start stays a metre clear of it at its widest (tests/game/lava-challenge-fair.test.ts).
+  lavaMaxM: 4,
   lavaFullS: 50,
   lavaStepM: 0.5,
 } as const;

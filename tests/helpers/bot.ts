@@ -876,7 +876,9 @@ function decide(targets: readonly Target[], me: PlayerState, sim: Run['sim'], so
         [me.pos[0] - h.min[0], -1, 0], [h.max[0] - me.pos[0], 1, 0], [me.pos[2] - h.min[1], 0, -1], [h.max[1] - me.pos[2], 0, 1],
       ];
       exits.sort((a, b) => a[0] - b[0]);
-      const ok = exits.find(([m, ex, ez]) => standable(me.pos[0] + ex * (m + 0.8), me.pos[2] + ez * (m + 0.8), solids)) ?? exits[0]!;
+      // Never out through the arena's wall (a strip along it has its outer edge on the wall).
+      const inArena = (x: number, z: number) => x > ARENA_BOUNDS.min[0] + 0.5 && x < ARENA_BOUNDS.max[0] - 0.5 && z > ARENA_BOUNDS.min[2] + 0.5 && z < ARENA_BOUNDS.max[2] - 0.5;
+      const ok = exits.find(([m, ex, ez]) => inArena(me.pos[0] + ex * (m + 0.8), me.pos[2] + ez * (m + 0.8)) && standable(me.pos[0] + ex * (m + 0.8), me.pos[2] + ez * (m + 0.8), solids)) ?? exits[0]!;
       dx = ok[1];
       dz = ok[2];
       d = 1;

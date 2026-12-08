@@ -122,7 +122,8 @@ describe('arena modifiers', () => {
     r.sim.player.invulnS = 1e9;
     const base = worldOf(r.sim).hazards.length;
     tick(r, Math.ceil(20 / DT));
-    expect(worldOf(r.sim).hazards.length).toBe(base + 4);
+    // Four burning strips (the step still glowing inert beside them, when there is one, is not counted).
+    expect(worldOf(r.sim).hazards.filter((h) => !h.inert).length).toBe(base + 4);
   });
 
   it('WARDED: every enemy arrives with a one-hit ward', async () => {
