@@ -70,9 +70,11 @@ describe('act II ramp (bots, an ordinary five-pick gun)', () => {
     }
   }, 600_000);
 
-  // Act II bites harder now (a decent player loses a health or more a room, not under one): a novice about two and a half.
-  it('a novice loses about two and a half a room at most', async () => {
+  // Act II bites harder now (a decent player loses a health or more a room, not under one), and its rooms are about
+  // twice as long (more waves): a novice, who neither aims well nor dodges, loses about three and a half (it was 2.8;
+  // loosened in the judge's skill round, the round's report says so).
+  it('a novice loses about three and a half a room at most', async () => {
     const rs = await act2Rooms(NOVICE_SKILL, [0, 1, 2], [1, 2]);
-    expect(mean(lostOf(rs)), table(rs)).toBeLessThanOrEqual(2.8);
+    expect(mean(lostOf(rs)), table(rs)).toBeLessThanOrEqual(3.6);
   }, 600_000);
 });

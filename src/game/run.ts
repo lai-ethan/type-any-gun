@@ -304,8 +304,9 @@ export const BOSS_PIP_M = 5;
 export const BANKED_RING_M = 3;
 /** When the room is empty, the next wave entry comes this long after (if it was due later). */
 export const EARLY_GAP_S = 1.5;
-/** A room with no kill for this long: everything left commits and closes in (as the room's last ones do). */
+/** A room past STALL_FROM_S with no kill for STALL_RUSH_S: its snipers, bombers and healers close in. */
 export const STALL_RUSH_S = 25;
+export const STALL_FROM_S = 60;
 /**
  * When this few are left alive (nothing else queued or arriving), the next wave entry comes
  * EARLY_FEW_S after (if it was due later). With nothing left to come, the last RUSH_LEFT rush
@@ -1458,11 +1459,18 @@ export class Run {
       const clock = this.fightClock();
       if (due > clock) this.skipS += due - clock;
     }
-    // The room's last one or two commit: they close in and finish the fight (enemies.ts RUSH_*). So does a room where
-    // nothing has died for STALL_RUSH_S (healers mending snipers that keep their distance would never end).
-    const stalled = this.state.kind !== 'boss' && this.sim.time - Math.max(this.lastKillAt, this.fightStartS) > STALL_RUSH_S;
-    if ((last && this.nextWave >= this.waves.length) || stalled) {
+    // The room's last one or two commit: they close in and finish the fight (enemies.ts RUSH_*).
+    if (last && this.nextWave >= this.waves.length) {
       for (const t of this.sim.targets) if (t.alive && t.ai && t.kind !== 'dummy' && !t.carrier) t.ai.rush = true;
+    }
+    // A long room where nothing has died for STALL_RUSH_S: the ones that keep their distance (snipers, bombers, healers)
+    // come closer, so healers mending snipers out of reach never hold a room for minutes.
+    if (this.state.kind !== 'boss' && this.fightSeconds() > STALL_FROM_S && this.sim.time - Math.max(this.lastKillAt, this.fightStartS) > STALL_RUSH_S) {
+      for (const t of this.sim.targets) {
+        if (!t.alive || !t.ai || t.carrier) continue;
+        const k = kindOf(t);
+        if (k === 'sniper' || k === 'bomber' || k === 'healer') t.ai.rush = true;
+      }
     }
     const clock = this.fightClock();
     while (this.nextWave < this.waves.length && this.waves[this.nextWave]!.atS <= clock + EPS) {

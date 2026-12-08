@@ -190,7 +190,7 @@ export const ACT_SPECS: Readonly<Record<ActNumber, ActSpec>> = {
     // Ranged fire is the act's teacher, so it is spaced (0.8 s between shots across a room) and a little slower.
     // 12 at step 0 (act I's last rooms were 11 for a fast gun), +3 a step: a ramp through the act, not a wall at its door.
     threat0: 33, threatPerStep: 10, eliteShare: 0.1, affixChance: 0.3, minibosses: ['bomber', 'shield', 'sniper'], waves: 7, budget0: 240, boss: 'lamplighter', maxSwarm: 2,
-    enemyHpMul: 1.35, enemyFireMul: 0.8, enemySpeedMul: 1, burstPips: 2, burstWindowS: 5, attackTokens: 2, approachS: 1.5, approachMul: 0.8, volleyGapS: 0.55, bossRestS: 3.2, bossCalmS: 8,
+    enemyHpMul: 1.35, enemyFireMul: 0.8, enemySpeedMul: 1, burstPips: 2, burstWindowS: 5, attackTokens: 2, approachS: 1.5, approachMul: 0.8, volleyGapS: 0.7, bossRestS: 3.2, bossCalmS: 8,
   },
   3: {
     act: 3, name: 'Act III', roster: { chaser: 8, shooter: 6, shield: 14, swarm: 12, sniper: 14, bomber: 12, splitter: 10, healer: 10, charger: 14 },
@@ -440,7 +440,11 @@ export function composeRoom(rng: Rng, o: ComposeOptions): RoomPlan {
     // wave leans on rushers, the next on shooters or a pack, rather than every wave the same mix.
     const ord = [...ROSTER_KINDS];
     for (let i = ord.length - 1; i > 0; i--) { const j = Math.floor(rng.next() * (i + 1)); [ord[i], ord[j]] = [ord[j]!, ord[i]!]; }
-    const key = new Map(rest.map((p) => [p, ord.indexOf(p.kind) + rng.next() * WAVE_MIX]));
+    // Swarm groups are spread through the room (never two packs in one wave).
+    const packs = rest.filter((p) => p.kind === 'swarm');
+    const key = new Map(rest.map((p) => [p, p.kind === 'swarm'
+      ? ((packs.indexOf(p) + 0.5) / packs.length) * (ord.length + WAVE_MIX)
+      : ord.indexOf(p.kind) + rng.next() * WAVE_MIX]));
     rest.sort((a, b) => key.get(a)! - key.get(b)!);
   }
   const waves: Pick[][] = Array.from({ length: nWaves }, () => []);
@@ -616,7 +620,7 @@ export const BOSSES: readonly BossSpec[] = [
         tellAudio: 'charging whine, pitch rises to the fire', damagePips: 1, cooldownS: 5, params: { lines: 3, rotateDegPerS: 16, durationS: 2 },
         counterplay: 'stand in a gap between guide lines and walk with the rotation' },
       { id: 'mind-rivets', name: 'Rivet Burst', shape: 'fan', tellS: 0.7, tellVisual: 'the arm’s muzzle glows and recoils back',
-        tellAudio: 'pneumatic hiss', damagePips: 1, cooldownS: 3, params: { orbs: 6, spreadDeg: 50, speed: 14 }, counterplay: 'break line of sight or strafe' },
+        tellAudio: 'pneumatic hiss', damagePips: 1, cooldownS: 3, params: { orbs: 7, spreadDeg: 50, speed: 14 }, counterplay: 'break line of sight or strafe' },
       { id: 'mind-slam', name: 'Arm Slam', shape: 'slam', tellS: 1.0, tellVisual: 'an arm rises over the player’s position; its shadow marks the impact',
         tellAudio: 'hydraulic groan', damagePips: 1, cooldownS: 6, params: { radius: 3.5, shockRing: 1 }, counterplay: 'dash out of the shadow; jump the ring' },
       { id: 'mind-overload', name: 'Overload', shape: 'ring', tellS: 1.5, tellVisual: 'the core opens and pulses three times, brighter each time',
