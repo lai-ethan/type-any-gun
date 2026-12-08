@@ -9,7 +9,7 @@ import { gunFamily, setPlayerTyped } from '../../../src/game/render/gunfamily';
 
 const TABLE: [string, string][] = [
   ['chair', 'held-furniture'], ['a rocking chair', 'held-furniture'], ['tv remote', 'held-device'], ['microwave', 'held-appliance'],
-  ['a fridge', 'held-appliance'], ['a bicycle', 'held-bike'], ['a submarine', 'held-boat'], ['a tank', 'held-tank'],
+  ['a dishwasher', 'held-appliance'], ['a bicycle', 'held-bike'], ['a submarine', 'held-boat'], ['a tank', 'held-tank'],
 ];
 
 describe('a thing gun with no hand model is drawn by its class', () => {

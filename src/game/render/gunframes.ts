@@ -357,14 +357,27 @@ const umbrella = fitModel({
   ],
   motion: 'face',
 });
+/**
+ * An acoustic guitar held body near, neck forward: two bouts and a waist with a darker rim, a sound hole and its
+ * rosette, a bridge and a pickguard, a fretboard with frets, six strings to a headstock with its tuning pegs.
+ */
+const GUITAR_DARK = '#2a1608', FRET = '#d8d8d8';
 const guitar = fitModel({
   parts: [
-    { s: 'ball', w: 1.0, h: 0.3, d: 0.9, z: 0.45, c: 'p' }, // lower bout
-    { s: 'ball', w: 0.8, h: 0.3, d: 0.6, z: -0.1, c: 'p' }, // upper bout
-    { s: 'cyl', w: 0.22, h: 0.32, d: 0.22, y: 0.1, z: 0.25, rx: 0, c: '#141418' }, // sound hole
-    { s: 'box', w: 0.16, h: 0.1, d: 1.0, y: 0.08, z: -0.75, c: '#5a3a1a' }, // neck
-    { s: 'box', w: 0.24, h: 0.08, d: 0.22, y: 0.08, z: -1.25, c: '#3a2410' }, // head
-    { s: 'box', w: 0.1, h: 0.04, d: 1.6, y: 0.16, z: -0.3, c: '#e8e8e8' }, // strings
+    { s: 'ball', w: 1.04, h: 0.2, d: 0.9, y: -0.05, z: 0.5, c: 's' }, // the rim, under the top
+    { s: 'ball', w: 1.0, h: 0.26, d: 0.86, z: 0.5, c: 'p' }, // lower bout
+    { s: 'ball', w: 0.78, h: 0.26, d: 0.66, z: -0.05, c: 'p' }, // upper bout
+    { s: 'box', w: 0.62, h: 0.24, d: 0.3, z: 0.22, c: 'p' }, // the waist
+    { s: 'cyl', w: 0.26, h: 0.28, d: 0.26, y: 0.02, z: 0.15, c: '#1a0c06' }, // sound hole
+    { s: 'ring', w: 0.34, h: 0.03, d: 0.34, y: 0.14, z: 0.15, c: '#e8d8b0' }, // rosette
+    { s: 'box', w: 0.42, h: 0.05, d: 0.08, y: 0.14, z: 0.62, c: GUITAR_DARK }, // bridge
+    { s: 'ball', w: 0.22, h: 0.02, d: 0.26, x: 0.2, y: 0.13, z: 0.02, c: '#3a2010' }, // pickguard
+    { s: 'box', w: 0.16, h: 0.08, d: 1.05, y: 0.08, z: -0.85, c: '#5a3a1a' }, // neck
+    { s: 'box', w: 0.15, h: 0.02, d: 1.0, y: 0.13, z: -0.85, c: GUITAR_DARK }, // fretboard
+    ...[-0.45, -0.6, -0.75, -0.9, -1.05, -1.2].map((z): ModelPart => ({ s: 'box', w: 0.16, h: 0.025, d: 0.015, y: 0.14, z, c: FRET })), // frets
+    { s: 'box', w: 0.24, h: 0.07, d: 0.3, y: 0.09, z: -1.52, c: '#3a2410' }, // headstock
+    ...[-1.42, -1.52, -1.62].flatMap((z): ModelPart[] => [-0.15, 0.15].map((x) => ({ s: 'ball', w: 0.07, h: 0.07, d: 0.07, x, y: 0.09, z, c: FRET }))), // tuning pegs
+    ...[-0.05, -0.03, -0.01, 0.01, 0.03, 0.05].map((x): ModelPart => ({ s: 'box', w: 0.008, h: 0.008, d: 2.1, x, y: 0.16, z: -0.42, c: '#f0f0f0' })), // strings
   ],
   motion: 'face',
 });
@@ -432,9 +445,59 @@ const bottle = fitModel({
   motion: 'face',
 });
 
+/**
+ * A fridge stood up, its doors to the player: a freezer door over a tall fridge door with a seam between, a chrome
+ * handle on each, magnets and a note on the door, the dark grille at its foot.
+ */
+const CHROME = '#b8c0c8';
+const fridge = fitModel({
+  parts: [
+    { s: 'box', w: 0.9, h: 1.8, d: 0.8, c: 'p' }, // the cabinet
+    { s: 'box', w: 0.86, h: 0.5, d: 0.04, y: 0.6, z: 0.42, c: '#e6e9ec' }, // freezer door
+    { s: 'box', w: 0.86, h: 1.12, d: 0.04, y: -0.26, z: 0.42, c: '#e6e9ec' }, // fridge door
+    { s: 'box', w: 0.92, h: 0.04, d: 0.84, y: 0.33, c: '#8a929c' }, // the seam between the doors
+    { s: 'box', w: 0.06, h: 0.3, d: 0.08, x: 0.34, y: 0.55, z: 0.48, c: CHROME }, // freezer handle
+    { s: 'box', w: 0.06, h: 0.62, d: 0.08, x: 0.34, y: 0.0, z: 0.48, c: CHROME }, // fridge handle
+    { s: 'box', w: 0.22, h: 0.28, d: 0.02, x: -0.16, y: 0.02, z: 0.45, c: '#fff8d0' }, // a note
+    { s: 'box', w: 0.08, h: 0.08, d: 0.04, x: -0.16, y: 0.17, z: 0.46, c: '#ff4040' }, // its magnet
+    { s: 'ball', w: 0.1, h: 0.1, d: 0.05, x: -0.3, y: -0.4, z: 0.46, c: '#40a0ff' }, // magnets
+    { s: 'ball', w: 0.1, h: 0.1, d: 0.05, x: 0.05, y: -0.55, z: 0.46, c: '#ffd21f' },
+    { s: 'box', w: 0.8, h: 0.1, d: 0.05, y: -0.84, z: 0.42, c: '#3a3f47' }, // the grille at its foot
+  ],
+  motion: 'face',
+});
+
+/**
+ * A grand piano, keys to the player: the black case rounded at its tail, the lid propped open on its stick over the
+ * gold plate and strings, the keyboard (white keys and their black keys in twos and threes), the music stand, three legs.
+ */
+const PIANO_WHITE = '#f8f6f0', PIANO_BLACK = '#141418', PIANO_GOLD = '#c9a03a';
+const pianoKeys: ModelPart[] = [{ s: 'box', w: 1.2, h: 0.06, d: 0.3, y: 0.08, z: 0.6, c: PIANO_WHITE }];
+for (let i = 1; i < 10; i++) pianoKeys.push({ s: 'box', w: 0.01, h: 0.065, d: 0.3, x: -0.6 + i * 0.12, y: 0.08, z: 0.6, c: '#8a8a8a' }); // the gaps
+for (const i of [1, 2, 4, 5, 6, 8, 9]) pianoKeys.push({ s: 'box', w: 0.06, h: 0.06, d: 0.17, x: -0.6 + i * 0.12, y: 0.13, z: 0.53, c: PIANO_BLACK });
+const piano = fitModel({
+  parts: [
+    { s: 'box', w: 1.3, h: 0.35, d: 1.1, z: -0.15, c: 'p' }, // the case
+    { s: 'cyl', w: 1.3, h: 0.35, d: 0.9, z: -0.7, c: 'p' }, // its rounded tail
+    { s: 'box', w: 1.2, h: 0.02, d: 1.4, y: 0.17, z: -0.4, c: PIANO_GOLD }, // the gold plate
+    ...[-0.4, -0.2, 0, 0.2, 0.4].map((x): ModelPart => ({ s: 'box', w: 0.01, h: 0.01, d: 1.3, x, y: 0.19, z: -0.4, c: '#e0e0e0' })), // strings
+    { s: 'box', w: 1.25, h: 0.04, d: 1.6, x: 0.2, y: 0.52, z: -0.45, rz: -0.5, c: 'p' }, // the lid, propped open
+    { s: 'cyl', w: 0.04, h: 0.5, d: 0.04, x: -0.45, y: 0.4, z: -0.45, c: PIANO_BLACK }, // the prop stick
+    { s: 'box', w: 1.3, h: 0.14, d: 0.36, y: 0.0, z: 0.58, c: 'p' }, // the keybed
+    ...pianoKeys,
+    { s: 'box', w: 0.7, h: 0.28, d: 0.03, y: 0.32, z: 0.36, rx: -0.25, c: PIANO_BLACK }, // the music stand
+    { s: 'cyl', w: 0.12, h: 0.42, d: 0.12, x: -0.55, y: -0.38, z: 0.5, c: PIANO_BLACK }, // legs
+    { s: 'cyl', w: 0.12, h: 0.42, d: 0.12, x: 0.55, y: -0.38, z: 0.5, c: PIANO_BLACK },
+    { s: 'cyl', w: 0.12, h: 0.42, d: 0.12, y: -0.38, z: -0.9, c: PIANO_BLACK },
+    { s: 'box', w: 0.2, h: 0.04, d: 0.1, y: -0.5, z: 0.62, c: PIANO_GOLD }, // pedals
+  ],
+  motion: 'face',
+});
+
 /** The things a gun can be (interpret/frame.ts OBJECT_NOUNS, containers), each with a hand-made model. */
 export const OBJECT_GUNS: Readonly<Record<string, ShotModel>> = {
   duck, vacuum, mirror, umbrella, guitar, 'hair dryer': hairDryer, teapot, trumpet, toaster, jar, bottle, flask: bottle, vial: bottle,
+  fridge, refrigerator: fridge, freezer: fridge, piano, 'grand piano': piano,
 };
 
 /** The model a gun that is `noun` is drawn as: a hand-made one, else a shot model or a typed tool's model of that name. */
