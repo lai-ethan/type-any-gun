@@ -450,6 +450,13 @@ function laterSaid(became: string, r?: Recipe | null, words = ''): string {
   return [`${head} · ${capped[2]} LATER`, ...also].join(' · ');
 }
 
+/** A plain base row of a gun that IS a thing ("guitar"), or a companion's caller, says the thing: "BASE · GUITAR". */
+function baseSaid(said: string, base: boolean, r?: Recipe | null): string {
+  if (!base || !r || !/^BASE · PLAIN GUN\b/.test(said)) return said;
+  const thing = r.look.object ?? r.look.companion;
+  return thing ? said.replace('PLAIN GUN', thing.toUpperCase()) : said;
+}
+
 /** How long a status lasts, said after its name ("BURN 3 S"), for the effects whose time is what they are. */
 const TIMED = new Set(['burn', 'freeze', 'poison', 'slowEnemies', 'stunDance', 'fear', 'charm', 'blind', 'glue', 'shrink', 'polymorph', 'zone', 'gasCloud', 'puddle', 'critter']);
 /** Finishes a metal is drawn in: "GOLD · GOLD FINISH". */
@@ -471,11 +478,15 @@ export function didSaid(became: string, r?: Recipe | null, words = ''): string {
   for (let i = 0; i < raw.length; i++) {
     let f = raw[i]!;
     if (f === 'BASE GUN' && raw.length > 1) {
-      // "BASE GUN · HAMMER" is the base hammer; "BASE GUN · TOASTER SHOT" says what it fires next.
+      // "BASE GUN · HAMMER" is the base hammer ("BASE · HAMMER"); "BASE GUN · THE THING" the thing as typed
+      // ("BASE · TOASTER"); "BASE GUN · TOASTER SHOT" says what it fires next.
       const next = raw[i + 1]!;
-      if (!/ SHOT$|^(?:SINGLE SHOTS|STREAM|SPREAD|BEAM|THROWN|MELEE)$/.test(next) && !/→/.test(next)) { push(`BASE ${next}`); i++; }
+      if (next === 'THE THING') { push(`BASE · ${W.replace(/\s*\(BASE\)$/, '') || 'THE THING'}`); i++; continue; }
+      if (!/ SHOT$|^(?:SINGLE SHOTS|STREAM|SPREAD|BEAM|THROWN|MELEE)$/.test(next) && !/→/.test(next)) { push(`BASE · ${next}`); i++; }
       continue;
     }
+    // A plain gun with nothing of its own: said so.
+    if (f === 'BASE GUN') { push('BASE · PLAIN GUN'); continue; }
     if (/^READ AS\b/.test(f) || f === 'THE GUN ITSELF') continue;
     if (/^SAYS WHAT IT FIRES$/.test(f)) continue;
     const stat = /^(.*?)\s+(\S+(?:\s?[A-Z%/]+)?)\s+→\s+(.+)$/.exec(f);
@@ -632,14 +643,15 @@ export function budgetPanel(result: { readback?: readonly ReadSpan[]; budget?: B
     const sp = spans.find((x) => x.text === it.words && (x.status === 'guess' || x.status === 'applied'));
     const guess = sp?.status === 'guess' || it.guess === true;
     // The base row says what its own words built too ("BASE HAMMER · PUSH"), when they have a row of their own.
-    const became = sp && (!it.base || /^BASE GUN · /.test(sp.became)) ? sp.became : it.became;
+    // (A row that is the base's too says only this item's own part: "bouncy balls" BOUNCING, the base row LAUNCHER.)
+    const became = sp && (it.base ? /^BASE GUN · /.test(sp.became) : !/^BASE GUN\b/.test(sp.became)) ? sp.became : it.became;
     const c = costOf(it);
     return {
       words: it.base ? (/\(base\)$/.test(it.words) ? it.words : `${it.words} (base)`) : guess ? `${it.words} → ${became.replace(/ \(guess\)$/i, '')} (guess)` : capped.has(it.words) ? `${it.words} (capped)` : it.words,
       cost: signed(c), share: b.total > 0 ? Math.min(1, Math.abs(c) / b.total) : 0,
       kind: it.base ? 'damage' as BudgetKind : it.kind, became, base: it.base === true, ...(guess ? { guess: true } : {}),
       // A base row whose words also have their own count row says only what the base is ("7 barrels": BASE PISTOL).
-      said: it.base && /LATER\b/.test(became) && items.some((o) => !o.base && /LATER\b/.test(o.became)) ? `BASE ${(after?.look.frame ?? 'gun').toUpperCase()}` : laterSaid(became, after, it.base ? '' : it.words),
+      said: baseSaid(it.base && /LATER\b/.test(became) && items.some((o) => !o.base && /LATER\b/.test(o.became)) ? `BASE · ${(after?.look.frame ?? 'plain gun').toUpperCase()}` : laterSaid(became, after, it.base ? (/THE THING/.test(became) ? it.words : '') : it.words), it.base === true, after),
     };
   });
   return {

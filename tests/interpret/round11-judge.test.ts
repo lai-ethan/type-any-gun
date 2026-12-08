@@ -125,7 +125,7 @@ describe('3. a thing brings only an obvious effect, named on its row', () => {
   });
 
   it('a hammer\'s knock-back is said on its base row', async () => {
-    expect((await start('a hammer')).shown.join(' ; ')).toMatch(/BASE HAMMER · PUSH/);
+    expect((await start('a hammer')).shown.join(' ; ')).toMatch(/BASE · HAMMER · PUSH/);
   });
 
   it('a toaster burns, and its row says so with the time', async () => {

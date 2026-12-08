@@ -50,3 +50,33 @@ export function canonAmmo(text: string): { text: string; fixes: CountFix[] } {
   }
   return { text, fixes: [] };
 }
+
+/** Model names typed with a number ("AK-47", "M16", "AR-15"): the kind of gun they are, one word to the reader. */
+const MODELS: readonly [RegExp, string][] = [
+  [/\b(?:ak[\s-]?47|ak[\s-]?74|akm|kalashnikov|m[\s-]?16(?:a\d)?|m4a1|ar[\s-]?15|scar[\s-]?[hl]|famas|g36|fn[\s-]?fal)\b/gi, 'assault rifle'],
+  [/\b(?:mp[\s-]?5|mp[\s-]?7|p[\s-]?90|mac[\s-]?10|ump[\s-]?45)\b/gi, 'smg'],
+  [/\b(?:m[\s-]?1911|glock[\s-]?\d+|beretta[\s-]?m?9|usp)\b/gi, 'pistol'],
+  [/\b(?:awp|m[\s-]?24|barrett[\s-]?m?82|l96|svd)\b/gi, 'sniper rifle'],
+  [/\b(?:m[\s-]?60|m[\s-]?249|pkm|rpk)\b/gi, 'machine gun'],
+  [/\b(?:rpg[\s-]?7|at[\s-]?4|m[\s-]?72)\b/gi, 'rocket launcher'],
+];
+
+/** `text` with a gun's model name said as the kind of gun it is ("AK-47" → "assault rifle"), one row on the typed words. */
+export function canonModels(text: string): { text: string; fixes: CountFix[] } {
+  const found: { start: number; end: number; to: string }[] = [];
+  for (const [re, to] of MODELS) for (const m of text.matchAll(re)) {
+    if (found.some((f) => m.index! < f.end && f.start < m.index! + m[0].length)) continue;
+    found.push({ start: m.index!, end: m.index! + m[0].length, to });
+  }
+  if (found.length === 0) return { text, fixes: [] };
+  found.sort((a, b) => a.start - b.start);
+  let out = '';
+  let at = 0;
+  const fixes: CountFix[] = [];
+  for (const f of found) {
+    out += text.slice(at, f.start) + f.to;
+    at = f.end;
+    fixes.push({ start: f.start, end: f.end, from: text.slice(f.start, f.end).toLowerCase(), to: f.to, note: f.to });
+  }
+  return { text: out + text.slice(at), fixes };
+}

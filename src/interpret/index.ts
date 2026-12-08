@@ -15,7 +15,7 @@ import type { StatKey } from './stats';
 import type { GunModel } from './model';
 import { canonCounts, composeFixes, type CountFix } from './numbers';
 import { blankLooks, canonSpeed, type Blanked } from './adjectives';
-import { canonAmmo } from './ammo';
+import { canonAmmo, canonModels } from './ammo';
 import { mergeTags, parseTags, withDescriptions, type TagRead } from './tags';
 import { typedName } from './typedname';
 import { chatterRows, isChatter } from './chatter';
@@ -326,9 +326,22 @@ export function asTyped(o: Outcome, typed: string, fixes: readonly (SpellFix | C
   // Rows a rewrite folded onto the same typed words: the one that says something stays.
   const readback1 = readback0?.filter((x, i) => !readback0.some((y, j) => j !== i && y.start === x.start && y.end === x.end
     && (x.status === 'filler' || /^PART OF\b/.test(x.became)) && !(y.status === 'filler' || /^PART OF\b/.test(y.became))));
-  // A word typed as two ("icebullets", "shotgunpistol") is one row that says what both halves did, the base first.
-  const readback = readback1?.flatMap((x) => {
-    const same = readback1.filter((y) => y.start === x.start && y.end === x.end);
+  // A word typed as two ("icebullets", "shotgunpistol"), or one read as two ("balls": "ball launcher"), is one row
+  // that says what both did, the base first.
+  const sorted = readback1 ? [...readback1].sort((a, b) => a.start - b.start || b.end - a.end) : undefined;
+  const merged: ReadSpan[] = [];
+  for (const x of sorted ?? []) {
+    const prev = merged.at(-1);
+    if (prev && x.start < prev.end && !(x.start === prev.start && x.end === prev.end) && prev.status !== 'filler' && x.status !== 'filler') {
+      const start = Math.min(prev.start, x.start), end = Math.max(prev.end, x.end);
+      merged[merged.length - 1] = { ...prev, start, end, text: typed.slice(start, end), status: prev.status === 'applied' || x.status === 'applied' ? 'applied' : prev.status,
+        became: [...new Set([x, prev].sort((a, b) => Number(/^BASE GUN\b/.test(b.became)) - Number(/^BASE GUN\b/.test(a.became)))
+          .flatMap((y) => y.became.split(' · ')).filter((p) => p !== '' && !/^(?:ALREADY SAID|PART OF\b)/.test(p)))].join(' · ') };
+    } else merged.push(x);
+  }
+  const readback2 = sorted ? merged : undefined;
+  const readback = readback2?.flatMap((x) => {
+    const same = readback2.filter((y) => y.start === x.start && y.end === x.end);
     if (same.length < 2) return [x];
     if (same[0] !== x) return [];
     const said = same.filter((y) => y.status === 'applied' || y.status === 'guess');
@@ -339,8 +352,15 @@ export function asTyped(o: Outcome, typed: string, fixes: readonly (SpellFix | C
   });
   const swapWords = (s: string): string => fixes.reduce((a, f) => a.replace(new RegExp(`\\b${f.to.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i'), f.from), s);
   // A budget row of part of a rewritten count ("13" of "13-barrel") is the row of all of it ("thirteen barrel").
-  const whole = (s: string): string => fixes.find((f) => (('note' in f && f.note) || (f.to.includes(' ') && !f.from.includes(' ')))
+  const wholeWord = (s: string): string => fixes.find((f) => (('note' in f && f.note) || (f.to.includes(' ') && !f.from.includes(' ')))
     && f.to.toLowerCase().split(/[\s-]+/).includes(s.toLowerCase()))?.from ?? swapWords(s);
+  // Each word of a priced phrase as typed ("bouncy ball" of "bouncy balls" read as "bouncy ball launcher").
+  const whole = (s: string): string => {
+    const one = wholeWord(s);
+    if (one !== s || !/\s/.test(s)) return one;
+    const ws = s.split(/\s+/).map((w) => wholeWord(w));
+    return ws.filter((w, i) => w !== ws[i - 1]).join(' ');
+  };
   const items0 = o.budget ? o.budget.items.map((it) => ({ ...it, words: whole(it.words) })) : [];
   // Two rows of the same words are one.
   const items: typeof items0 = [];
@@ -723,7 +743,10 @@ export async function interpret(text: string, previous: Recipe | undefined, deps
     // exactly what its right spelling builds. The rows keep the words as typed.
     // Counts said any way ("quintuple barrel", "thirteen", "two-barrel") are read as the one form the reader
     // reads exactly (numbers.ts), and a word typed again ("tiny tiny tiny") once, more strongly.
-    const counted0 = canonCounts(typed);
+    // A gun's model name ("AK-47", "MP5") is the kind of gun it is, before its number is read as a count (ammo.ts).
+    const models = canonModels(typed);
+    const counted1 = canonCounts(models.text);
+    const counted0 = { text: counted1.text, fixes: composeFixes(models.fixes, counted1.fixes) as CountFix[] };
     // A speed word on the gun is its fire rate ("speedy pistol"), said the reader's way (adjectives.ts).
     const sped = isObj(previous) ? { text: counted0.text, fixes: [] } : canonSpeed(counted0.text);
     const counted = { text: sped.text, fixes: composeFixes(counted0.fixes, sped.fixes) as CountFix[] };

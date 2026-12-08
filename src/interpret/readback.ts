@@ -525,7 +525,7 @@ export async function readBack(text: string, previous: Recipe | undefined, full:
       // A maker's name is said with the kind of gun it is named as ("UZI · SMG"): the house names it generically.
       const titled = words2.split(/\s+/).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
       const kind = genericName(titled) !== titled ? ` · ${genericName(titled).toUpperCase()}` : '';
-      base = { words: typed2, became: `BASE ${words2.toUpperCase()}${kind}` };
+      base = { words: typed2, became: `BASE GUN · ${words2.toUpperCase()}${kind}` };
       out.push({ text: typed2, start: s.start, end: joined ? nextSpan!.end : s.end, status: 'applied', became: `BASE GUN · ${words2.toUpperCase()}${kind}`, kind: 'damage' });
       if (joined) joinedSpans.add(nextSpan!);
       continue;

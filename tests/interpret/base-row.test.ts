@@ -12,7 +12,7 @@ describe('the base row', () => {
       expect(base.words, t).not.toMatch(/\(base\)/);
     });
 
-  it.each([['glock but gold', 'Gold Pistol'], ['uzi', 'SMG'], ['ak47', 'Rifle'], ['colt revolver', 'Revolver']])(
+  it.each([['glock but gold', 'Gold Pistol'], ['uzi', 'SMG'], ['ak47', 'Assault Rifle'], ['colt revolver', 'Revolver']])(
     'a maker name is fine to type, the gun is named generically: %s', async (t, name) => {
       const r = await interpret(t, undefined, {});
       expect(r.recipe.look.name).toBe(name);
