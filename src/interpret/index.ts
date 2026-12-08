@@ -324,11 +324,23 @@ export function asTyped(o: Outcome, typed: string, fixes: readonly (SpellFix | C
     return { ...x, start, end, text, ...(text !== x.text ? { read: x.text } : {}) };
   });
   // Rows a rewrite folded onto the same typed words: the one that says something stays.
-  const readback = readback0?.filter((x, i) => !readback0.some((y, j) => j !== i && y.start === x.start && y.end === x.end
+  const readback1 = readback0?.filter((x, i) => !readback0.some((y, j) => j !== i && y.start === x.start && y.end === x.end
     && (x.status === 'filler' || /^PART OF\b/.test(x.became)) && !(y.status === 'filler' || /^PART OF\b/.test(y.became))));
+  // A word typed as two ("icebullets", "shotgunpistol") is one row that says what both halves did, the base first.
+  const readback = readback1?.flatMap((x) => {
+    const same = readback1.filter((y) => y.start === x.start && y.end === x.end);
+    if (same.length < 2) return [x];
+    if (same[0] !== x) return [];
+    const said = same.filter((y) => y.status === 'applied' || y.status === 'guess');
+    if (said.length === 0) return [x];
+    const parts = [...new Set([...said].sort((a, b) => Number(/^BASE GUN\b/.test(b.became)) - Number(/^BASE GUN\b/.test(a.became)))
+      .flatMap((y) => y.became.split(' · ')).filter((p) => p !== '' && !/^(?:ALREADY SAID|PART OF\b)/.test(p)))];
+    return [{ ...said[0]!, became: parts.join(' · ') }];
+  });
   const swapWords = (s: string): string => fixes.reduce((a, f) => a.replace(new RegExp(`\\b${f.to.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i'), f.from), s);
   // A budget row of part of a rewritten count ("13" of "13-barrel") is the row of all of it ("thirteen barrel").
-  const whole = (s: string): string => fixes.find((f) => 'note' in f && f.note && f.to.toLowerCase().split(/[\s-]+/).includes(s.toLowerCase()))?.from ?? swapWords(s);
+  const whole = (s: string): string => fixes.find((f) => (('note' in f && f.note) || (f.to.includes(' ') && !f.from.includes(' ')))
+    && f.to.toLowerCase().split(/[\s-]+/).includes(s.toLowerCase()))?.from ?? swapWords(s);
   const items0 = o.budget ? o.budget.items.map((it) => ({ ...it, words: whole(it.words) })) : [];
   // Two rows of the same words are one.
   const items: typeof items0 = [];

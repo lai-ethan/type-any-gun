@@ -464,12 +464,15 @@ let realWord: (w: string) => boolean = () => false;
 let realNoun: (w: string) => boolean = () => false;
 /** A word the knowledge base knows as a noun at all (also when it is a verb or an adjective too). */
 let anyNoun: (w: string) => boolean = () => false;
+/** A word the knowledge base knows as itself (not by a stem or a compound of others). */
+let exactWord: (w: string) => boolean = () => false;
 let realWords: Promise<void> | undefined;
 async function loadRealWords(): Promise<void> {
   realWords ??= Promise.all([import('./concepts/knowledge'), loadWords()]).then(([k]) => {
     realWord = (w) => (['n', 'a', 'v', 'w'] as const).some((p) => k.lookup(w, p) !== undefined);
     realNoun = (w) => k.lookup(w, 'n') !== undefined && k.lookup(w, 'a') === undefined && k.lookup(w, 'v') === undefined;
     anyNoun = (w) => k.lookup(w, 'n') !== undefined;
+    exactWord = (w) => (['n', 'a', 'v', 'w'] as const).some((p) => k.lookup(w, p)?.stem === w);
   }).catch(() => {});
   await realWords;
 }
@@ -799,6 +802,26 @@ export async function correctSpelling(text: string): Promise<{ text: string; fix
     const m = words[k]!;
     const typed = m[0];
     const w = typed.toLowerCase();
+    // A weapon word split in two ("shot gun", "mini gun", "snipe r", "flaim thrower", "grenade launch er"): joined.
+    const nx = words[k + 1];
+    if (nx && /^[\s-]{1,2}$/.test(text.slice(m.index! + typed.length, nx.index!))) {
+      const joined = joinTypo(w, nx[0].toLowerCase());
+      if (joined !== undefined) {
+        out += text.slice(at, m.index!) + joined;
+        at = nx.index! + nx[0].length;
+        fixes.push({ start: m.index!, end: at, from: text.slice(m.index!, at).toLowerCase(), to: joined });
+        k++;
+        continue;
+      }
+    }
+    // Two words typed as one ("rocketlauncher", "icebullets", "shotgunpistol"): split where both halves are words.
+    const split = splitTypo(w);
+    if (split !== undefined) {
+      out += text.slice(at, m.index!) + split;
+      at = m.index! + typed.length;
+      fixes.push({ start: m.index!, end: at, from: w, to: split });
+      continue;
+    }
     // A contraction ("doesn't", "won't", "it's") is spelt as typed: neither half is a word of its own.
     if (/^['’]\p{L}/u.test(text.slice(m.index! + typed.length, m.index! + typed.length + 2)) || /\p{L}['’]$/u.test(text.slice(Math.max(0, m.index! - 2), m.index!))) continue;
     let to = shortTypo(w, (x) => knownWord(x) || realWord(x));
@@ -837,6 +860,48 @@ export async function correctSpelling(text: string): Promise<{ text: string; fix
     fixes.push({ start: m.index!, end: m.index! + typed.length, from: w, to });
   }
   return fixes.length === 0 ? { text, fixes } : { text: out + text.slice(at), fixes };
+}
+
+/** Weapon words a split typo may stand for ("shot gun" → shotgun). */
+const JOIN_TARGETS: readonly string[] = [...new Set([...ARCHETYPES.flatMap((e) => e.phrases).filter((p) => !p.includes(' ') && !p.endsWith('*') && p.length >= 5),
+  'shotgun', 'shotguns', 'minigun', 'miniguns', 'handgun', 'railgun', 'chaingun', 'flamethrower', 'launcher', 'launchers', 'sniper', 'snipers',
+  'crossbow', 'revolver', 'bazooka', 'blowgun', 'nailgun', 'slingshot', 'longbow', 'machinegun', 'grenade', 'grenades', 'missile', 'missiles',
+  'rocket', 'rockets', 'fireball', 'fireballs', 'snowball', 'snowballs', 'lightning', 'explosive', 'exploding', 'freezing', 'poisonous'])];
+/** Two-word phrases the reader reads as they are ("machine gun", "flame thrower", "rail gun"): never joined. */
+const PHRASE_PAIRS: ReadonlySet<string> = new Set([...ARCHETYPES, ...LEXICON].flatMap((e) => e.phrases).filter((p) => p.split(' ').length === 2));
+
+/** The weapon word two neighbouring words stand for, typed apart ("shot gun", "snipe r", "flaim thrower"), or undefined. */
+export function joinTypo(a: string, b: string): string | undefined {
+  if (!/^[a-z]+$/.test(a) || !/^[a-z]+$/.test(b) || PHRASE_PAIRS.has(`${a} ${b}`)) return undefined;
+  const j = a + b;
+  if (j.length < 5) return undefined;
+  if (JOIN_TARGETS.includes(j)) return j;
+  // A slip as well: only when one half is no word at all ("flaim", "cher", "r").
+  // A slip as well ("flaim thrower", "lawn cher"): one letter off a long weapon word, or two off a longer one when a
+  // half is no word at all; never when the second word is a weapon word of its own ("ice launcher").
+  const real = (x: string) => knownWord(x) || realWord(x);
+  if (j.length < 7 || JOIN_TARGETS.includes(b) || isWeaponWord(b) && !/^(?:thrower|gun)$/.test(b)) return undefined;
+  const loose = !(real(a) && real(b));
+  const near = JOIN_TARGETS.filter((c) => c[0] === j[0] && editDistance(j, c, 2) <= (c.length >= 9 && loose ? 2 : 1) && (loose || c.length >= 8));
+  const best = Math.min(...near.map((c) => editDistance(j, c, 2)));
+  const closest = near.filter((c) => editDistance(j, c, 2) === best);
+  return closest.length === 1 ? closest[0] : undefined;
+}
+
+/** Two words typed as one ("rocketlauncher" → "rocket launcher"), or undefined. */
+function splitTypo(w: string): string | undefined {
+  // A word read by a prefix ("explo*") is still split when both halves are words ("explodingarrows").
+  if (w.length < 7 || KNOWN_WORDS.has(w) || KNOWN_WORDS.has(w.replace(/e?s$/, '')) || JOIN_TARGETS.includes(w) || exactWord(w) || (w.length <= 9 && inWordList(w))) return undefined;
+  // A slip of one weapon word ("shotgnu") is that word, not two.
+  if (JOIN_TARGETS.some((c) => editDistance(w, c, 2) <= (c.length >= 8 ? 2 : 1))) return undefined;
+  const ok = (x: string) => x.length >= 3 && (knownWord(x) || realWord(x));
+  // One half is a weapon or what a weapon fires ("rocket|launcher", "ice|bullets", "exploding|arrows").
+  const gunny = (x: string) => JOIN_TARGETS.includes(x) || isWeaponWord(x) || /^(?:bullets?|rounds?|shots?|arrows?|bolts?|darts?|shells?|gun|guns|ammo)$/.test(x);
+  for (let i = w.length - 3; i >= 3; i--) {
+    const l = w.slice(0, i), r = w.slice(i);
+    if (ok(l) && ok(r) && (gunny(l) || gunny(r))) return `${l} ${r}`;
+  }
+  return undefined;
 }
 
 /** Weapon nouns and effect words a player misspells most, each form as the reader reads it. */
