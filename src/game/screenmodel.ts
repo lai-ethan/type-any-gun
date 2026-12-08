@@ -527,12 +527,18 @@ export interface RunEndView {
   /** "Level 6: Chip slot" after the run, or null at the top. */
   nextUnlock: string | null;
   /** The build recap: the gun's name, the typed words, every pick taken, and one line of numbers. */
-  recap?: { gun: string; typed: string; picks: string[]; line: string };
+  recap?: RunRecap;
   /** The records this run beat ("BEST SCORE · FASTEST WIN"), or none. */
   beat?: string[];
 }
 
-export function runEndView(report: RunReport, summary: RunSummary, gun?: string): RunEndView {
+/** The end screen's build recap (recapOf). `feel` is how the gun played (feelline.ts); `groups` its cards (cardGroups). */
+export interface RunRecap { gun: string; typed: string; picks: string[]; line: string; feel?: string; groups?: { head: string; titles: string[] }[] }
+
+/** What the end card says about the gun beyond its name: how it plays now and the tag each card wore. */
+export interface RecapExtras { feel?: string; tagOf?: (title: string) => string | undefined }
+
+export function runEndView(report: RunReport, summary: RunSummary, gun?: string, extras: RecapExtras = {}): RunEndView {
   const pr = profileOf(report.save);
   const tier = report.newTier !== null ? TIERS[report.newTier] : undefined;
   return {
@@ -548,17 +554,39 @@ export function runEndView(report: RunReport, summary: RunSummary, gun?: string)
     record: typeof report.record === 'string' && !/·\s*0$/.test(report.record) ? report.record : null,
     reveal: Array.isArray(report.reveal) ? report.reveal : [],
     nextUnlock: (() => { const n = nextUnlock(report.levelAfter); return n ? `Level ${n.level} · ${n.name}` : null; })(),
-    ...(gun ? { recap: recapOf(gun, summary) } : {}),
+    ...(gun ? { recap: recapOf(gun, summary, extras) } : {}),
     beat: Array.isArray(report.beat) ? report.beat : [],
   };
 }
 
+/**
+ * The cards held, grouped for the pause screen and the end card: those of the gun's own (a tag that starts with YOUR,
+ * "YOUR FRIDGE") under that tag first, then the rest under CARDS. One group with no head when none is the gun's own.
+ * `tagOf` gives the tag a card wore when taken ('' when unknown).
+ */
+export function cardGroups(titles: readonly string[], tagOf: (title: string) => string | undefined): { head: string; titles: string[] }[] {
+  const own = new Map<string, string[]>();
+  const rest: string[] = [];
+  for (const t of titles) {
+    const tag = (tagOf(t) ?? '').trim().toUpperCase();
+    if (/^YOUR\b/.test(tag)) own.set(tag, [...(own.get(tag) ?? []), t]);
+    else rest.push(t);
+  }
+  if (own.size === 0) return titles.length ? [{ head: '', titles: [...titles] }] : [];
+  const out = [...own].map(([head, ts]) => ({ head, titles: ts }));
+  if (rest.length) out.push({ head: 'CARDS', titles: rest });
+  return out;
+}
+
 /** The end screen's build recap: the gun, its typed words, the picks, kills, time and score (HEAT when above 0). */
-export function recapOf(gun: string, s: RunSummary): { gun: string; typed: string; picks: string[]; line: string } {
+export function recapOf(gun: string, s: RunSummary, extras: RecapExtras = {}): RunRecap {
   const [typed = '', ...picks] = s.prompts;
   const heat = s.tier > 0 ? ` · HEAT ${s.tier}` : '';
+  const groups = extras.tagOf ? cardGroups(picks, extras.tagOf).map((g) => ({ head: g.head, titles: g.titles.map((p) => p.toUpperCase()) })) : undefined;
   return {
     gun: gun.toUpperCase(), typed: `“${typed}”`, picks: picks.map((p) => p.toUpperCase()),
+    ...(extras.feel ? { feel: extras.feel } : {}),
+    ...(groups && groups.some((g) => g.head !== '') ? { groups } : {}),
     line: `${s.kills} KILLS · ${clockText(s.fightS)} · ${s.score} PTS${s.scrapScore ? ` (SCRAP +${s.scrapScore})` : ''}${heat}${s.daily ? ' · DAILY' : ''}`,
   };
 }

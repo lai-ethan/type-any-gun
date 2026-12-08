@@ -33,7 +33,7 @@
 import * as THREE from 'three';
 import type { SimEvent, Target } from '../../sim/types';
 import {
-  CHARGE_TELL_S, CONTACT_WINDUP_S, ENEMY_BODY, ENEMY_STATS, HEAD_ZONES, KNOCKBACK_S, LUNGE_TELL_S, MAX_ENEMIES, SNIPER_TELL_S, headZone, kindOf,
+  BOSS_GAP_EXTRA, CONTACT_SLACK, MIN_GAP, PLAYER_RADIUS, CHARGE_TELL_S, CONTACT_WINDUP_S, ENEMY_BODY, ENEMY_STATS, HEAD_ZONES, KNOCKBACK_S, LUNGE_TELL_S, MAX_ENEMIES, SNIPER_TELL_S, headZone, kindOf,
   type EnemyKind, type SpawnKind,
 } from '../../sim/enemies';
 import type { Vec3 } from '../../sim/types';
@@ -158,6 +158,31 @@ export function windup(tg: Target): number {
   if (kind === 'shooter') return Math.max(contact, ai.fireS > 0 ? clamp01(1 - ai.fireS / 0.8) : 0);
   if (kind === 'boss') return Math.max(contact, ai.fireS > 0 ? clamp01(1 - ai.fireS / 1.2) : 0);
   return contact;
+}
+
+/** How far from a boss's centre its touch lands (sim enemies.ts touchesPlayer on open ground), m. */
+export function bossContactReach(radius: number): number {
+  return PLAYER_RADIUS + radius + MIN_GAP + BOSS_GAP_EXTRA + CONTACT_SLACK;
+}
+/** The boss contact ring's floor colours: winding up, and about to land. */
+export const CONTACT_RING_WARN = 0xffa020;
+export const CONTACT_RING_HOT = 0xff2a2a;
+/** The ring shows once the player is within this far of its edge (m). */
+export const CONTACT_RING_NEAR_M = 4;
+/**
+ * The boss contact ring's look for a player `d` m from the boss's centre, its touch reaching `reach`, `wind` 0..1 into
+ * its contact wind-up, on `cooldown` (cannot strike again yet): hidden when the player is far; faint at the edge; brighter
+ * inside it, and pulsing hotter as the wind-up nears its hit.
+ */
+export function contactRingLook(d: number, reach: number, wind: number, cooldown: boolean, time: number): { opacity: number; color: number } {
+  if (d > reach + CONTACT_RING_NEAR_M) return { opacity: 0, color: CONTACT_RING_WARN };
+  const near = 1 - clamp01((d - reach) / CONTACT_RING_NEAR_M);
+  if (cooldown) return { opacity: 0.15 * near, color: CONTACT_RING_WARN };
+  const u = clamp01(wind);
+  const inside = d <= reach;
+  const pulse = u > 0 ? 0.75 + 0.25 * Math.sin(time * (14 + 20 * u)) : 1;
+  const opacity = inside ? (0.45 + 0.5 * u) * pulse : 0.2 + 0.2 * near;
+  return { opacity: Math.min(0.95, opacity), color: u >= 0.6 ? CONTACT_RING_HOT : CONTACT_RING_WARN };
 }
 
 /** Overshooting ease for the spawn pop: 0 → 1 with a bump above 1 near the end. */
@@ -776,6 +801,13 @@ export class RobotLayer {
   private readonly weakGlow = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 1),
     new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffe040).multiplyScalar(1.6), transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending }));
   private readonly weakAt: [number, number, number] = [0, 0, 0];
+  /**
+   * The boss's touch, drawn on the floor (sim enemies.ts touchesPlayer: its contact reaches bossContactReach from its
+   * centre): a ring at its feet while the player is near, amber and brighter as its contact winds up (CONTACT_WINDUP_S),
+   * red with the hit about to land; dim while it cannot strike again (its cooldown). Presentation only.
+   */
+  private readonly contactRing = new THREE.Mesh(new THREE.RingGeometry(0.93, 1, 72).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({ color: 0xffa020, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }));
   private readonly beams: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; t: number }[] = [];
   private nextBeam = 0;
   private readonly m = new THREE.Matrix4();
@@ -855,6 +887,10 @@ export class RobotLayer {
     this.weakGlow.visible = false;
     this.weakGlow.userData.noGlare = true;
     scene.add(this.weakGlow);
+    this.contactRing.visible = false;
+    this.contactRing.userData.noGlare = true;
+    this.contactRing.renderOrder = 2;
+    scene.add(this.contactRing);
     const beamGeo = new THREE.CylinderGeometry(1, 1, 1, 8, 1, true).translate(0, 0.5, 0);
     for (let i = 0; i < BEAMS; i++) {
       const mat = new THREE.MeshBasicMaterial({ color: BEAM_MAT_COLOR, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
@@ -1330,6 +1366,7 @@ export class RobotLayer {
       this.weakGlow.visible = true;
       break;
     }
+    this.showContactRing(targets, cam);
     let shadows = 0;
     for (const rig of this.rigs.values()) {
       if (rig.dying >= 0) this.animateDeath(rig, dt);
@@ -1830,6 +1867,26 @@ export class RobotLayer {
     this.c.setRGB(0.16, 0.14, 0.14);
     this.fx.smoke.spawn(this.v.x, this.v.y, this.v.z, 0, 1.2, 0, this.c, 1.1, 0.5, -0.3, 0.8, 2);
     pl.obj.visible = false;
+  }
+
+  /** The boss's contact zone on the floor (contactRing), from the sim's own reach, wind-up and cooldown. */
+  private showContactRing(targets: readonly Target[], cam: THREE.Vector3): void {
+    const ring = this.contactRing;
+    ring.visible = false;
+    for (const tg of targets) {
+      if (tg.kind !== 'boss' || !tg.alive) continue;
+      const reach = bossContactReach(tg.radius);
+      const d = Math.hypot(cam.x - tg.pos[0], cam.z - tg.pos[2]);
+      const v = contactRingLook(d, reach, tg.ai ? tg.ai.contactS / (CONTACT_WINDUP_S.boss || 1) : 0, (tg.ai?.cooldownS ?? 0) > 0, this.time);
+      if (v.opacity <= 0) return;
+      const mat = ring.material as THREE.MeshBasicMaterial;
+      mat.opacity = v.opacity;
+      mat.color.setHex(v.color);
+      ring.position.set(tg.pos[0], this.floorY + 0.03, tg.pos[2]);
+      ring.scale.setScalar(reach);
+      ring.visible = true;
+      return;
+    }
   }
 
   /** The intro's moments: dust as the Warden rises, the Lamplighter's landing, every boss powering up. */

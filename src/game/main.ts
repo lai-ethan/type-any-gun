@@ -50,7 +50,7 @@ import { showEvent } from './eventscreen';
 import { eventView } from './eventview';
 import { rangeToggleAllowed } from './rangekey';
 import {
-  FIGHT_CONTROLS, cacheView, challengesView, dailyView, draftView, firstRun, hangarView, hintSeen, hintsReset, mapView, perksLine, restView, runEndView, screenHint,
+  FIGHT_CONTROLS, cacheView, cardGroups, challengesView, dailyView, draftView, firstRun, hangarView, hintSeen, hintsReset, mapView, perksLine, restView, runEndView, screenHint,
   recentLines, recordsLine, statsLines, tutorialLine, whereLine, workshopView, type HintKey, type RunEndView, wantsPause,
 } from './screenmodel';
 import { debugSpawn, grantSave, overrideInput, resetSaveData, type DebugInput, type Mode } from './tag';
@@ -59,7 +59,8 @@ import { Fx } from './render/fx';
 import { MultiKill, clutter01, hitMarkerScale, multiKillName } from './render/feel';
 import { GunView, viewKey } from './render/gunview';
 import { setPlayerTyped } from './render/guntheme';
-import { CONTROLS_CARD_S, FIGHT_HINT_S, bossLabel, extrasShown, floorTellTag, gunNote, type BannerItem } from './hudmodel';
+import { CONTROLS_CARD_S, FIGHT_HINT_S, bossLabel, extrasShown, floorTellTag, gunNote, gunNoun, shownGunName, type BannerItem } from './hudmodel';
+import { feelLine } from './feelline';
 import { causeFor } from '../sim/bosses';
 import { GameScene, type ArenaLayout } from './render/scene';
 import { ShotLayer } from './render/shots';
@@ -174,11 +175,21 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   };
   // The gun card's note: "no change" when an edit changed nothing, how a charge gun fires.
   let noteFrom: Recipe | null = null;
+  /** The start gun's typed thing (hudmodel.gunNoun), kept in the gun's shown name all run. */
+  let startNoun: string | undefined;
+  /** The gun's name as shown (shownGunName): the typed thing always in it. */
+  const gunShownName = (r: Recipe) => shownGunName(r.look.name, startNoun, r.projectile.thing);
+  /** The run's state for the end card, its gun named as shown (gunShownName). */
+  const namedState = <S extends { recipe: Recipe }>(st: S): S => ({ ...st, recipe: { ...st.recipe, look: { ...st.recipe.look, name: gunShownName(st.recipe) } } });
   let notePrompts = 0;
   const showGun = (r: Recipe) => {
     if (!gunIn) { gunIn = true; showModel(); }
     const prompts = promptsNow();
     setPlayerTyped(r.look.name, prompts.join(' '));
+    // The start gun's typed thing stays in its name all run; how it plays shows under it whenever that changes.
+    if (prompts.length <= 1) startNoun = gunNoun(r);
+    hud.setGunNoun(startNoun, r.projectile.thing);
+    hud.setFeel(feelLine(r));
     const edited = prompts.length > notePrompts && notePrompts > 0;
     hud.setGunNote(gunNote(noteFrom, r, edited));
     noteFrom = r;
@@ -213,11 +224,11 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
       onOffers: () => { shownScreen = ''; },
       onDead: (state) => {
         // The card goes into the run-end screen; the cursor comes back for its buttons.
-        deathCard = cardElement(state, false);
+        deathCard = cardElement(namedState(state), false);
         finishRun();
       },
       // A win gets its card too (the gun, the prompts, the score, and its Save button), like a death.
-      onWon: () => { hud.cancelAsk(); heldAsk = null; try { deathCard = cardElement(run.state, false); } catch { deathCard = null; } finishRun(); },
+      onWon: () => { hud.cancelAsk(); heldAsk = null; try { deathCard = cardElement(namedState(run.state), false); } catch { deathCard = null; } finishRun(); },
     },
   });
   /** A debug hook shaped the run in progress (killAll, die, room/node/boss jumps): it earns no challenges. */
@@ -239,13 +250,21 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     save = { ...report.save, loadout: legalLoadout(report.save) };
     debugUsed = false;
     persist();
-    endView = runEndView(report, run.summary, r.look.name);
+    endView = runEndView(report, run.summary, gunShownName(r), { feel: feelLine(r), tagOf: (t) => takenTags.get(t) });
     shownScreen = '';
     if (mode === 'run') showDeathCard();
   }
 
   /** Starts a run with the hangar's loadout (a daily: tier 0 and the day's twist). */
+  /** Each card taken this run, by its title: the tag it wore (YOU TYPED, EFFECT, a card of the gun's own: YOUR FRIDGE…). */
+  const takenTags = new Map<string, string>();
+  function noteTaken(i: number): void {
+    const c = run.offers()?.[i];
+    if (c) takenTags.set(c.title, (c as { tag?: string }).tag ?? PICK_TAG[c.cat] ?? '');
+  }
+
   function startRun(daily = false): void {
+    takenTags.clear();
     const pr = profileOf(save);
     const lo = save.loadout;
     const opts: RunOptions = {
@@ -717,7 +736,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
           where: whereLine(p), health: run.clearHealthLine(), reroll: cost === null ? null : cost === 0 ? `Reroll (${p.rerolls})` : `Reroll · ${cost} scrap`,
           cards: run.offers()?.map((c) => ({ ...c, cat: PICK_TAG[c.cat] })) ?? null,
         }, {
-          pick: (i) => { try { run.pick(i); learn('picked'); } catch (err) { screens.toast(String((err as Error).message), 2); } after(); },
+          pick: (i) => { try { noteTaken(i); run.pick(i); learn('picked'); } catch (err) { screens.toast(String((err as Error).message), 2); } after(); },
           reroll: () => { try { run.rerollPick(); } catch (err) { screens.toast(String((err as Error).message), 2); } after(); },
         }, hint('pick'));
         return;
@@ -756,7 +775,8 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
       case 'pause': {
         const st = run.state;
         screens.pause({
-          depth: whereLine(p), scrap: p.scrap, perks: perksLine(p.perks), prompts: st.prompts, gun: active().sim.recipe.look.name, objective: run.objectiveText(),
+          depth: whereLine(p), scrap: p.scrap, perks: perksLine(p.perks), prompts: st.prompts, gun: gunShownName(active().sim.recipe), feel: feelLine(active().sim.recipe),
+          cards: cardGroups(st.prompts.slice(1), (t) => takenTags.get(t)), objective: run.objectiveText(),
           volume: { ...audio.settings }, howTo: pauseHowTo,
         }, {
           howTo: () => { pauseHowTo = !pauseHowTo; shownScreen = ''; },
@@ -1248,6 +1268,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
       },
       async pick(i) {
         await run.offersReady();
+        noteTaken(i);
         run.pick(i);
         learn('picked');
         shownScreen = '';

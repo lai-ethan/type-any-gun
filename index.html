@@ -108,6 +108,10 @@
     /* Hit marker: four diagonal bars that pop on a hit; a red X on a kill, gold on a crit. */
     .hud-desp { position: absolute; inset: 0; pointer-events: none; box-shadow: inset 0 0 140px 36px rgba(255, 46, 20, 0.6), inset 0 0 18px 4px rgba(255, 140, 40, 0.5); animation: hud-desp-pulse 1s ease-in-out infinite alternate; }
     @keyframes hud-desp-pulse { from { filter: brightness(0.55); } to { filter: brightness(1.15); } }
+    /* A kill's own mark (hud.ts killMark): an open diamond round the X, red, gold for a weak-point kill. */
+    .hud-killring { position: absolute; left: 50%; top: 50%; width: 46px; height: 46px; pointer-events: none; box-sizing: border-box;
+      border: 3px solid #ff3a3a; box-shadow: 0 0 0 1.5px #000, inset 0 0 0 1.5px #000, 0 0 10px rgba(255, 50, 50, 0.8); transform: translate(-50%, -50%) rotate(45deg); }
+    .hud-killring.head { border-color: #ffd23f; box-shadow: 0 0 0 1.5px #000, inset 0 0 0 1.5px #000, 0 0 12px rgba(255, 150, 0, 0.9); }
     .hud-hit { position: absolute; left: 50%; top: 50%; width: 34px; height: 34px; pointer-events: none; will-change: transform, opacity; }
     .hud-hit-bar { position: absolute; left: 50%; top: 50%; width: 10px; height: 3px; margin: -1.5px 0 0 -5px; background: #fff;
       box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.85); }
@@ -208,6 +212,10 @@
     .hud-corner.brief .hud-budget.open { width: min(300px, calc(40vw / var(--k))); padding: 4px 7px; background: rgba(8, 10, 16, 0.55); }
     .hud-tl.quiet .hud-model { display: none; }
     .hud-corner.quiet .hud-description { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    /* How the gun plays, large under its name (feelline.ts): the build panel open, and a few seconds after it changes. */
+    .hud-feel { margin-top: 3px; font-size: 16px; line-height: 1.25; font-weight: bold; letter-spacing: 0.04em; color: #ffd84a;
+      text-shadow: 0 1px 2px #000, 0 0 6px rgba(0, 0, 0, 0.8); }
+    .hud-corner.quiet .hud-feel { font-size: 14px; }
     .hud-gunnote { margin-top: 3px; font-size: 12px; font-weight: bold; letter-spacing: 0.06em; color: #7ae0ff; }
     .hud-gunnote.same { color: #ffb86a; }
     /* The budget panel: the typed sentence underlined by what each span became, the power bar, its items and an edit's diff.
@@ -284,11 +292,14 @@
       background: rgba(0, 0, 0, 0.55); border-radius: 6px; }
     /* The text box sits above the crosshair, clear of the weapon and the lower-left prompts, gun name and health. */
     .hud-box { position: absolute; left: 50%; top: max(118px, 24%); transform: translateX(-50%); width: min(600px, calc(88vw / var(--k))); box-sizing: border-box;
-      pointer-events: auto; background: rgba(10, 12, 18, 0.9); border: 1px solid #4a5262; border-radius: 8px; padding: 14px 16px; }
+      pointer-events: auto; background: rgba(10, 12, 18, 0.97); border: 1px solid #4a5262; border-radius: 8px; padding: 14px 16px; }
     .hud-box label span { display: block; margin-bottom: 8px; font-weight: bold; }
     .hud-box textarea { display: block; width: 100%; box-sizing: border-box; font: inherit; font-size: 18px; line-height: 24px; color: #fff;
       background: #161a24; border: 1px solid #6b7488; border-radius: 4px; padding: 8px 10px; outline: none; resize: none; overflow: hidden; overflow-wrap: anywhere; white-space: pre-wrap; }
     .hud-box-hint { margin-top: 6px; font-size: 12px; opacity: 0.6; }
+    .hud-box-hintrow { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+    .hud-box-count { font-size: 12px; color: #9aa6ba; font-variant-numeric: tabular-nums; }
+    .hud-box-count.full { color: #ffb86a; }
     /* Short windows: a tighter box and smaller modifier cards. */
     @media (max-height: 720px) { .hud-box { padding: 10px 12px; } .hud-mod-label { font-size: 22px; } .hud-mod { padding: 5px 14px; } }
     .hud-card { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); pointer-events: auto;
@@ -302,7 +313,7 @@
     /* Screens (screens.ts): the hangar, map, draft, workshop, rest, cache, pause, run end. */
     /* Any screen up: the fight HUD (room header, gun line, health, ammo, callouts) is hidden under it. */
     #hud:has(> .scr:not([hidden])) > :is(.hud-tl, .hud-tr, .hud-corner, .hud-health, .hud-move, .hud-ammo, .hud-mods, .hud-controls, .hud-banner,
-      .hud-boss, .hud-defeated, .hud-callout, .hud-arrows, .hud-toasts, .hud-wedges, .hud-hurttag, .hud-floortell, .hud-desp, .hud-hit, .hud-dashburst, .scr-objective, .scr-tutorial) { visibility: hidden; }
+      .hud-boss, .hud-defeated, .hud-callout, .hud-arrows, .hud-toasts, .hud-wedges, .hud-hurttag, .hud-floortell, .hud-desp, .hud-hit, .hud-killring, .hud-dashburst, .scr-objective, .scr-tutorial) { visibility: hidden; }
     .scr { position: absolute; inset: 0; pointer-events: auto; display: flex; align-items: center; justify-content: center;
       background: radial-gradient(ellipse at center, rgba(8, 10, 16, 0.55), rgba(4, 5, 9, 0.85)); }
     /* Map stops (Cache, Rest, Workshop): the diorama behind shows through (render/diorama.ts); the small panels sit left of it. */
@@ -590,6 +601,15 @@
     .scr-prompts .scr-gun-now { color: #fff; font-weight: 800; letter-spacing: 0.06em; }
     .scr-typed, .scr-prompts div.scr-typed { color: #ffe9a0; font-size: 12px; opacity: 0.9; overflow-wrap: anywhere; }
     .scr-recap .scr-typed { margin-top: 2px; text-align: center; }
+    /* How the gun plays (feelline.ts), under its name on the pause screen and the end card. */
+    .scr-feel, .scr-prompts div.scr-feel { font-size: 14px; font-weight: bold; letter-spacing: 0.04em; color: #ffd84a; margin: 2px 0; }
+    .scr-recap .scr-feel { text-align: center; }
+    /* Held cards grouped: the gun's own (YOUR FRIDGE) under their tag, then the rest. */
+    .scr-prompts div.scr-card-group { margin-top: 4px; font-size: 11px; letter-spacing: 0.12em; color: #9aa6ba; }
+    .scr-prompts div.scr-card-group.own { color: #ffb86a; }
+    .scr-chip-head { font-size: 10px; letter-spacing: 0.12em; padding: 2px 4px; color: #9aa6ba; align-self: center; }
+    .scr-chip-head.own { color: #ffb86a; }
+    .scr-news-chip.own { border-color: #c98a3a; color: #ffd9a8; }
     .scr-volume { margin-top: 12px; display: grid; gap: 6px; }
     .scr-slider { display: grid; grid-template-columns: 70px 1fr; align-items: center; gap: 10px; font-size: 13px; }
     .scr-slider input { width: 100%; accent-color: #ffd23f; }

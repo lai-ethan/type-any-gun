@@ -792,6 +792,8 @@ export function limitTrade(spans: readonly ReadSpan[], items: readonly BudgetIte
 
 /** Seconds the panel stays open after a build or an edit, before the fight's corner folds to the gun's one line. */
 export const BUDGET_OPEN_S = 4;
+/** The fight corner's feel line (feelline.ts) stays this long after it changes (a new gun, a card that changed how it plays). */
+export const FEEL_OPEN_S = 9;
 
 /** Key rows the brief in-fight panel keeps. */
 export const BRIEF_ROWS = 3;
@@ -816,15 +818,35 @@ export function cornerMode(s: { fresh: boolean; held: boolean; paused: boolean; 
   return s.fresh ? 'brief' : 'quiet';
 }
 
-/** The gun text box grows to wrap a long prompt up to this many lines, then scrolls. */
+/** The gun text box grows to wrap a long prompt up to this many lines at its largest type, then the type shrinks (BOX_TYPE). */
 export const BOX_MAX_LINES = 4;
+/** The longest prompt the box takes (characters); its counter shows from PROMPT_COUNT_FROM on. */
+export const PROMPT_MAX = 300;
+export const PROMPT_COUNT_FROM = 120;
+/**
+ * The box's type sizes, largest first (px font / px line): a longer prompt steps down until it fits BOX_MAX_LINES, and
+ * at the smallest the box grows to BOX_LAST_LINES, enough for PROMPT_MAX characters, so nothing typed is ever hidden.
+ */
+export const BOX_TYPE: readonly { font: number; line: number }[] = [
+  { font: 18, line: 24 }, { font: 16, line: 21 }, { font: 14, line: 19 }, { font: 12, line: 16 },
+];
+export const BOX_LAST_LINES = 7;
+/** Which BOX_TYPE step to use, given how many lines the text wraps to at each step: the largest within BOX_MAX_LINES, else the last. */
+export function boxStep(linesAt: readonly number[]): number {
+  const i = linesAt.findIndex((n) => n <= BOX_MAX_LINES);
+  return i < 0 ? Math.max(0, linesAt.length - 1) : i;
+}
+/** The box's character counter ("214/300"), '' while the prompt is short. */
+export function promptCounter(n: number, max = PROMPT_MAX): string {
+  return n >= PROMPT_COUNT_FROM ? `${n}/${max}` : '';
+}
 /**
  * The text box's height (px, border-box) for content `scrollPx` tall (its scrollHeight: text and padding): one line at
  * least, BOX_MAX_LINES at most, past which it scrolls. `padPx` is the vertical padding, `borderPx` the borders.
  */
-export function boxHeight(scrollPx: number, linePx: number, padPx: number, borderPx = 0): { px: number; scroll: boolean } {
+export function boxHeight(scrollPx: number, linePx: number, padPx: number, borderPx = 0, maxLines = BOX_MAX_LINES): { px: number; scroll: boolean } {
   const line = linePx > 0 ? linePx : 24;
-  const min = line + padPx + borderPx, max = line * BOX_MAX_LINES + padPx + borderPx;
+  const min = line + padPx + borderPx, max = line * maxLines + padPx + borderPx;
   const want = Number.isFinite(scrollPx) ? Math.ceil(scrollPx + borderPx) : min;
   return { px: Math.max(min, Math.min(max, want)), scroll: want > max + 1 };
 }
@@ -1067,4 +1089,51 @@ export function calloutAction(cur: ShownCallout | null, text: string, prio: numb
   }
   if (cur !== null && live && prio < cur.prio) return { show: cur, replay: false };
   return { show: { text, base: text, count: 1, prio, at: now }, replay: true };
+}
+
+// ------------------------------------------------------------------ the gun's name kept whole
+
+/** Words that say what a gun does with its payload rather than what it is ("Fridge LAUNCHER"). */
+const ROLE_WORD = /^(?:launcher|blaster|gun|shooter|thrower)$/i;
+
+/**
+ * The typed thing's noun the gun's name must keep all run ("fridge" for the Fridge Launcher, "rubber chicken" for the
+ * Rubber Chicken), from the start gun: what its shot is, else the object it is drawn as, else its name less its role
+ * word ("Bowling Ball Launcher" → "bowling ball"). Undefined for a plain gun (a pistol keeps no thing's noun).
+ */
+export function gunNoun(r: { look: { name: string; object?: string }; projectile: { thing?: string } }): string | undefined {
+  const thing = r.projectile.thing ?? r.look.object;
+  if (thing) return thing.toLowerCase();
+  const ws = (r.look.name ?? '').split(/\s+/).filter(Boolean);
+  if (ws.length >= 2 && ROLE_WORD.test(ws[ws.length - 1]!)) return ws.slice(0, -1).join(' ').toLowerCase();
+  return undefined;
+}
+
+/** True when `name` says `noun` (any of its words' stems: "Bee" says "bees", "Chicken" says "rubber chicken"). */
+function says(name: string, noun: string): boolean {
+  const words = noun.toLowerCase().split(/\s+/).filter((w) => w.length > 2).map((w) => w.replace(/(?:es|s)$/, ''));
+  const last = words[words.length - 1];
+  return last !== undefined && new RegExp(`\\b${last.replace(/[^a-z0-9]/g, '')}`, 'i').test(name);
+}
+const titleCase = (s: string) => s.replace(/\b\w/g, (c) => c.toUpperCase());
+
+/**
+ * The gun's name as shown, never losing the typed thing: a role word left mid-name by a frame card goes ("Fridge
+ * Launcher Shotgun" → "Fridge Shotgun", "Launcher Grenade Launcher" → "Grenade Launcher"), and the start gun's
+ * noun leads it again when a card dropped it ("Fridge Grenade Launcher"). `thing` is what the gun fires now: a
+ * creature that grew ("Tarantula Launcher") keeps its new name.
+ */
+export function shownGunName(name: string, noun: string | undefined, thing?: string): string {
+  const ws = name.split(/\s+/).filter(Boolean);
+  const out = ws.length < 3 ? name : ws.filter((w, i) => i === ws.length - 1 || !ROLE_WORD.test(w)).join(' ');
+  if (noun && !says(out, noun) && !(thing && says(out, thing))) return `${titleCase(noun)} ${out}`;
+  return out;
+}
+
+/** The fight corner's line ("Fridge Launcher · SINGLE") with its name shown whole (shownGunName). */
+export function describedWithNoun(desc: string, noun: string | undefined, thing?: string): string {
+  if (/^BUILDING\b/.test(desc)) return desc;
+  const at = desc.indexOf(' · ');
+  const name = at < 0 ? desc : desc.slice(0, at);
+  return `${shownGunName(name, noun, thing)}${at < 0 ? '' : desc.slice(at)}`;
 }

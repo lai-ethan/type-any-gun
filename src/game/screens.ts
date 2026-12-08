@@ -580,6 +580,10 @@ export class Screens {
     depth: string; scrap: number; perks: string; prompts: readonly string[]; objective: string | null;
     /** The gun's name now (cards can change its frame): shown with the typed words under it, so neither is lost. */
     gun?: string;
+    /** How the gun plays now (feelline.ts), under its name. */
+    feel?: string;
+    /** The cards taken, grouped (screenmodel.cardGroups): the gun's own (YOUR FRIDGE) first. Absent: listed in order. */
+    cards?: readonly { head: string; titles: readonly string[] }[];
     volume: { master: number; music: number; sfx: number; muted: boolean };
     /** The How to play section is open. */
     howTo?: boolean;
@@ -596,7 +600,13 @@ export class Screens {
       const list = el('div', 'scr-prompts');
       list.appendChild(el('div', 'scr-stat-k', 'Gun'));
       if (d.gun) list.appendChild(el('div', 'scr-gun-now', d.gun.toUpperCase()));
-      d.prompts.forEach((p, i) => list.appendChild(el('div', i === 0 ? 'scr-typed' : '', i === 0 ? `TYPED · “${p}”` : `+ ${p}`)));
+      if (d.feel) list.appendChild(el('div', 'scr-feel', d.feel));
+      const grouped = d.cards && d.cards.some((g) => g.head !== '');
+      d.prompts.forEach((p, i) => { if (i === 0 || !grouped) list.appendChild(el('div', i === 0 ? 'scr-typed' : '', i === 0 ? `TYPED · “${p}”` : `+ ${p}`)); });
+      if (grouped) for (const g of d.cards!) {
+        if (g.head) list.appendChild(el('div', `scr-card-group${/^YOUR\b/.test(g.head) ? ' own' : ''}`, g.head));
+        for (const t of g.titles) list.appendChild(el('div', '', `+ ${t}`));
+      }
       panel.appendChild(list);
     }
     if (d.howTo) this.howToPlay(panel, h.resetTips ?? null);
@@ -641,10 +651,15 @@ export class Screens {
     if (v.recap) {
       const rc = el('div', 'scr-box scr-recap');
       rc.appendChild(el('div', 'scr-recap-gun', v.recap.gun));
+      if (v.recap.feel) rc.appendChild(el('div', 'scr-feel', v.recap.feel));
       // The words the player typed, whole, under the gun's name now (picks may have changed its frame).
       rc.appendChild(el('div', 'scr-typed', `TYPED · ${v.recap.typed}`));
       const chips = el('div', 'scr-news-chips');
-      for (const p of v.recap.picks) chips.appendChild(el('span', 'scr-news-chip', p));
+      // The gun's own cards (YOUR FRIDGE) lead, under their tag; the rest follow.
+      if (v.recap.groups) for (const g of v.recap.groups) {
+        if (g.head) chips.appendChild(el('span', `scr-chip-head${/^YOUR\b/.test(g.head) ? ' own' : ''}`, g.head));
+        for (const p of g.titles) chips.appendChild(el('span', `scr-news-chip${/^YOUR\b/.test(g.head) ? ' own' : ''}`, p));
+      } else for (const p of v.recap.picks) chips.appendChild(el('span', 'scr-news-chip', p));
       rc.appendChild(chips);
       rc.appendChild(el('div', 'scr-recap-nums', v.recap.line));
       panel.appendChild(rc);

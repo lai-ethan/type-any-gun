@@ -24,7 +24,7 @@
 import { desperationPulse } from './render/flightfx';
 import { changeRows } from './gundiff';
 import {
-  BUDGET_OPEN_S, BannerQueue, CALLOUT_HOLD_S, FEED_LIFE_S, KillFeed, calloutAction, calloutPriority, feedText, hudLayout, pickExamples, roomModsLine, boxHelp, extrasShown, plainWords, powerSum, roomLine, POWER_TITLE, boxHeight, briefRows, cornerMode, threatMark,
+  BUDGET_OPEN_S, FEEL_OPEN_S, BOX_TYPE, BOX_LAST_LINES, BOX_MAX_LINES, PROMPT_MAX, boxStep, promptCounter, describedWithNoun, BannerQueue, CALLOUT_HOLD_S, FEED_LIFE_S, KillFeed, calloutAction, calloutPriority, feedText, hudLayout, pickExamples, roomModsLine, boxHelp, extrasShown, plainWords, powerSum, roomLine, POWER_TITLE, boxHeight, briefRows, cornerMode, threatMark,
   type BudgetPanel, type ShownCallout, type CrossShape, type FeedTone, type ScreenPoint, type ToastTone,
 } from './hudmodel';
 
@@ -181,6 +181,16 @@ export interface GameHud extends Hud {
   setCurses(s: string): void;
   /** The note under the gun's description (hudmodel.gunNote): "no change: already homing", "hold to charge"; empty hides it. */
   setGunNote(s: string): void;
+  /**
+   * How the gun plays (feelline.ts: "HEAVY · SLOW · 5 SHOTS · LOBBED · HITS HARD"), large under its name: shown while
+   * the build panel is open and for FEEL_OPEN_S after the line changes (a new gun, a card that changed it); '' hides it.
+   */
+  setFeel(line: string): void;
+  /**
+   * The start gun's typed thing (hudmodel.gunNoun) and what the gun fires now: the corner's gun name always says the
+   * thing ("Fridge Grenade Launcher", never a bare "Grenade Launcher" after a frame card).
+   */
+  setGunNoun(noun: string | undefined, thing?: string): void;
   /** The first fight's controls card (key, what it does), left of centre; null hides it. */
   setControls(rows: readonly (readonly [string, string])[] | null): void;
   /** The boss died: a big BOSS DEFEATED banner that punches in and fades (Fx.onBossDown; presentation only). */
@@ -387,6 +397,9 @@ export function createHud(root: HTMLElement): GameHud {
   // Desperation edge: a red inset glow, pulsing (CSS) faster and brighter as health goes.
   const despEl = div(root, 'hud-desp');
   despEl.hidden = true;
+  // A kill's own mark, apart from any hit's X: a diamond that opens out round the crosshair (red; gold for a weak-point kill).
+  const killRingEl = div(root, 'hud-killring');
+  killRingEl.hidden = true;
   const hitEl = div(root, 'hud-hit');
   for (let i = 0; i < 4; i++) div(hitEl, `hud-hit-bar hud-hit-${i}`);
   hitEl.style.opacity = '0';
@@ -429,6 +442,14 @@ export function createHud(root: HTMLElement): GameHud {
   const corner = div(root, 'hud-corner');
   const prompts = div(corner, 'hud-prompts');
   const description = div(corner, 'hud-description');
+  // How the gun plays (feelline.ts), large under its name: on while the panel is open, and for FEEL_OPEN_S after it changes.
+  const feelEl = div(corner, 'hud-feel');
+  feelEl.hidden = true;
+  let feelShown = '';
+  let feelFresh = false;
+  let feelTimer: ReturnType<typeof setTimeout> | undefined;
+  let descShown = '';
+  let nounKept: { noun: string | undefined; thing: string | undefined } = { noun: undefined, thing: undefined };
   const gunNoteEl = div(corner, 'hud-gunnote');
   gunNoteEl.hidden = true;
   const budgetEl = div(corner, 'hud-budget');
@@ -446,6 +467,7 @@ export function createHud(root: HTMLElement): GameHud {
     corner.classList.toggle('brief', m === 'brief');
     corner.classList.toggle('quiet', !open);
     topLeft.classList.toggle('quiet', !open);
+    feelEl.hidden = feelShown === '' || (!open && !feelFresh);
   }
   function drawBudget(p: BudgetPanel): void {
     budgetEl.replaceChildren(...budgetNodes(p));
@@ -506,18 +528,22 @@ export function createHud(root: HTMLElement): GameHud {
   const box = div(root, 'hud-box');
   box.hidden = true;
   const label = document.createElement('label');
-  // A text area that grows to wrap (BOX_MAX_LINES), so a long prompt stays whole while it is typed; Enter builds.
+  // A text area that grows to wrap (BOX_MAX_LINES), then steps its type down (BOX_TYPE), so a prompt of up to PROMPT_MAX
+  // characters stays whole while it is typed; Enter builds.
   const input = document.createElement('textarea');
   input.rows = 1;
-  input.maxLength = 300;
+  input.maxLength = PROMPT_MAX;
   input.wrap = 'soft';
   input.autocomplete = 'off';
   input.spellcheck = false;
   label.appendChild(document.createElement('span'));
   label.appendChild(input);
   box.appendChild(label);
-  const hint = div(box, 'hud-box-hint');
+  const hintRow = div(box, 'hud-box-hintrow');
+  const hint = div(hintRow, 'hud-box-hint');
   hint.textContent = 'ENTER BUILDS · ESC CANCELS';
+  // How much of PROMPT_MAX a long prompt has used ("214/300"), right of the hint.
+  const counter = div(hintRow, 'hud-box-count');
   // Three examples under the box (a gun, or a change after a fight: hudmodel.boxHelp); clicking one fills the box.
   const chips = div(box, 'hud-chips');
   chips.hidden = true;
@@ -565,12 +591,30 @@ export function createHud(root: HTMLElement): GameHud {
     if (/[\r\n]/.test(input.value)) input.value = input.value.replace(/[\r\n]+/g, ' ');
     input.style.height = 'auto';
     const cs = getComputedStyle(input);
-    const line = parseFloat(cs.lineHeight) || 24;
     const pad = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
     const border = (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
-    const h = boxHeight(input.scrollHeight, line, pad, border);
+    // The largest type at which the text wraps to BOX_MAX_LINES or fewer; past the smallest, the box grows instead.
+    const setType = (i: number) => {
+      const t = BOX_TYPE[i]!;
+      input.style.fontSize = `${t.font}px`;
+      input.style.lineHeight = `${t.line}px`;
+    };
+    const linesAt: number[] = [];
+    for (let i = 0; i < BOX_TYPE.length; i++) {
+      setType(i);
+      const n = Math.round((input.scrollHeight - pad) / BOX_TYPE[i]!.line);
+      linesAt.push(n);
+      if (n <= BOX_MAX_LINES) break;
+    }
+    const step = boxStep(linesAt);
+    setType(step);
+    const last = step === BOX_TYPE.length - 1;
+    const h = boxHeight(input.scrollHeight, BOX_TYPE[step]!.line, pad, border, last ? BOX_LAST_LINES : BOX_MAX_LINES);
     input.style.height = `${h.px}px`;
     input.style.overflowY = h.scroll ? 'auto' : 'hidden';
+    const c = promptCounter(input.value.length);
+    text(counter, c);
+    counter.classList.toggle('full', input.value.length >= PROMPT_MAX - 20);
   }
   input.addEventListener('input', fitBox);
 
@@ -824,6 +868,14 @@ export function createHud(root: HTMLElement): GameHud {
       cross.classList.remove('flash');
       void cross.offsetWidth; // restart the flash
       cross.classList.add('flash');
+      killRingEl.hidden = false;
+      killRingEl.className = head ? 'hud-killring head' : 'hud-killring';
+      killRingEl.getAnimations().forEach((a) => a.cancel());
+      killRingEl.animate([
+        { transform: 'translate(-50%, -50%) rotate(45deg) scale(0.7)', opacity: 1 },
+        { transform: 'translate(-50%, -50%) rotate(45deg) scale(1)', opacity: 1, offset: 0.35 },
+        { transform: 'translate(-50%, -50%) rotate(45deg) scale(1.2)', opacity: 0 },
+      ], { duration: (head ? KILL_MARK_HEAD_S : KILL_MARK_S) * 1000 + 150, easing: 'ease-out' }).onfinish = () => { killRingEl.hidden = true; };
     },
     callout(t, tier) {
       const act = calloutAction(calloutShown, t, calloutPriority(t, tier), hudClock);
@@ -989,7 +1041,25 @@ export function createHud(root: HTMLElement): GameHud {
       text(banner, t === null ? '' : plainWords(t));
     },
     setAmmo(a, mag) { text(ammoNow, String(a)); text(ammoMag, `/${mag}`); },
-    setDescription(s) { text(description, s); },
+    setDescription(s) {
+      descShown = s;
+      text(description, describedWithNoun(s, nounKept.noun, nounKept.thing));
+    },
+    setGunNoun(noun, thing) {
+      nounKept = { noun, thing };
+      text(description, describedWithNoun(descShown, noun, thing));
+    },
+    setFeel(line) {
+      if (line === feelShown) return;
+      const was = feelShown;
+      feelShown = line;
+      text(feelEl, line);
+      clearTimeout(feelTimer);
+      feelFresh = line !== '';
+      if (feelFresh) feelTimer = setTimeout(() => { feelFresh = false; syncBudget(); }, FEEL_OPEN_S * 1000);
+      syncBudget();
+      if (feelFresh && was !== '' && !feelEl.hidden) feelEl.animate([{ color: '#ffffff', transform: 'translateX(-6px)' }, { transform: 'none' }], { duration: 400, easing: 'ease-out' });
+    },
     setCurses(s) { text(curses, s ? `☠ ${s}` : ''); curses.hidden = s === ''; },
     setGunNote(s) {
       text(gunNoteEl, s);
