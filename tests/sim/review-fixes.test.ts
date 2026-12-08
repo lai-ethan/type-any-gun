@@ -320,7 +320,7 @@ describe('calm: no harm to the player outside a fight', () => {
   it('(lava does hurt in a fight)', () => {
     const s = sim();
     worldOf(s).hazards = [{ kind: 'lava', min: [-2, -2], max: [2, 2] }];
-    const ev = run(s, 2);
+    const ev = run(s, 60);
     expect(ev.filter((e) => e.t === 'playerHurt').length).toBeGreaterThan(0);
   });
 });

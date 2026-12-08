@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  hurtTag,
   CROSS_MAX_PX, CROSS_MIN_PX, ENEMY_NAMES, FEED_LIFE_S, FEED_MAX, KillFeed, comboMilestone, coolHeat, crosshairGap, feedText,
   adsZoomStep, buffLine, fireHeat, hurtAngle, killLine, modelStatusLine, reloadProgress, screenPoint, toastFor, viewSpace, zoomedFov, type ScreenPoint,
 } from '../../src/game/hudmodel';
@@ -129,10 +130,16 @@ describe('combo and toasts', () => {
   it('toasts pickups, hazards and boss phases, and stays quiet for the rest', () => {
     expect(toastFor({ t: 'pickup', pos: [0, 0, 0], kind: 'pip' })!.tone).toBe('pip');
     expect(toastFor({ t: 'pickup', pos: [0, 0, 0], kind: 'overcharge' })!.text).toBe('OVERCHARGE');
-    expect(toastFor({ t: 'hazard', pos: [0, 0, 0], kind: 'lava' })!.text).toBe('LAVA!');
+    expect(toastFor({ t: 'hazard', pos: [0, 0, 0], kind: 'lava' })!.text).toBe('LAVA · MOVE');
     expect(toastFor({ t: 'phase', pos: [0, 0, 0], value: 3 })!.text).toContain('3');
     expect(toastFor({ t: 'blast', pos: [0, 0, 0] })).toBeNull();
     expect(toastFor({ t: 'split', pos: [0, 0, 0] })).toBeNull();
+  });
+
+  it('tags each health lost with what took it, in caps ("HIT · LASER")', () => {
+    expect(hurtTag('LASER')).toBe('HIT · LASER');
+    expect(hurtTag('charger')).toBe('HIT · CHARGER');
+    expect(hurtTag(undefined)).toBe('HIT');
   });
 
   it('reads reload progress', () => {

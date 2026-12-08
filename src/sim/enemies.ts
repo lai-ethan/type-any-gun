@@ -650,7 +650,7 @@ export function stepEnemies(sim: Sim, events: SimEvent[]): void {
       targets[wr++] = t;
       if (t.variant === 'barrel' && !t.alive && !w.spent.has(t.id)) {
         w.spent.add(t.id);
-        w.blasts.push({ pos: [t.pos[0], t.pos[1], t.pos[2]], radius: BARREL_BLAST, leftS: 0, damage: BARREL_DAMAGE });
+        w.blasts.push({ pos: [t.pos[0], t.pos[1], t.pos[2]], radius: BARREL_BLAST, leftS: 0, damage: BARREL_DAMAGE, src: 'BARREL' });
         if (w.pickRng.next() < DROP_BARREL_CHANCE * dropFactor(sim, w)) addDrop(w, randomPowerup(w), dropAt(sim, t.pos[0], t.pos[2]));
       }
     } else if (t.alive) { targets[wr++] = t; enemies++; }
@@ -686,7 +686,7 @@ export function stepEnemies(sim: Sim, events: SimEvent[]): void {
     const n = targets.length;
     for (let i = 0; i < n; i++) {
       const t = targets[i]!;
-      if (t.kind !== 'dummy' && t.alive) stepEnemy(sim, w, t, edt, events);
+      if (t.kind !== 'dummy' && t.alive) { orbSource = t.kind === 'boss' ? 'BOSS' : causeOf(kindOf(t)); stepEnemy(sim, w, t, edt, events); }
     }
     separate(sim);
     for (let i = 0; i < targets.length; i++) {
@@ -726,8 +726,12 @@ function stunned(t: Target): boolean {
 /** An enemy notices the player in sight within this range, or anywhere this close. */
 export const ALERT_RANGE_M = 30;
 export const ALERT_NEAR_M = 6;
-/** A floor hazard's notice ('hazard' feed item: the HUD's LAVA! toast) at most this often per kind, s. */
+/** A floor hazard's notice ('hazard' feed item: the HUD's LAVA · MOVE toast) at most this often per kind, s. */
 export const HAZARD_NOTICE_S = 2.5;
+/** Lava glows under a player who steps on it (the LAVA · MOVE notice) and burns only once they have stood on it this long, s. */
+export const LAVA_STEP_GRACE_S = 0.6;
+/** Lava burns a health at most this often, s (whatever else the room's grace allows). */
+export const LAVA_EVERY_S = 2;
 /** A player's shot is heard this far (metres): enemies that cannot see the player notice it. */
 export const SHOT_ALERT_M = 22;
 /** A silenced gun's (recipe look.silent) shot is heard only this close. */
@@ -1185,7 +1189,7 @@ function stepEnemy(sim: Sim, w: World, t: Target, edt: number, events: SimEvent[
   if (waiting || !touchesPlayer(sim, t) || ((ai.cooldownS ?? 0) > 0 && !going)) ai.contactS = 0;
   else {
     ai.contactS += dt;
-    if (ai.contactS >= (going ? 0 : CONTACT_WINDUP_S[kind]) - EPS && hitPlayer(sim, events, t.pos)) {
+    if (ai.contactS >= (going ? 0 : CONTACT_WINDUP_S[kind]) - EPS && hitPlayer(sim, events, t.pos, undefined, causeOf(kind))) {
       ai.contactS = 0;
       ai.cooldownS = ATTACK_COOLDOWN_S;
       // A bite landed: its token goes back, and it waits a moment before it may take one again.
@@ -1387,7 +1391,7 @@ function knockBack(sim: Sim, t: Target, ai: EnemyAI): void {
  * Sim.hurtPlayer. Either way the player is invulnerable for PLAYER_INVULN_S.
  * Returns true if the hit landed or was absorbed.
  */
-export function hitPlayer(sim: Sim, events: SimEvent[], from?: Vec3, vel?: Vec3): boolean {
+export function hitPlayer(sim: Sim, events: SimEvent[], from?: Vec3, vel?: Vec3, cause?: string): boolean {
   const p = sim.player;
   if (p.invulnS > 0 || worldOf(sim).mods.harmless) return false;
   // A raised shield (guard.ts) stops what comes at it from the front: `from` is where the hit came from.
@@ -1417,9 +1421,24 @@ export function hitPlayer(sim: Sim, events: SimEvent[], from?: Vec3, vel?: Vec3)
     sim.trigger(sim.recipe, 'onShieldBreak', sim.muzzlePos(), p.aim, 1, events);
     return true;
   }
+  const n0 = events.length;
   sim.hurtPlayer(1, events);
+  // The hit says what it was and where it came from (the HUD's "HIT · LASER" and its arrow).
+  for (let i = n0; i < events.length; i++) {
+    const e = events[i]!;
+    if (e.t !== 'playerHurt' || e.absorbed) continue;
+    if (cause) e.cause = cause;
+    if (from) e.from = [from[0] - (vel ? vel[0] * 0.3 : 0), from[1], from[2] - (vel ? vel[2] * 0.3 : 0)];
+    break;
+  }
   return true;
 }
+
+/** The caps cause an orb spawned now carries (spawnOrb): set by whoever fires before it fires. */
+let orbSource = '';
+export function setOrbSource(src: string): void { orbSource = src; }
+/** A kind's caps name as a hit's cause ('CHARGER'). */
+export const causeOf = (kind: string): string => kind.toUpperCase();
 
 /** `from` lies inside MELEE_PARRY_DEG of the aim (level), or right on the player. */
 function swingFaces(sim: Sim, from: Vec3): boolean {
@@ -1520,7 +1539,7 @@ export function spawnOrb(sim: Sim, x: number, y: number, z: number, vx: number, 
   // The run's orbSpeedMul (RunTune) on straight orbs; a shell's arc is aimed at its landing point and keeps its speed.
   const k = gravity === undefined ? tuneOf(sim).orbSpeedMul : 1;
   if (k !== 1) { vx *= k; vy *= k; vz *= k; }
-  const o = { id: sim.nextOrbId++, pos: [x, y, z] as Vec3, vel: [vx, vy, vz] as Vec3, radius, age: 0 };
+  const o = { id: sim.nextOrbId++, pos: [x, y, z] as Vec3, vel: [vx, vy, vz] as Vec3, radius, age: 0, src: gravity === undefined ? orbSource : 'BOMB' };
   sim.orbs.push(gravity === undefined ? o : { ...o, gravity, blast });
   return true;
 }
@@ -2104,11 +2123,11 @@ function stepOrbs(sim: Sim, w: World, edt: number, events: SimEvent[]): void {
       if (capsuleD2(sim, p[0], p[1], p[2]) <= hr * hr) {
         gone = true;
         if (o.blast) burst = true;
-        else hitPlayer(sim, events, p, v);
+        else hitPlayer(sim, events, p, v, o.src || 'SHOT');
       }
     }
     if (gone) {
-      if (burst && o.blast) w.blasts.push({ pos: [p[0], p[1], p[2]], radius: o.blast, leftS: 0, damage: 0 });
+      if (burst && o.blast) w.blasts.push({ pos: [p[0], p[1], p[2]], radius: o.blast, leftS: 0, damage: 0, src: o.src || 'BOMB' });
       continue;
     }
     if (o.age >= ORB_LIFE_S - EPS) continue;
@@ -2135,7 +2154,7 @@ function stepBlasts(sim: Sim, w: World, edt: number, events: SimEvent[]): void {
     w.feed.push({ t: 'blast', pos: [p[0], p[1], p[2]], value: b.radius });
     events.push({ t: 'effect', kind: 'explode', pos: [p[0], p[1], p[2]], radius: b.radius });
     const hr = b.radius + PLAYER_RADIUS;
-    if (capsuleD2(sim, p[0], p[1], p[2]) <= hr * hr) hitPlayer(sim, events);
+    if (capsuleD2(sim, p[0], p[1], p[2]) <= hr * hr) hitPlayer(sim, events, p, undefined, b.src ?? 'BLAST');
     if (b.damage <= 0) continue;
     for (const t of sim.targets) {
       if (!t.alive || (t.kind === 'dummy' && t.variant !== 'barrel')) continue;
@@ -2154,12 +2173,20 @@ function stepRoom(sim: Sim, w: World, events: SimEvent[]): void {
   const p = pl.pos;
   if (w.hazards.length > 0) {
     w.spikesUp = sim.time % SPIKES_PERIOD_S >= SPIKES_PERIOD_S - SPIKES_UP_S - EPS;
+    let onLava = false;
     if (p[1] < 0.1) {
       for (const h of w.hazards) {
         if (h.inert || (h.kind === 'spikes' && !w.spikesUp)) continue;
         if (p[0] >= h.min[0] && p[0] <= h.max[0] && p[2] >= h.min[1] && p[2] <= h.max[1]) {
-          // One notice per stay: a repeat of the same hazard within HAZARD_NOTICE_S hurts but says nothing new.
-          if (hitPlayer(sim, events) && !(sim.time - (w.hazardNoticeAt[h.kind] ?? -Infinity) < HAZARD_NOTICE_S)) {
+          // One notice per stay (LAVA · MOVE): said when the player steps on, repeated at most every HAZARD_NOTICE_S.
+          const notice = !(sim.time - (w.hazardNoticeAt[h.kind] ?? -Infinity) < HAZARD_NOTICE_S);
+          if (h.kind === 'lava') {
+            // Lava glows first: it burns once stood on for LAVA_STEP_GRACE_S, then at most every LAVA_EVERY_S.
+            onLava = true;
+            w.lavaStoodS += DT;
+            if (notice) { w.hazardNoticeAt[h.kind] = sim.time; w.feed.push({ t: 'hazard', pos: [p[0], p[1], p[2]], kind: h.kind }); }
+            if (w.lavaStoodS >= LAVA_STEP_GRACE_S - EPS && sim.time - w.lavaBurnAt >= LAVA_EVERY_S - EPS && hitPlayer(sim, events, undefined, undefined, causeOf(h.kind))) w.lavaBurnAt = sim.time;
+          } else if (hitPlayer(sim, events, undefined, undefined, causeOf(h.kind)) && notice) {
             w.hazardNoticeAt[h.kind] = sim.time;
             w.feed.push({ t: 'hazard', pos: [p[0], p[1], p[2]], kind: h.kind });
           }
@@ -2167,6 +2194,7 @@ function stepRoom(sim: Sim, w: World, events: SimEvent[]): void {
         }
       }
     }
+    if (!onLava) w.lavaStoodS = 0;
   }
   if (w.drops.length > 0) {
     let k = 0;
@@ -2342,6 +2370,8 @@ function buildTelegraphs(sim: Sim, w: World): void {
     tell(w, 'bomb', o.pos[0] + o.vel[0] * tl, 0, o.pos[2] + o.vel[2] * tl, o.blast, tl);
   }
   for (const b of w.blasts) tell(w, 'fuse', b.pos[0], b.pos[1], b.pos[2], b.radius, b.leftS);
+  // Lava underfoot glows before it burns: a pulsing ring at the player's feet while they stand on it.
+  if (w.lavaStoodS > 0) { const p = sim.player.pos; tell(w, 'fuse', p[0], 0, p[2], 1, Math.max(0, LAVA_STEP_GRACE_S - w.lavaStoodS)); }
   if (w.bosses.size > 0) bossTelegraphs(sim, (k, x, y, z, r, s, tx, tz) => { tell(w, k, x, y, z, r, s, undefined, tx, tx === undefined ? undefined : 0.06, tz); });
 }
 

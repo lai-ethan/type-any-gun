@@ -154,8 +154,8 @@ export interface ArenaHud {
   callout(text: string, tier: number | 'head'): void;
   /** True while a boss banner (defeated, phase, intro) holds the centre: hints and lesser notices wait. */
   centreBusy(): boolean;
-  /** A hit came from `angle` (radians, 0 ahead, π/2 right; hudmodel.hurtAngle). */
-  hurt(angle: number): void;
+  /** A hit came from `angle` (radians, 0 ahead, π/2 right; hudmodel.hurtAngle; null: from nowhere to point at), and was `tag` ("HIT · LASER"). */
+  hurt(angle: number | null, tag?: string): void;
   /** Arrows for the first `n` of `points` (off-screen ones only); screen size in px. `pad`: the challenge pad's point, its own cyan arrow. */
   arrows(points: readonly ScreenPoint[], n: number, w: number, h: number, boss?: boolean, pad?: ScreenPoint | null): void;
   /**
@@ -385,6 +385,10 @@ export function createHud(root: HTMLElement): GameHud {
   const wedgeRing = div(root, 'hud-wedges');
   const wedges = Array.from({ length: WEDGES }, () => div(wedgeRing, 'hud-wedge'));
   let nextWedge = 0;
+  // What hurt the player ("HIT · LASER"), under the crosshair for a moment after each health lost.
+  const hurtTagEl = div(root, 'hud-hurttag');
+  hurtTagEl.hidden = true;
+  let hurtTagAnim: Animation | null = null;
   const arrowLayer = div(root, 'hud-arrows');
   const arrowEls = Array.from({ length: ARROWS }, () => { const a = div(arrowLayer, 'hud-arrow'); a.hidden = true; return a; });
   const arrowShown = Array.from({ length: ARROWS }, () => ({ on: false, x: NaN, y: NaN, a: NaN }));
@@ -809,11 +813,20 @@ export function createHud(root: HTMLElement): GameHud {
       ], { duration: 1600, easing: 'ease-out' });
       a.onfinish = () => el.remove();
     },
-    hurt(angle) {
-      const w = wedges[nextWedge]!;
-      nextWedge = (nextWedge + 1) % WEDGES;
-      w.style.transform = `rotate(${angle.toFixed(3)}rad)`;
-      w.animate([{ opacity: 1 }, { opacity: 1, offset: 0.3 }, { opacity: 0 }], { duration: 900, easing: 'ease-in' });
+    hurt(angle, tag) {
+      if (angle !== null) {
+        const w = wedges[nextWedge]!;
+        nextWedge = (nextWedge + 1) % WEDGES;
+        w.style.transform = `rotate(${angle.toFixed(3)}rad)`;
+        w.animate([{ opacity: 1 }, { opacity: 1, offset: 0.3 }, { opacity: 0 }], { duration: 900, easing: 'ease-in' });
+      }
+      if (tag) {
+        hurtTagEl.textContent = tag;
+        hurtTagEl.hidden = false;
+        hurtTagAnim?.cancel();
+        hurtTagAnim = hurtTagEl.animate([{ opacity: 1 }, { opacity: 1, offset: 0.7 }, { opacity: 0 }], { duration: 1400, easing: 'ease-in' });
+        hurtTagAnim.onfinish = () => { hurtTagEl.hidden = true; };
+      }
     },
     arrows(points, n, w, h, boss = false, pad = null) {
       // The first arrow is the boss's when there is one: bigger and brighter (index.html .hud-arrow.boss).

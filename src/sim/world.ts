@@ -61,7 +61,8 @@ export interface Telegraph {
 export interface FeedItem { t: 'pickup' | 'blast' | 'split' | 'phase' | 'heal' | 'hazard'; pos: Vec3; kind?: string; value?: number }
 
 /** A blast waiting on its fuse: hurts the player within `radius`, and enemies too if `damage` > 0. */
-export interface Blast { pos: Vec3; radius: number; leftS: number; damage: number }
+/** `src`: what it is, as a hit's caps cause ('BOMB', 'BARREL', 'SLAM'). */
+export interface Blast { pos: Vec3; radius: number; leftS: number; damage: number; src?: string }
 
 export interface PendingSpawn { kind: string; pos: Vec3; room: number; rank?: EnemyRank; affix?: Affix; leftS: number; units: number }
 
@@ -152,6 +153,9 @@ export interface World {
   feed: FeedItem[];
   /** sim.time of the last 'hazard' notice per hazard kind (enemies.ts HAZARD_NOTICE_S). */
   hazardNoticeAt: Partial<Record<string, number>>;
+  /** Lava: seconds the player has stood on it without a break, and the sim time it last burned them (enemies.ts LAVA_*). */
+  lavaStoodS: number;
+  lavaBurnAt: number;
   /** sim.time of the last ranged enemy shot (shooter orb or bomber shell): RunTune.volleyGapS spaces them. */
   volleyAt: number;
   mods: SimMods;
@@ -198,7 +202,7 @@ export function worldOf(sim: Sim): World {
   if (!w) {
     w = {
       tune: { ...NEUTRAL_TUNE },
-      hazards: [], drops: [], blasts: [], spawns: [], telegraphs: [], feed: [], hazardNoticeAt: {}, volleyAt: -Infinity,
+      hazards: [], drops: [], blasts: [], spawns: [], telegraphs: [], feed: [], hazardNoticeAt: {}, lavaStoodS: 0, lavaBurnAt: -Infinity, volleyAt: -Infinity,
       mods: { enemySpeed: 1, explosive: false, lift: 0, harmless: false, dropChance: 1 },
       spikesUp: false, spent: new Set(), handled: new Set(), due: [], tellPool: [], tellTo: [],
       // Its own stream, so enemy choices never shift the gun's spread draws.

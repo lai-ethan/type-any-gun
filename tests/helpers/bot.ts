@@ -362,7 +362,8 @@ export async function playRun(gun: string, seed: number, opts: BotOptions = {}):
       }
       for (const e of events) if (e.t === 'playerHurt' && !e.absorbed) {
         const cause = hurtCause(sim, me);
-        res.hurts.push(`r${run.state.room}:${cause === 'fire' ? `fire:${fireNear}` : cause}`);
+        // The sim's own cause first (what the HUD's "HIT · …" says), then the bot's guess.
+        res.hurts.push(`r${run.state.room}:${e.cause ?? '?'}:${cause === 'fire' ? `fire:${fireNear}` : cause}`);
         res.hurtAt.push({ room: run.state.room, t: sim.time, kind: run.state.kind });
       }
       for (const e of events) {

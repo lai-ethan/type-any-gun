@@ -16,7 +16,7 @@
 import type { Sim } from './sim';
 import type { SimEvent, Target, Vec3 } from './types';
 import { tellOf, worldOf, type World } from './world';
-import { MAX_ENEMIES, ORB_RADIUS, PLAYER_RADIUS, hitPlayer, queueSpawn, spawnOrb, unitsOf, type SpawnKind } from './enemies';
+import { MAX_ENEMIES, ORB_RADIUS, PLAYER_RADIUS, hitPlayer, queueSpawn, setOrbSource, spawnOrb, unitsOf, type SpawnKind } from './enemies';
 
 export type BossShape = 'ring' | 'fan' | 'spiral' | 'sweep' | 'line' | 'beam' | 'circles' | 'slam' | 'charge' | 'summon' | 'zone' | 'blink';
 
@@ -167,10 +167,12 @@ export function stepBossProgram(sim: Sim, prog: BossProgram, t: Target, dt: numb
     b.actT = 0;
     b.emitS = 0;
     b.hit = false;
+    setOrbSource(causeFor(b.pattern!));
     b.leftS = fire(sim, t, b, b.pattern!, events);
     events.push({ t: 'bossAttack', target: t.id, pattern: b.pattern!.id });
   } else {
     b.actT += dt;
+    setOrbSource(causeFor(b.pattern!));
     stream(sim, t, b, b.pattern!, dt, events);
   }
   const p = b.pattern!;
@@ -255,10 +257,11 @@ function fire(sim: Sim, t: Target, b: BossBrain, p: BossPatternDef, events: SimE
     case 'circles':
     case 'slam': {
       const r = p.shape === 'slam' ? (q.radius ?? 3) : (q.radius ?? 2.5);
-      for (let i = 0; i < b.points.length; i += 2) w.blasts.push({ pos: [b.points[i]!, 0.5, b.points[i + 1]!], radius: r, leftS: 0, damage: 0 });
+      for (let i = 0; i < b.points.length; i += 2) w.blasts.push({ pos: [b.points[i]!, 0.5, b.points[i + 1]!], radius: r, leftS: 0, damage: 0, src: causeFor(p) });
       // Arm Slam's shock ring: a low, slow ring from the impact (jumpable).
       if (p.shape === 'slam' && (q.shockRing ?? 0) > 0) {
         const n = SLAM_RING_ORBS;
+        setOrbSource('SHOCKWAVE');
         for (let i = 0; i < n; i++) {
           const a = b.aim + (i + 0.5) * (TAU / n);
           spawnOrb(sim, b.points[0]! + Math.sin(a) * r, 0.5, b.points[1]! + Math.cos(a) * r, Math.sin(a) * 5, 0, Math.cos(a) * 5);
@@ -327,14 +330,14 @@ function stream(sim: Sim, t: Target, b: BossBrain, p: BossPatternDef, dt: number
       const n = Math.max(1, q.lines ?? 3);
       for (let i = 0; i < n; i++) {
         const a = latticeAngle(b.aim, q, i, b.actT);
-        if (onRay(sim, b.ox, b.oz, a, 60, 0.35, true) && hitPlayer(sim, events)) { b.hit = true; return; }
+        if (onRay(sim, b.ox, b.oz, a, 60, 0.35, true) && hitPlayer(sim, events, [b.ox, b.oy, b.oz], undefined, causeFor(p))) { b.hit = true; return; }
       }
       return;
     }
     case 'beam': {
       if (b.hit) return;
       const a = beamAngle(b.aim, q, b.actT / (q.durationS ?? 1.4));
-      if (onRay(sim, b.ox, b.oz, a, q.range ?? 14, 0.6, false) && hitPlayer(sim, events)) b.hit = true;
+      if (onRay(sim, b.ox, b.oz, a, q.range ?? 14, 0.6, false) && hitPlayer(sim, events, [b.ox, b.oy, b.oz], undefined, causeFor(p))) b.hit = true;
       return;
     }
     case 'zone': {
@@ -342,12 +345,25 @@ function stream(sim: Sim, t: Target, b: BossBrain, p: BossPatternDef, dt: number
       b.emitS -= dt;
       if (b.emitS <= EPS) {
         b.emitS += 0.25;
-        w.blasts.push({ pos: [t.pos[0], 0.4, t.pos[2]], radius: (q.width ?? 1.6) / 2 + 0.3, leftS: 0.9, damage: 0 });
+        w.blasts.push({ pos: [t.pos[0], 0.4, t.pos[2]], radius: (q.width ?? 1.6) / 2 + 0.3, leftS: 0.9, damage: 0, src: 'EMBERS' });
       }
       return;
     }
     default:
   }
+}
+
+/** A pattern's hit as the HUD names it ("HIT · LASER"): by id where the shape alone says too little, else by shape. */
+const CAUSE_BY_ID: Readonly<Record<string, string>> = {
+  'mind-lattice': 'LASER', 'mind-rivets': 'RIVETS', 'mind-slam': 'SLAM', 'mind-overload': 'OVERLOAD', 'lamp-mortar': 'MORTAR', 'lamp-trail': 'EMBERS',
+  'lamp-sweep': 'FLAME', 'lamp-toss': 'LANTERN', 'phase-burst': 'BURST',
+};
+const CAUSE_BY_SHAPE: Readonly<Record<BossShape, string>> = {
+  ring: 'RING', fan: 'FAN', spiral: 'SPIRAL', sweep: 'SWEEP', line: 'LASER', beam: 'FLAME', circles: 'MORTAR', slam: 'SLAM', charge: 'CHARGE',
+  summon: 'BOSS', zone: 'EMBERS', blink: 'BOSS',
+};
+export function causeFor(p: Pick<BossPatternDef, 'id' | 'shape'>): string {
+  return CAUSE_BY_ID[p.id] ?? CAUSE_BY_SHAPE[p.shape] ?? 'BOSS';
 }
 
 // ---------------------------------------------------------------- geometry (shared with the tells and tests)

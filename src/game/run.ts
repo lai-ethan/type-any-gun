@@ -291,7 +291,7 @@ export const GUN_HP_MUL_MAX = 2;
 /** In a boss room at most one pip goes in any this many seconds (the burst grace): three hits take 4 s or more. */
 export const BOSS_BURST_WINDOW_S = 2.8;
 /** Act III's boss room (its adds and burning floor pile on): one pip in any this many seconds. */
-export const CORE_BURST_WINDOW_S = 2.3;
+export const CORE_BURST_WINDOW_S = 2.5;
 /** The Warden (act I's boss, a first-time player's first) is gentler still: one pip in any 2.5 s. */
 export const WARDEN_BURST_WINDOW_S = 2.5;
 /** An act I challenge drops one health pickup by the player when its clock is half run. */

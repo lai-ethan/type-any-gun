@@ -189,6 +189,12 @@ export function hurtAngle(px: number, pz: number, yaw: number, sx: number, sz: n
   return Math.atan2(right, fwd);
 }
 
+/** The caps tag a health loss shows under the crosshair: what hit ("HIT · LASER"), or "HIT" when unknown. */
+export function hurtTag(cause: string | undefined): string {
+  const c = (cause ?? '').trim().toUpperCase();
+  return c ? `HIT · ${c}` : 'HIT';
+}
+
 // ---------------------------------------------------------------- combo, toasts
 
 /** Combo counts that get a fanfare. */
@@ -209,7 +215,7 @@ export function toastFor(f: FeedItem, bossName?: string): { text: string; tone: 
     case 'pickup':
       return f.kind === 'pip' ? { text: '+1 HEALTH', tone: 'pip' } : { text: 'OVERCHARGE', tone: 'overcharge' };
     case 'hazard':
-      return { text: f.kind === 'lava' ? 'LAVA!' : 'SPIKES!', tone: 'hazard' };
+      return { text: f.kind === 'lava' ? 'LAVA · MOVE' : 'SPIKES · MOVE', tone: 'hazard' };
     case 'phase':
       return { text: `${bossLabel(bossName)} · PHASE ${f.value ?? 2}`, tone: 'phase' };
     default:

@@ -595,7 +595,7 @@ export class Sim {
 
   /** HOOK (Task 13): hostile shot `s` touched the player: an enemy hit (enemies.ts hitPlayer); the shot is removed. */
   onShotHitPlayer(s: Shot, events: SimEvent[]): ShotFate {
-    hitPlayer(this, events, s.pos, s.vel);
+    hitPlayer(this, events, s.pos, s.vel, 'SHOT');
     return 'remove';
   }
 

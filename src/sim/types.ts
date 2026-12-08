@@ -147,6 +147,8 @@ export interface EnemyAI {
  */
 export interface Orb {
   id: number; pos: Vec3; vel: Vec3; radius: number; age: number;
+  /** Who fired it, as a hit's caps cause ('SHOOTER', 'RIVETS'); set by enemies.ts spawnOrb from orbSource. */
+  src?: string;
   /** Bomber shells (enemies.ts): fall at this many m/s² and burst `blast` metres wide where they land. */
   gravity?: number; blast?: number;
 }
@@ -264,7 +266,7 @@ export type SimEvent =
   // The player jumped in the air (MotionFlags.doubleJumped); recipe rules on 'onDoubleJump' fire with it.
   | { t: 'doubleJump'; pos: Vec3 }
   | { t: 'effect'; kind: EffectKind; pos: Vec3; radius: number } | { t: 'reload'; s: number } | { t: 'empty' }
-  | { t: 'playerHurt'; pips: number; absorbed?: true } | { t: 'playerMove'; pos: Vec3; vel: Vec3 } | { t: 'cull'; count: number }
+  | { t: 'playerHurt'; pips: number; absorbed?: true; /** What hit (caps: 'LASER', 'LAVA', 'CHARGER'; HUD 'HIT · LASER'). */ cause?: string; /** Where it came from (xz used), when known. */ from?: Vec3 } | { t: 'playerMove'; pos: Vec3; vel: Vec3 } | { t: 'cull'; count: number }
   // A raised held shield (Emitter.guard, guard.ts) stopped something at `pos`: `left` blocks remain before it breaks
   // (broke: this one broke it), reflected: the orb went back as the player's shot.
   | { t: 'guard'; pos: Vec3; left: number; broke?: true; reflected?: true }

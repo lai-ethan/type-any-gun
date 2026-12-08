@@ -32,7 +32,7 @@ import { worldOf } from '../sim/world';
 import { cardElement } from './card';
 import { createHud, emptyFrame } from './hud';
 import {
-  ARROW_ENEMIES, adsZoomStep, buffLine, comboMilestone, coneRadiusPx, coolHeat, crosshairGap, crosshairShape, fireHeat, hurtAngle, killLine, lobLandingNdcY,
+  ARROW_ENEMIES, adsZoomStep, buffLine, comboMilestone, coneRadiusPx, coolHeat, crosshairGap, crosshairShape, fireHeat, hurtAngle, hurtTag, killLine, lobLandingNdcY,
   modelStatusLine, reloadProgress, scopeOverlay, screenPoint, toastFor, type ModelState, type ScreenPoint,
 } from './hudmodel';
 import { Input, PITCH_LIMIT } from './input';
@@ -420,6 +420,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
       heat = fireHeat(heat, sim.recipe.emitter.kick, sim.recipe.emitter.rate);
     } else if (e.t === 'playerHurt') {
       hurtThisStep = true;
+      if (!e.absorbed) { hurtLost = true; hurtCause = e.cause; hurtFrom = e.from ?? null; }
     } else if (e.t === 'bossPhase') {
       hud.arena.toast(`${bossLabel(run.state.boss?.name)} · PHASE ${e.phase}`, 'phase');
     }
@@ -443,6 +444,9 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   let stepHitScale = 0, stepHitCrit = false, stepHitTarget = -1;
   function settle(cur: Run | Range, events: SimEvent[]): void {
     hurtThisStep = false;
+    hurtCause = undefined;
+    hurtFrom = null;
+    hurtLost = false;
     killedThisStep = false;
     const scoreBefore = run.state.score;
     stepHitScale = 0; stepHitCrit = false; stepHitTarget = -1;
@@ -461,7 +465,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
       if (toast) hud.arena.toast(toast.text, toast.tone);
       if (f.t === 'hazard') hazardHurt = true;
     }
-    if (hurtThisStep && !hazardHurt) showHurtDirection(cur.sim, feed);
+    if (hurtThisStep) showHurtDirection(cur.sim, feed, hazardHurt);
     if (hurtThisStep) graceFrom = cur.sim.time;
     cur.onSimEvents(events);
     cur.update();
@@ -479,6 +483,10 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   /** The hostile orb nearest the player before the step (the one that hits is gone after it). */
   const orbNear = { d2: Infinity, x: 0, z: 0, vx: 0, vz: 0 };
   let hurtThisStep = false;
+  /** This step's health loss: what it was and where it came from (the sim's playerHurt cause and from). */
+  let hurtCause: string | undefined;
+  let hurtFrom: Vec3 | null = null;
+  let hurtLost = false;
   /** Sim time of the last hit taken: the health bar shows its grace (no further hit lands) while invulnS runs after it. */
   let graceFrom = -Infinity;
   function noteNearestOrb(sim: Sim): void {
@@ -494,10 +502,15 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
    * A hit landed: a wedge points where it came from — a blast going off this step,
    * else the orb that was about to hit (back along its flight), else the nearest enemy.
    */
-  function showHurtDirection(sim: Sim, feed: readonly { t: string; pos: Vec3 }[]): void {
+  function showHurtDirection(sim: Sim, feed: readonly { t: string; pos: Vec3 }[], underfoot = false): void {
     const p = sim.player.pos;
+    // Only a health lost is tagged (a shield's block shows its own flash).
+    const tag = hurtLost ? hurtTag(hurtCause) : undefined;
+    // A floor hazard is under the player's feet: the tag says it, no arrow points anywhere.
+    if (underfoot || hurtCause === 'LAVA' || hurtCause === 'SPIKES') { if (tag) hud.arena.hurt(null, tag); return; }
     let sx = NaN, sz = NaN;
-    for (const f of feed) if (f.t === 'blast') { sx = f.pos[0]; sz = f.pos[2]; }
+    if (hurtFrom) { sx = hurtFrom[0]; sz = hurtFrom[2]; }
+    if (Number.isNaN(sx)) for (const f of feed) if (f.t === 'blast') { sx = f.pos[0]; sz = f.pos[2]; }
     if (Number.isNaN(sx) && orbNear.d2 < 16) {
       // Where the orb came from: back along its velocity.
       sx = orbNear.x - orbNear.vx * 0.3; sz = orbNear.z - orbNear.vz * 0.3;
@@ -510,9 +523,9 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
         if (d2 < best) { best = d2; sx = t.pos[0]; sz = t.pos[2]; }
       }
     }
-    if (Number.isNaN(sx) || (Math.abs(sx - p[0]) < 1e-3 && Math.abs(sz - p[2]) < 1e-3)) return;
+    if (Number.isNaN(sx) || (Math.abs(sx - p[0]) < 1e-3 && Math.abs(sz - p[2]) < 1e-3)) { if (tag) hud.arena.hurt(null, tag); return; }
     const ang = hurtAngle(p[0], p[2], input.yaw, sx, sz);
-    hud.arena.hurt(ang);
+    hud.arena.hurt(ang, tag);
     fx.hurtFrom(ang);
   }
 

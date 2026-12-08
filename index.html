@@ -133,6 +133,7 @@
     .hud-callout.head { color: #ffd23f; font-size: calc(32px * var(--k)); letter-spacing: 0.18em; text-shadow: 0 2px 0 #000, 0 0 12px #ff7a00; }
     @media (max-height: 720px) { .hud-callout { font-size: calc(24px * var(--k)); top: 29%; } .hud-callout.tier-2 { font-size: calc(27px * var(--k)); } .hud-callout.tier-3 { font-size: calc(31px * var(--k)); } }
     /* Damage direction: wedges on a ring round the crosshair, rotated to where the hit came from. */
+    .hud-hurttag { position: absolute; left: 50%; top: calc(50% + 46px); transform: translateX(-50%); font-weight: 800; font-size: 15px; letter-spacing: 0.12em; white-space: nowrap; color: #ffb21a; padding: 1px 8px; background: rgba(20, 6, 0, 0.6); border: 1px solid rgba(255, 178, 26, 0.6); border-radius: 3px; pointer-events: none; text-shadow: 0 1px 2px #000; }
     .hud-wedges { position: absolute; left: 50%; top: 50%; width: 0; height: 0; }
     .hud-wedge { position: absolute; left: -45px; top: -150px; width: 90px; height: 150px; opacity: 0; transform-origin: 45px 150px; }
     .hud-wedge::before { content: ''; position: absolute; left: 0; top: 0; width: 90px; height: 26px;
@@ -284,7 +285,7 @@
     /* Screens (screens.ts): the hangar, map, draft, workshop, rest, cache, pause, run end. */
     /* Any screen up: the fight HUD (room header, gun line, health, ammo, callouts) is hidden under it. */
     #hud:has(> .scr:not([hidden])) > :is(.hud-tl, .hud-tr, .hud-corner, .hud-health, .hud-move, .hud-ammo, .hud-mods, .hud-controls, .hud-banner,
-      .hud-boss, .hud-defeated, .hud-callout, .hud-arrows, .hud-toasts, .hud-wedges, .hud-desp, .hud-hit, .hud-dashburst, .scr-objective, .scr-tutorial) { visibility: hidden; }
+      .hud-boss, .hud-defeated, .hud-callout, .hud-arrows, .hud-toasts, .hud-wedges, .hud-hurttag, .hud-desp, .hud-hit, .hud-dashburst, .scr-objective, .scr-tutorial) { visibility: hidden; }
     .scr { position: absolute; inset: 0; pointer-events: auto; display: flex; align-items: center; justify-content: center;
       background: radial-gradient(ellipse at center, rgba(8, 10, 16, 0.55), rgba(4, 5, 9, 0.85)); }
     /* Map stops (Cache, Rest, Workshop): the diorama behind shows through (render/diorama.ts); the small panels sit left of it. */

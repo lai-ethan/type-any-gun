@@ -7,6 +7,7 @@ import { DT, Sim, type SimConfig } from '../../src/sim/sim';
 import {
   BOMB_GRAVITY, BOSS_GAP, BOSS_GAP_RING, CHARGE_SPEED, ENEMY_KINDS, ENEMY_STATS, EXPLODE_FUSE_S, HEALER_FRACTION, LUNGE_MUL, MAX_ENEMIES,
   OVERCHARGE_DAMAGE, RANKS, SNIPER_SPEED, SPLIT_COUNT, kindOf, pendingUnits, queueSpawn, setupRoom, spawnBarrel, spawnEnemy, type SpawnKind,
+  LAVA_STEP_GRACE_S,
 } from '../../src/sim/enemies';
 import { worldOf } from '../../src/sim/world';
 import type { AABB, FireInput, SimEvent, Target, Vec3 } from '../../src/sim/types';
@@ -378,8 +379,11 @@ describe('room extras', () => {
     s.player.pos = [0, 0.5, 0];
     run(s, 30);
     expect(s.player.pips).toBe(5);
+    // Lava glows under the feet first (LAVA_STEP_GRACE_S), then burns.
     s.player.pos = [0, 0, 0];
     s.step(IDLE);
+    expect(s.player.pips).toBe(5);
+    run(s, Math.ceil(LAVA_STEP_GRACE_S / DT));
     expect(s.player.pips).toBe(4);
     s.player.pos = [6, 0, 0];
     s.player.invulnS = 0;

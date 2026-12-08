@@ -1,8 +1,8 @@
-// The "LAVA!" / "SPIKES!" notice comes once per stay, not once per hit: the sim's feed holds back a
+// The "LAVA · MOVE" / "SPIKES · MOVE" notice comes once per stay, not once per hit: the sim's feed holds back a
 // repeat of the same hazard within HAZARD_NOTICE_S (the HUD toasts each feed item).
 
 import { describe, expect, it } from 'vitest';
-import { HAZARD_NOTICE_S } from '../../src/sim/enemies';
+import { HAZARD_NOTICE_S, LAVA_EVERY_S, LAVA_STEP_GRACE_S } from '../../src/sim/enemies';
 import { DT, Sim } from '../../src/sim/sim';
 import { worldOf } from '../../src/sim/world';
 import type { AABB } from '../../src/sim/types';
@@ -26,8 +26,11 @@ function notices(seconds: number): { notices: number; hurts: number } {
 
 describe('hazard notices', () => {
   it('standing in lava hurts again and again but says LAVA once per HAZARD_NOTICE_S', () => {
-    const { notices: n, hurts } = notices(HAZARD_NOTICE_S * 2.5);
-    expect(hurts).toBeGreaterThan(3);
+    // It glows LAVA_STEP_GRACE_S first, then burns at most every LAVA_EVERY_S (the judge's round: a health a second
+    // in a lava moat was too much to read).
+    const secs = HAZARD_NOTICE_S * 2.5;
+    const { notices: n, hurts } = notices(secs);
+    expect(hurts).toBe(Math.floor((secs - LAVA_STEP_GRACE_S) / LAVA_EVERY_S) + 1);
     expect(n).toBeLessThanOrEqual(3);
     expect(n).toBeGreaterThanOrEqual(1);
   });
