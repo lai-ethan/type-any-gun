@@ -143,6 +143,15 @@ export function shoveStrength(damage: number, maxHp: number, crit: boolean): num
   return Math.min(9, 2.2 + 10 * Math.sqrt(frac)) * (crit ? 1.4 : 1);
 }
 
+/** A hit's white flash on the body (s); a big hit's (bigHit) is longer. */
+export const HIT_FLASH_S = 0.1;
+export const BIG_HIT_FLASH_S = 0.16;
+/** A hit taking this share of the enemy's full health (or any weak-point hit) is a big one: it staggers back. */
+export const BIG_HIT_FRAC = 0.25;
+export function bigHit(damage: number, maxHp: number, crit: boolean): boolean {
+  return crit || Math.max(0, damage) >= BIG_HIT_FRAC * Math.max(1, maxHp);
+}
+
 // ---------------------------------------------------------------- deaths
 
 export type DeathStyle = 'collapse' | 'crash' | 'blast' | 'dissolve' | 'headpop' | 'boss';

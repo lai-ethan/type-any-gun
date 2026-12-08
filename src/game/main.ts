@@ -29,6 +29,7 @@ import { MAX_PIPS, kindOf } from '../sim/enemies';
 import { activeBuffs } from '../sim/buffs';
 import type { FireInput, PlayerState, SimEvent, Vec3 } from '../sim/types';
 import { worldOf } from '../sim/world';
+import { windups, type Windup } from './render/danger';
 import { cardElement } from './card';
 import { createHud, emptyFrame } from './hud';
 import {
@@ -50,7 +51,7 @@ import { eventView } from './eventview';
 import { rangeToggleAllowed } from './rangekey';
 import {
   FIGHT_CONTROLS, cacheView, challengesView, dailyView, draftView, firstRun, hangarView, hintSeen, hintsReset, mapView, perksLine, restView, runEndView, screenHint,
-  recentLines, recordsLine, statsLines, tutorialLine, whereLine, workshopView, type HintKey, type RunEndView,
+  recentLines, recordsLine, statsLines, tutorialLine, whereLine, workshopView, type HintKey, type RunEndView, wantsPause,
 } from './screenmodel';
 import { debugSpawn, grantSave, overrideInput, resetSaveData, type DebugInput, type Mode } from './tag';
 import { Audio as GunAudio } from './render/audio';
@@ -149,7 +150,9 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   let debugFireWasDown = false;
 
   const locked = () => document.pointerLockElement === canvas;
-  const paused = () => hud.asking || screens.open || (!debugPlay && (!locked() || !focused));
+  /** Esc (or debug.pause) asked for the pause panel in a fight, pointer lock or not (wantsPause); cleared on resume. */
+  let pauseAsked = false;
+  const paused = () => hud.asking || screens.open || pauseAsked || (!debugPlay && (!locked() || !focused));
   const input = new Input(canvas, () => !paused());
   /** The view's zoom from aiming down sights (1 = none). */
   let adsZoom = 1;
@@ -343,8 +346,8 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     if (locked()) document.exitPointerLock();
     const asking = hud.askForGun(label);
     if (prefill !== null) {
-      const box = root.querySelector<HTMLInputElement>('.hud-box input');
-      if (box) box.value = prefill;
+      const box = root.querySelector<HTMLTextAreaElement>('.hud-box textarea');
+      if (box) { box.value = prefill; box.dispatchEvent(new Event('input')); }
       prefill = null;
     }
     const text = await asking;
@@ -671,7 +674,8 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     else if (endView && (dead() || run.state.phase === 'won')) want = 'end';
     else if (run.screen()) want = run.screen()!;
     // The intro's held gun box (heldAsk) does not block the pause: Escape in the first seconds pauses too.
-    else if (!hud.asking && !debugPlay && (!locked() || !focused) && !dead()) want = 'pause';
+    else if (!hud.asking && !dead() && wantsPause({ asked: pauseAsked, debugPlay, locked: locked(), focused })) want = 'pause';
+    if (want !== 'pause') pauseAsked = false;
     const key = `${want}|${want === 'hangar' ? hangarTab + (hangarError ?? '') : ''}|${run.state.phase}|${want === 'pick' ? run.offers()?.length ?? -1 : ''}`;
     if (key !== shownScreen || (want !== 'pause' && want !== 'hangar' && want !== 'end' && shownProgress !== run.progress)) {
       shownScreen = key;
@@ -758,7 +762,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
           howTo: () => { pauseHowTo = !pauseHowTo; shownScreen = ''; },
           restart: () => { pauseHowTo = false; startRun(false); },
           resetTips: () => { save = { ...save, tutorial: hintsReset(save.tutorial) }; persist(); screens.toast('TIPS RESET', 3); },
-          resume: () => { pauseHowTo = false; screens.hide(); shownScreen = 'resumed'; const label = heldAsk === null ? run.prompt() : null; if (label) void openBox(label); else lock(); },
+          resume: () => { pauseHowTo = false; pauseAsked = false; screens.hide(); shownScreen = 'resumed'; const label = heldAsk === null ? run.prompt() : null; if (label) void openBox(label); else lock(); },
           abandon: () => { pauseHowTo = false; toHangar(); },
           volume: (ch, v) => audio.setVolume(ch, v),
           mute: () => { audio.toggleMute(); shownScreen = ''; },
@@ -880,7 +884,22 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
       pad = screenPoint(padPt, eyeAt, yaw, pitch, enemyPos, view.camera.fov, aspect);
     }
     hud.arena.arrows(arrowPts, n, window.innerWidth, window.innerHeight, boss !== undefined, pad);
+    // Shots being wound up at the player off screen: a danger marker on the screen's edge, pointing at each.
+    let k = 0;
+    if (!dead()) {
+      const wn = windups(worldOf(sim).telegraphs, sim.targets, sim.player.pos, windupList);
+      for (let i = 0; i < wn && k < threatPts.length; i++) {
+        const w = windupList[i]!;
+        screenPoint(threatPts[k]!, eyeAt, yaw, pitch, w.pos, view.camera.fov, aspect);
+        if (threatPts[k]!.onScreen) continue;
+        threatU[k++] = w.u;
+      }
+    }
+    hud.arena.threats(threatPts, threatU, k, window.innerWidth, window.innerHeight);
   }
+  const windupList: Windup[] = [];
+  const threatPts: ScreenPoint[] = Array.from({ length: 4 }, () => ({ onScreen: true, x: 0, y: 0, angle: 0, dist: 0 }));
+  const threatU: number[] = [0, 0, 0, 0];
   const padPt: ScreenPoint = { onScreen: true, x: 0, y: 0, angle: 0, dist: 0 };
 
   /** On-screen points of what could be aimed at (each enemy's centre, a boss's top and bottom too): the gun fades over them. */
@@ -1027,6 +1046,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     // No effect, nor a pile of them, may blind the player (glare.ts).
     fx.guardGlare(dt);
     // Robots animate on the effects' clock: a kill's hit-stop slows them too.
+    { const pp = sim.player.pos; view.playerPos[0] = pp[0]; view.playerPos[1] = pp[1]; view.playerPos[2] = pp[2]; }
     view.render(eye, yaw, pitch, sim.targets, dt * fx.timeScale, sim.orbs, camFeel.roll, worldOf(sim));
   }
 
@@ -1058,6 +1078,11 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
     return { simMs: simMs / count, drawMs: presentMs / count + renderMs };
   }
 
+  /** A fight is running and nothing else is up: Esc / debug.pause may open the pause panel. */
+  function canAskPause(): boolean {
+    return mode === 'run' && !atHangar && !dead() && !hud.asking && !screens.open && run.screen() === null && run.state.phase === 'fighting';
+  }
+
   // Pausing: focus and pointer lock.
   window.addEventListener('blur', () => { focused = false; input.clear(); });
   window.addEventListener('focus', () => { focused = true; });
@@ -1065,7 +1090,7 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   // On the death card the cursor stays free for its Save button.
   window.addEventListener('mousedown', (e) => {
     if (screens.open && !(screens.shown === 'pause' && screens.isBackdrop(e.target))) return;
-    if (screens.open) { screens.hide(); shownScreen = 'resumed'; }
+    if (screens.open) { if (screens.shown === 'pause') pauseAsked = false; screens.hide(); shownScreen = 'resumed'; }
     if (!hud.asking && !locked() && !dead() && !atHangar) lock();
   });
   // Sound may only start inside a user gesture; capture so the text box's own handlers cannot hide it.
@@ -1077,6 +1102,9 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
   // The text box stops its own key events, so typing ` or Enter there never reaches these.
   window.addEventListener('keydown', (e) => {
     if (e.repeat || hud.asking) return;
+    // Esc in a fight opens the pause panel whether or not the pointer is locked (a locked pointer's Esc frees it,
+    // and the lost lock pauses as before). An open screen takes its own Esc first (screens.ts, capture).
+    if (e.key === 'Escape' && !screens.open && canAskPause()) { e.preventDefault(); pauseAsked = true; return; }
     if (e.code === 'KeyM') { audio.toggleMute(); return; }
     if (RANGE_KEYS.has(e.code)) { e.preventDefault(); if (rangeToggleAllowed({ atHangar, screen: screens.shown, mode })) toggleRange(); return; }
     if (e.key !== 'Enter') return;
@@ -1241,6 +1269,12 @@ export function boot(root: HTMLElement, canvas: HTMLCanvasElement): void {
         run.debugJump(act, 'boss');
         bannerRoom = -1;
         shownScreen = '';
+      },
+      pause() {
+        if (!canAskPause()) return false;
+        pauseAsked = true;
+        syncScreens(0);
+        return true;
       },
       resetSave() {
         save = resetSaveData();

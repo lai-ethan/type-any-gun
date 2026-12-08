@@ -131,7 +131,7 @@ export class Screens {
     window.addEventListener('keydown', (e) => {
       if (this.layer.hidden || e.repeat) return;
       const t = e.target as HTMLElement | null;
-      if (t && (t.tagName === 'INPUT' && (t as HTMLInputElement).type === 'text')) return;
+      if (t && ((t.tagName === 'INPUT' && (t as HTMLInputElement).type === 'text') || t.tagName === 'TEXTAREA')) return;
       const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
       const f = this.keys[k];
       if (f) { e.preventDefault(); e.stopPropagation(); f(); }
@@ -624,6 +624,8 @@ export class Screens {
     row.appendChild(el('div', 'scr-keys', ''));
     row.appendChild(this.button('Resume', h.resume, { key: 'Enter', quiet: true, cls: 'go' }));
     panel.appendChild(row);
+    // Esc again resumes, as it paused.
+    this.keys.Escape = this.keys.Enter!;
   }
 
   // ---------------------------------------------------------------- run end

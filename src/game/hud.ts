@@ -24,7 +24,7 @@
 import { desperationPulse } from './render/flightfx';
 import { changeRows } from './gundiff';
 import {
-  BUDGET_OPEN_S, BannerQueue, CALLOUT_HOLD_S, FEED_LIFE_S, KillFeed, calloutAction, calloutPriority, feedText, hudLayout, pickExamples, roomModsLine, boxHelp, extrasShown, plainWords, powerSum, roomLine, POWER_TITLE,
+  BUDGET_OPEN_S, BannerQueue, CALLOUT_HOLD_S, FEED_LIFE_S, KillFeed, calloutAction, calloutPriority, feedText, hudLayout, pickExamples, roomModsLine, boxHelp, extrasShown, plainWords, powerSum, roomLine, POWER_TITLE, boxHeight, briefRows, cornerMode, threatMark,
   type BudgetPanel, type ShownCallout, type CrossShape, type FeedTone, type ScreenPoint, type ToastTone,
 } from './hudmodel';
 
@@ -161,6 +161,11 @@ export interface ArenaHud {
   /** Arrows for the first `n` of `points` (off-screen ones only); screen size in px. `pad`: the challenge pad's point, its own cyan arrow. */
   arrows(points: readonly ScreenPoint[], n: number, w: number, h: number, boss?: boolean, pad?: ScreenPoint | null): void;
   /**
+   * Screen-edge markers for shots being wound up at the player off screen (danger.ts windups): the first `n` of
+   * `points` (only the off-screen ones show), `u[i]` 0..1 how far along each wind-up is (it grows and brightens).
+   */
+  threats(points: readonly ScreenPoint[], u: readonly number[], n: number, w: number, h: number): void;
+  /**
    * The room's banner cards (the boss's intro, its modifiers, elite mutators) one at a time, each for a moment
    * (hudmodel.BannerQueue), under the boss bar; the modifiers then stay as a small line in the top-left block.
    * Nothing for none.
@@ -188,6 +193,8 @@ export interface GameHud extends Hud {
 
 const MAX_PIPS = 5;
 const ARROWS = 4;
+/** Screen-edge markers for wind-ups off screen. */
+const THREATS = 4;
 const WEDGES = 4;
 
 /** The spread ring dims this long after the last shot. */
@@ -251,8 +258,10 @@ export function budgetNodes(p: BudgetPanel, maxRows = 6, changesFirst = false): 
     said.appendChild(sp);
   }
   const list = el('div', 'hud-budget-items');
-  for (const it of p.items.slice(0, maxRows)) {
-    const row = el('div', `hud-budget-row k-${it.kind}${it.guess ? ' guess' : ''}`);
+  // In a fight the panel is brief (hud-corner.brief): only the key rows (briefRows) show, the typed words once above.
+  const brief = briefRows(p.items);
+  for (const [i, it] of p.items.slice(0, maxRows).entries()) {
+    const row = el('div', `hud-budget-row k-${it.kind}${it.guess ? ' guess' : ''}${it.base ? ' base' : ''}${brief[i] ? '' : ' brief-out'}`);
     row.title = it.became;
     // Its share of the whole budget, as a bar in its colour.
     const share = el('span', 's');
@@ -407,6 +416,8 @@ export function createHud(root: HTMLElement): GameHud {
   const arrowLayer = div(root, 'hud-arrows');
   const arrowEls = Array.from({ length: ARROWS }, () => { const a = div(arrowLayer, 'hud-arrow'); a.hidden = true; return a; });
   const arrowShown = Array.from({ length: ARROWS }, () => ({ on: false, x: NaN, y: NaN, a: NaN }));
+  const threatEls = Array.from({ length: THREATS }, () => { const a = div(arrowLayer, 'hud-threat'); a.hidden = true; return a; });
+  const threatShown = Array.from({ length: THREATS }, () => ({ on: false, key: '' }));
   const padArrowEl = div(arrowLayer, 'hud-arrow pad');
   padArrowEl.hidden = true;
   const padArrowShown = { on: false, x: NaN, y: NaN, a: NaN };
@@ -427,10 +438,12 @@ export function createHud(root: HTMLElement): GameHud {
   let budgetHeld = false;
   /** Open while fresh, held (the workshop), paused or typing; folded to the bar otherwise. */
   function syncBudget(): void {
-    const open = budgetFresh || budgetHeld || !paused.hidden || !box.hidden;
+    // Full (paused, typing, the workshop): every row and the typed sentence. Brief (just built or changed, in a fight):
+    // the typed words once (two lines), the gun's name and its key rows. Quiet (fighting on): the gun's one line.
+    const m = cornerMode({ fresh: budgetFresh, held: budgetHeld, paused: !paused.hidden, typing: !box.hidden });
+    const open = m !== 'quiet';
     budgetEl.classList.toggle('open', open);
-    // In a fight (not just built or changed, not paused, not typing) the corner is one line: the gun's
-    // name and stat line. The typed words, the note and the budget come back with the panel.
+    corner.classList.toggle('brief', m === 'brief');
     corner.classList.toggle('quiet', !open);
     topLeft.classList.toggle('quiet', !open);
   }
@@ -493,9 +506,11 @@ export function createHud(root: HTMLElement): GameHud {
   const box = div(root, 'hud-box');
   box.hidden = true;
   const label = document.createElement('label');
-  const input = document.createElement('input');
-  input.type = 'text';
+  // A text area that grows to wrap (BOX_MAX_LINES), so a long prompt stays whole while it is typed; Enter builds.
+  const input = document.createElement('textarea');
+  input.rows = 1;
   input.maxLength = 300;
+  input.wrap = 'soft';
   input.autocomplete = 'off';
   input.spellcheck = false;
   label.appendChild(document.createElement('span'));
@@ -515,7 +530,7 @@ export function createHud(root: HTMLElement): GameHud {
       c.className = 'hud-chip-ex';
       c.textContent = ex;
       c.addEventListener('mousedown', (e) => e.preventDefault());
-      c.addEventListener('click', () => { input.value = ex; input.focus(); });
+      c.addEventListener('click', () => { input.value = ex; fitBox(); input.focus(); });
       return c;
     }));
   }
@@ -545,6 +560,19 @@ export function createHud(root: HTMLElement): GameHud {
     else if (e.key === 'Escape') { e.preventDefault(); closeBox(null); }
   });
   input.addEventListener('keyup', (e) => e.stopPropagation());
+  // One line of text: a pasted newline is a space; the box grows with what is typed, up to BOX_MAX_LINES.
+  function fitBox(): void {
+    if (/[\r\n]/.test(input.value)) input.value = input.value.replace(/[\r\n]+/g, ' ');
+    input.style.height = 'auto';
+    const cs = getComputedStyle(input);
+    const line = parseFloat(cs.lineHeight) || 24;
+    const pad = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+    const border = (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
+    const h = boxHeight(input.scrollHeight, line, pad, border);
+    input.style.height = `${h.px}px`;
+    input.style.overflowY = h.scroll ? 'auto' : 'hidden';
+  }
+  input.addEventListener('input', fitBox);
 
   let shownPips = -1;
   function pips(n: number): void {
@@ -867,6 +895,21 @@ export function createHud(root: HTMLElement): GameHud {
         el.style.transform = `translate(${x}px, ${y}px) rotate(${a}rad)`;
       }
     },
+    threats(points, u, n, w, h) {
+      for (let i = 0; i < THREATS; i++) {
+        const el = threatEls[i]!, s = threatShown[i]!;
+        const p = i < n ? points[i] : undefined;
+        const on = !!p && !p.onScreen;
+        if (on !== s.on) { s.on = on; el.hidden = !on; }
+        if (!on || !p) continue;
+        const m = threatMark(p, u[i] ?? 0, w, h);
+        const key = `${m.x}|${m.y}|${m.angle}|${m.scale}`;
+        if (key === s.key) continue;
+        s.key = key;
+        el.style.transform = `translate(${m.x}px, ${m.y}px) rotate(${m.angle}rad) scale(${m.scale})`;
+        el.style.opacity = String(m.opacity);
+      }
+    },
     modifiers(items) {
       banners.set(items);
       const line = roomModsLine(items);
@@ -883,6 +926,7 @@ export function createHud(root: HTMLElement): GameHud {
       roomMods.hidden = true;
       for (let i = 0; i < ARROWS; i++) { arrowEls[i]!.hidden = true; arrowShown[i]!.on = false; }
       padArrowEl.hidden = true; padArrowShown.on = false;
+      for (let i = 0; i < THREATS; i++) { threatEls[i]!.hidden = true; threatShown[i]!.on = false; }
       for (const w of wedges) w.getAnimations().forEach((a) => a.cancel());
     },
   };
@@ -915,6 +959,7 @@ export function createHud(root: HTMLElement): GameHud {
       (label.firstChild as HTMLElement).textContent = t;
       input.value = '';
       box.hidden = false;
+      fitBox();
       const help = boxHelp(t);
       hint.textContent = help.hint;
       box.classList.toggle('change', help.kind === 'change');

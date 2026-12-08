@@ -132,6 +132,11 @@ export interface Tag {
     node(type: NodeType, step?: number, objective?: string): void;
     /** Starts act `act`'s boss now (keeps the gun and pips). */
     boss(act: 1 | 2 | 3): void;
+    /**
+     * Opens the pause panel now, as Esc does in a fight (pointer lock or not, debug play or not); false when no fight
+     * is running (a screen, the text box, the hangar or the death card is up). Resume (Enter, a click) closes it.
+     */
+    pause(): boolean;
     /** Replaces the save with a fresh one (written) and goes back to the hangar. */
     resetSave(): void;
   };

@@ -46,7 +46,7 @@ import { LAVA_DROP } from './hazards';
 import { Spring } from './spring';
 import {
   DEATH_STYLE_S, ENEMY_STATES, LAUNCH_LIFT_M, deathStyle, easeWeight, gaitAdvance, gaitAmplitude, gaitBob, hipAngle, hitShove, kneeAngle,
-  leanFor, shoveStrength, zeroPose, type DeathStyle, type Gait, type StatePose,
+  leanFor, shoveStrength, bigHit, BIG_HIT_FLASH_S, HIT_FLASH_S, zeroPose, type DeathStyle, type Gait, type StatePose,
 } from './rigmotion';
 import { animateCritter, buildCritter } from './critters';
 import {
@@ -179,6 +179,14 @@ const WING_MAT = new THREE.MeshBasicMaterial({ color: 0xeaffff, transparent: tru
 const MARK_MAT = new THREE.MeshBasicMaterial({ color: 0xff2a5a, depthTest: false });
 /** The far-away outline: the body's big boxes again, a little larger, back faces only. */
 const OUTLINE_MAT = new THREE.MeshBasicMaterial({ color: 0x0c0a10, side: THREE.BackSide, fog: false });
+/**
+ * A boss's rim: a warm light outline round its largest masses, always on (darkness too), so the boss and its tells
+ * stay legible in a dark, busy arena (act III's Foundry floor, a stacked gun's blasts).
+ */
+export const BOSS_RIM_COLOR = 0xffe2b0;
+const BOSS_RIM_MAT = new THREE.MeshBasicMaterial({ color: BOSS_RIM_COLOR, side: THREE.BackSide, fog: false });
+/** The boss's rim is never thinner than this (m). */
+export const BOSS_RIM_M = 0.045;
 /** Body boxes at least this big (m³) get an outline. */
 const OUTLINE_MIN_VOLUME = 0.012;
 const BEAM_MAT_COLOR = 0x9ff0ff;
@@ -885,9 +893,13 @@ export class RobotLayer {
       case 'hit': {
         const r = this.rigs.get(e.target);
         if (r && r.dying < 0) {
-          r.flash = 0.1;
+          // A big hit (rigmotion.bigHit) flashes longer and rocks the body back on its heels: a stagger pose,
+          // drawn only (the sim's movement is its own).
+          const big = r.kind !== 'boss' && bigHit(e.damage, this.maxHp.get(e.target) ?? 50, e.crit === true);
+          r.flash = big ? BIG_HIT_FLASH_S : HIT_FLASH_S;
           r.sinceHit = 0;
-          r.squash.kick(-2.2 - Math.min(3, e.damage / 14));
+          r.squash.kick(-2.2 - Math.min(3, e.damage / 14) - (big ? 1.5 : 0));
+          if (big) r.tilt.kick(-3.2);
           // Shoved by where it was hit: leans away from the impact, twists off a glancing hit.
           const p = r.root.position;
           const k = shoveStrength(e.damage, this.maxHp.get(e.target) ?? 50, e.crit === true) * (r.kind === 'boss' ? 0.25 : 1);
@@ -1103,7 +1115,7 @@ export class RobotLayer {
       found.length = Math.min(found.length, 8);
     }
     for (const m of found) {
-      const shell = new THREE.Mesh(BOX, OUTLINE_MAT);
+      const shell = new THREE.Mesh(BOX, r.boss ? BOSS_RIM_MAT : OUTLINE_MAT);
       shell.renderOrder = -1;
       m.add(shell);
       r.outlines.push({ mesh: shell, w: m.scale.x, h: m.scale.y, d: m.scale.z });
@@ -1446,10 +1458,11 @@ export class RobotLayer {
     // Far away: an outline a few pixels thick (shells grown by a fixed screen width) and a glow lift.
     const far = enemyFar01(camDist);
     // A busy screen (the gun's own effects piling up): every enemy wears its outline, near ones too, so it stays readable.
-    const ring = Math.max(far, this.busy01 > 0.15 ? Math.min(1, this.busy01 + 0.2) : 0);
-    this.showOutline(r, ring > 0 && !this.dark);
+    // A boss always wears its light rim (BOSS_RIM_MAT), in the dark too.
+    const ring = r.boss ? 1 : Math.max(far, this.busy01 > 0.15 ? Math.min(1, this.busy01 + 0.2) : 0);
+    this.showOutline(r, ring > 0 && (!this.dark || !!r.boss));
     if (r.outlined) {
-      const ot = (Math.max(outlineMetres(camDist), this.busy01 > 0.15 ? 0.03 : 0) * Math.min(1, ring * 3)) / Math.max(0.05, scale);
+      const ot = (Math.max(outlineMetres(camDist), this.busy01 > 0.15 ? 0.03 : 0, r.boss ? BOSS_RIM_M : 0) * Math.min(1, ring * 3)) / Math.max(0.05, scale);
       for (const o of r.outlines) o.mesh.scale.set(1 + (2 * ot) / o.w, 1 + (2 * ot) / o.h, 1 + (2 * ot) / o.d);
     }
     r.far = far;

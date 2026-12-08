@@ -111,7 +111,8 @@ export class MarksLayer {
       this.drops.push({ g, pip, over, glow });
     }
     for (let i = 0; i < RINGS; i++) {
-      const mat = new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+      // Unfogged, as every warning: a dark room's fog never dims a wind-up ring or an aim line out of sight.
+      const mat = new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false });
       const m = new THREE.Mesh(ringGeo, mat);
       m.visible = false;
       m.renderOrder = 2;
@@ -119,7 +120,7 @@ export class MarksLayer {
       this.rings.push({ m, mat });
     }
     for (let i = 0; i < LINES; i++) {
-      const mat = new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
+      const mat = new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
       const m = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1).translate(0, 0, 0.5), mat);
       m.visible = false;
       m.renderOrder = 6;

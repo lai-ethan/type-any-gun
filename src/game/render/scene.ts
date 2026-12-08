@@ -33,6 +33,7 @@ import { setLavaRects } from './impactpool';
 import { impactFx } from './impacts';
 import { matterFx } from './matterfx';
 import { BuffAuras, type AuraState } from './pickups3d';
+import { ORB_MIN_PX, WindupGlints, minPxScale, orbTrailLength } from './danger';
 import './holdfamilies';
 
 /** Draws the sim's live shots each frame (ShotLayer). */
@@ -211,23 +212,30 @@ function bullseye(): THREE.CanvasTexture {
 }
 
 /**
- * Hostile orbs: a hot core in a spiky spinning shell, trailing sparks; unlike any player shot. They draw over every
- * effect (after the sparks, smoke and the gun's tracers) inside a dark rim, so an orb reads in the busiest fight.
+ * Hostile orbs: a white-hot core in a spiky spinning danger-coloured shell inside a dark rim, with a short tapered
+ * trail along its flight (danger.ts orbTrailLength) and trailing sparks; unlike any player shot. They draw over every
+ * effect (after the sparks, smoke and the gun's tracers), unfogged (a dark room's fog never dims one into a dark dot),
+ * and never under ORB_MIN_PX on screen: far off the whole orb grows (danger.ts minPxScale), so it reads at 25 m.
  */
 export const ORB_RENDER_ORDER = 20;
 /** The dark outline round every hostile orb, as a multiple of its radius: wider than the spiky shell at its pulse's peak. */
 export const ORB_RIM = 1.6;
 /** Up to this many orbs all trail sparks; past it only about this many do at a time. */
 export const ORB_TRAIL_FULL = 12;
+/** The shell's radius as a share of the orb's (OctahedronGeometry(1.15) at a pulse of 1). */
+const ORB_SHELL = 1.15;
 class OrbLayer {
   private readonly core: THREE.InstancedMesh;
   private readonly shell: THREE.InstancedMesh;
   private readonly rim: THREE.InstancedMesh;
+  private readonly trail: THREE.InstancedMesh;
+  private readonly trailRim: THREE.InstancedMesh;
   private readonly m = new THREE.Matrix4();
   private readonly v = new THREE.Vector3();
   private readonly s = new THREE.Vector3();
   private readonly q = new THREE.Quaternion();
   private readonly e = new THREE.Euler();
+  private readonly d = new THREE.Vector3();
   private readonly c = new THREE.Color(1, 0.3, 0.55);
   private readonly fx: SharedFx;
   private time = 0;
@@ -238,56 +246,78 @@ class OrbLayer {
   constructor(scene: THREE.Scene) {
     this.fx = sharedFx(scene);
     // Transparent (drawn in the late pass, after the sparks), but fully opaque to look at.
-    this.core = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.6, 1), new THREE.MeshBasicMaterial({ color: 0xffe8f2, transparent: true, opacity: 1, depthWrite: false }), MAX_ORBS);
+    this.core = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.6, 1), new THREE.MeshBasicMaterial({ color: 0xfff6fa, transparent: true, opacity: 1, depthWrite: false, fog: false }), MAX_ORBS);
     this.shell = new THREE.InstancedMesh(
-      new THREE.OctahedronGeometry(1.15, 0),
-      new THREE.MeshBasicMaterial({ color: 0xff1f6a, transparent: true, opacity: 0.85, depthWrite: false }),
+      new THREE.OctahedronGeometry(ORB_SHELL, 0),
+      new THREE.MeshBasicMaterial({ color: 0xff1f6a, transparent: true, opacity: 0.9, depthWrite: false, fog: false }),
       MAX_ORBS,
     );
     // A dark rim behind the shell (back faces of a larger ball): the orb's outline against bright effects.
     this.rim = new THREE.InstancedMesh(
       new THREE.IcosahedronGeometry(ORB_RIM, 1),
-      new THREE.MeshBasicMaterial({ color: 0x14000a, transparent: true, opacity: 0.95, depthWrite: false, side: THREE.BackSide }),
+      new THREE.MeshBasicMaterial({ color: 0x14000a, transparent: true, opacity: 0.95, depthWrite: false, side: THREE.BackSide, fog: false }),
       MAX_ORBS,
     );
+    // The trail: a cone from the orb's edge back along its flight (a unit cone, its base at y = 0, its tip at y = 1), and a
+    // wider dark one behind it, its outline.
+    const cone = new THREE.ConeGeometry(1, 1, 6, 1, true).translate(0, 0.5, 0);
+    this.trail = new THREE.InstancedMesh(cone, new THREE.MeshBasicMaterial({ color: 0xff3a78, transparent: true, opacity: 0.8, depthWrite: false, fog: false, side: THREE.DoubleSide }), MAX_ORBS);
+    this.trailRim = new THREE.InstancedMesh(cone, new THREE.MeshBasicMaterial({ color: 0x14000a, transparent: true, opacity: 0.7, depthWrite: false, fog: false, side: THREE.DoubleSide }), MAX_ORBS);
+    this.trailRim.renderOrder = ORB_RENDER_ORDER - 1;
     this.rim.renderOrder = ORB_RENDER_ORDER;
-    this.shell.renderOrder = ORB_RENDER_ORDER + 1;
-    this.core.renderOrder = ORB_RENDER_ORDER + 2;
-    for (const mesh of [this.rim, this.shell, this.core]) {
+    this.trail.renderOrder = ORB_RENDER_ORDER + 1;
+    this.shell.renderOrder = ORB_RENDER_ORDER + 2;
+    this.core.renderOrder = ORB_RENDER_ORDER + 3;
+    for (const mesh of [this.trailRim, this.rim, this.trail, this.shell, this.core]) {
       mesh.count = 0;
       mesh.frustumCulled = false;
       scene.add(mesh);
     }
   }
 
-  sync(orbs: Orb[], dt: number): void {
+  sync(orbs: Orb[], dt: number, eye: THREE.Vector3, fovDeg: number, viewH: number): void {
     this.time += dt;
     this.frame++;
     const n = Math.min(orbs.length, MAX_ORBS);
     const pulse = 1 + 0.18 * Math.sin(this.time * 20);
     for (let i = 0; i < n; i++) {
       const o = orbs[i]!;
-      this.m.makeScale(o.radius, o.radius, o.radius).setPosition(o.pos[0], o.pos[1], o.pos[2]);
+      const dist = Math.hypot(o.pos[0] - eye.x, o.pos[1] - eye.y, o.pos[2] - eye.z);
+      // Far off, the whole orb grows so its shell is never under ORB_MIN_PX on screen.
+      const g = minPxScale(o.radius * ORB_SHELL * this.glow, dist, fovDeg, viewH, ORB_MIN_PX);
+      const R = o.radius * g;
+      this.v.set(o.pos[0], o.pos[1], o.pos[2]);
+      this.m.makeScale(R, R, R).setPosition(this.v);
       this.core.setMatrixAt(i, this.m);
-      const r = o.radius * pulse * this.glow;
+      const r = R * pulse * this.glow;
       this.q.setFromEuler(this.e.set(this.time * 3 + o.id, this.time * 5, 0));
-      this.m.compose(this.v.set(o.pos[0], o.pos[1], o.pos[2]), this.q, this.s.set(r, r, r));
+      this.m.compose(this.v, this.q, this.s.set(r, r, r));
       this.shell.setMatrixAt(i, this.m);
-      this.m.makeScale(o.radius * this.glow, o.radius * this.glow, o.radius * this.glow).setPosition(o.pos[0], o.pos[1], o.pos[2]);
+      this.m.makeScale(R * this.glow, R * this.glow, R * this.glow).setPosition(this.v);
       this.rim.setMatrixAt(i, this.m);
+      // The trail points back along the flight: its base at the orb, its tip behind.
+      const sp = Math.hypot(o.vel[0], o.vel[1], o.vel[2]);
+      if (sp > 1e-3) this.d.set(-o.vel[0] / sp, -o.vel[1] / sp, -o.vel[2] / sp);
+      else this.d.set(0, 1, 0);
+      this.q.setFromUnitVectors(Y_UP, this.d);
+      const len = orbTrailLength(sp) * g;
+      const w = R * 0.75 * this.glow;
+      this.m.compose(this.v, this.q, this.s.set(w, len, w));
+      this.trail.setMatrixAt(i, this.m);
+      this.m.compose(this.v, this.q, this.s.set(w * 1.45, len * 1.08, w * 1.45));
+      this.trailRim.setMatrixAt(i, this.m);
       // Each orb trails sparks; a hail of them trails fewer (ORB_TRAIL_FULL), so a spiral is orbs, not a pink fog.
       if (dt > 0 && (this.frame + o.id) % 3 === 0 && (n <= ORB_TRAIL_FULL || (o.id * 7 + this.frame) % n < ORB_TRAIL_FULL)) {
         this.fx.sparks.spawn(o.pos[0], o.pos[1], o.pos[2], 0, 0, 0, this.c, 0.22, o.radius * 0.9, 0, 0, 0.1);
       }
     }
-    this.core.count = n;
-    this.shell.count = n;
-    this.rim.count = n;
-    this.core.instanceMatrix.needsUpdate = true;
-    this.shell.instanceMatrix.needsUpdate = true;
-    this.rim.instanceMatrix.needsUpdate = true;
+    for (const mesh of [this.trailRim, this.rim, this.trail, this.shell, this.core]) {
+      mesh.count = n;
+      mesh.instanceMatrix.needsUpdate = true;
+    }
   }
 }
+const Y_UP = new THREE.Vector3(0, 1, 0);
 
 /** A blue bubble round the camera when the player's shield absorbs a hit. */
 class ShieldFlash {
@@ -346,6 +376,9 @@ export class GameScene {
   readonly camera: THREE.PerspectiveCamera;
   private readonly targets: TargetLayer;
   private readonly orbs: OrbLayer;
+  private readonly glints: WindupGlints;
+  /** The player's feet (main.ts sets it each frame): shooters aim their wind-up glints at the chest above. */
+  readonly playerPos: [number, number, number] = [0, 0, 0];
   private readonly shieldFlash: ShieldFlash;
   private arena: THREE.Group;
   private clouds: THREE.Object3D | null = null;
@@ -413,6 +446,7 @@ export class GameScene {
     this.targets = new TargetLayer(this.scene);
     this.targets.robots.setOutlineColor(enemyOutline(this.theme));
     this.orbs = new OrbLayer(this.scene);
+    this.glints = new WindupGlints(this.scene);
     this.marks = new MarksLayer(this.scene);
     this.hazards = new HazardLayer(this.scene, this.renderer);
     this.hazards.setTheme(this.theme);
@@ -692,7 +726,9 @@ export class GameScene {
     this.dioramas.animate(dt);
     this.targets.robots.setView(this.camera.fov, this.renderer.domElement.clientHeight || window.innerHeight);
     this.targets.sync(targets, dt, this.camera.position);
-    this.orbs.sync(orbs, dt);
+    const viewH = this.renderer.domElement.clientHeight || window.innerHeight;
+    this.orbs.sync(orbs, dt, this.camera.position, this.camera.fov, viewH);
+    this.glints.sync(world?.telegraphs ?? [], targets, this.playerPos, this.camera.position, this.camera.fov, viewH, dt);
     this.shieldFlash.update(dt);
     this.renderer.render(this.scene, this.camera);
   }

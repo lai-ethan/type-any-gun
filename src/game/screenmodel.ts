@@ -10,6 +10,14 @@ import {
 } from './progress/index';
 
 export const ROMAN = ['', 'I', 'II', 'III'] as const;
+
+/**
+ * Whether a running fight shows the pause panel: asked for (Esc in a fight, or debug.pause), whether or not the
+ * pointer is locked; or, outside debug play, the pointer lock or the window's focus was lost.
+ */
+export function wantsPause(s: { asked: boolean; debugPlay: boolean; locked: boolean; focused: boolean }): boolean {
+  return s.asked || (!s.debugPlay && (!s.locked || !s.focused));
+}
 export const RARITY_COLOR: Readonly<Record<Rarity, string>> = { common: '#c8d0dc', rare: '#4aa8ff', epic: '#c46aff', legendary: '#ffb02a' };
 export const NODE_GLYPH: Readonly<Record<NodeType, string>> = { fight: '⚔', elite: '☠', challenge: '◎', cache: '▣', workshop: '⚙', rest: '✚', event: '❖' };
 

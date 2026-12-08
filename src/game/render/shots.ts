@@ -69,6 +69,15 @@ export const SHOT_MIN_ANG = 0.006;
 /** An orbiting shot's smallest drawn radius (m): at the ring's 2 m it spans about 9° of the view. */
 export const ORBIT_DRAW_MIN_M = 0.3;
 export const SHOT_MIN_FROM_M = 4;
+/**
+ * The biggest a gun's own shot is drawn on screen: OWN_MAX_ANG radians of radius (about 40 px at 576 px high), so a
+ * giant or scaled-up shot near the eye never hides the boss and its tells; past OWN_MAX_ANG's distance it is its own size.
+ */
+export const OWN_MAX_ANG = 0.12;
+/** A gun's own shot's drawn radius `rad` at `eyeDist` m, capped at OWN_MAX_ANG of the view. */
+export function ownShotRadius(rad: number, eyeDist: number): number {
+  return Math.min(rad, Math.max(0.02, eyeDist) * OWN_MAX_ANG);
+}
 /** A gun shot at least this fast (m/s) draws a long, bright bullet streak. */
 const FAST_TRACER = 60;
 
@@ -518,7 +527,9 @@ export class ShotLayer implements ShotDrawer {
       // Far off, a shot is never drawn under SHOT_MIN_ANG of the view (a bolt, a black hole, a revolver round read at 30 m).
       const own = (flags & FLIGHT_ORBITING) !== 0 ? Math.max(s.radius, ORBIT_DRAW_MIN_M * 0.8) : s.radius;
       const orbits = (flags & FLIGHT_ORBITING) !== 0 && eyeDist > 1.2; // the ring is never against the eye: full size
-      const rad = Math.max(own * (orbits ? 1 : nearScale(eyeDist)), eyeDist > SHOT_MIN_FROM_M ? eyeDist * SHOT_MIN_ANG : 0) * ((flight & FLIGHT_AIRDROP) !== 0 ? AIRDROP_DRAW_SCALE : 1);
+      const rad0 = Math.max(own * (orbits ? 1 : nearScale(eyeDist)), eyeDist > SHOT_MIN_FROM_M ? eyeDist * SHOT_MIN_ANG : 0) * ((flight & FLIGHT_AIRDROP) !== 0 ? AIRDROP_DRAW_SCALE : 1);
+      // The gun's own shot never fills the view near the eye (ownShotRadius); an orbiting ring keeps its size.
+      const rad = s.hostile || orbits ? rad0 : ownShotRadius(rad0, eyeDist);
       const k = this.track(s, speed, flags);
       // A phasing shot inside a solid flickers: its body shows on alternate beats.
       const inside = (flight & FLIGHT_PHASING) !== 0 && insideSolid(this.solids, this.p.x, this.p.y, this.p.z);
@@ -860,7 +871,8 @@ export class ShotLayer implements ShotDrawer {
     const big = shotDrawScale(s.recipe.look.scale);
     const R1 = big === 1 ? R0 : big < 1 ? R0 * big : Math.max(R0, Math.min(SCALED_MODEL_MAX_M, R0 * big));
     // An orbiting shot (the ring round the player, 2 m off at chest height) is drawn big enough to tell what it is.
-    const R = (flags & FLIGHT_ORBITING) !== 0 && !s.hostile ? Math.max(R1, ORBIT_DRAW_MIN_M) : R1;
+    // A scaled-up payload near the eye is capped like every own shot (ownShotRadius): a giant egg never hides the boss.
+    const R = (flags & FLIGHT_ORBITING) !== 0 && !s.hostile ? Math.max(R1, ORBIT_DRAW_MIN_M) : s.hostile ? R1 : ownShotRadius(R1, eyeDist);
     const rate = model.rate ?? 6;
     const a = s.age;
     const yaw = Math.atan2(this.dir.x, this.dir.z);

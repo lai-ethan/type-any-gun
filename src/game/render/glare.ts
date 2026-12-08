@@ -270,9 +270,12 @@ export function nearFade(mat: THREE.Material): THREE.Material {
   const additive = mat.blending === THREE.AdditiveBlending;
   mat.onBeforeCompile = (sh, r) => {
     prev.call(mat, sh, r);
-    sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying float vNearDepth;')
-      .replace('#include <project_vertex>', '#include <project_vertex>\nvNearDepth = -mvPosition.z;');
+    // A sprite's vertex shader has no <project_vertex> (it builds mvPosition itself): the depth is taken before its
+    // <logdepthbuf_vertex>, or it would stay 0 and fade every sprite (damage numbers, glints) out entirely.
+    const vs = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying float vNearDepth;');
+    sh.vertexShader = vs.includes('#include <project_vertex>')
+      ? vs.replace('#include <project_vertex>', '#include <project_vertex>\nvNearDepth = -mvPosition.z;')
+      : vs.replace('#include <logdepthbuf_vertex>', 'vNearDepth = -mvPosition.z;\n#include <logdepthbuf_vertex>');
     const fade = `float nearK = smoothstep(${GLARE.nearGoneM.toFixed(3)}, ${GLARE.nearFadeM.toFixed(3)}, vNearDepth);\n`
       + (additive ? 'gl_FragColor.rgb *= nearK;\ngl_FragColor.a *= nearK;\n' : 'gl_FragColor.a *= nearK;\n');
     sh.fragmentShader = sh.fragmentShader

@@ -35,7 +35,7 @@ import type { EffectKind, Emitter, Look, Recipe } from '../../recipe/schema';
 import type { AABB, SimEvent, Vec3, Zone } from '../../sim/types';
 import { MAX_ZONES } from '../../sim/effect-handlers';
 import {
-  RateMeter, rateScale, blastBudget, blastDrawScale, puffCentreFade, PUFF_CENTRE_RAD, SMOKE_CENTRE_SCALE, BLAST_FLASH_S, canMergeNumber, puffCrowdFade, PUFF_PEAK, decayTrauma, fireTrauma, HIT_STOP_S, hitStopScale, bossSlowScale, BOSS_SLOW_S, NUMBER_LIFE_S, numberOpacity, puffNearFade, zoneOpacity,
+  RateMeter, rateScale, blastBudget, blastDrawScale, puffCentreFade, PUFF_CENTRE_RAD, SMOKE_CENTRE_SCALE, BLAST_FLASH_S, canMergeNumber, puffCrowdFade, PUFF_PEAK, decayTrauma, fireTrauma, HIT_STOP_S, hitStopScale, bossSlowScale, BOSS_SLOW_S, NUMBER_LIFE_S, numberOpacity, puffNearFade, zoneOpacity, numberScale, NUMBER_STALE_SHARE, NUMBER_MIN_PX, NUMBER_BIG_MIN_PX, NUMBER_CRIT_MIN_PX, NUMBERS_SHOWN_MAX,
 } from './feel';
 import { sharedFx, updateSharedFx, type Particles, type SharedFx } from './particles';
 import { colorOf } from './scene';
@@ -111,6 +111,12 @@ const SCREEN_TINT: Partial<Record<EffectKind, number>> = {
   extraLife: 0.4, invisibility: 0.35, invulnerable: 0.35, armor: 0.25, rocketJump: 0.2, blink: 0.12, freezeTime: 0.5,
   gravityWorld: 0.3, reveal: 0.25, thorns: 0.2, scoreMult: 0.2,
 };
+/** A player's own effect tints the screen's edge at most this strongly, and the same kind at most every SELF_TINT_GAP_S. */
+export const SELF_TINT_MAX = 0.14;
+export const SELF_TINT_GAP_S = 2.5;
+export function selfTint(peak: number): number {
+  return Math.max(0, Math.min(SELF_TINT_MAX, peak));
+}
 const CONFETTI = ['#ff4d6d', '#ffd23f', '#3bceac', '#4d96ff', '#c77dff', '#ffffff'];
 /** A silenced gun's (look.silent) muzzle flash, as a share of a normal one. */
 export const SILENT_FLASH = 0.35;
@@ -213,6 +219,9 @@ export class Fx {
   private readonly tint: THREE.Mesh;
   private readonly tintMat: THREE.MeshBasicMaterial;
   private tintT = 0;
+  /** Real seconds since this layer started (update), and when each self effect last tinted the edge. */
+  private clock = 0;
+  private readonly tintAt = new Map<EffectKind, number>();
   private tintDur = 1;
   private tintPeak = 0;
 
@@ -589,7 +598,7 @@ export class Fx {
         this.burst(e.pos, primary, 30, 4, 11, 0.6, 0.09, 10, false);
         this.burst(e.pos, this.c2.setRGB(1, 1, 1), 14, 2, 7, 0.35, 0.13, 3, false);
         this.ring(e.pos, 1.8, 0.3, '#ffffff', false, 0.15);
-        this.screenTint(e.crit ? '#ffd860' : '#fff0c8', e.crit ? 0.26 : 0.2, 0.2);
+        // No screen tint for a kill: the crosshair's kill marker says it (hud.ts), the view stays clear.
         if (e.crit) { this.punch = Math.min(0.035, this.punch + 0.008); this.ring(e.pos, 2.6, 0.35, '#ffd23f', false, 0.1); }
         break;
       case 'bounce':
@@ -664,6 +673,7 @@ export class Fx {
   /** Advances every effect by real `realDt` (slowed by timeScale during hit-stop). */
   update(realDt: number): void {
     if (!(realDt > 0)) realDt = 0;
+    this.clock += realDt;
     const dt = realDt * this.timeScale;
     this.stopLeft = Math.max(0, this.stopLeft - realDt);
     this.bossSlowLeft = Math.max(0, this.bossSlowLeft - realDt);
@@ -731,9 +741,14 @@ export class Fx {
       d.sprite.position.y += dt * 1.3 * (1 - d.t / NUMBER_LIFE_S);
       if (d.label !== null) d.sprite.position.y += dt * 0.9 * (1 - d.t / NUMBER_LIFE_S);
       const pop = d.t < 0.06 ? 1 + 8 * d.t : 1.48 - Math.min(0.48, (d.t - 0.06) * 3);
-      // A score pop keeps a readable size on screen however far away the kill was.
-      if (d.label !== null && !eyeKnown) { this.camera.getWorldPosition(this.eyeP); eyeKnown = true; }
-      const s = (d.label !== null ? Math.max(1.05, this.eyeP.distanceTo(d.sprite.position) * 0.09) : d.crit ? (d.big ? 1.15 : 0.95) : d.big ? 0.8 : 0.55) * pop;
+      // A score pop keeps a readable size on screen however far away the kill was; so does a damage number
+      // (numberScale: its digits never under NUMBER_MIN_PX, a crit's under NUMBER_CRIT_MIN_PX).
+      if (!eyeKnown) { this.camera.getWorldPosition(this.eyeP); eyeKnown = true; }
+      const dist = this.eyeP.distanceTo(d.sprite.position);
+      const fov = (this.camera as THREE.PerspectiveCamera).fov ?? 80;
+      const viewH = typeof window !== 'undefined' ? window.innerHeight : 720;
+      const s = (d.label !== null ? Math.max(1.05, dist * 0.09)
+        : numberScale(d.crit ? (d.big ? 1.15 : 0.95) : d.big ? 0.8 : 0.55, dist, fov, viewH, d.crit ? NUMBER_CRIT_MIN_PX : d.big ? NUMBER_BIG_MIN_PX : NUMBER_MIN_PX)) * pop;
       d.sprite.scale.set(s, s / 2, 1);
       d.mat.opacity = numberOpacity(d.t);
     }
@@ -847,8 +862,14 @@ export class Fx {
       this.burst(pos, col, 14, 1, 3, 0.45, 0.08, 1, false);
       this.elemental(kind, pos, 0.6, col);
     }
+    // The player's own effects tint only the screen's edge, faintly (selfTint), and a kind at most every
+    // SELF_TINT_GAP_S: a leech or heal on every hit never washes the view in its colour.
     const peak = SCREEN_TINT[kind];
-    if (peak !== undefined) this.screenTint(tint, peak, kind === 'slowTime' ? 1.2 : kind === 'teleport' || kind === 'blink' ? 0.2 : 0.5);
+    const now = this.clock;
+    if (peak !== undefined && now - (this.tintAt.get(kind) ?? -99) >= SELF_TINT_GAP_S) {
+      this.tintAt.set(kind, now);
+      this.screenTint(tint, selfTint(peak), kind === 'slowTime' ? 1.2 : kind === 'teleport' || kind === 'blink' ? 0.2 : 0.5);
+    }
   }
 
   /** Extra looks for freeze (frost shards), burn (flames and smoke) and shock (forked bolts). */
@@ -1261,16 +1282,29 @@ export class Fx {
   private damageNumber(target: number, pos: Vec3, damage: number, crit = false): void {
     // Hits on the same target in quick succession add up in one number, until it is NUMBER_MAX_AGE_S old.
     let d: DamageNumber | null = null;
+    let shown = 0;
+    let any: DamageNumber | null = null;
+    let oldest: DamageNumber | null = null;
     for (const x of this.numbers) {
-      if (x.sprite.visible && x.target === target && canMergeNumber(x.age, x.t)) { d = x; break; }
+      if (!x.sprite.visible || x.label !== null) continue;
+      shown++;
+      if (!oldest || x.t > oldest.t) oldest = x;
+      if (x.target === target) { any ??= x; if (!d && canMergeNumber(x.age, x.t)) d = x; }
     }
+    // A flood (a minigun across a crowd): past NUMBERS_SHOWN_MAX a hit grows its target's number, however old.
+    if (!d && shown >= NUMBERS_SHOWN_MAX && any) d = any;
     if (d) {
       d.total += damage;
       d.crit ||= crit;
     } else {
-      // A new number; an older one on this target (a beam past 0.6 s) fades out where it is.
-      d = this.numbers[this.nextNumber]!;
-      this.nextNumber = (this.nextNumber + 1) % NUMBERS;
+      // A new number; an older one on this target (a beam past 0.6 s, a slow gun's last shot) fades out quickly
+      // where it is, so one target never wears a stack of numbers. At the cap the most faded one makes way.
+      if (any) any.t = Math.max(any.t, NUMBER_LIFE_S * NUMBER_STALE_SHARE);
+      if (shown >= NUMBERS_SHOWN_MAX && oldest) d = oldest;
+      else {
+        d = this.numbers[this.nextNumber]!;
+        this.nextNumber = (this.nextNumber + 1) % NUMBERS;
+      }
       d.total = damage;
       d.target = target;
       d.age = 0;

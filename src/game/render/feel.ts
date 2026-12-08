@@ -46,6 +46,29 @@ export function canMergeNumber(age: number, sinceHit: number): boolean {
   return sinceHit < NUMBER_MERGE_S && age < NUMBER_MAX_AGE_S;
 }
 
+/**
+ * Damage numbers never read under these glyph heights on screen (px), however far the enemy: a plain hit, a big
+ * one (NUMBER_BIG), a weak-point hit (drawn in hot gold). Near ones keep their world size (bigger than this).
+ */
+export const NUMBER_MIN_PX = 13;
+export const NUMBER_BIG_MIN_PX = 16;
+export const NUMBER_CRIT_MIN_PX = 21;
+/** A number's digits fill this share of its sprite's width (the canvas card is 2:1, its glyphs ~0.52 of the height). */
+export const NUMBER_GLYPH_SHARE = 0.26;
+/**
+ * The sprite width (m) for a damage number whose world width is `worldS`, `dist` m from the eye in a view `viewH` px
+ * tall with a vertical FOV of `fovDeg`: grown so its digits are at least `minPx` tall on screen.
+ */
+export function numberScale(worldS: number, dist: number, fovDeg: number, viewH: number, minPx: number): number {
+  const t = Math.tan((Math.max(1, fovDeg) * Math.PI) / 360);
+  const ppm = Math.max(1, viewH) / (2 * t * Math.max(0.1, dist));
+  return Math.max(worldS, minPx / (NUMBER_GLYPH_SHARE * ppm));
+}
+/** A target's older number, when a new one starts on it, jumps this far through its life (it fades out at once). */
+export const NUMBER_STALE_SHARE = 0.85;
+/** At most this many damage numbers show at once: past it a hit merges into its target's number, however old. */
+export const NUMBERS_SHOWN_MAX = 8;
+
 /** A number's opacity `sinceHit` s after its last hit: full for two thirds of its life, then down to 0. */
 export function numberOpacity(sinceHit: number): number {
   return Math.max(0, Math.min(1, 3 * (1 - sinceHit / NUMBER_LIFE_S)));

@@ -175,6 +175,22 @@ export function screenPoint(out: ScreenPoint, eye: Vec3, yaw: number, pitch: num
   return out;
 }
 
+/** A wind-up marker sits this far in from the screen's edge (a share of half the screen), outside the enemy arrows. */
+export const THREAT_INSET = 0.05;
+/**
+ * Where a screen-edge wind-up marker goes for an off-screen point (screenPoint, any inset), in px for a w × h view:
+ * on the edge's band THREAT_INSET in, turned to point at it, growing (0.8 → 1.3) and brightening as the shot nears.
+ */
+export function threatMark(p: ScreenPoint, u: number, w: number, h: number): { x: number; y: number; angle: number; scale: number; opacity: number } {
+  const k = Math.max(0, Math.min(1, u));
+  const c = Math.cos(p.angle), s = Math.sin(p.angle);
+  // Out to the edge of the box [-1, 1]², then THREAT_INSET back in.
+  const reach = (1 - THREAT_INSET) / Math.max(Math.abs(c), Math.abs(s), 1e-6);
+  const x = Math.round((c * reach * 0.5 + 0.5) * w);
+  const y = Math.round((0.5 - s * reach * 0.5) * h);
+  return { x, y, angle: Math.round(-p.angle * 50) / 50, scale: Math.round((0.8 + 0.5 * k) * 20) / 20, opacity: Math.round((0.55 + 0.45 * k) * 20) / 20 };
+}
+
 /** Off-screen arrows show when this few enemies (or fewer) are left alive. */
 export const ARROW_ENEMIES = 4;
 
@@ -776,6 +792,42 @@ export function limitTrade(spans: readonly ReadSpan[], items: readonly BudgetIte
 
 /** Seconds the panel stays open after a build or an edit, before the fight's corner folds to the gun's one line. */
 export const BUDGET_OPEN_S = 4;
+
+/** Key rows the brief in-fight panel keeps. */
+export const BRIEF_ROWS = 3;
+/**
+ * Which build-panel rows the brief in-fight panel keeps: the first BRIEF_ROWS that are not the base gun. The base row
+ * only repeats the typed words (said once above it) and the gun's name (the line under them): never in a fight.
+ */
+export function briefRows(items: readonly { base: boolean }[], n = BRIEF_ROWS): boolean[] {
+  const out = items.map(() => false);
+  let k = 0;
+  items.forEach((it, i) => { if (!it.base && k < n) { out[i] = true; k++; } });
+  return out;
+}
+
+/**
+ * The gun corner's state: 'full' (the whole build panel and the typed sentence) only off the fight, paused, typing,
+ * or held open on a screen (the workshop); 'brief' (the typed words once, clamped to two lines, the gun's name and its
+ * key rows) for BUDGET_OPEN_S after a build or change while fighting; 'quiet' (the gun's one line) otherwise.
+ */
+export function cornerMode(s: { fresh: boolean; held: boolean; paused: boolean; typing: boolean }): 'full' | 'brief' | 'quiet' {
+  if (s.held || s.paused || s.typing) return 'full';
+  return s.fresh ? 'brief' : 'quiet';
+}
+
+/** The gun text box grows to wrap a long prompt up to this many lines, then scrolls. */
+export const BOX_MAX_LINES = 4;
+/**
+ * The text box's height (px, border-box) for content `scrollPx` tall (its scrollHeight: text and padding): one line at
+ * least, BOX_MAX_LINES at most, past which it scrolls. `padPx` is the vertical padding, `borderPx` the borders.
+ */
+export function boxHeight(scrollPx: number, linePx: number, padPx: number, borderPx = 0): { px: number; scroll: boolean } {
+  const line = linePx > 0 ? linePx : 24;
+  const min = line + padPx + borderPx, max = line * BOX_MAX_LINES + padPx + borderPx;
+  const want = Number.isFinite(scrollPx) ? Math.ceil(scrollPx + borderPx) : min;
+  return { px: Math.max(min, Math.min(max, want)), scroll: want > max + 1 };
+}
 
 /**
  * Example prompts for the "Describe your gun" box: three are shown at random under it (PROMPT_CHIPS_SHOWN),
