@@ -356,7 +356,7 @@ function stream(sim: Sim, t: Target, b: BossBrain, p: BossPatternDef, dt: number
 /** A pattern's hit as the HUD names it ("HIT · LASER"): by id where the shape alone says too little, else by shape. */
 const CAUSE_BY_ID: Readonly<Record<string, string>> = {
   'mind-lattice': 'LASER', 'mind-rivets': 'RIVETS', 'mind-slam': 'SLAM', 'mind-overload': 'OVERLOAD', 'lamp-mortar': 'MORTAR', 'lamp-trail': 'EMBERS',
-  'lamp-sweep': 'FLAME', 'lamp-toss': 'LANTERN', 'phase-burst': 'BURST',
+  'lamp-sweep': 'FLAME', 'lamp-toss': 'LANTERN', 'phase-burst': 'BURST', 'warden-stomp': 'STOMP',
 };
 const CAUSE_BY_SHAPE: Readonly<Record<BossShape, string>> = {
   ring: 'RING', fan: 'FAN', spiral: 'SPIRAL', sweep: 'SWEEP', line: 'LASER', beam: 'FLAME', circles: 'MORTAR', slam: 'SLAM', charge: 'CHARGE',

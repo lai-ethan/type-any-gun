@@ -554,10 +554,11 @@ export const BOSSES: readonly BossSpec[] = [
     notes: 'The existing boss (sim/enemies.ts stepBoss), kept as act 1’s teacher. Changes: every pattern gets the tell below '
       + '(today rings fire with no wind-up), and the phase-2 swarm call respects maxAlive. Hovers, turns to face the player.',
     phases: [
-      { fromHp: 1, patterns: ['warden-ring', 'warden-fan'], onEnter: 'rises from the floor; arena lights come up' },
+      // The stomp's ring lands where the player stands: standing still is the one way to lose to it.
+      { fromHp: 1, patterns: ['warden-ring', 'warden-stomp', 'warden-fan'], onEnter: 'rises from the floor; arena lights come up' },
       { fromHp: 2 / 3, patterns: ['warden-spiral', 'warden-ring'], adds: { kind: 'chaser', count: 2, everyS: 30, maxAlive: 2 },
         onEnter: 'BOSS_PHASE_RING burst after a 1 s pause; eye turns amber' },
-      { fromHp: 1 / 3, patterns: ['warden-sweep', 'warden-gap-ring'], onEnter: 'BOSS_PHASE_RING burst; eye turns red; music up a step' },
+      { fromHp: 1 / 3, patterns: ['warden-sweep', 'warden-stomp', 'warden-gap-ring'], onEnter: 'BOSS_PHASE_RING burst; eye turns red; music up a step' },
     ],
     patterns: [
       { id: 'warden-ring', name: 'Ring', shape: 'ring', tellS: 0.8, tellVisual: 'body flares and the floor ring under it brightens', tellAudio: 'rising hum',
@@ -568,6 +569,9 @@ export const BOSSES: readonly BossSpec[] = [
         damagePips: 1, cooldownS: 6, params: { durationS: 4, every: 0.12, step: 0.35 }, counterplay: 'circle with the spiral’s turn, keep shooting' },
       { id: 'warden-sweep', name: 'Sweep', shape: 'sweep', tellS: 0.9, tellVisual: 'a ground decal arc shows the sweep’s width', tellAudio: 'low drone',
         damagePips: 1, cooldownS: 5, params: { halfDeg: 50, periodS: 3, every: 0.08 }, counterplay: 'get outside the arc or close in under it' },
+      { id: 'warden-stomp', name: 'Stomp', shape: 'circles', tellS: 1.0, tellVisual: 'a landing ring fills on the floor where the player stands',
+        tellAudio: 'low thud building', damagePips: 1, cooldownS: 4, params: { shells: 1, radius: 2.4 },
+        counterplay: 'step out of the ring before it fills' },
       { id: 'warden-gap-ring', name: 'Gap Ring', shape: 'ring', tellS: 0.8, tellVisual: 'ring flare with a dark gap facing the player', tellAudio: 'rising hum, higher',
         damagePips: 1, cooldownS: 3, params: { orbs: 18, gapDeg: 60, speed: 8 }, counterplay: 'stay in the gap: it opens toward you' },
     ],
