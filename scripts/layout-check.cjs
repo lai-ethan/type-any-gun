@@ -22,11 +22,14 @@ function audit() {
   const visible = (e) => { const s = getComputedStyle(e); if (s.display === 'none' || s.visibility === 'hidden' || +s.opacity === 0) return false; const r = e.getBoundingClientRect(); return r.width > 0.5 && r.height > 0.5; };
   const name = (e) => `${e.tagName.toLowerCase()}.${[...e.classList].join('.')}${e.textContent ? ` "${e.textContent.trim().slice(0, 28)}"` : ''}`;
   if (!panel) return { screen: '', bad: ['no panel'] };
-  if (panel.scrollHeight > panel.clientHeight + 2) bad.push(`panel scrolls: ${panel.scrollHeight} > ${panel.clientHeight} (content under the footer)`);
+  // The sticky footer's own negative margin leaves a few pixels of scroll height: more than 6 is content under it.
+  if (panel.scrollHeight > panel.clientHeight + 6) bad.push(`panel scrolls: ${panel.scrollHeight} > ${panel.clientHeight} (content under the footer)`);
   const foot = [...panel.querySelectorAll(':scope > .scr-actions')].pop() || null;
   const fr = foot ? foot.getBoundingClientRect() : null;
+  // A list made to scroll in its own box (.scr-scrollbox: the achievements) holds its rows inside that box.
+  const inBox = (e) => { const b = e.closest('.scr-scrollbox'); return !!b && b !== e; };
   for (const e of panel.querySelectorAll('*')) {
-    if (!visible(e)) continue;
+    if (!visible(e) || inBox(e)) continue;
     const r = e.getBoundingClientRect();
     if (r.left < -1 || r.top < -1 || r.right > W + 1 || r.bottom > H + 1) bad.push(`off screen ${Math.round(r.left)},${Math.round(r.top)}–${Math.round(r.right)},${Math.round(r.bottom)}: ${name(e)}`);
     if (fr && foot && !foot.contains(e) && !e.contains(foot)) {
@@ -39,7 +42,7 @@ function audit() {
   for (const e of panel.querySelectorAll('*')) {
     if (!visible(e)) continue;
     const s = getComputedStyle(e);
-    if (!/(auto|scroll|hidden)/.test(s.overflowY + s.overflowX)) continue;
+    if (!/(auto|scroll|hidden)/.test(s.overflowY + s.overflowX) || e.classList.contains('scr-scrollbox') || inBox(e)) continue;
     if (e.scrollHeight > e.clientHeight + 2 || e.scrollWidth > e.clientWidth + 2) bad.push(`clips its content (${e.scrollWidth}×${e.scrollHeight} in ${e.clientWidth}×${e.clientHeight}): ${name(e)}`);
   }
   return { screen: window.__tag.state().screen, bad: [...new Set(bad)].slice(0, 12) };

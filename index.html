@@ -133,7 +133,7 @@
     .hud-callout.head { color: #ffd23f; font-size: calc(32px * var(--k)); letter-spacing: 0.18em; text-shadow: 0 2px 0 #000, 0 0 12px #ff7a00; }
     @media (max-height: 720px) { .hud-callout { font-size: calc(24px * var(--k)); top: 29%; } .hud-callout.tier-2 { font-size: calc(27px * var(--k)); } .hud-callout.tier-3 { font-size: calc(31px * var(--k)); } }
     /* Damage direction: wedges on a ring round the crosshair, rotated to where the hit came from. */
-    .hud-hurttag { position: absolute; left: 50%; top: calc(50% + 46px); transform: translateX(-50%); font-weight: 800; font-size: 15px; letter-spacing: 0.12em; white-space: nowrap; color: #ffb21a; padding: 1px 8px; background: rgba(20, 6, 0, 0.6); border: 1px solid rgba(255, 178, 26, 0.6); border-radius: 3px; pointer-events: none; text-shadow: 0 1px 2px #000; }
+    .hud-hurttag { position: absolute; left: 50%; top: calc(50% + 26px); transform: translateX(-50%); font-weight: 800; font-size: 15px; letter-spacing: 0.12em; white-space: nowrap; color: #ff5a8e; padding: 1px 8px; background: rgba(20, 0, 8, 0.6); border: 1px solid rgba(255, 42, 106, 0.6); border-radius: 3px; pointer-events: none; text-shadow: 0 1px 2px #000; }
     .hud-wedges { position: absolute; left: 50%; top: 50%; width: 0; height: 0; }
     .hud-wedge { position: absolute; left: -45px; top: -150px; width: 90px; height: 150px; opacity: 0; transform-origin: 45px 150px; }
     .hud-wedge::before { content: ''; position: absolute; left: 0; top: 0; width: 90px; height: 26px;
@@ -366,10 +366,11 @@
     @media (min-width: 900px) {
       .scr-p-victory, .scr-p-runend { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); column-gap: 18px; align-items: start; }
       .scr-p-victory > *, .scr-p-runend > * { grid-column: 1 / -1; }
-      .scr-p-victory > .scr-cardimg, .scr-p-runend > .scr-cardimg { grid-column: 1; grid-row: span 2; }
-      .scr-p-victory > .scr-record, .scr-p-runend > .scr-record { grid-column: 2; justify-self: start; margin-top: 10px; }
-      .scr-p-victory > .scr-cols, .scr-p-runend > .scr-cols { grid-column: 2; flex-direction: column; flex-wrap: nowrap; }
-      .scr-p-victory > .scr-cols > *, .scr-p-runend > .scr-cols > * { flex: 0 0 auto; }
+      .scr-p-victory > .scr-cardimg, .scr-p-runend > .scr-cardimg { grid-column: 1; }
+      .scr-p-victory > .scr-endside, .scr-p-runend > .scr-endside { grid-column: 2; }
+      .scr-endside > .scr-record { margin-top: 0; margin-right: 6px; }
+      .scr-endside > .scr-cols { flex-direction: column; flex-wrap: nowrap; margin-top: 8px; }
+      .scr-endside > .scr-cols > * { flex: 0 0 auto; }
       .scr-cardimg .death-card-image { max-height: none; }
     }
     @media (max-height: 820px) { .scr-p-victory .scr-title { font-size: 30px; } }
@@ -453,6 +454,7 @@
     /* Short windows (1024 × 576): the map's columns tighten so a column of three cards fits above the footer. */
     @media (max-height: 640px) {
       .scr-p-map .scr-map { margin-top: 4px; }
+      .scr-p-map > .scr-sub { display: none; }
       .scr-p-map .scr-map-col { gap: 5px; }
       .scr-p-map .scr-node { padding: 4px 6px; }
       .scr-p-map .scr-node-glyph { font-size: 16px; line-height: 1; }
@@ -540,6 +542,18 @@
     .scr-chip-name { font-weight: bold; font-size: 13px; display: inline; }
     .scr-chip-cost { color: #ffd23f; font-size: 10px; letter-spacing: 1px; display: inline; margin-left: 6px; }
     .scr-chip-blurb { font-size: 11px; opacity: 0.7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    /* The loadout's chips say all of their name and line (wrapping), never "Steady Han…". */
+    .scr-loadout .scr-chip { white-space: normal; }
+    .scr-loadout .scr-chip-name { max-width: none; overflow: visible; display: inline; }
+    .scr-loadout .scr-chip-blurb { white-space: normal; overflow: visible; font-size: 10px; line-height: 1.2; }
+    /* A short window: the hangar's top, its tabs and the HEAT list pack tighter so the tab body fits above the bottom. */
+    @media (max-height: 600px) {
+      .scr-p-hangar .scr-hangar-top { padding: 10px 0 6px; }
+      .scr-p-hangar .scr-tabs { margin-top: 6px; padding-bottom: 5px; }
+      .scr-optgrid.scr-tiers .scr-btn.opt { line-height: 1.15; padding-top: 0; padding-bottom: 0; }
+    }
+    /* A long list (achievements) scrolls in its own box under the tabs; the panel itself never needs to. */
+    .scr-challenges.scr-scrollbox { max-height: calc(100vh - 250px); overflow-y: auto; }
     .scr-go { margin-left: auto; }
     /* Two stats a row so the LAST RUNS board under them fits a 1024×576 window. */
     .scr-statgrid { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content minmax(0, 1fr); gap: 3px 16px; font-size: 13px; }

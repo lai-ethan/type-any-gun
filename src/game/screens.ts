@@ -411,10 +411,10 @@ export class Screens {
     const row = el('div', 'scr-cards scr-cards-3');
     v.cards.forEach((c, i) => row.appendChild(this.card(c, `${i + 1}`, () => { this.sound.perk(); h.pick(c.id); })));
     panel.appendChild(row);
-    const more = el('div', 'scr-row');
-    more.appendChild(this.button(v.rerolls > 0 ? `Reroll (${v.rerolls})` : 'No rerolls', h.reroll, { key: 'r', disabled: v.rerolls > 0 ? null : 'None left' }));
-    panel.appendChild(more);
     this.footer(panel, `1–${v.cards.length} · pick`, { label: `Skip · +${v.skipScrap} scrap`, f: h.skip }, null);
+    // The reroll sits in the footer row beside Skip (a row of its own pushed the footer off a short window).
+    const foot = panel.lastElementChild!;
+    foot.insertBefore(this.button(v.rerolls > 0 ? `Reroll (${v.rerolls})` : 'No rerolls', h.reroll, { key: 'r', disabled: v.rerolls > 0 ? null : 'None left' }), foot.children[1] ?? null);
   }
 
   /**
@@ -629,6 +629,9 @@ export class Screens {
     const panel = this.open_(v.title === 'Victory' ? 'victory' : 'runend', true);
     this.head(panel, v.title, `${v.depth} · ${v.score} pts · ${v.kills} kills`);
     if (card) { const c = el('div', 'scr-cardimg'); c.appendChild(card); panel.appendChild(c); }
+    // Beside the card: the records, the XP and what the run unlocked (scr-endside); the build recap under both.
+    const side = el('div', 'scr-endside');
+    panel.appendChild(side);
     // The build recap, worth a screenshot: the gun, every pick as a chip, kills, time, score.
     if (v.recap) {
       const rc = el('div', 'scr-box scr-recap');
@@ -641,8 +644,8 @@ export class Screens {
       panel.appendChild(rc);
     }
     const cols = el('div', 'scr-cols');
-    if (v.record) panel.appendChild(el('div', 'scr-record', v.record));
-    if (v.beat && v.beat.length) panel.appendChild(el('div', 'scr-record', v.beat.join(' · ')));
+    if (v.record) side.appendChild(el('div', 'scr-record', v.record));
+    if (v.beat && v.beat.length) side.appendChild(el('div', 'scr-record', v.beat.join(' · ')));
     const xp = el('div', 'scr-box');
     xp.appendChild(el('div', 'scr-box-title', `+${v.xp.total + v.xp.challengeXp} XP`));
     xp.appendChild(el('div', 'scr-hint', 'Levels unlock chips'));
@@ -724,7 +727,7 @@ export class Screens {
       if (nv.more > 0) news.appendChild(el('div', 'scr-line dim', `+${nv.more} MORE · IN THE HANGAR`));
       cols.appendChild(news);
     }
-    panel.appendChild(cols);
+    side.appendChild(cols);
     this.footer(panel, '', { label: 'Hangar', f: h.hangar }, { label: 'New run', f: h.again });
     this.keys.h = this.keys.Escape!;
     if (v.levelUps.length && v.reveal.length === 0) this.sound.levelUp();
@@ -910,7 +913,7 @@ export class Screens {
   }
 
   private challengesTab(body: HTMLElement, cs: readonly ChallengeView[]): void {
-    const list = el('div', 'scr-challenges');
+    const list = el('div', 'scr-challenges scr-scrollbox');
     for (const c of cs) {
       const row = el('div', `scr-challenge${c.done ? ' done' : ''}`);
       row.append(el('div', 'name', `${c.done ? '✓ ' : ''}${c.name}`), el('div', 'desc', c.desc),

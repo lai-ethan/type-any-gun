@@ -2371,7 +2371,7 @@ function buildTelegraphs(sim: Sim, w: World): void {
   }
   for (const b of w.blasts) tell(w, 'fuse', b.pos[0], b.pos[1], b.pos[2], b.radius, b.leftS);
   // Lava underfoot glows before it burns: a pulsing ring at the player's feet while they stand on it.
-  if (w.lavaStoodS > 0) { const p = sim.player.pos; tell(w, 'fuse', p[0], 0, p[2], 1, Math.max(0, LAVA_STEP_GRACE_S - w.lavaStoodS)); }
+  if (w.lavaStoodS > 0) { const p = sim.player.pos; tell(w, 'bomb', p[0], 0, p[2], 0.6, Math.max(0, LAVA_STEP_GRACE_S - w.lavaStoodS)); }
   if (w.bosses.size > 0) bossTelegraphs(sim, (k, x, y, z, r, s, tx, tz) => { tell(w, k, x, y, z, r, s, undefined, tx, tx === undefined ? undefined : 0.06, tz); });
 }
 
