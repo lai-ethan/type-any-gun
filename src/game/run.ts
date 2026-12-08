@@ -1560,9 +1560,12 @@ export class Run {
     this.nextWave = this.waves.length;
   }
 
+  /** The carrier got away: it leaves the room (whether it had arrived yet or not), so the room can clear without it. */
   private escapeCarrier(): void {
-    const c = this.sim.targets.find((t) => t.id === this.carrier);
-    if (c && c.alive) { c.alive = false; c.hp = 0; }
+    for (const t of this.sim.targets) if (t.carrier && t.alive) { t.alive = false; t.hp = 0; }
+    const w = worldOf(this.sim);
+    for (let i = w.spawns.length - 1; i >= 0; i--) if (w.spawns[i]!.carrier) w.spawns.splice(i, 1);
+    this.carrierPending = false;
     this.carrier = -1;
   }
 
@@ -2053,6 +2056,8 @@ export class Run {
     const at = pickSpawn(this.layout, this.sim.player.pos, 3);
     const before = this.sim.targets.length;
     queueSpawn(this.sim, 'shooter', [at[0], 0, at[2]], this.setup?.scalingRoom ?? 1, SPAWN_TELL_S, 'elite', 'hasted');
+    const w = worldOf(this.sim);
+    w.spawns[w.spawns.length - 1]!.carrier = true;
     void before;
     this.carrierPending = true;
   }
@@ -2062,8 +2067,9 @@ export class Run {
   private markCarrier(): void {
     if (!this.carrierPending) return;
     for (const t of this.sim.targets) {
-      if (t.alive && t.rank === 'elite' && t.affix === 'hasted' && t.kind === 'shooter' && !t.variant) {
-        t.carrier = true;
+      // The one spawned as the carrier (never another hasted elite shooter of the room's).
+      if (t.alive && t.carrier) {
+        if (this.state.objective?.kind === 'carrier' && this.state.objective.status !== 'active') { t.alive = false; t.hp = 0; this.carrierPending = false; return; }
         t.status.fear = 1e6;
         this.carrier = t.id;
         this.carrierPending = false;

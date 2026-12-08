@@ -64,7 +64,8 @@ export interface FeedItem { t: 'pickup' | 'blast' | 'split' | 'phase' | 'heal' |
 /** `src`: what it is, as a hit's caps cause ('BOMB', 'BARREL', 'SLAM'). */
 export interface Blast { pos: Vec3; radius: number; leftS: number; damage: number; src?: string }
 
-export interface PendingSpawn { kind: string; pos: Vec3; room: number; rank?: EnemyRank; affix?: Affix; leftS: number; units: number }
+/** `carrier`: a challenge's carrier (the target it becomes is marked Target.carrier). */
+export interface PendingSpawn { kind: string; pos: Vec3; room: number; rank?: EnemyRank; affix?: Affix; leftS: number; units: number; carrier?: boolean }
 
 /** What the room's modifiers change inside the sim (the run sets these). */
 export interface SimMods {

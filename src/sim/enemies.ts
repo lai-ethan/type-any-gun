@@ -668,6 +668,7 @@ export function stepEnemies(sim: Sim, events: SimEvent[]): void {
       if (s.leftS <= EPS) {
         const first = spawnEnemy(sim, s.kind as SpawnKind, s.pos, s.room, s.rank);
         if (s.affix) applyAffix(sim, first, s.affix);
+        if (s.carrier) { const c = sim.targets.find((x) => x.id === first); if (c) c.carrier = true; }
         enemies += s.units;
         for (let id = first; id < first + s.units; id++) {
           const t = sim.targets.find((x) => x.id === id);
