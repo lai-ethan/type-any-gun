@@ -825,13 +825,15 @@ const phaseBurstAct: BossPoseFn = (b, _a, u, _s, o) => {
 /** The wind-up pose of every pattern (it IS the tell), by pattern id. */
 export const BOSS_TELL_POSES: Readonly<Record<string, BossPoseFn>> = {
   'warden-ring': wardenRing, 'warden-gap-ring': wardenRing, 'warden-fan': wardenFan, 'warden-spiral': wardenSpiral, 'warden-sweep': wardenSweep,
+  // The stomp winds up like a ring (the body flares); its floor ring is the boss telegraph's landing circle.
+  'warden-stomp': wardenRing,
   'lamp-mortar': lampMortar, 'lamp-trail': lampTrail, 'lamp-sweep': lampSweep, 'lamp-toss': lampToss,
   'mind-lattice': mindLattice, 'mind-rivets': mindRivets, 'mind-slam': mindSlam, 'mind-overload': mindOverload,
   [PHASE_BURST_ID]: phaseBurst,
 };
 /** The attack and its follow-through, by pattern id. */
 export const BOSS_ACT_POSES: Readonly<Record<string, BossPoseFn>> = {
-  'warden-ring': wardenRingAct, 'warden-gap-ring': wardenRingAct, 'warden-fan': wardenFanAct, 'warden-spiral': wardenSpiralAct, 'warden-sweep': wardenSweepAct,
+  'warden-ring': wardenRingAct, 'warden-gap-ring': wardenRingAct, 'warden-fan': wardenFanAct, 'warden-spiral': wardenSpiralAct, 'warden-sweep': wardenSweepAct, 'warden-stomp': wardenRingAct,
   'lamp-mortar': lampMortarAct, 'lamp-trail': lampTrailAct, 'lamp-sweep': lampSweepAct, 'lamp-toss': lampTossAct,
   'mind-lattice': mindLatticeAct, 'mind-rivets': mindRivetsAct, 'mind-slam': mindSlamAct, 'mind-overload': mindOverloadAct,
   [PHASE_BURST_ID]: phaseBurstAct,

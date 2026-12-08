@@ -45,13 +45,13 @@ export const LANTERN_OUT_FRAC = 0.7;
 export type BossVisualKind = 'column' | 'laser' | 'arms' | 'arc' | 'shells' | 'feet' | 'guide' | 'flare' | 'glow' | 'press' | 'pulse' | 'brace'
   | 'ring' | 'tracers' | 'spiral' | 'sweep' | 'impacts' | 'embers' | 'jet' | 'lantern' | 'lattice' | 'rivets' | 'slam' | 'rings' | 'burst';
 export const BOSS_TELL_FX: Readonly<Record<string, BossVisualKind>> = {
-  'warden-ring': 'column', 'warden-gap-ring': 'column', 'warden-fan': 'laser', 'warden-spiral': 'arms', 'warden-sweep': 'arc',
+  'warden-ring': 'column', 'warden-gap-ring': 'column', 'warden-fan': 'laser', 'warden-spiral': 'arms', 'warden-sweep': 'arc', 'warden-stomp': 'column',
   'lamp-mortar': 'shells', 'lamp-trail': 'feet', 'lamp-sweep': 'guide', 'lamp-toss': 'flare',
   'mind-lattice': 'glow', 'mind-rivets': 'flare', 'mind-slam': 'press', 'mind-overload': 'pulse',
   [PHASE_BURST_ID]: 'brace',
 };
 export const BOSS_ATTACK_FX: Readonly<Record<string, BossVisualKind>> = {
-  'warden-ring': 'ring', 'warden-gap-ring': 'ring', 'warden-fan': 'tracers', 'warden-spiral': 'spiral', 'warden-sweep': 'sweep',
+  'warden-ring': 'ring', 'warden-gap-ring': 'ring', 'warden-fan': 'tracers', 'warden-spiral': 'spiral', 'warden-sweep': 'sweep', 'warden-stomp': 'impacts',
   'lamp-mortar': 'impacts', 'lamp-trail': 'embers', 'lamp-sweep': 'jet', 'lamp-toss': 'lantern',
   'mind-lattice': 'lattice', 'mind-rivets': 'rivets', 'mind-slam': 'slam', 'mind-overload': 'rings',
   [PHASE_BURST_ID]: 'burst',
@@ -425,6 +425,7 @@ export class BossFx {
         break;
       }
       case 'lamp-mortar':
+      case 'warden-stomp':
         for (let i = 0; i + 1 < a.n; i += 2) this.impact(a.points[i]!, a.points[i + 1]!, q.radius ?? 2.5);
         break;
       case 'mind-rivets': {
