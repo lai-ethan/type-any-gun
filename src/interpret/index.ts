@@ -590,6 +590,43 @@ function sayOwnUnits(o: Outcome): Outcome {
   return changed ? { ...o, readback } : o;
 }
 
+/**
+ * A gun fires one kind of thing. A thing word that is not what it fires ("bomb" and "bees" beside "rocket") never
+ * claims the shot: its row says only what of its own was built (the bees' POISON), else it is NOT BUILT, its price
+ * going back to the base gun.
+ */
+function sayOneShot(o: Outcome): Outcome {
+  const thing = (o.recipe.projectile.thing ?? '').toLowerCase();
+  if (!o.readback || thing === '') return o;
+  const heads = thing.split(/\s+/).map((t) => t.slice(0, Math.min(4, t.length)));
+  const isMine = (text: string) => text.toLowerCase().split(/[\s-]+/).some((w) => heads.some((h) => w.startsWith(h)));
+  const shotOf = (x: ReadSpan) => x.became.split(' · ').some((p) => / SHOT$/.test(p));
+  if (!o.readback.some((x) => isMine(x.text) && (x.status === 'applied' || x.status === 'guess'))) return o;
+  const r = finish(o.recipe);
+  const must = [...toName(r), ...r.rules.map((x) => unitOf(x))].map((u) => unitSaid(u).re);
+  const gone: string[] = [];
+  const changed: Map<string, string> = new Map();
+  const readback = o.readback.map((x) => {
+    if ((x.status !== 'applied' && x.status !== 'guess') || isMine(x.text) || /^BASE GUN\b/.test(x.became)) return x;
+    const word = x.text.trim().toLowerCase();
+    if (/BARREL|×\d|LATER|NOT BUILT/.test(x.became)) return x;
+    if (!shotOf(x) && !(/^[a-z]+$/.test(word) && isThingWord(word) && /^(?:SMALLER|BIGGER) SHOTS$|→/.test(x.became.split(' · ')[0] ?? ''))) return x;
+    const kept = x.became.replace(/ \(guess\)$/, '').split(' · ').filter((p) => !/ SHOT$/.test(p) && must.some((re) => re.test(p)));
+    if (kept.length > 0) { changed.set(word, kept.join(' · ')); return { ...x, became: kept.join(' · ') }; }
+    gone.push(word);
+    return { ...x, status: 'unknown' as const, became: `NOT BUILT · ${word.toUpperCase()} · ONE SHOT KIND` };
+  });
+  if (gone.length === 0 && changed.size === 0) return o;
+  let budget = o.budget;
+  if (budget) {
+    const drop = budget.items.filter((it) => !it.base && gone.includes(it.words.toLowerCase()));
+    const freed = drop.reduce((a, it) => a + it.cost, 0);
+    budget = { ...budget, items: budget.items.filter((it) => !drop.includes(it)).map((it) => (it.base ? { ...it, cost: it.cost + freed }
+      : changed.has(it.words.toLowerCase()) ? { ...it, became: changed.get(it.words.toLowerCase())! } : it)) };
+  }
+  return { ...o, readback, ...(budget ? { budget } : {}) };
+}
+
 /** Ammo and count words never name a gun ("Bullets Shot Gun", "Twenty Gun", "Per Pistol"): they are said on their rows. */
 const NAME_AMMO = /^(?:shot|shots|bullet|bullets|round|rounds|shell|shells|per|ammo|magazines?|mags?|clips?|pellets?|projectiles?|dozen|couple|once|time|times|\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|hundred|thousand|million)$/i;
 function nameWithoutAmmo(o: Outcome, typed: string): Outcome {
@@ -750,7 +787,7 @@ export async function interpret(text: string, previous: Recipe | undefined, deps
     }
     if (neg.negs.length > 0) result = sayNegated(result, neg.negs, spelt.text);
     if (looks.blanked.length > 0) result = sayBlanked(result, looks.blanked, spelt.text);
-    result = sayOwnUnits(namedAsTyped(sayShotSpeed(oneWay(result, spelt.text), spelt.text), sped.fixes));
+    result = sayOneShot(sayOwnUnits(namedAsTyped(sayShotSpeed(oneWay(result, spelt.text), spelt.text), sped.fixes)));
     if (!isObj(previous)) result = nameWithoutAmmo(result, typed);
     if (spelt.fixes.length > 0) result = sayRepeats(asTyped(result, typed, spelt.fixes), counted.fixes, typed);
     // A word no one knows never reads as built ("PISTLE LOOK"): it tints the gun, said so.
