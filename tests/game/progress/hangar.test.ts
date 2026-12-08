@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { MAX_TIER, TIERS } from '../../../src/game/progress/difficulty';
 import { objectiveScrap } from '../../../src/game/progress/economy';
-import { allTierDetails, featureLevel, lockReason, tierDetails } from '../../../src/game/progress/hangar';
+import { allTierDetails, featureLevel, lockLabel, lockReason, tierDetails } from '../../../src/game/progress/hangar';
 import { Run, debugObjective } from '../../../src/game/run';
 import { fakeHud, fakeInterpreter, makeSim } from '../fakes';
 
@@ -12,9 +12,13 @@ describe('lockReason', () => {
   it('names the level and the feature for each gated tab', () => {
     expect(featureLevel('locker')).toBe(2);
     expect(featureLevel('daily')).toBe(5);
-    expect(lockReason('locker', 1)).toBe('Gun locker · level 2');
-    expect(lockReason('daily', 4)).toBe('Daily run · level 5');
-    expect(lockReason('daily')).toMatch(/level 5/);
+    expect(lockReason('locker', 1)).toBe('GUN LOCKER · OPENS AT LV 2 · RUNS EARN XP');
+    expect(lockReason('daily', 4)).toBe('DAILY RUN · OPENS AT LV 5 · RUNS EARN XP');
+    expect(lockReason('daily')).toMatch(/LV 5/);
+    // The tab itself wears the level it opens at.
+    expect(lockLabel('locker', 1)).toBe('LV 2');
+    expect(lockLabel('locker', 2)).toBeNull();
+    expect(lockLabel('stats', 1)).toBeNull();
   });
   it('is null for open tabs and for tabs that are never gated', () => {
     expect(lockReason('locker', 2)).toBeNull();

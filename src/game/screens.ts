@@ -17,7 +17,7 @@ import { CONTROLS, HOW_TO_PLAY, MAP_LEGEND, cacheReveal, countUp, depthText, per
 import type { EventView } from './eventview';
 import type { BudgetPanel } from './hudmodel';
 import { budgetNodes } from './hud';
-import { HEAT_SAY, heatRunLine, lockReason, tierDetails, type DailyBoardView } from './progress/index';
+import { DAILY_EMPTY, HEAT_SAY, dailyMetaLine, heatRunLine, lockLabel, lockReason, tierDetails, type DailyBoardView } from './progress/index';
 
 const ROMAN_ACT = ['', 'I', 'II', 'III'] as const;
 import type { LockerEntry } from './progress/index';
@@ -761,9 +761,11 @@ export class Screens {
       ['stats', 'Stats', true], ['daily', 'Daily', v.features.daily],
     ];
     tabList.forEach(([t, label, ok], i) => {
-      const why = ok ? null : lockReason(t, v.level) ?? 'Locked';
+      const why = ok ? null : lockReason(t, v.level) ?? 'LOCKED';
       const b = this.button(label + (x.newBadges[t] ? ' •' : ''), () => h.tab(t), { key: `F${i + 1}`, cls: `tab${x.tab === t ? ' on' : ''}`, disabled: why });
-      if (why) b.appendChild(el('span', 'scr-tab-lock', '🔒'));
+      // A locked tab says on itself when it opens (LV 2), not with a padlock and a hidden tooltip.
+      const at = ok ? null : lockLabel(t, v.level);
+      if (at) b.appendChild(el('span', 'scr-tab-lock', at));
       tabs.appendChild(b);
     });
     // Why the locked tabs are locked, said once under the tabs (a tooltip alone is never seen).
@@ -797,16 +799,12 @@ export class Screens {
       const rb = x.daily.ranked;
       if (rb) {
         // The ranked board: today's runs with their times, then the bests to chase.
-        if (!rb.today.length) list.appendChild(el('div', 'scr-hint', 'No runs yet'));
+        if (!rb.today.length) list.appendChild(el('div', 'scr-hint', DAILY_EMPTY));
         for (const e of rb.today) list.appendChild(el('div', 'scr-line', `${e.rank}. ${e.score} · Act ${ROMAN_ACT[e.act] ?? e.act} · ${e.time} · ${e.gun}`));
-        const meta: string[] = [];
-        if (rb.target) meta.push(`Beat ${rb.target.label.toLowerCase()}: ${rb.target.score}`);
-        if (rb.personalBest) meta.push(`Best ${rb.personalBest.score} (${rb.personalBest.date})`);
-        if (rb.yesterdayBest) meta.push(`Yesterday ${rb.yesterdayBest.score}`);
-        meta.push(`${rb.daysPlayed} day${rb.daysPlayed === 1 ? '' : 's'}`);
-        list.appendChild(el('div', 'scr-hint', meta.join(' · ')));
+        const meta = dailyMetaLine(rb);
+        if (meta) list.appendChild(el('div', 'scr-hint', meta));
       } else {
-        if (!x.daily.board.length) list.appendChild(el('div', 'scr-hint', 'No runs yet'));
+        if (!x.daily.board.length) list.appendChild(el('div', 'scr-hint', DAILY_EMPTY));
         x.daily.board.forEach((e, i) => list.appendChild(el('div', 'scr-line', `${i + 1}. ${e.score} · ${e.depth} · ${e.gun}`)));
       }
       body.appendChild(list);

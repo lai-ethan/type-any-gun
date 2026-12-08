@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { applyRun } from '../../../src/game/progress/career';
-import { dailyBoard, dayNumber, prevDate, type BoardEntry } from '../../../src/game/progress/daily';
+import { DAILY_EMPTY, dailyBoard, dailyMetaLine, dayNumber, prevDate, type BoardEntry } from '../../../src/game/progress/daily';
 import { freshSave, loadSave, memoryStore, writeSave } from '../../../src/game/progress/save';
 import { emptySummary, type RunSummary } from '../../../src/game/progress/summary';
 
@@ -43,6 +43,18 @@ describe('daily board', () => {
     expect(lead.personalBest!.date).toBe('2026-12-06');
     const none = dailyBoard({}, '2026-12-06');
     expect(none).toMatchObject({ today: [], personalBest: null, yesterdayBest: null, target: null, daysPlayed: 0 });
+  });
+
+  it('reads in terse caps: a first visit says what to do, never "No runs yet" or "0 days"', () => {
+    const none = dailyBoard({}, '2026-12-06');
+    expect(DAILY_EMPTY).toBe(DAILY_EMPTY.toUpperCase());
+    expect(DAILY_EMPTY).not.toMatch(/\d/);
+    expect(dailyMetaLine(none)).toBe('');
+    const v = dailyBoard({ '2026-12-06': [E(800)], '2026-12-05': [E(1200)] }, '2026-12-06');
+    const line = dailyMetaLine(v);
+    expect(line).toBe('TO BEAT 1200 · BEST 1200 · YESTERDAY 1200 · 2 DAYS PLAYED');
+    expect(line).toBe(line.toUpperCase());
+    expect(dailyMetaLine(dailyBoard({ '2026-12-06': [E(800)] }, '2026-12-06'))).toBe('BEST 800 · 1 DAY PLAYED');
   });
 
   it('finished daily runs land on the board through the career and survive a save round trip; 30 days are kept', () => {

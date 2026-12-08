@@ -41,7 +41,15 @@ export function lockReason(tab: HangarTabId, level?: number): string | null {
   const at = featureLevel(f);
   if (at === null) return null;
   if (level !== undefined && level >= at) return null;
-  return `${featureLabel(f)} · level ${at}`;
+  return `${featureLabel(f).toUpperCase()} · OPENS AT LV ${at} · RUNS EARN XP`;
+}
+
+/** The short mark a locked tab wears on itself ("LV 2"), or null when it is open. */
+export function lockLabel(tab: HangarTabId, level?: number): string | null {
+  const f = TAB_FEATURE[tab];
+  const at = f ? featureLevel(f) : null;
+  if (at === null || (level !== undefined && level >= at)) return null;
+  return `LV ${at}`;
 }
 
 export interface TierDetails {

@@ -176,3 +176,19 @@ export function dailyBoard(boards: Readonly<Record<string, BoardEntry[]>>, today
     daysPlayed: Object.values(kept).filter((l) => l.length > 0).length, target: targets[0] ?? null,
   };
 }
+
+/** The Daily tab's empty line: today has no run yet (terse caps, no counts of nothing). */
+export const DAILY_EMPTY = 'NO RUN TODAY · PLAY DAILY';
+
+/**
+ * The Daily tab's footer, terse caps: the score to beat, the best and yesterday's, and the days played (only once
+ * there is one: never "0 DAYS"). Empty when there is nothing to say (a first visit says DAILY_EMPTY above it).
+ */
+export function dailyMetaLine(v: DailyBoardView): string {
+  const meta: string[] = [];
+  if (v.target) meta.push(`TO BEAT ${v.target.score}`);
+  if (v.personalBest) meta.push(`BEST ${v.personalBest.score}`);
+  if (v.yesterdayBest) meta.push(`YESTERDAY ${v.yesterdayBest.score}`);
+  if (v.daysPlayed > 0) meta.push(`${v.daysPlayed} DAY${v.daysPlayed === 1 ? '' : 'S'} PLAYED`);
+  return meta.join(' · ');
+}
