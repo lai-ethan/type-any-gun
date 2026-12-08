@@ -72,7 +72,7 @@ const PLAIN = new Set(('pretty old used new cool nice awesome amazing great good
 const ABSTRACT = new Set(('justice hope love freedom liberty peace truth honor honour glory destiny fate chaos regret sadness '
  + 'happiness joy sorrow grief courage bravery wisdom friendship victory defeat doom despair karma faith dreams dream '
  + 'soul spirit democracy capitalism communism democracy philosophy existence nothingness infinity eternity '
- + 'kindness envy greed pride lust loneliness nostalgia memories memory '
+ + 'kindness envy greed pride lust loneliness nostalgia memories memory moonlight sunlight starlight sunshine twilight darkness '
  + 'patience anxiety stress boredom curiosity imagination mystery beauty').split(' '));
 /** People, relatives and professions. */
 const PEOPLE = new Set(('grandpa grandpas grandma grandmas granny grandad granddad grandfather grandmother nana papa mama mom mum mother '
@@ -81,7 +81,15 @@ const PEOPLE = new Set(('grandpa grandpas grandma grandmas granny grandad grandd
   + 'coach principal mailman plumber dentist lawyer banker priest pastor nun president king queen prince princess '
   + 'kid kids boy girl man woman guy dude lady gentleman people person everyone someone somebody nobody grownup grandkids').split(' '));
 /** (e) Question words and pronouns: filler, never a look or a name. */
-const FILLER = new Set('what whats why whatever whichever'.split(' '));
+const FILLER = new Set('what whats why whatever whichever dunno idk guess lol haha hmm um uh hey hello hi please pls plz thanks thx'.split(' '));
+/** Sounds a gun makes ("pew pew", "bang"): its look and sound, nothing it fires. */
+const SOUNDS = new Set('pew bang blam blammo brrt brrr brr ratatat tatata kapow pow zing zap pang bam blap'.split(' '));
+
+/** A question or a greeting, and the words that only ask. */
+const QUESTION = /^\s*(?:what(?:'?s)?|whats|which|who|how|why|where|when|is|are|can|could|would|do|does|hello|hi|hiya|hey|sup|howdy|greetings|i\s+dunno|idk)\b(?!-)/i;
+const ASKING = new Set(('what whats which who how why where when is are am was were can could would will should do does did you your u me '
+  + 'hello hi hiya hey sup howdy greetings the best good greatest top strongest coolest in this that game kind sort type of '
+  + 'dunno idk guess just maybe some something anything thing stuff like i').split(' '));
 
 /** Shooting verbs: a person after one is ammo ("shoots grandpas"). */
 const SHOOT = /\b(?:shoots?|shooting|fires?|firing|launch(?:es|ing)?|throws?|throwing|spits?|lobs?|hurls?|flings?|sprays?|made\s+of|full\s+of)\s+(?:(?:a|an|the|tiny|little|small|big|giant|angry|lots\s+of|many|some|\d+)\s+){0,3}$/i;
@@ -115,6 +123,7 @@ export function adjClass(w0: string, isThing: (w: string) => boolean = () => fal
   if (COUNTISH.test(w)) return 'count';
   if (PEOPLE.has(w)) return 'person';
   if (FILLER.has(w)) return 'filler';
+  if (SOUNDS.has(w)) return 'look';
   if (ABSTRACT.has(w)) return 'abstract';
   if (PLAIN.has(w)) return 'look';
   if (EFFECT.test(w)) return 'effect';
@@ -133,7 +142,7 @@ export const SPEED_WORDS = { fast: [...FAST], slow: [...SLOW] };
 export const SIZE_WORDS = [...SIZE];
 
 /** A word blanked out of the text, and how its row says it. */
-export interface Blanked { start: number; end: number; word: string; cls: 'look' | 'abstract' | 'person' | 'filler' }
+export interface Blanked { start: number; end: number; word: string; cls: 'look' | 'abstract' | 'person' | 'filler' | 'theme' }
 
 /** Shot nouns a speed word may describe ("fast bullets"). */
 const SHOT_NOUN = /^(?:bullets?|shots?|rounds?|projectiles?|ammo|pellets?|slugs?|darts?|arrows?|bolts?|missiles?|rockets?|lasers?|beams?|balls?|orbs?|shells?)$/i;
@@ -157,9 +166,13 @@ export function canonSpeed(text: string): { text: string; fixes: CountFix[] } {
     if (!fast && !slow && !heavy) continue;
     const next = words[k + 1]?.[0] ?? '';
     const prev = words[k - 1]?.[0].toLowerCase() ?? '';
+    // "not a slow one", "never fast": the negation reads it (negation.ts).
+    const before = text.slice(Math.max(0, m.index! - 24), m.index!);
+    if (/\b(?:not|no|never|without|isn'?t|aren'?t|don'?t|doesn'?t)\s+(?:(?:a|an|the|too|so|very|that)\s+)?$/i.test(before)) continue;
     if (heavy) {
-      // "heavy machine gun", "heavy weapons" are the weapon's own name.
-      if (/^(?:machine|weapons?|metal|duty|minigun|miniguns|chaingun|gatling|lmg|mg|cannon|artillery)$/i.test(next)) continue;
+      // "heavy machine gun", "heavy weapons" are the weapon's own name; "heavy" names damage only right before a gun.
+      const ahead = words.slice(k + 1, k + 5).map((x) => x[0].toLowerCase()).join(' ');
+      if (/^(?:machine|weapons?|metal|duty|minigun|miniguns|chaingun|gatling|lmg|mg|artillery)$/i.test(next) || /\b(?:minigun|chaingun|gatling|machine\s+gun|lmg)\b/.test(ahead)) continue;
       fixes.push({ start: m.index!, end: m.index! + m[0].length, from: w, to: 'powerful', note: 'more damage' });
       out += text.slice(at, m.index!) + 'powerful';
       at = m.index! + m[0].length;
@@ -216,10 +229,28 @@ export function blankLooks(text: string, isThing: (w: string) => boolean, isComp
     blanked.push({ start: m.index!, end: m.index! + m[0].length, word: w, cls });
     out = out.slice(0, m.index!) + ' '.repeat(m[0].length) + out.slice(m.index! + m[0].length);
   }
+  // A question or a greeting about a gun ("hello whats the best weapon in this game", "what kind of gun shoots the
+  // farthest"): its asking words are filler, the rest is read.
+  if (QUESTION.test(text)) {
+    for (const m of text.matchAll(/[A-Za-z']+/g)) {
+      const w = m[0].toLowerCase().replace(/'/g, '');
+      if (!ASKING.has(w)) continue;
+      // "kind of" / "sort of" / "type of" only as asking words.
+      if (/^(?:kind|sort|type)$/.test(w) && !/^\s+of\b/i.test(text.slice(m.index! + m[0].length))) continue;
+      // A describing word asked about ("the best weapon") is asking, not a look.
+      const had = blanked.findIndex((b) => b.start === m.index!);
+      if (had >= 0) { blanked[had] = { ...blanked[had]!, cls: 'filler' }; continue; }
+      blanked.push({ start: m.index!, end: m.index! + m[0].length, word: w, cls: 'filler' });
+      out = out.slice(0, m.index!) + ' '.repeat(m[0].length) + out.slice(m.index! + m[0].length);
+    }
+    blanked.sort((a, b) => a.start - b.start);
+  }
   // Nothing else typed: a lone theme word is the plain gun's theme, left to the reader.
   if (blanked.length > 0 && !/[A-Za-z]/.test(out.replace(/\b(?:a|an|the|my|some|i|want|please|gun|guns|weapon|and|or|of|with|like|very|really|so)\b/gi, ''))) {
     const kinds = new Set(blanked.map((b) => b.cls));
-    if (blanked.filter((b) => b.cls !== 'filler').length === 1 && kinds.has('abstract')) return { text, blanked: [] };
+    if (blanked.filter((b) => b.cls !== 'filler').length === 1 && kinds.has('abstract')) {
+      return { text: out, blanked: blanked.map((b) => (b.cls === 'abstract' ? { ...b, cls: 'theme' as const } : b)) };
+    }
   }
   return { text: out, blanked };
 }

@@ -1,0 +1,74 @@
+// Fresh prompts a self-judge typed (styles: kid, gun nerd, joker, poet, lazy, bad speller, limit-tester), each
+// checked against the owner's rules: what failed, fixed and kept fixed.
+
+import { describe, expect, it } from 'vitest';
+import { interpret, toName } from '../../src/interpret/index';
+import { capStartGun } from '../../src/interpret/startcap';
+
+const read = (t: string) => interpret(t, undefined, {});
+const start = async (t: string) => capStartGun(t, await read(t), read);
+const rowsOf = (r: Awaited<ReturnType<typeof read>>) => (r.readback ?? []).map((x) => `${x.text}=${x.became}`).join(' | ');
+
+describe('self-judge pass 1', () => {
+  it('"a crossbow but not a slow one": the slowness negated, the crossbow as it is', async () => {
+    const [r, plain] = [await read('a crossbow but not a slow one'), await read('crossbow')];
+    expect(r.recipe.emitter.rate).toBe(plain.recipe.emitter.rate);
+    expect(rowsOf(r)).toMatch(/NO SLOW · NOT BUILT/);
+  });
+  it('"four rounds each pull revolver": four a pull, not a magazine of four', async () => {
+    const { result, held } = await start('four rounds each pull revolver');
+    expect(result.recipe.emitter.magazine).toBe((await read('revolver')).recipe.emitter.magazine);
+    expect(held.some((h) => h.count === 4)).toBe(true);
+  });
+  it('"giant glowing spooky haunted shotgun": the glow is the glowing word\'s, not the giant\'s', async () => {
+    const r = await read('giant glowing spooky haunted shotgun');
+    expect((r.readback ?? []).find((x) => x.text === 'giant')!.became).not.toMatch(/GLOW/);
+  });
+  it('"beautiful elegant golden crossbow": no stat from the look words', async () => {
+    const r = await read('beautiful elegant golden crossbow');
+    expect(rowsOf(r)).not.toMatch(/SMALL CHANGE|→/);
+  });
+  it('"can you make me a cool gun please": no filler in the base row\'s words', async () => {
+    const r = await read('can you make me a cool gun please');
+    expect(r.budget!.items.find((x) => x.base)!.words).not.toMatch(/please/);
+    expect(r.recipe.look.name).toBe('Cool Gun');
+  });
+  it('questions and greetings about a gun: their asking words are filler', async () => {
+    const a = await read('what kind of gun shoots the farthest');
+    expect(rowsOf(a)).not.toMatch(/KIND · LOOK/);
+    const b = await read('hello whats the best weapon in this game');
+    expect(b.recipe.emitter.kind).not.toBe('melee');
+    expect(rowsOf(b)).not.toMatch(/BEST · LOOK|MELEE/);
+  });
+  it('"i dunno just something that goes boom i guess": it explodes, nothing made up', async () => {
+    const r = await read('i dunno just something that goes boom i guess');
+    expect(toName(r.recipe)).toContain('explode');
+    expect(rowsOf(r)).not.toMatch(/MADE-UP/);
+  });
+  it('split typos with a slip in a half, and a join\'s plural tie', async () => {
+    expect((await read('grenadelaunchr')).recipe.look.frame).toBe('launcher');
+    expect((await read('rocketlauncer with homing')).recipe.look.frame).toBe('launcher');
+    expect((await read('shot gunn that freezes')).recipe.look.frame).toBe('pump');
+  });
+  it('"fireworks": the base row and the thing row are not the same words twice', async () => {
+    const r = await read('fireworks');
+    const base = r.budget!.items.find((x) => x.base)!;
+    expect(base.became).not.toMatch(/FIRES/);
+  });
+  it('"a thousand storms": held as the most a gun can fire at once', async () => {
+    const { held } = await start('the thunder of a thousand storms in a bottle');
+    for (const h of held) if (h.count !== undefined) expect(h.count).toBeLessThanOrEqual(24);
+  });
+  it('a lone light or sound word is the plain gun\'s look: "moonlight", "pew pew", "yes"', async () => {
+    for (const t of ['moonlight', 'pew pew', 'yes']) {
+      const r = (await read(t)).recipe;
+      expect(r.projectile.thing ?? '', t).toBe('');
+      expect(r.look.object ?? '', t).toBe('');
+      expect(r.rules, t).toEqual([]);
+    }
+  });
+  it('"a melancholy violin that weeps lightning": the violin it is, never NOT BUILT', async () => {
+    const r = await read('a melancholy violin that weeps lightning');
+    expect(rowsOf(r)).not.toMatch(/violin=NOT BUILT/i);
+  });
+});

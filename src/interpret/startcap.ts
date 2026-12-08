@@ -10,7 +10,7 @@
 // so the gun, its name and its budget are what the kept words alone build. Pure apart from the reader it is given.
 
 import { canonCounts } from './numbers';
-import { normalize, type Recipe } from '../recipe/schema';
+import { LIMITS, normalize, type Recipe } from '../recipe/schema';
 import { describe } from '../recipe/describe';
 import type { InterpretResult } from './index';
 import type { ReadSpan } from './readback';
@@ -160,9 +160,11 @@ function accountCounts(text: string, capped: StartCapped): StartCapped {
       if (numSpan) readback = readback.map((s) => (s === numSpan ? { ...s, became: `${c.n} ${c.noun} · ALREADY ×${count}` } : s));
       continue;
     }
-    const later = `LATER · ×${c.n} SHOTS`;
+    // More than a gun can ever fire at once ("a thousand storms") is held as the most it can: "×24 MAX".
+    const most = Math.min(c.n, LIMITS.count[1]);
+    const later = `LATER · ×${most} SHOTS${most < c.n ? ' · MAX' : ''}`;
     // In typed order among the other held ideas.
-    const idea: HeldIdea = { text: text.slice(c.start, c.end), say: `×${c.n} SHOTS`, units: [], count: c.n };
+    const idea: HeldIdea = { text: text.slice(c.start, c.end), say: `×${most} SHOTS`, units: [], count: most };
     const at = held.findIndex((h) => text.indexOf(h.text) > c.start);
     held = at < 0 ? [...held, idea] : [...held.slice(0, at), idea, ...held.slice(at)];
     // The number's row (or a new one for it) and a noun row that says only the count are said LATER.

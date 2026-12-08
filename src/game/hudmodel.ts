@@ -644,7 +644,8 @@ export function budgetPanel(result: { readback?: readonly ReadSpan[]; budget?: B
     const guess = sp?.status === 'guess' || it.guess === true;
     // The base row says what its own words built too ("BASE HAMMER · PUSH"), when they have a row of their own.
     // (A row that is the base's too says only this item's own part: "bouncy balls" BOUNCING, the base row LAUNCHER.)
-    const became = sp && (it.base ? /^BASE GUN · /.test(sp.became) : !/^BASE GUN\b/.test(sp.became)) ? sp.became : it.became;
+    const shared = it.base && items.some((o) => !o.base && o.words.toLowerCase() === it.words.toLowerCase());
+    const became = sp && !shared && (it.base ? /^BASE GUN · /.test(sp.became) : !/^BASE GUN\b/.test(sp.became)) ? sp.became : it.became;
     const c = costOf(it);
     return {
       words: it.base ? (/\(base\)$/.test(it.words) ? it.words : `${it.words} (base)`) : guess ? `${it.words} → ${became.replace(/ \(guess\)$/i, '')} (guess)` : capped.has(it.words) ? `${it.words} (capped)` : it.words,
@@ -693,6 +694,9 @@ function ideaNotes(spans: readonly ReadSpan[], sentence: BudgetPanel['sentence']
     // The same idea said by another row already shown ("fires" beside "5 shots", "cats" beside a held "5 cats").
     // A look word is its own idea, whatever is beside it ("teleporting wooden": the wood is still said).
     const look = /\b(?:LOOK|COLOUR|FINISH|PAINT|HARD TO SEE|BARRELS?|SHOT)\b/.test(s.became.toUpperCase());
+    // A count the start cap keeps part of ("10 ROCKETS · ×3 NOW · ×10 LATER") is said here when nothing prices it.
+    const capped = /×\d+ NOW · ×\d+(?: MAX)? LATER/.test(s.became.toUpperCase());
+    if (capped) { add(s.text, laterSaid(s.became, after, s.text)); continue; }
     if (/\bLATER\b/i.test(s.became) || spans.some((o) => o !== s && (o.became === s.became || (/^LATER\b/i.test(o.became) && !look)) && (priced.has(o.text.toLowerCase()) || /^LATER\b/i.test(o.became))
       && (o.became === s.became || Math.abs(o.start - s.end) <= 1 || Math.abs(s.start - o.end) <= 1))) continue;
     add(s.text, freeSaid(s.text, s.became, after));

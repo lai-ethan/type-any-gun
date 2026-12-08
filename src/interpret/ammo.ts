@@ -51,6 +51,28 @@ export function canonAmmo(text: string): { text: string; fixes: CountFix[] } {
   return { text, fixes: [] };
 }
 
+/** Sayings of an effect the reader reads as a look ("goes boom"): the effect's own word. */
+const SAYINGS: readonly [RegExp, string][] = [
+  [/\b(?:goes|go|going|that\s+goes)\s+(?:ka)?boo+m\b/gi, 'explodes'],
+  [/\b(?:goes|go|going)\s+(?:splat|squish)\b/gi, 'splats'],
+];
+/** `text` with an effect said as a saying ("goes boom") in the reader's word ("explodes"). */
+export function canonSayings(text: string): { text: string; fixes: CountFix[] } {
+  const found: { start: number; end: number; to: string }[] = [];
+  for (const [re, to] of SAYINGS) for (const m of text.matchAll(re)) found.push({ start: m.index!, end: m.index! + m[0].length, to });
+  if (found.length === 0) return { text, fixes: [] };
+  found.sort((a, b) => a.start - b.start);
+  let out = '';
+  let at = 0;
+  const fixes: CountFix[] = [];
+  for (const f of found) {
+    out += text.slice(at, f.start) + f.to;
+    at = f.end;
+    fixes.push({ start: f.start, end: f.end, from: text.slice(f.start, f.end).toLowerCase(), to: f.to, note: f.to });
+  }
+  return { text: out + text.slice(at), fixes };
+}
+
 /** Model names typed with a number ("AK-47", "M16", "AR-15"): the kind of gun they are, one word to the reader. */
 const MODELS: readonly [RegExp, string][] = [
   [/\b(?:ak[\s-]?47|ak[\s-]?74|akm|kalashnikov|m[\s-]?16(?:a\d)?|m4a1|ar[\s-]?15|scar[\s-]?[hl]|famas|g36|fn[\s-]?fal)\b/gi, 'assault rifle'],

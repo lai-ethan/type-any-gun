@@ -884,7 +884,9 @@ export function joinTypo(a: string, b: string): string | undefined {
   const loose = !(real(a) && real(b));
   const near = JOIN_TARGETS.filter((c) => c[0] === j[0] && editDistance(j, c, 2) <= (c.length >= 9 && loose ? 2 : 1) && (loose || c.length >= 8));
   const best = Math.min(...near.map((c) => editDistance(j, c, 2)));
-  const closest = near.filter((c) => editDistance(j, c, 2) === best);
+  let closest = near.filter((c) => editDistance(j, c, 2) === best);
+  // A word and its plural are one choice ("shot gunn": shotgun).
+  if (closest.length === 2 && closest[0]!.replace(/s$/, '') === closest[1]!.replace(/s$/, '')) closest = [closest.find((c) => !c.endsWith('s'))!];
   return closest.length === 1 ? closest[0] : undefined;
 }
 
@@ -900,6 +902,13 @@ function splitTypo(w: string): string | undefined {
   for (let i = w.length - 3; i >= 3; i--) {
     const l = w.slice(0, i), r = w.slice(i);
     if (ok(l) && ok(r) && (gunny(l) || gunny(r))) return `${l} ${r}`;
+  }
+  // A slip in the weapon half ("grenadelaunchr", "rocketlauncer"): the half one letter off a weapon word.
+  for (let i = w.length - 4; i >= 3; i--) {
+    const l = w.slice(0, i), r = w.slice(i);
+    if (!ok(l) || r.length < 5) continue;
+    const near = JOIN_TARGETS.filter((c) => c[0] === r[0] && editDistance(r, c, 1) === 1 && !c.endsWith('s'));
+    if (near.length === 1) return `${l} ${near[0]}`;
   }
   return undefined;
 }

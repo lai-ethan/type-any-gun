@@ -15,7 +15,7 @@ import type { StatKey } from './stats';
 import type { GunModel } from './model';
 import { canonCounts, composeFixes, type CountFix } from './numbers';
 import { blankLooks, canonSpeed, type Blanked } from './adjectives';
-import { canonAmmo, canonModels } from './ammo';
+import { canonAmmo, canonModels, canonSayings } from './ammo';
 import { mergeTags, parseTags, withDescriptions, type TagRead } from './tags';
 import { typedName } from './typedname';
 import { chatterRows, isChatter } from './chatter';
@@ -336,7 +336,7 @@ export function asTyped(o: Outcome, typed: string, fixes: readonly (SpellFix | C
       const start = Math.min(prev.start, x.start), end = Math.max(prev.end, x.end);
       merged[merged.length - 1] = { ...prev, start, end, text: typed.slice(start, end), status: prev.status === 'applied' || x.status === 'applied' ? 'applied' : prev.status,
         became: [...new Set([x, prev].sort((a, b) => Number(/^BASE GUN\b/.test(b.became)) - Number(/^BASE GUN\b/.test(a.became)))
-          .flatMap((y) => y.became.split(' · ')).filter((p) => p !== '' && !/^(?:ALREADY SAID|PART OF\b)/.test(p)))].join(' · ') };
+          .flatMap((y) => y.became.split(' · ')).filter((p) => p !== '' && !/^(?:ALREADY SAID|PART OF\b|JOINS WORDS)/.test(p)))].join(' · ') };
     } else merged.push(x);
   }
   const readback2 = sorted ? merged : undefined;
@@ -544,21 +544,31 @@ function tinted(r: Recipe, full: Recipe, blanked: readonly Blanked[]): Recipe {
 function sayBlanked(o: Outcome, blanked: readonly Blanked[], text: string): Outcome {
   const old = o.readback ?? [];
   const own = (b: Blanked) => old.find((x) => x.start <= b.start && x.end >= b.end && x.end - x.start <= b.end - b.start + 1);
-  const rows = old.filter((x) => !blanked.some((b) => x.start >= b.start && x.end <= b.end));
+  const inBlank = (p: number) => blanked.some((b) => p >= b.start && p < b.end);
+  const wordsOf = (x: ReadSpan) => [...text.slice(x.start, x.end).matchAll(/[A-Za-z']+/g)].map((m) => x.start + m.index!);
+  const rows = old.filter((x) => !blanked.some((b) => x.start >= b.start && x.end <= b.end) && !(wordsOf(x).length > 0 && wordsOf(x).every(inBlank)));
   for (const b of blanked) {
     const W = b.word.toUpperCase();
     const mine = own(b);
     // The reader's own NOT BUILT or FLAVOUR row stays; an abstract noun's own look too ("DOOM LOOK").
     const keep = mine && (mine.status === 'unknown' || /^(?:FLAVOUR ONLY|NOT BUILT)/.test(mine.became) || (b.cls === 'abstract' && /^[A-Z ]+ LOOK$/.test(mine.became)));
-    rows.push(keep ? mine! : b.cls === 'look' ? { text: text.slice(b.start, b.end), start: b.start, end: b.end, status: 'applied', became: `${W} · LOOK ONLY`, kind: 'look' }
+    rows.push(keep ? mine! : b.cls === 'look' || b.cls === 'theme' ? { text: text.slice(b.start, b.end), start: b.start, end: b.end, status: 'applied', became: `${W} · LOOK ONLY`, kind: 'look' }
       : b.cls === 'abstract' ? { text: text.slice(b.start, b.end), start: b.start, end: b.end, status: 'unknown', became: `NOT BUILT · ${W}` }
         : b.cls === 'filler' ? { text: text.slice(b.start, b.end), start: b.start, end: b.end, status: 'filler', became: '' }
           : { text: text.slice(b.start, b.end), start: b.start, end: b.end, status: 'merged', became: `FLAVOUR ONLY · "${W}"` });
   }
   rows.sort((a, b) => a.start - b.start);
   // A plain gun is named for its first describing word ("pretty" → "Pretty Gun"), never for an abstract word or a person.
-  const first = blanked.find((b) => b.cls === 'look')?.word;
-  const gone = new Set(blanked.filter((b) => b.cls !== 'look').map((b) => b.word));
+  const first = blanked.find((b) => b.cls === 'look' || b.cls === 'theme')?.word;
+  const gone = new Set(blanked.filter((b) => b.cls !== 'look' && b.cls !== 'theme').map((b) => b.word));
+  // A look word's own look part said on another word's row ("giant" GLOWS for "glowing") goes with it.
+  if (blanked.some((b) => /glow/.test(b.word))) {
+    for (let i = 0; i < rows.length; i++) {
+      const x = rows[i]!;
+      if (/glow/i.test(x.text) || !/\bGLOWS\b/.test(x.became)) continue;
+      rows[i] = { ...x, became: x.became.split(' · ').filter((p) => p !== 'GLOWS').join(' · ') || 'LOOK' };
+    }
+  }
   const ws = o.recipe.look.name.split(' ');
   const kept = ws.filter((w) => !gone.has(w.toLowerCase()) && !gone.has(w.toLowerCase().replace(/s$/, '')));
   let name = kept.length === ws.length ? o.recipe.look.name : kept.length === 0 || NAME_GENERIC.test(kept.join(' ')) ? 'Gun' : kept.join(' ');
@@ -569,6 +579,12 @@ function sayBlanked(o: Outcome, blanked: readonly Blanked[], text: string): Outc
     const recipe = { ...o.recipe, look: { ...o.recipe.look, name } };
     const budget = o.budget ? { ...o.budget, items: o.budget.items.map((it) => (it.base && (it.words.toLowerCase() === 'gun' || it.words.toLowerCase() === was) ? { ...it, words: recipe.look.name.toLowerCase() } : it)) } : undefined;
     return { ...o, readback: rows, recipe: { ...recipe, description: describe(recipe) }, ...(budget ? { budget } : {}) };
+  }
+  // The base row's words keep no filler ("cool gun please": "cool gun").
+  const fillers = new Set(blanked.filter((b) => b.cls === 'filler' || b.cls === 'person').map((b) => b.word));
+  if (o.budget && fillers.size > 0) {
+    const budget = { ...o.budget, items: o.budget.items.map((it) => (it.base ? { ...it, words: it.words.split(/\s+/).filter((w) => !fillers.has(w.toLowerCase())).join(' ') || it.words } : it)) };
+    return { ...o, readback: rows, budget };
   }
   return { ...o, readback: rows };
 }
@@ -627,7 +643,8 @@ function sayOneShot(o: Outcome): Outcome {
   const gone: string[] = [];
   const changed: Map<string, string> = new Map();
   const readback = o.readback.map((x) => {
-    if ((x.status !== 'applied' && x.status !== 'guess') || isMine(x.text) || /^BASE GUN\b/.test(x.became)) return x;
+    if ((x.status !== 'applied' && x.status !== 'guess') || isMine(x.text) || /^BASE GUN\b/.test(x.became) || /SHAPED GUN|THE GUN ITSELF/.test(x.became)) return x;
+    if (o.recipe.look.object && x.text.toLowerCase().includes(o.recipe.look.object.split(' ')[0]!)) return x;
     const word = x.text.trim().toLowerCase();
     if (/BARREL|×\d|LATER|NOT BUILT/.test(x.became)) return x;
     if (!shotOf(x) && !(/^[a-z]+$/.test(word) && isThingWord(word) && /^(?:SMALLER|BIGGER) SHOTS$|→/.test(x.became.split(' · ')[0] ?? ''))) return x;
@@ -660,9 +677,10 @@ function nameWithoutAmmo(o: Outcome, typed: string): Outcome {
     || (/^(?:\d+|two|three|four|five|six|seven|eight)$/i.test(w) && /s$/i.test(ws[i + 1] ?? '') && !NAME_AMMO.test(ws[i + 1] ?? '')));
   if (kept.length === ws.length && ws.length === o.recipe.look.name.split(' ').length) return o;
   const name = kept.length === 0 || NAME_GENERIC.test(kept.join(' ')) ? (kept.length === 1 ? kept[0]! : 'Gun') : kept.join(' ');
-  // The base row keeps the words typed ("ten gun"): a count the cap holds is priced there.
+  const was = o.recipe.look.name.toLowerCase();
   const recipe = { ...o.recipe, look: { ...o.recipe.look, name } };
-  return { ...o, recipe: { ...recipe, description: describe(recipe) } };
+  const budget = o.budget ? { ...o.budget, items: o.budget.items.map((it) => (it.base && it.words.toLowerCase() === was ? { ...it, words: name.toLowerCase() } : it)) } : undefined;
+  return { ...o, recipe: { ...recipe, description: describe(recipe) }, ...(budget ? { budget } : {}) };
 }
 
 /** A word read as another ("heavy" as "powerful") names the gun as typed ("Heavy Pistol"). */
@@ -744,7 +762,9 @@ export async function interpret(text: string, previous: Recipe | undefined, deps
     // Counts said any way ("quintuple barrel", "thirteen", "two-barrel") are read as the one form the reader
     // reads exactly (numbers.ts), and a word typed again ("tiny tiny tiny") once, more strongly.
     // A gun's model name ("AK-47", "MP5") is the kind of gun it is, before its number is read as a count (ammo.ts).
-    const models = canonModels(typed);
+    const said0 = canonSayings(typed);
+    const models0 = canonModels(said0.text);
+    const models = { text: models0.text, fixes: composeFixes(said0.fixes, models0.fixes) as CountFix[] };
     const counted1 = canonCounts(models.text);
     const counted0 = { text: counted1.text, fixes: composeFixes(models.fixes, counted1.fixes) as CountFix[] };
     // A speed word on the gun is its fire rate ("speedy pistol"), said the reader's way (adjectives.ts).

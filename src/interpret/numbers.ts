@@ -144,7 +144,9 @@ export function canonCounts(text: string): { text: string; fixes: CountFix[] } {
       else if (/^an?$/i.test(toks[k]![0]) && toks[k + 1] && /^(?:dozen|couple|hundred|thousand)$/i.test(toks[k + 1]![0])) { n = countPhrase(`a ${toks[k + 1]![0]}`); at = toks[k]!.index!; }
     }
     if (n === undefined || n < 2) continue;
-    add({ start: m.index! + at, end: m.index! + m[0].length, to: `${n} shot`, note: `${n} per shot` });
+    // Before a revolver "<n> shot" is its cylinder (stats.ts): "<n> shot each" is that many a pull.
+    const cyl = /^\s+(?:revolvers?|six[\s-]?shooters?)\b/i.test(text.slice(m.index! + m[0].length));
+    add({ start: m.index! + at, end: m.index! + m[0].length, to: `${n} shot${cyl ? ' each' : ''}`, note: `${n} per shot` });
   }
   // "3-shot", "quintuple shot", "thirteen rounds", "a dozen bullets": "<n> shot".
   for (const m of text.matchAll(SHOT_RE)) {
