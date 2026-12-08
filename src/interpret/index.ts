@@ -197,6 +197,45 @@ function sayCreature(o: Outcome): Outcome {
   return done ? { ...o, readback } : o;
 }
 
+/** A row's parts that are numbers a thing's nature set (the nature says them in words instead). */
+const NATURE_STAT = /^(?:DAMAGE|RATE|FIRE RATE|MAG|MAGAZINE|RANGE|RELOAD|SHOT SPEED)\b.*→|^(?:SMALLER|BIGGER) SHOTS$|^(?:LESS|MORE) KICK$|^STEADY$|^(?:FASTER|SLOWER) SHOTS$/;
+
+/**
+ * A fresh gun of a bare thing says on the thing's row how its nature plays (nature.ts): "SPIDER SHOT · SWARM ·
+ * FAST · LIGHT · GLUE", "HEAVY · SLOW · HITS HARD · FRIDGE-SHAPED GUN", in place of the numbers it changed.
+ */
+async function sayNature(o: Outcome, text: string): Promise<Outcome> {
+  if (!o.readback) return o;
+  const { thingNature } = await import('./concept');
+  const t = thingNature(text, o.recipe, o.detail?.archetypeFound ?? false);
+  if (!t) return o;
+  const built = (x: ReadSpan) => x.status === 'applied' || x.status === 'guess';
+  // The thing's row: the one of the thing's own words.
+  const stems = t.words.map((w) => w.slice(0, Math.min(4, w.length)));
+  const ofThing = (words: string) => words.toLowerCase().split(/[\s-]+/).some((w) => stems.some((s) => w.startsWith(s)));
+  const i = o.readback.findIndex((x) => built(x) && ofThing(x.text));
+  if (i < 0) return o;
+  const flies = o.recipe.projectile.flight.some((f) => f !== 'straight');
+  const said = (became: string): string => {
+    const guess = / \(guess\)$/.test(became);
+    const parts = became.replace(/ \(guess\)$/, '').split(' · ').filter((p) => p !== '' && !NATURE_STAT.test(p)
+      // A hopping or bouncing thing does not fly straight; "BOUNCES ONCE" already says it bounces.
+      && !(p === 'STRAIGHT' && flies) && !(p === 'BOUNCING' && became.includes('BOUNCES ONCE')));
+    // After what it fires and how a creature shot flies ("CAT SHOT · STRAIGHT"); a base line keeps "BASE GUN" with the
+    // word after it, which says what the base is.
+    let shot = parts.findIndex((p) => / SHOT$/.test(p));
+    while (shot >= 0 && ['STRAIGHT', 'HOMING', 'LANDS', 'CHASES'].includes(parts[shot + 1] ?? '')) shot++;
+    parts.splice(shot >= 0 ? shot + 1 : parts[0] === 'BASE GUN' ? Math.min(2, parts.length) : 0, 0, ...t.nature.say.split(' · ').filter((p) => !parts.includes(p)));
+    return `${parts.join(' · ')}${guess ? ' (guess)' : ''}`;
+  };
+  const row = o.readback[i]!;
+  const readback = o.readback.map((x, k) => (k === i ? { ...x, became: said(x.became) } : x));
+  // The budget's line of the same words says it the same way.
+  const budget = o.budget ? { ...o.budget, items: o.budget.items.map((it) => (it.words.toLowerCase().replace(/\s*\(base\)$/, '') === row.text.toLowerCase()
+    ? { ...it, became: said(it.became) } : it)) } : undefined;
+  return { ...o, readback, ...(budget ? { budget } : {}) };
+}
+
 /**
  * A gun that IS a thing (look.object: a hair dryer, a "duck-shaped gun") says so on the row of the thing's
  * words ("· HAIR DRYER-SHAPED GUN"), so the readback matches what is drawn in hand as well as what it fires.
@@ -906,6 +945,7 @@ export async function interpret(text: string, previous: Recipe | undefined, deps
     if (t !== '') {
       const before = isObj(previous) ? finish(previous) : undefined;
       result = headName(sayBarrels(sayTwin(sayLaser(sayUnits(sayVibe(sayObject(sayCreature(result), before)), before), t), t)), t, before);
+      if (!before) result = await sayNature(result, t);
       // A new gun is named in the player's own words, nothing else (typedname.ts).
       if (!before && withoutRename(t) === t && result.via !== 'model') {
         const name = typedName(result.recipe.look.name, t, result.recipe, result.readback ?? []);

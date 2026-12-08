@@ -1019,12 +1019,23 @@ async function matchNamed(text0: string, opts: MatchOptions = {}): Promise<Match
     return slang || / \(a typo\)$/.test(n) || (!derived && editDistance(from, to, 2) <= Math.max(1, Math.floor(to.length / 4))) ? [m[2]!] : [];
   });
   const traced = traceToWords(d.recipe, fixes.length ? `${text0} ${fixes.join(' ')}` : text0, opts.previous ? normalize(opts.previous) : undefined);
-  if (traced === d.recipe) return d;
+  if (traced === d.recipe) return thingEffect(text0, d, opts);
   const recipe = normalize({ ...traced, look: { ...traced.look, name: nameWithoutTaken(d.recipe, traced, text0) } });
   if (d.recipe.undo) recipe.undo = d.recipe.undo;
   if (d.recipe.guess) recipe.guess = d.recipe.guess;
   recipe.description = describe(recipe);
-  return { ...d, recipe };
+  return thingEffect(text0, { ...d, recipe }, opts);
+}
+
+/** A fresh gun of a bare thing does the thing's one obvious effect (concept.ts thingEffect, nature.ts). */
+async function thingEffect(text: string, d: MatchDetail, opts: MatchOptions): Promise<MatchDetail> {
+  if (opts.previous || typeof text !== 'string' || text.trim() === '') return d;
+  try {
+    conceptMerge ??= import('./concept');
+    return (await conceptMerge).thingEffect(text, d);
+  } catch {
+    return d;
+  }
 }
 
 /**

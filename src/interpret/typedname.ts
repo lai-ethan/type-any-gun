@@ -183,5 +183,25 @@ export function typedName(name: string, text: string, r: Recipe, rows: readonly 
     if (m) { const n = /^\d+$/.test(m[1]!) ? m[1]! : m[1]!.charAt(0).toUpperCase() + m[1]!.slice(1); return [n, ...ordered.map((k) => k.w), head.w.replace(/s?$/, 's')].join(' '); }
     return ['Twin', ...out].join(' ');
   }
-  return out.join(' ');
+  return wholeObject(out, r, typed).join(' ');
+}
+
+/**
+ * A thing of several typed words ("rubber chicken", "tennis ball": the gun it is, or a thing the knowledge knows whole)
+ * names the gun whole, not by its last word ("Rubber Chicken", never "Chicken": a chicken is another thing).
+ */
+function wholeObject(out: string[], r: Recipe, typed: readonly string[]): string[] {
+  const things: string[][] = [];
+  if (r.look.object) things.push(r.look.object.split(/\s+/));
+  for (let i = 0; i + 1 < typed.length; i++) {
+    const ph = `${typed[i]} ${typed[i + 1]}`;
+    if (lookup(ph, 'n')?.stem === ph) things.push([typed[i]!, typed[i + 1]!]);
+  }
+  for (const obj of things) {
+    if (obj.length < 2 || obj.some((w) => typedAt(w, typed) < 0)) continue;
+    const at = out.findIndex((w) => norm(w) === obj.at(-1) || singular(norm(w)) === obj.at(-1));
+    if (at < 0 || obj.slice(0, -1).some((w) => out.some((o) => norm(o) === w))) continue;
+    return [...out.slice(0, at), ...obj.map(titleWord), ...out.slice(at + 1)];
+  }
+  return out;
 }

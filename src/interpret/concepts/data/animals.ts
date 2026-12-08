@@ -30,7 +30,7 @@ gerbil<pet s2 m1 +fast #b08040
 pet_mouse<pet s1 m1 +cute #d0d0d0
 pet_rat<pet s2 m1 +biting #606060
 ferret<pet @stick s3 m2 +fast +smelly #c0a070
-pet_rabbit,bunny,bunny_rabbit,easter_bunny<pet s3 m2 +hopping +cute ~fluffy #f0f0f0 #d0b090
+rabbit,pet_rabbit,bunny,bunny_rabbit,easter_bunny<pet s3 m2 +hopping +cute ~fluffy #f0f0f0 #d0b090
 hedgehog<pet s2 m1 ~spiky +cute #8a6a4a
 chinchilla<pet s2 m1 ~fluffy +cute #a0a0a8
 goldfish<fish s1 m1 +cute #f08030

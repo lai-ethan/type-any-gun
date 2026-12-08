@@ -92,7 +92,8 @@ describe('counts', () => {
     const t = 'a thousand tiny needles';
     const { result } = await capStartGun(t, await read(t), read);
     expect(result.recipe.emitter.count).toBe(3);
-    expect(result.readback!.some((x) => /^1000 NEEDLES · ×3 NOW · ×\d+ MAX LATER$/.test(x.became))).toBe(true);
+    // Needles pierce (their one obvious effect, allow.ts THING), said after the count.
+    expect(result.readback!.some((x) => /^1000 NEEDLES · ×3 NOW · ×\d+ MAX LATER(?: · PIERCING)?$/.test(x.became))).toBe(true);
   }, 30_000);
 });
 

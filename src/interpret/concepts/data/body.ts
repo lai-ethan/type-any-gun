@@ -350,7 +350,7 @@ rock_pile,rubble,rockslide,scree,debris,wreckage_stone<rock @blob s4 m5 #7a7a7a
 cobble<rock s2 m3 ~rough
 flint,chert,arrowhead_stone<rock @shard s1 m3 ~sharp #4a4a50 #2a2a30
 granite<rock s4 m5 ~rough #a09890 #d0c8c0 #404040
-marble<rock s3 m5 ~hard ~slippery #f0f0f0 #c0c0c8
+marble<rock s1 m2 %glass ~hard ~slippery ~bouncy #f0f0f0 #c0c0c8   # the toy: a little glass ball
 limestone,chalk_stone,sandstone,shale,slate<rock s3 m4 #d8d0b0 #b0a080
 chalk<mineral @stick s1 m1 ~brittle ~soft #f8f8f8
 basalt,pumice,tuff<rock s3 m3 #3a3a3a #5a5a5a

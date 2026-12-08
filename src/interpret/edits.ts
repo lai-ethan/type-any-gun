@@ -345,7 +345,9 @@ export async function readEdit(text: string, opts: MatchOptions, read: Read): Pr
     out = { recipe: r, archetypeFound: false, coverage: 1, unreadWords: [], readNotes: [], readParts: true };
   } else if (newThing !== undefined && oldThing !== undefined && singular(oldThing) !== singular(newThing)) {
     const fresh = { embed: opts.embed, guess: false };
-    const gunOf = async (thing: string) => tidyNew(`${thing} gun`, await read(`${thing} gun`, fresh), (x) => read(x, fresh));
+    // What "<thing> gun" is fresh, its one obvious effect included (concept.ts thingEffect, as matchDetailed reads it).
+    const { thingEffect } = await import('./concept');
+    const gunOf = async (thing: string) => thingEffect(`${thing} gun`, await tidyNew(`${thing} gun`, await read(`${thing} gun`, fresh), (x) => read(x, fresh)));
     const [oldD, newD] = [await gunOf(oldThing), await gunOf(newThing)];
     out = { ...newD, recipe: swapThing(r, normalize(oldD.recipe), normalize(newD.recipe), newThing, newD.archetypeFound || newD.recipe.emitter.kind === 'melee'), readNotes: [`replaced: ${oldThing}`, ...newD.readNotes] };
     swapped = true;

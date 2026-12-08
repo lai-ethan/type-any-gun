@@ -29,6 +29,10 @@ import { LEXICON, THEME_GLYPHS } from './lexicon';
 import { REWRITES, isGlyphNoun, isThingWord, isPartNoun, isStructureWord, isWeaponWord, knowsWord, tokenize, withoutRename, type MatchDetail, type MatchOptions } from './matcher';
 import { inWordList, loadWords } from './words';
 import { signatureIn, signatureModel } from './signatures';
+import { natureOf, untouched, withIntrinsic, withNature, type Nature } from './nature';
+import type { Props } from './concepts/ontology';
+import { traceToWords, unitOf, wordsOf } from './trace';
+import { thingAllows, withoutNotAsk } from './allow';
 
 type MatchFn = (text: string, opts: MatchOptions) => Promise<MatchDetail>;
 
@@ -324,7 +328,69 @@ export async function mergeConcept(text: string, opts: MatchOptions, plain: Matc
     if (spoken) return spoken;
   }
   const out = await mergeInner(text, opts, plain, match);
-  return opts.previous ? out : drawn(namedForThing(text, out));
+  return opts.previous ? out : drawn(namedForThing(text, natured(text, out)));
+}
+
+/** Role nouns that say only that it is a gun: a thing with one still plays like the thing. */
+const ROLE_ONLY = /^(?:guns?|blasters?|shooters?|weapons?)$/;
+
+/** The bare thing a fresh text names (its knowledge-base properties), or undefined when words say how it is used. */
+function bareThing(text: string, archetypeFound: boolean, r?: Recipe): { props: Props; words: string[] } | undefined {
+  if (archetypeFound) return undefined;
+  const cut = withoutRename(text);
+  const u = understand(cut.replace(SKY, ' '));
+  const p = u.payloads[0];
+  if (!p || (p.source !== 'typed' && p.source !== 'donor') || !TRUSTED.has(p.how) || (!p.props.shape && !p.props.material)) return undefined;
+  // A weapon noun beside the thing says how it is used ("spider shotgun"); the thing's own word is no weapon ("eagle").
+  const own = new Set(splitWords(p.words.noun));
+  if (tokenize(cut).some((t) => t !== BREAK && !own.has(t) && isWeaponWord(t) && !isPartNoun(t) && !ROLE_ONLY.test(t))) return undefined;
+  // "fridge gun" is a fridge's gun: only a word that says how it is fired ("launcher", "spits") changes that.
+  const roleHead = u.deliveryFrom === 'head' && splitWords(u.words.delivery ?? '').every((w) => ROLE_ONLY.test(w))
+    && !['head', 'verb', 'body'].includes(understand(residual(cut, new Set(tokenize(cut).filter((t) => ROLE_ONLY.test(t))))).deliveryFrom);
+  if ((u.deliveryFrom === 'head' && !roleHead) || u.deliveryFrom === 'verb' || u.deliveryFrom === 'body' || u.body) return undefined;
+  if (splitWords(p.words.noun).some((w) => isStructureWord(w) || isPartNoun(w) || GENERIC.has(singular(w)))) return undefined;
+  // A noun that is a mechanic's own words ("speed boost on kill"): the mechanic, not a thing fired.
+  if (r && r.rules.some((x) => { const u = unitOf(x); return wordsOf(u)?.test(withoutNotAsk(p.words.noun)) && !thingAllows(u, p.words.noun); })) return undefined;
+  return { props: p.props, words: splitWords(p.words.noun) };
+}
+
+/**
+ * A fresh gun of a bare thing plays like the thing (nature.ts): its handling from what it is. Not when a weapon noun,
+ * a firing word or a body part says how it is used. What it checks is the gun as the trace will leave it (what
+ * nothing typed asked for goes), so a companion or a flight a reader stacked up does not keep the thing from its
+ * nature. Typed numbers ("fast", "big magazine") are applied after this, on top of what the thing gives.
+ */
+function natured(text: string, d: MatchDetail): MatchDetail {
+  const thing = bareThing(text, d.archetypeFound, d.recipe);
+  if (!thing) return d;
+  const n = untouched(traceToWords(d.recipe, withoutRename(text))) ? natureOf(thing.props) : undefined;
+  if (!n) return d;
+  const recipe = withNature(d.recipe, n);
+  recipe.description = describe(recipe);
+  return { ...d, recipe };
+}
+
+/**
+ * The nature a fresh gun of a bare thing plays by (nature.ts), when `r` really has its handling (a typed number may
+ * scale one of them), for its readback row to say; undefined otherwise.
+ */
+export function thingNature(text: string, r: Recipe, archetypeFound: boolean): { nature: Nature; words: string[] } | undefined {
+  const thing = bareThing(text, archetypeFound, r);
+  const n = thing ? natureOf(thing.props) : undefined;
+  if (!thing || !n || r.emitter.kind !== 'single') return undefined;
+  return r.emitter.rate === n.emitter.rate || r.emitter.magazine === n.emitter.magazine ? { nature: n, words: thing.words } : undefined;
+}
+
+/**
+ * The thing's one obvious effect (nature.ts withIntrinsic), when the readers built none: read last on a fresh gun
+ * (matcher.matchNamed, after the trace), so what it sees is what the gun really does.
+ */
+export function thingEffect(text: string, d: MatchDetail): MatchDetail {
+  if (!bareThing(text, d.archetypeFound, d.recipe)) return d;
+  const recipe = withIntrinsic(d.recipe, withoutRename(text));
+  if (recipe === d.recipe) return d;
+  recipe.description = describe(recipe);
+  return { ...d, recipe };
 }
 
 /**
@@ -637,6 +703,8 @@ async function mergeInner(text: string, opts: MatchOptions, plain: MatchDetail, 
   const rest = residual(cut, drop);
   let recipe = withLook(normalize({ ...toRecipe(u), look: { ...toRecipe(u).look, name: nameWith(u) } }), u, true);
   if (body && verbRules!.length) recipe = normalize({ ...recipe, rules: addRules(recipe, verbRules!) });
+  // A bare thing's nature before the rest of the words ("big magazine fridge": a fridge's magazine, made bigger).
+  if (!previous && !blank(rest)) recipe = natured(text, { ...plain, recipe }).recipe;
   let readNotes = [...u.notes];
   if (!blank(rest)) {
     const more = await match(rest, { ...opts, previous: recipe, guess: false });
