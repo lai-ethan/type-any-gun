@@ -27,6 +27,7 @@
 import type { Effect, EffectKind, Flight, Recipe, Rule, Trigger } from '../recipe/schema';
 import { LIMITS } from '../recipe/schema';
 import { PERK_BY_ID } from './progress/perks';
+import { gunMatches, type GunTags } from './progress/mods';
 import { GUARD_HITS } from '../sim/guard';
 import { BAYONET_MULT } from '../sim/melee';
 import { CRIT_MULT } from '../sim/enemies';
@@ -546,12 +547,19 @@ export const CATEGORY_WEIGHTS: Readonly<Record<number, Readonly<Record<Exclude<P
   3: { more: 16, effect: 18, flight: 16, shape: 22, wild: 28 },
 };
 
+/** The tags a perk's requirement reads (run.ts gunTags, restated here to keep picks.ts free of the run). */
+export function tagsOf(r: Recipe): GunTags {
+  return { emitter: r.emitter.kind, flights: [...r.projectile.flight], effects: [...new Set(r.rules.map((x) => x.effect.kind))], triggers: [...new Set(r.rules.map((x) => x.trigger))] };
+}
+
 /** The option is offered for this gun and run (its act, its fit, a perk stack left). */
 export function offerable(o: PickOption, gun: Recipe, act: number, perks: Readonly<Record<string, number>>): boolean {
   if ((o.minAct ?? 1) > act) return false;
   if (o.perk) {
     const p = PERK_BY_ID.get(o.perk);
     if (!p || (perks[o.perk] ?? 0) >= p.maxStacks) return false;
+    // A perk that needs a property the gun lacks (Demolition Permit without a blast) is never offered.
+    if (p.requiresGun && !gunMatches(p.requiresGun, tagsOf(gun))) return false;
   }
   try { return o.fits ? o.fits(gun) : true; } catch { return false; }
 }
