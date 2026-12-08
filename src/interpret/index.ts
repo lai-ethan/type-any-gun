@@ -571,7 +571,7 @@ function sayBlanked(o: Outcome, blanked: readonly Blanked[], text: string): Outc
   const own = (b: Blanked) => old.find((x) => x.start <= b.start && x.end >= b.end && x.end - x.start <= b.end - b.start + 1);
   const inBlank = (p: number) => blanked.some((b) => p >= b.start && p < b.end);
   const wordsOf = (x: ReadSpan) => [...text.slice(x.start, x.end).matchAll(/[A-Za-z']+/g)].map((m) => x.start + m.index!);
-  const named = (x: ReadSpan) => /^NAME ONLY\b/.test(x.became) && wordsOf(x).some(inBlank);
+  const named = (x: ReadSpan) => /^(?:NAME ONLY|SMALL CHANGE)\b/.test(x.became) && wordsOf(x).some(inBlank);
   const rows = old.filter((x) => !blanked.some((b) => x.start >= b.start && x.end <= b.end) && !(wordsOf(x).length > 0 && wordsOf(x).every(inBlank)) && !named(x));
   // The other words of a name-only row that goes are each said as what they are: a look ("cheap").
   for (const x of old.filter(named)) {
@@ -665,7 +665,7 @@ function sayOwnUnits(o: Outcome): Outcome {
  * claims the shot: its row says only what of its own was built (the bees' POISON), else it is NOT BUILT, its price
  * going back to the base gun.
  */
-function sayOneShot(o: Outcome): Outcome {
+function sayOneShot(o: Outcome, text: string): Outcome {
   const thing = (o.recipe.projectile.thing ?? '').toLowerCase();
   if (!o.readback || thing === '') return o;
   const heads = thing.split(/\s+/).map((t) => t.slice(0, Math.min(4, t.length)));
@@ -679,6 +679,8 @@ function sayOneShot(o: Outcome): Outcome {
   const readback = o.readback.map((x) => {
     if ((x.status !== 'applied' && x.status !== 'guess') || isMine(x.text) || /^BASE GUN\b/.test(x.became) || /SHAPED GUN|THE GUN ITSELF/.test(x.became)) return x;
     if (o.recipe.look.object && x.text.toLowerCase().includes(o.recipe.look.object.split(' ')[0]!)) return x;
+    // "a tuba that shoots notes": the thing before "shoots" is the gun itself, never NOT BUILT.
+    if (/^\s+(?:that\s+|which\s+)?(?:shoots?|fires?|spits?|throws?|launch(?:es)?|sprays?)\b/i.test(text.slice(x.end))) return x;
     const word = x.text.trim().toLowerCase();
     if (/BARREL|×\d|LATER|NOT BUILT/.test(x.became)) return x;
     if (!shotOf(x) && !(/^[a-z]+$/.test(word) && isThingWord(word) && /^(?:SMALLER|BIGGER) SHOTS$|→/.test(x.became.split(' · ')[0] ?? ''))) return x;
@@ -888,7 +890,7 @@ export async function interpret(text: string, previous: Recipe | undefined, deps
     }
     if (neg.negs.length > 0) result = sayNegated(result, neg.negs, spelt.text);
     if (looks.blanked.length > 0) result = sayBlanked(result, looks.blanked, spelt.text);
-    result = sayOneShot(sayOwnUnits(namedAsTyped(sayShotSpeed(oneWay(result, spelt.text), spelt.text), sped.fixes)));
+    result = sayOneShot(sayOwnUnits(namedAsTyped(sayShotSpeed(oneWay(result, spelt.text), spelt.text), sped.fixes)), spelt.text);
     if (!isObj(previous)) result = effectNamedAsTyped(nameWithoutAmmo(result, typed), typed);
     if (spelt.fixes.length > 0) result = sayRepeats(asTyped(result, typed, spelt.fixes), counted.fixes, typed);
     // A word no one knows never reads as built ("PISTLE LOOK"): it tints the gun, said so.
