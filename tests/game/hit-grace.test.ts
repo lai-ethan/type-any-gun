@@ -18,7 +18,7 @@ const BOSS_MIN_GAP_S = 2.5;
 
 type Pressure = 'orbs' | 'blasts' | 'contact' | 'lava' | 'all';
 
-async function pummel(act: 1 | 2 | 3, type: 'fight' | 'boss', pressure: Pressure, seconds = 40): Promise<{ t: number; cause?: string }[]> {
+async function pummel(act: 1 | 2 | 3, type: 'fight' | 'boss', pressure: Pressure, seconds = 40, keepAlive = false): Promise<{ t: number; cause?: string }[]> {
   const run = new Run({ hud: fakeHud(), interpretDeps: {}, makeSim });
   await run.start(7, 0);
   await run.answer('pistol');
@@ -30,6 +30,8 @@ async function pummel(act: 1 | 2 | 3, type: 'fight' | 'boss', pressure: Pressure
   if (pressure === 'contact' || pressure === 'all') for (let i = 0; i < 4; i++) spawnEnemy(sim, 'charger', [Math.cos(i) * 0.9, 0, Math.sin(i) * 0.9], 1);
   for (let i = 0; i < Math.round(seconds / DT) && sim.player.pips > 0 && run.state.phase !== 'dead'; i++) {
     const p = sim.player.pos;
+    // Topped up before it can fall (the act's own enemies come too): only the spacing of the hits is measured.
+    if (keepAlive && sim.player.pips <= 2) sim.player.pips = 5;
     if (pressure === 'lava' || pressure === 'all') w.hazards = [{ kind: 'lava', min: [p[0] - 2, p[2] - 2], max: [p[0] + 2, p[2] + 2] }];
     if (pressure === 'orbs' || pressure === 'all') spawnOrb(sim, p[0] + 0.6, p[1] + 1, p[2], -3, 0, 0);
     if (pressure === 'blasts' || pressure === 'all') w.blasts.push({ pos: [p[0], p[1] + 0.5, p[2]], radius: 2, leftS: 0, damage: 0, src: 'BOMB' });
@@ -71,10 +73,14 @@ describe('hit grace in the browser build (overlapping hits through the real Run)
 
   it('lava burns at most a health every 2 s', async () => {
     for (const act of [1, 3] as const) {
-      // The room's own enemies come too: only the lava's burns are spaced 2 s.
-      const lost = await pummel(act, 'fight', 'lava', 30);
+      // The room's own enemies come too (act III's denser rooms would end the run first: the player is kept alive):
+      // only the lava's burns are spaced 2 s.
+      const lost = await pummel(act, 'fight', 'lava', 30, true);
       const lava = lost.filter((x) => x.cause === 'LAVA');
-      expect(lava.length, show(lost)).toBeGreaterThanOrEqual(3);
+      // Act III's rushers (four at once since the pacing round) take most of the room's grace slots once the mercy rule
+      // is on, so the lava lands at least twice there (it was three times in both acts).
+      expect(lava.length, show(lost)).toBeGreaterThanOrEqual(act === 1 ? 3 : 2);
+      expect(lost.length, show(lost)).toBeGreaterThanOrEqual(3);
       for (const g of gaps(lava)) expect(g, show(lost)).toBeGreaterThanOrEqual(2 - 1e-6);
     }
   }, 60_000);

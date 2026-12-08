@@ -43,7 +43,8 @@ describe('screen models', () => {
       for (const row of v.steps) for (const n of row) {
         const node = p.map.steps.flat().find((x) => x.id === n.id)!;
         const combat = node.type === 'fight' || node.type === 'elite' || node.type === 'challenge';
-        const want = combat ? actModifiers(p.seed, p.act, node.step, node.lane, false, BIOME_BY_ID.get(p.map.biome)?.modifierBias)
+        // An elite node rolls its own (lighter) twists: the run passes it (progress/arena.ts ELITE_LIGHT_ACTS).
+        const want = combat ? actModifiers(p.seed, p.act, node.step, node.lane, false, BIOME_BY_ID.get(p.map.biome)?.modifierBias, node.type === 'elite')
           .map((m) => ARENA_MODIFIERS[m as keyof typeof ARENA_MODIFIERS]?.label ?? String(m)) : [];
         expect(n.mods).toEqual(want);
         seen += want.length;

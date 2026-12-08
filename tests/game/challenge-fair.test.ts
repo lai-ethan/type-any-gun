@@ -3,7 +3,7 @@
 // and ends once they are dead; act II's challenges press about as hard as its ordinary fights.
 
 import { describe, expect, it } from 'vitest';
-import { ACT_SPECS, ENDLESS_LOOPS, composeRoom, liveCapAt, makeRng, roomThreat } from '../../src/game/progress/index';
+import { ACT_SPECS, CHALLENGE_WAVES, ENDLESS_LOOPS, composeRoom, liveCapAt, makeRng, roomThreat } from '../../src/game/progress/index';
 import { PAD_LIVE_SHARE, Run } from '../../src/game/run';
 import { fakeHud, makeSim } from './fakes';
 import { DECENT_SKILL, playRun, type BotResult } from '../helpers/bot';
@@ -25,8 +25,8 @@ describe('challenge rooms', () => {
       if (r.died) continue;
       expect(l.cleared, t).toBe(true);
       expect(l.objectiveWon, t).toBe(false);
-      // The act's waves and at most ENDLESS_LOOPS repeats of two waves each.
-      expect(l.waves, t).toBeLessThanOrEqual(ACT_SPECS[2].waves + 2 * ENDLESS_LOOPS[2]!);
+      // The challenge's waves (acts.ts CHALLENGE_WAVES, the act's old spread) and at most ENDLESS_LOOPS repeats of two waves each.
+      expect(l.waves, t).toBeLessThanOrEqual((CHALLENGE_WAVES[2] ?? ACT_SPECS[2].waves) + 2 * ENDLESS_LOOPS[2]!);
       expect(l.seconds, t).toBeLessThan(150);
     }
     expect(rs.filter((r) => !r.died).length, t).toBeGreaterThanOrEqual(2);

@@ -329,6 +329,11 @@ export const LATE_CHALLENGE_THREAT: Readonly<Partial<Record<ActNumber, number>>>
 export const WAVE_MIX = 5;
 /** Seconds between waves. */
 export const WAVE_GAP_S = 7;
+/**
+ * A challenge room's waves by act (its clock, pad or carrier is the pressure, so it keeps the old spread of waves,
+ * WAVE_GAP_S apart): acts II and III's fights are fewer, denser waves (ActSpec.waves, waveGapS).
+ */
+export const CHALLENGE_WAVES: Readonly<Partial<Record<ActNumber, number>>> = { 2: 7, 3: 9 };
 /** The Warden's escorts are lighter still (act I's boss is the first one a player meets). */
 export const ACT1_ESCORT_MUL = 0.5;
 /** Acts II and III's boss escorts (× NODE_THREAT.boss): the boss and its own adds are the fight; a plain gun can win it by dodging. */
@@ -475,7 +480,7 @@ export function composeRoom(rng: Rng, o: ComposeOptions): RoomPlan {
 
   // Waves: the opening wave is the plain enemies, the mini-boss closes the room.
   // The run's first room stays quick (three small waves); a boss's escorts come in two.
-  const nWaves = Math.max(1, o.node === 'boss' ? 2 : opener ? OPENER_WAVES : spec.waves);
+  const nWaves = Math.max(1, o.node === 'boss' ? 2 : opener ? OPENER_WAVES : o.node === 'challenge' ? CHALLENGE_WAVES[o.act] ?? spec.waves : spec.waves);
   const mini = picks.filter((p) => p.rank === 'miniboss');
   const rest = picks.filter((p) => p.rank !== 'miniboss');
   // The run's first room ramps: chasers (melee, slow to land a hit) open it, the shooters come after.
@@ -509,7 +514,7 @@ export function composeRoom(rng: Rng, o: ComposeOptions): RoomPlan {
   const rows: SpawnRow[] = [];
   waves.forEach((w, wi) => {
     // A boss room's escorts arrive late (the boss is the opening act).
-    const atS = (o.node === 'boss' ? 20 : 0) + wi * (o.node === 'boss' ? WAVE_GAP_S : spec.waveGapS ?? WAVE_GAP_S);
+    const atS = (o.node === 'boss' ? 20 : 0) + wi * (o.node === 'boss' || o.node === 'challenge' ? WAVE_GAP_S : spec.waveGapS ?? WAVE_GAP_S);
     for (const p of w) {
       const n = p.kind === 'swarm' ? SWARM_GROUP : 1;
       const same = !p.rank && rows.find((r) => r.atS === atS && r.kind === p.kind && !r.rank);

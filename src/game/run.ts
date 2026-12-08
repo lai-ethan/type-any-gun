@@ -335,6 +335,8 @@ export const ACT_DOOR_FIRE_MUL = 0.8;
  * health at a time (PITY_BURST_S), if they lost PITY_LOST or more health over the PITY_ROOMS rooms before this one. A
  * player who dodges well (about a health a room) rarely qualifies.
  */
+/** Act III's challenge rooms commit at most this many rushers at once. */
+export const ACT3_CHALLENGE_TOKENS = 3;
 export const PITY_ROOMS = 2;
 export const PITY_LOST = 3;
 /** A struggling player's room takes at most one health in any this many seconds (never two in one burst). */
@@ -1575,7 +1577,8 @@ export class Run {
     // The room is empty, or nearly: the next entry comes soon instead of at its time.
     const alive = this.living();
     const settled = this.queued.length === 0 && pendingUnits(this.sim) === 0;
-    const late = this.progress.act > 1;
+    // Acts II-III's quick pacing is for fights and elites: a challenge's goal (a clock, a pad, a carrier) sets its own.
+    const late = this.progress.act > 1 && (this.state.kind === 'fight' || this.state.kind === 'elite');
     const few = settled && alive <= (late ? LATE_FEW_LEFT : FEW_LEFT) && this.state.kind !== 'boss';
     const last = settled && alive <= (late ? LATE_RUSH_LEFT : RUSH_LEFT) && this.state.kind !== 'boss';
     if (settled && (alive === 0 || few) && this.nextWave < this.waves.length) {
@@ -1793,6 +1796,8 @@ export class Run {
     // Act III's challenges: one health in any ACT3_CHALLENGE_BURST_S at most (the act's fights 1.8 s).
     if (this.progress.act === 3 && this.setup?.objective && !this.setup.boss) { w.tune.burstPips = 1; w.tune.burstWindowS = Math.max(w.tune.burstWindowS, ACT3_CHALLENGE_BURST_S); }
     w.tune.attackTokens = act.attackTokens;
+    // Act III's challenges keep three rushers at once (the act's fights commit four): the goal is their pressure.
+    if (this.progress.act === 3 && this.setup?.objective && !this.setup.boss) w.tune.attackTokens = Math.min(w.tune.attackTokens, ACT3_CHALLENGE_TOKENS);
     w.tune.approachS = act.approachS;
     w.tune.approachMul = act.approachMul;
     w.tune.volleyGapS = act.volleyGapS;
