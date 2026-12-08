@@ -5,6 +5,7 @@
 // launcher's name, so the reader builds it; the row stays on the words as typed. Pure.
 
 import type { CountFix } from './numbers';
+import { lookup } from './concepts/knowledge';
 
 /** Ammo nouns (singular and plural) and the launcher each is fired from. */
 const LAUNCHERS: readonly [RegExp, string][] = [
@@ -57,11 +58,22 @@ export function canonAmmo(text: string): { text: string; fixes: CountFix[] } {
 const SAYINGS: readonly [RegExp, string][] = [
   [/\b(?:goes|go|going|that\s+goes)\s+(?:ka)?boo+m\b/gi, 'explodes'],
   [/\b(?:goes|go|going)\s+(?:splat|squish)\b/gi, 'splats'],
+  // "twin pistols", "dual fire and ice revolvers": a gun in each hand (Emitter.hands), drawn and firing in turn, never
+  // a look of a second gun that does nothing. A count of barrels or shots ("twin barrel", "dual shot") stays a count.
+  [/\b(?:twin|dual|duel)(?=\s+(?:(?!barrel|barrels|barreled|barrelled|shot|shots|round|rounds|burst)[a-z]+\s+){0,3}(?:pistols?|revolvers?|smgs?|uzis?|handguns?|magnums?|blasters?|deagles?|shotguns?|sawn[\s-]offs?|sawed[\s-]offs?|six[\s-]shooters?|machine\s+pistols?)\b)/gi, 'akimbo'],
 ];
 /** `text` with an effect said as a saying ("goes boom") in the reader's word ("explodes"). */
 export function canonSayings(text: string): { text: string; fixes: CountFix[] } {
   const found: { start: number; end: number; to: string }[] = [];
   for (const [re, to] of SAYINGS) for (const m of text.matchAll(re)) found.push({ start: m.index!, end: m.index! + m[0].length, to });
+  // "popcorn machine gun" (the owner): a machine gun that fires popcorn, never a popcorn machine. Where the word before
+  // makes a thing with "machine", "machine gun" is said as the reader's one word for it.
+  for (const m of text.matchAll(/\b([a-z]+)\s+(machine[\s-]+gun)(s?)\b/gi)) {
+    if (!lookup(`${m[1]!.toLowerCase()} machine`, 'n')) continue;
+    const start = m.index! + m[0].length - m[2]!.length - m[3]!.length;
+    if (found.some((f) => start < f.end && f.start < start + m[2]!.length)) continue;
+    found.push({ start, end: start + m[2]!.length, to: 'minigun' });
+  }
   if (found.length === 0) return { text, fixes: [] };
   found.sort((a, b) => a.start - b.start);
   let out = '';

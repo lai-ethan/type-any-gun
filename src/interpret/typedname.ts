@@ -142,7 +142,10 @@ export function typedName(name: string, text: string, r: Recipe, rows: readonly 
     const hit = re ? typedPos(re) : undefined;
     if (!hit || NEVER.test(hit.w) || kept.some((k) => k.at === hit.at || stem(k.w) === stem(hit.w))) continue;
     if (!/^[a-z]{3,}$/i.test(hit.w) || /^(?:shoots?|fires?|throws?|that|makes?)$/i.test(hit.w)) continue;
-    kept.push({ w: hit.w.charAt(0).toUpperCase() + hit.w.slice(1).toLowerCase(), at: hit.at, role: false });
+    // A verb typed ("freezes") names the gun by its effect's word ("Freezing").
+    const verb = /(?:es|s|ed)$/i.test(hit.w) && !/(?:ous|ss)$/i.test(hit.w) ? adjOf(u) : undefined;
+    if (verb && kept.some((k) => k.w.toLowerCase() === verb.toLowerCase())) continue;
+    kept.push({ w: verb ?? hit.w.charAt(0).toUpperCase() + hit.w.slice(1).toLowerCase(), at: hit.at, role: false });
   }
   // The head: the last word that is no role noun (the weapon or thing), with at most one role noun after it.
   const roles = kept.filter((k) => k.role);

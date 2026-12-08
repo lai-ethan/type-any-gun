@@ -257,7 +257,9 @@ laser_light,laser_beam<light @stick !fire >beam #ff2020
 darkness,dark,gloom,blackness,void_dark,night,midnight,dusk<element_thing @cloud %shadow !dark s5 m1 +scary #101018 #302848
 shadow,silhouette,shadowy,umbra<element_thing @disc %shadow !dark s3 m1 +ghostly #202028 #484868
 radiation,radioactivity,nuclear,fallout,gamma,atomic,uranium_glow,radioactive_waste<element_thing @cloud !radiation +toxic +glowing +scary s4 #60e040 #c0f080
-nuke,nuclear_waste,toxic_waste,toxic_sludge,glowing_sludge<goo !radiation +toxic +glowing #80f040 #c0ff80
+nuke<goo !radiation +toxic +glowing #80f040 #c0ff80
+toxic_sludge,glowing_sludge,toxic_slime<goo !radiation +toxic +glowing #80f040 #c0ff80
+toxic_waste,nuclear_waste<goo !radiation +toxic +glowing #80f040 #c0ff80
 sound_wave,soundwave,echo,noise,racket,din,ruckus,commotion<element_thing @ring %sound !sound s4 m1 +loud >shout #c0d0ff #ffffff
 magic_dust,fairy_dust,pixie_dust,glitter_magic,stardust<element_thing @cloud !magic s2 m1 +glowing +floaty +cute #f0d0ff #80c0ff
 heat,warmth,hot_air<element_thing @cloud !fire +hot s4 m1 #f0a060

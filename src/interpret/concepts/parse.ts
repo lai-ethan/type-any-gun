@@ -66,6 +66,7 @@ const MECHANIC = new Set(['explode', 'explodes', 'exploding', 'explosive', 'home
   'orbiting', 'reload', 'reloads', 'crits', 'dash', 'dashes', 'jump', 'jumps', 'kill', 'kills', 'faster', 'stronger', 'bounce', 'bounces', 'bouncing',
   'spawn', 'spawns', 'heals', 'shield', 'shields', 'lifesteal', 'seeks', 'seeking', 'boomerang', 'returns', 'freezes',
   'burns', 'shocks', 'stuns', 'slows', 'pulls', 'pushes', 'multiply', 'multiplies', 'duplicates', 'clones']);
+const SHOOT_VERB = new Set(['shoots', 'shoot', 'fires', 'fire', 'throws', 'throw', 'launches', 'launch', 'spits', 'spit', 'lobs', 'sprays', 'flings', 'hurls', 'shooting', 'firing']);
 const NOUNISH = new Set(['shield', 'shields', 'boomerang', 'home', 'orbit', 'dash', 'jump', 'spawn', 'split', 'clones', 'explosive', 'bounce']);
 const HELPER = new Set(['will', 'can', 'also', 'to', 'then', 'should', 'does', 'always', 'sometimes']);
 const SEPARATORS = new Set([',', 'and', 'or', '&', 'plus', 'then', '.']);
@@ -152,8 +153,13 @@ export function parse(text: string, opts: InferOptions = {}): Parsed {
     let at = seg.findIndex((x) => CONDITION.has(x));
     // A word that is also a thing ("a wooden shield", "a boomerang") counts as a mechanic
     // only right after a relative or helper word ("that shields", "it can dash").
+    // A mechanic word between a shoot verb and the thing shot describes the thing ("that shoots homing bees"): the
+    // bees are still the payload.
+    const describesShot = (k: number) => !REL.has(seg[k - 1]!) && !HELPER.has(seg[k - 1]!) && seg[k + 1] !== undefined
+      && !REL.has(seg[k + 1]!) && !HELPER.has(seg[k + 1]!) && !MECHANIC.has(seg[k + 1]!) && !CONDITION.has(seg[k + 1]!)
+      && seg.slice(Math.max(0, k - 3), k).some((y) => SHOOT_VERB.has(y));
     const mechAt = seg.findIndex((x, k) => MECHANIC.has(x) && seg.slice(0, k).some((y) => REL.has(y))
-      && (!NOUNISH.has(x) || REL.has(seg[k - 1]!) || HELPER.has(seg[k - 1]!)));
+      && (!NOUNISH.has(x) || REL.has(seg[k - 1]!) || HELPER.has(seg[k - 1]!)) && !describesShot(k));
     if (mechAt >= 0 && (at < 0 || mechAt < at)) at = mechAt;
     if (at < 0) keep.push(...seg);
     else {

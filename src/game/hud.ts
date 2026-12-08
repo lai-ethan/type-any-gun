@@ -273,12 +273,19 @@ export function budgetNodes(p: BudgetPanel, maxRows = 6, changesFirst = false): 
   const parts: HTMLElement[] = changesFirst ? [head, ...change, said] : [head, said];
   if (p.unknown.length > 0) parts.push(el('div', 'hud-budget-unknown', `NOT BUILT · ${p.unknown.join(' · ').toUpperCase()}`));
   // Held back by the start gun's cap: a row each, offered again at the picks.
+  // The typed words held back, said plainly first: "HELD FOR LATER · FREEZING · ICE".
+  if (p.heldWords && p.heldWords.length > 0) parts.push(el('div', 'hud-budget-later', heldLine(p.heldWords)));
   for (const l of p.later) parts.push(el('div', 'hud-budget-later', l));
   // Built free, or a count the gun already fires: said, so nothing typed goes missing.
   for (const n of p.notes) parts.push(el('div', 'hud-budget-note', n.said));
   parts.push(list);
   if (!changesFirst) parts.push(...change);
   return parts;
+}
+
+/** The start gun's held-back typed words in one line ("HELD FOR LATER · FREEZING · ICE"). */
+export function heldLine(words: readonly string[]): string {
+  return ['HELD FOR LATER', ...words].join(' · ');
 }
 
 /** The build panel's rows past its room, on one line: "+ RAINBOW · FIRES RAINBOW ; DRAGON · BURN 3 S". */

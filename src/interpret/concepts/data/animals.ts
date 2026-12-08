@@ -359,7 +359,7 @@ grandma,grandmother,granny,nana,grammy,gran<person ~soft +cute #c0c0c0
 grandpa,grandfather,gramps,grandad,granddad<person +sleepy #d0d0d0
 mom,mother,mommy,mum,mama<person +healing
 dad,father,daddy,papa<person +funny
-sister,brother,sibling,twin<kid
+sister,brother,sibling<kid
 old_man,elder,geezer,codger<grandpa
 plumber,pipe_fitter<person #3060c0 #c03030
 electrician,lineman<person !shock

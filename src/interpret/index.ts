@@ -3,7 +3,7 @@
 // the answer; otherwise the language model (when loaded) picks a few tags that are
 // merged over the matcher's reading. Any model failure leaves the matcher's gun.
 
-import { STARTER, normalize, type Recipe } from '../recipe/schema';
+import { LIMITS, STARTER, normalize, type Recipe } from '../recipe/schema';
 import { describe } from '../recipe/describe';
 import { lostIdeas, nameWithout } from './replaced';
 import { creatureSaid } from './creatures';
@@ -19,7 +19,7 @@ import { canonAmmo, canonModels, canonSayings } from './ammo';
 import { mergeTags, parseTags, withDescriptions, type TagRead } from './tags';
 import { typedName } from './typedname';
 import { EFFECT_ADJ } from './name';
-import { chatterRows, isChatter } from './chatter';
+import { chatterRows, isChatter, questionRows } from './chatter';
 import { inWordList } from './words';
 import { isWeaponNoun, negatedRows, readNegations, withoutNegated, type Negated } from './negation';
 
@@ -586,10 +586,22 @@ function sayBlanked(o: Outcome, blanked: readonly Blanked[], text: string): Outc
     const mine = own(b);
     // The reader's own NOT BUILT or FLAVOUR row stays; an abstract noun's own look too ("DOOM LOOK").
     const keep = mine && b.cls !== 'filler' && (mine.status === 'unknown' || /^(?:FLAVOUR ONLY|NOT BUILT)/.test(mine.became) || (b.cls === 'abstract' && /^[A-Z ]+ LOOK$/.test(mine.became)));
-    rows.push(keep ? mine! : b.cls === 'look' || b.cls === 'theme' ? { text: text.slice(b.start, b.end), start: b.start, end: b.end, status: 'applied', became: `${W} · LOOK ONLY`, kind: 'look' }
+    rows.push(keep ? mine! : b.said ? { text: text.slice(b.start, b.end), start: b.start, end: b.end, status: 'applied', became: `${W} LOOK · ${b.said}`, kind: 'look' }
+      : b.cls === 'look' || b.cls === 'theme' ? { text: text.slice(b.start, b.end), start: b.start, end: b.end, status: 'applied', became: `${W} · LOOK ONLY`, kind: 'look' }
       : b.cls === 'abstract' ? { text: text.slice(b.start, b.end), start: b.start, end: b.end, status: 'unknown', became: `NOT BUILT · ${W}` }
         : b.cls === 'filler' ? { text: text.slice(b.start, b.end), start: b.start, end: b.end, status: 'filler', became: '' }
           : { text: text.slice(b.start, b.end), start: b.start, end: b.end, status: 'merged', became: `FLAVOUR ONLY · "${W}"` });
+  }
+  // The effect what it is made of brings is said on its own row only ("ICE LOOK · FREEZE", not on the sword's too).
+  for (const b of blanked) {
+    if (!b.said) continue;
+    for (let i = 0; i < rows.length; i++) {
+      const x = rows[i]!;
+      if (x.start === b.start || (x.status !== 'applied' && x.status !== 'guess')) continue;
+      const parts = x.became.split(' · ');
+      const kept = parts.filter((p) => p !== b.said);
+      if (kept.length !== parts.length) rows[i] = { ...x, became: kept.join(' · ') || 'LOOK' };
+    }
   }
   rows.sort((a, b) => a.start - b.start);
   // A plain gun is named for its first describing word ("pretty" → "Pretty Gun"), never for an abstract word or a person.
@@ -608,6 +620,12 @@ function sayBlanked(o: Outcome, blanked: readonly Blanked[], text: string): Outc
   let name = kept.length === ws.length ? o.recipe.look.name : kept.length === 0 || NAME_GENERIC.test(kept.join(' ')) ? 'Gun' : kept.join(' ');
   // A name of describing words only ("Cool") names no gun: "Cool Gun".
   if (first && (name === 'Gun' || name.split(' ').every((w) => blanked.some((b) => b.word === w.toLowerCase())))) name = `${titled(first)} Gun`;
+  // What it is made of names it ("pistol made of cheese": "Cheese Pistol").
+  const made = blanked.find((b) => b.madeOf)?.word;
+  if (made && !name.toLowerCase().includes(made.replace(/([^s])s$/, '$1'))) {
+    const named = `${made.split(' ').map((w) => titled(/[^s]s$/.test(w) ? w.slice(0, -1) : w)).join(' ')} ${name}`;
+    if (named.split(' ').length <= 4 && named.length <= 28) name = named;
+  }
   if (name !== o.recipe.look.name) {
     const was = o.recipe.look.name.toLowerCase();
     const recipe = { ...o.recipe, look: { ...o.recipe.look, name } };
@@ -861,9 +879,18 @@ export async function interpret(text: string, previous: Recipe | undefined, deps
       const plain = await run(plainText, previous, d);
       // Only when the words did something beyond a look (a stat, an effect, a thing) is the reading without them taken,
       // wearing their tint; either way each says on its row that it is a look only.
-      if (gunSig(result.recipe) !== gunSig(plain.recipe)) {
+      if (gunSig(result.recipe) !== gunSig(plain.recipe) || looks.blanked.some((b) => b.madeOf)) {
         neg.text = plainText;
-        result = { ...plain, recipe: tinted(plain.recipe, result.recipe, looks.blanked) };
+        let recipe = tinted(plain.recipe, result.recipe, looks.blanked);
+        // What it is made of brings its look and at most its one obvious effect ("a sword made of ice" freezes), never its shot.
+        for (const b of looks.blanked) {
+          if (!b.madeOf) continue;
+          const own = (await run(b.word, undefined, d)).recipe.rules.find((x) => x.of !== 'arch' && !recipe.rules.some((y) => y.effect.kind === x.effect.kind));
+          if (!own || recipe.rules.length >= LIMITS.maxRules) continue;
+          recipe = finish({ ...recipe, rules: [...recipe.rules, { ...own, of: 'thing' as const }] });
+          b.said = unitSaid(unitOf(own)).say;
+        }
+        result = { ...plain, recipe: { ...recipe, description: describe(recipe) } };
       }
     }
     // A negated weapon is never the base, even when what is left names no weapon ("not a pistol, something cool").
@@ -892,7 +919,9 @@ export async function interpret(text: string, previous: Recipe | undefined, deps
     }
     if (neg.negs.length > 0) result = sayNegated(result, neg.negs, spelt.text);
     if (looks.blanked.length > 0) result = sayBlanked(result, looks.blanked, spelt.text);
-    result = sayOneShot(sayOwnUnits(namedAsTyped(sayShotSpeed(oneWay(result, spelt.text), spelt.text), sped.fixes)), spelt.text);
+    // "twin pistols" read as "akimbo pistols" is named as typed ("Twin Pistol").
+    const akimbo = said0.fixes.filter((f) => f.to === 'akimbo' || f.to === 'minigun');
+    result = sayOneShot(sayOwnUnits(namedAsTyped(sayShotSpeed(oneWay(result, spelt.text), spelt.text), [...sped.fixes, ...akimbo])), spelt.text);
     if (!isObj(previous)) result = effectNamedAsTyped(nameWithoutAmmo(result, typed), typed);
     if (spelt.fixes.length > 0) result = sayRepeats(asTyped(result, typed, spelt.fixes), counted.fixes, typed);
     // A word no one knows never reads as built ("PISTLE LOOK"): it tints the gun, said so.
@@ -905,6 +934,8 @@ export async function interpret(text: string, previous: Recipe | undefined, deps
       });
       if (rb.some((x, i) => x !== result.readback![i])) result = { ...result, readback: rb };
     }
+    // A question not about a gun is built from its words, and says so (chatter.ts questionRows).
+    if (!isObj(previous) && result.readback) result = { ...result, readback: questionRows(typed, result.readback) };
     delete result.detail;
   } catch {
     result = { recipe: finish(isObj(previous) ? previous : STARTER), via: 'matcher', coverage: 0, modelMs: null, unreadWords: [], readNotes: [] };

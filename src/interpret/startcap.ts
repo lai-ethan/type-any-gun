@@ -219,7 +219,58 @@ function without(r: Recipe, held: readonly HeldIdea[], base: number): Recipe {
  * the same way. Returns `result` itself when it carries at most one powerful idea (and no multi-shot past the cap).
  */
 export async function capStartGun(text: string, result: InterpretResult, reread: (t: string) => Promise<InterpretResult>): Promise<StartCapped> {
-  return oneExtra(text, accountCounts(text, await capIdeas(text, result, reread)));
+  return typedLook(text, result, oneExtra(text, accountCounts(text, await capIdeas(text, result, reread))));
+}
+
+/**
+ * The judge (round 13): a capped gun is still the gun typed. Its name and paint are the whole reading's ("Electric
+ * Freezing SMG" in its frost colours), though the held ideas do nothing until they come back as picks; the panel says
+ * which typed words are held for later.
+ */
+function typedLook(text: string, first: InterpretResult, capped: StartCapped): StartCapped {
+  if (capped.held.length === 0) return capped;
+  const r = capped.result.recipe;
+  const t = first.recipe.look;
+  const name = heldNamed(text, r.look.name, t.name);
+  if (r.look.name === name && r.look.primary === t.primary && r.look.secondary === t.secondary) return capped;
+  const was = r.look.name.toLowerCase();
+  const recipe = { ...r, look: { ...r.look, name, primary: t.primary, secondary: t.secondary } };
+  const b = capped.result.budget;
+  const budget = b ? { ...b, items: b.items.map((it) => (it.base && it.words.toLowerCase() === was ? { ...it, words: name.toLowerCase() } : it)) } : undefined;
+  return { ...capped, result: { ...capped.result, recipe: { ...recipe, description: describe(recipe) }, ...(budget ? { budget } : {}) } };
+}
+
+const NAME_MAX_WORDS = 4;
+const NAME_MAX_CHARS = 28;
+
+/**
+ * The capped gun's name with the whole reading's words it lost put back where they were typed ("Electric SMG" and
+ * "Electric Freezing SMG" → "Electric Freezing SMG"), as many as a name holds. The kept words always stay.
+ */
+export function heldNamed(text: string, capped: string, whole: string): string {
+  const out = capped.split(' ').filter(Boolean);
+  const has = (w: string) => out.some((o) => o.toLowerCase() === w.toLowerCase());
+  const low = text.toLowerCase();
+  const at = (w: string): number => {
+    const stem = w.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 4);
+    const m = stem ? new RegExp(`\\b${stem}`).exec(low) : null;
+    return m ? m.index : -1;
+  };
+  for (const w of whole.split(' ').filter(Boolean)) {
+    if (has(w) || at(w) < 0 || out.length >= NAME_MAX_WORDS || out.join(' ').length + 1 + w.length > NAME_MAX_CHARS) continue;
+    // Before the first kept word typed after it, else before the last word (the gun's noun).
+    const p = at(w);
+    let i = out.findIndex((o) => at(o) > p);
+    if (i < 0) i = Math.max(0, out.length - 1);
+    // Never inside a phrase typed as one ("Black Hole"): before its first word.
+    while (i > 0) {
+      const a = at(out[i - 1]!), b = at(out[i]!);
+      if (a < 0 || b < 0 || b <= a || low.slice(a, b).trim().split(/\s+/).length !== 1) break;
+      i--;
+    }
+    out.splice(i, 0, w);
+  }
+  return out.join(' ');
 }
 
 /**
@@ -278,7 +329,12 @@ const TAIL_WORD = /^(?:off|into|onto|through|around|across|toward|towards|back|a
 async function capIdeas(text: string, result: InterpretResult, reread: (t: string) => Promise<InterpretResult>): Promise<StartCapped> {
   const rows = result.readback;
   if (!rows || rows.length === 0) return { result, held: [] };
-  const ideas = powerfulIdeas(result.recipe, rows);
+  // The thing's own effect typed again ("bees that ... poison") is the thing's, free: never held, never the extra.
+  // Only an effect the shot's own thing brings (a bee's sting), never a flight.
+  const thing = result.recipe.projectile.thing ?? rows.map((r) => /^([A-Z][A-Z -]*) SHOT\b/.exec(r.became)?.[1]?.toLowerCase()).find((x) => x !== undefined);
+  const intrinsic0 = thing ? intrinsicUnit(powerfulUnitsOf(result.recipe), `${thing} ${thing}s`) : undefined;
+  const intrinsic = intrinsic0 && !intrinsic0.startsWith('flight:') ? intrinsic0 : undefined;
+  const ideas = powerfulIdeas(result.recipe, rows).filter((i) => !(intrinsic && !i.count && !i.extra && i.units.size === 1 && i.units.has(intrinsic)));
   const kept = ideas[0];
   const overCap = kept?.count && kept.count.to > startShotCap(kept.count.from) ? kept.count : undefined;
   if (ideas.length <= 1 && !overCap) return { result, held: [] };

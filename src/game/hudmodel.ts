@@ -413,6 +413,8 @@ export interface BudgetPanel {
   unknown: string[];
   /** Ideas the start gun's cap held back for a pick, one row each ("LATER · BOUNCES"), in typed order. */
   later: string[];
+  /** The typed words the start gun's cap held back, as typed ("freezing", "bounce off walls"), for the HELD FOR LATER line. */
+  heldWords?: string[];
   /**
    * Typed ideas built (or already there) with no priced row of their own, so nothing typed goes unsaid: a free
    * extra ("HELD SHIELD"), a count the gun already fires ("5 BARRELS · ALREADY ×8").
@@ -665,6 +667,7 @@ export function budgetPanel(result: { readback?: readonly ReadSpan[]; budget?: B
     sentence,
     unknown: notBuiltLine(spans),
     later: [...new Set(spans.filter((s) => /^later\b/i.test(s.became)).map((s) => s.became.toUpperCase()))],
+    heldWords: [...new Set(spans.filter((s) => /^later\b/i.test(s.became) || / · LATER · /.test(s.became)).map((s) => text.slice(s.start, s.end).trim().toUpperCase()).filter((w) => w !== ''))],
     notes: ideaNotes(spans, sentence, after ?? null),
     diff,
     trade: [limitTrade(spans, items), before && after ? payLine(statLines, shownLabels(statLines)) : ''].filter((x) => x !== '').join(' · '),

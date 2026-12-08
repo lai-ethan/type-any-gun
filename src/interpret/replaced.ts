@@ -31,7 +31,9 @@ function ideas(r: Recipe): string[] {
   if (r.look.frame) out.push(r.look.frame === 'double' ? 'double barrel' : r.look.frame === 'bolt' ? 'bolt-action rifle' : r.look.frame === 'flamer' ? 'flamethrower' : r.look.frame);
   else if (r.cls && name.includes(r.cls)) out.push(r.cls);
   if (r.look.object) out.push(r.look.object);
-  if (r.projectile.thing) out.push(r.projectile.thing);
+  // The thing as the player says it, plural when its shot is drawn as one of many ("bees").
+  const many = r.projectile.glyph ? GLYPH_NOUN.get(r.projectile.glyph) : undefined;
+  if (r.projectile.thing) out.push(many && many.replace(/s$/, '') === r.projectile.thing ? many : r.projectile.thing);
   else if (r.projectile.glyph && GLYPH_NOUN.has(r.projectile.glyph)) out.push(GLYPH_NOUN.get(r.projectile.glyph)!);
   if (r.look.companion) out.push(r.look.companion);
   for (const f of r.projectile.flight) if (FLIGHT_SAID[f]) out.push(FLIGHT_SAID[f]!);

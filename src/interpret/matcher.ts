@@ -1073,14 +1073,19 @@ async function swapTo(text0: string, opts: MatchOptions): Promise<MatchDetail | 
   // edit layer's swap (edits.ts): the thing goes, a weapon noun typed with it stays.
   const oldThing = thingOfName(prev);
   const xIsWeapon = weapon(f) || fresh.archetypeFound;
-  if ((oldThing !== undefined && prev.emitter.kind !== 'melee') || (!xIsWeapon && !weapon(prev))) return undefined;
+  // "make it a sniper" on a gun of bees: the weapon named replaces the gun and its bees (held-and-said); a thing named
+  // for a thing is the edit layer's.
+  if ((oldThing !== undefined && prev.emitter.kind !== 'melee' && !(fresh.archetypeFound && weapon(f) && f.projectile.thing === undefined))
+    || (!xIsWeapon && !weapon(prev))) return undefined;
   // What the player typed onto the old gun: effects and flights that are not the old thing's or class's own.
   const own = oldThing ? (await matchDetailed(oldThing, { embed: opts.embed })).recipe : undefined;
   const ownKinds = new Set(own?.rules.map((r) => r.effect.kind) ?? []);
   const freshKinds = new Set(f.rules.map((r) => r.effect.kind));
-  const carried = prev.rules.filter((r) => r.of !== 'arch' && r.of !== 'thing' && !ownKinds.has(r.effect.kind) && !freshKinds.has(r.effect.kind)
+  // A gun of a thing made a weapon goes whole (ruling D: "make it a sniper" on homing poison bees replaces them all).
+  const whole = oldThing !== undefined;
+  const carried = whole ? [] : prev.rules.filter((r) => r.of !== 'arch' && r.of !== 'thing' && !ownKinds.has(r.effect.kind) && !freshKinds.has(r.effect.kind)
     && !(/^summon/.test(r.effect.kind) && prev.look.companion !== undefined));
-  const flights = prev.projectile.flight.filter((fl) => EFFECT_FLIGHTS.has(fl) && !(own?.projectile.flight ?? []).includes(fl)
+  const flights = whole ? [] : prev.projectile.flight.filter((fl) => EFFECT_FLIGHTS.has(fl) && !(own?.projectile.flight ?? []).includes(fl)
     && !f.projectile.flight.includes(fl) && !(fl === 'piercing' && prev.emitter.kind === 'melee') && f.emitter.kind !== 'melee');
   // A colour the player typed: a word of the old name that reads as a colour.
   let colour: string | undefined;

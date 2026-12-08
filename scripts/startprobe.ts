@@ -12,7 +12,7 @@ function rules(r: Recipe): string {
 }
 function show(r: Recipe): string {
   const e = r.emitter; const p = r.projectile; const l = r.look;
-  return `  "${l.name}" ${e.kind} x${e.count} sp${e.spreadDeg.toFixed(0)} rate${e.rate.toFixed(2)} mag${e.magazine}${l.silent ? ' SILENT' : ''}${l.scale ? ` scale${l.scale.toFixed(2)}` : ''} | ${p.shape} ${p.model ?? '-'} thing:${p.thing ?? '-'} dmg${p.damage.toFixed(2)} size${p.size.toFixed(2)} [${p.flight.join(',')}] | ${rules(r)} | hold ${l.hold ?? '-'} body ${l.body} ${l.primary} F:${l.frame ?? '-'} B:${l.barrels ?? '-'} O:${l.object ?? '-'} M:${l.material ?? '-'}`;
+  return `  "${l.name}" ${e.kind} x${e.count} sp${e.spreadDeg.toFixed(0)} rate${e.rate.toFixed(2)} mag${e.magazine}${(e.hands ?? 1) > 1 ? ` HANDS${e.hands}` : ""}${l.silent ? ' SILENT' : ''}${l.scale ? ` scale${l.scale.toFixed(2)}` : ''} | ${p.shape} ${p.model ?? '-'} thing:${p.thing ?? '-'} dmg${p.damage.toFixed(2)} size${p.size.toFixed(2)} [${p.flight.join(',')}] | ${rules(r)} | hold ${l.hold ?? '-'} body ${l.body} ${l.primary} F:${l.frame ?? '-'} B:${l.barrels ?? '-'} O:${l.object ?? '-'} M:${l.material ?? '-'}`;
 }
 
 for (const t of process.argv.slice(2).filter((x) => !x.startsWith('--'))) {
@@ -25,5 +25,5 @@ for (const t of process.argv.slice(2).filter((x) => !x.startsWith('--'))) {
   if (result.readNotes.length && process.argv.includes('--notes')) console.log(`  notes: ${result.readNotes.join('; ')}`);
   const ledger = nextLedger(null, result.budget, false, BUDGET_TOTAL, result.replaced ?? []);
   const p = budgetPanel({ readback: result.readback, budget: ledgerAt(ledger, BUDGET_TOTAL) ?? undefined }, t, null, result.recipe);
-  if (p) console.log(`  PANEL: ${p.items.map((i) => `${i.words} | ${i.said}`).join(' ;; ')}${p.later.length ? ` || ${p.later.join(' ; ')}` : ''}${p.notes.length ? ` || notes: ${p.notes.map((n) => n.said).join(' ; ')}` : ''}${p.unknown.length ? ` || NOT BUILT ${p.unknown.join(', ')}` : ''}`);
+  if (p) console.log(`  PANEL: ${p.items.map((i) => `${i.words} | ${i.said}`).join(' ;; ')}${p.heldWords?.length ? ` || HELD FOR LATER · ${p.heldWords.join(' · ')}` : ''}${p.later.length ? ` || ${p.later.join(' ; ')}` : ''}${p.notes.length ? ` || notes: ${p.notes.map((n) => n.said).join(' ; ')}` : ''}${p.unknown.length ? ` || NOT BUILT ${p.unknown.join(', ')}` : ''}`);
 }

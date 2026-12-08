@@ -144,7 +144,8 @@ export const SPEED_WORDS = { fast: [...FAST], slow: [...SLOW] };
 export const SIZE_WORDS = [...SIZE];
 
 /** A word blanked out of the text, and how its row says it. */
-export interface Blanked { start: number; end: number; word: string; cls: 'look' | 'abstract' | 'person' | 'filler' | 'theme' }
+export interface Blanked { start: number; end: number; word: string; cls: 'look' | 'abstract' | 'person' | 'filler' | 'theme'; /** What the gun is made of ("made of cheese"): its look, never its shot. */ madeOf?: true;
+  /** Set by the reader: the one effect what it is made of brings ("FREEZE" for ice). */ said?: string }
 
 /** Shot nouns a speed word may describe ("fast bullets"). */
 const SHOT_NOUN = /^(?:bullets?|shots?|rounds?|projectiles?|ammo|pellets?|slugs?|darts?|arrows?|bolts?|missiles?|rockets?|lasers?|beams?|balls?|orbs?|shells?)$/i;
@@ -201,6 +202,9 @@ export function canonSpeed(text: string): { text: string; fixes: CountFix[] } {
   return fixes.length === 0 ? { text, fixes } : { text: out + text.slice(at), fixes };
 }
 
+/** What a gun "made of" is that the reader already reads as a colour or finish ("made of gold", "made of steel"). */
+const MADE_OF_READ = /^(?:gold|golden|silver|bronze|copper|chrome|steel|iron|metal|platinum|brass|titanium|wood|wooden|plastic|glass|crystal|diamond|diamonds|stone|marble|obsidian|jade|ruby|emerald|sapphire|pearl|carbon|rubber|paper|cardboard|leather|neon|rainbow|light|shadow|shadows|darkness|pure)$/;
+
 /**
  * The (d) describing words, (f) abstract nouns and people of `text` (a person after a shooting verb is ammo, kept),
  * and the text with them blanked out. Nothing is blanked when it would leave no word at all, unless what is left is
@@ -218,8 +222,27 @@ export function blankLooks(text: string, isThing: (w: string) => boolean, isComp
     const at = lead.index + lead[0].indexOf(lead[1]!);
     blank({ start: at, end: at + lead[1]!.length, word: lead[1]!.toLowerCase(), cls: 'filler' });
   }
+  // "X made of Y" (the owner): Y is what the gun is made of, its look; the gun never fires Y ("a gun made of cheese"
+  // is a cheese-looking gun). "made", "out", "of" are filler. A colour or finish the reader reads ("made of gold") stays
+  // the reader's.
+  for (const m of text.matchAll(/\b(made|built|carved|crafted|forged|sculpted|constructed)(\s+(?:entirely\s+|completely\s+|totally\s+|purely\s+|all\s+)?(?:out\s+)?(?:of|from)\s+(?:pure\s+|solid\s+)?)([a-z]+)(?:\s+([a-z]+))?/gi)) {
+    const y = m[3]!.toLowerCase();
+    if (MADE_OF_READ.test(y) || /^(?:a|an|the|my|some)$/.test(y)) continue;
+    const at = m.index!;
+    blank({ start: at, end: at + m[1]!.length, word: m[1]!.toLowerCase(), cls: 'filler' });
+    for (const f of m[2]!.matchAll(/[A-Za-z]+/g)) {
+      const fa = at + m[1]!.length + f.index!;
+      blank({ start: fa, end: fa + f[0].length, word: f[0].toLowerCase(), cls: 'filler' });
+    }
+    const yStart = at + m[1]!.length + m[2]!.length;
+    // A two-word stuff ("swiss cheese", "rubber bands"): both words are the look, unless the second is a weapon or a clause word.
+    const two = m[4] && !/^(?:that|which|who|and|with|shoots?|fires?|gun|guns|pistol|rifle|shotgun|weapon|but|or|plus)$/i.test(m[4]) && isCompound(`${y} ${m[4].toLowerCase()}`);
+    const end = two ? text.indexOf(m[4]!, yStart + y.length) + m[4]!.length : yStart + y.length;
+    blank({ start: yStart, end, word: text.slice(yStart, end).toLowerCase(), cls: 'look', madeOf: true });
+  }
   for (const m of text.matchAll(/[A-Za-z]+(?:-[A-Za-z]+)?/g)) {
     const w = m[0].toLowerCase();
+    if (blanked.some((b) => m.index! >= b.start && m.index! < b.end)) continue;
     let cls = adjClass(w, isThing);
     // "light": the gun's weight ("a light pistol"), or a colour's lightness ("light blue"): look only either way.
     if (w === 'light') cls = 'look';
