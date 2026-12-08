@@ -711,7 +711,9 @@ function nameWithoutAmmo(o: Outcome, typed: string): Outcome {
   const kept = ws.filter((w, i) => !NAME_AMMO.test(w) || (thing !== '' && thing.includes(w.toLowerCase().replace(/s$/, '')))
     // "7 Shotguns": a count of guns held is the name's own.
     || (/^(?:\d+|two|three|four|five|six|seven|eight)$/i.test(w) && /s$/i.test(ws[i + 1] ?? '') && !NAME_AMMO.test(ws[i + 1] ?? '')));
-  if (kept.length === ws.length && ws.length === o.recipe.look.name.split(' ').length) return o;
+  // A lone gun word ("Weapon", "Firearm", "Shooter") is the plain gun: "Gun".
+  if (kept.length === 1 && /^(?:weapon|weapons|firearm|gat|shooter|blaster|boomstick)$/i.test(kept[0]!) && !/\bblaster|boomstick\b/i.test(typed)) kept[0] = 'Gun';
+  if (kept.join(' ') === o.recipe.look.name) return o;
   const name = kept.length === 0 || NAME_GENERIC.test(kept.join(' ')) ? (kept.length === 1 ? kept[0]! : 'Gun') : kept.join(' ');
   const was = o.recipe.look.name.toLowerCase();
   const recipe = { ...o.recipe, look: { ...o.recipe.look, name } };
