@@ -80,6 +80,9 @@ export class Particles {
   floorY = 0;
   /** New particles live this share of their life (feel.ts effectLife: a busy screen keeps fewer at once). */
   lifeMul = 1;
+  /** New particles are drawn at most this opaque (feel.ts crowdAlpha: a crowded screen draws them faint). */
+  alphaMul = 1;
+  private readonly amax: Float32Array;
 
   constructor(scene: THREE.Scene, cap: number, smoke: boolean) {
     this.cap = cap;
@@ -87,6 +90,7 @@ export class Particles {
     this.col = new Float32Array(cap * 3);
     this.size = new Float32Array(cap);
     this.alpha = new Float32Array(cap);
+    this.amax = new Float32Array(cap);
     this.vel = new Float32Array(cap * 3);
     this.size0 = new Float32Array(cap);
     this.size1 = new Float32Array(cap);
@@ -139,7 +143,8 @@ export class Particles {
     this.size0[i] = size;
     this.size1[i] = size * grow;
     this.size[i] = size;
-    this.alpha[i] = 1;
+    this.amax[i] = this.alphaMul;
+    this.alpha[i] = this.alphaMul;
     this.grav[i] = gravity;
     this.drag[i] = drag;
   }
@@ -172,7 +177,7 @@ export class Particles {
       this.pos[i3 + 1] = y;
       this.pos[i3 + 2] = this.pos[i3 + 2]! + vz * dt;
       const f = l / this.maxLife[i]!;
-      this.alpha[i] = f < 0.5 ? f * 2 : 1;
+      this.alpha[i] = (f < 0.5 ? f * 2 : 1) * this.amax[i]!;
       this.size[i] = this.size1[i]! + (this.size0[i]! - this.size1[i]!) * f;
     }
     this.live = live;

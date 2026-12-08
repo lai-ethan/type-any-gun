@@ -30,8 +30,14 @@ const DISCS = 32;
 const CHEVRONS = 96;
 const BEADS = 48;
 
+/**
+ * The one warning colour: everything about to hurt the player is marked in it (an aim line, a landing circle, a fuse,
+ * a wind-up ring, the Foundry Mind's lattice), the same hot magenta as the enemies' orbs, never the orange and yellow
+ * of the gun's own sparks and blasts. Arrivals are cyan, heals green.
+ */
+export const WARN_COLOR = 0xff2a6a;
 const TELL_COLOR: Record<Telegraph['kind'], number> = {
-  spawn: 0x9ff0ff, sniper: 0xff2a2a, charge: 0xff7a1a, lunge: 0xffd02a, bomb: 0xff3a1a, fuse: 0xffa020, heal: 0x5aff9a, boss: 0xff4060, aim: 0xff5030,
+  spawn: 0x9ff0ff, sniper: WARN_COLOR, charge: WARN_COLOR, lunge: WARN_COLOR, bomb: WARN_COLOR, fuse: WARN_COLOR, heal: 0x5aff9a, boss: WARN_COLOR, aim: WARN_COLOR,
 };
 
 const BOX = new THREE.BoxGeometry(1, 1, 1);

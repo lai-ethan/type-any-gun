@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   CLOSE_FADE_FAR_M, CLOSE_FADE_MIN, CLOSE_FADE_NEAR_M, PUFF_INSIDE, PUFF_NEAR_M, puffNearFade, FIRE_TRAUMA_CAP, NUMBER_LIFE_S, NUMBER_MAX_AGE_S, NUMBER_MERGE_S,
-  SHAKE_DECAY, ZONE_FADE_S, canMergeNumber, closeFade, decayTrauma, fireTrauma, numberOpacity, shakeOf, zoneOpacity,
+  SHAKE_DECAY, ZONE_FADE_S, CROWD_ALPHA, CROWD_FROM, CROWD_N, RATE_FROM, RATE_MIN_SCALE, RateMeter, crowd01, crowdAlpha, effectLife, rateScale, canMergeNumber, closeFade, decayTrauma, fireTrauma, numberOpacity, shakeOf, zoneOpacity,
 } from '../../src/game/render/feel';
 
 /** Peak shake (trauma²) over `s` seconds of holding the trigger at `rate` shots/s with `kick`, stepped at 60 Hz. */
@@ -173,5 +173,27 @@ describe('explosions never flood the screen', () => {
     // A hundred live puffs together add up to no more than ~60 at full strength.
     expect(100 * puffCrowdFade(100) * PUFF_PEAK).toBeLessThan(60 * 0.8 + 1e-9);
     expect(puffNearFade(-2)).toBeLessThanOrEqual(0.05);
+  });
+});
+
+describe('screen noise budget (the judge\'s round: sparks and beams buried the boss)', () => {
+  it('a crowded screen draws the gun\'s own new particles at 40% at most, and shorter-lived', () => {
+    expect(crowd01(CROWD_FROM)).toBe(0);
+    expect(crowdAlpha(crowd01(10))).toBe(1);
+    expect(crowdAlpha(crowd01(CROWD_N + 1))).toBeLessThanOrEqual(0.4 + 1e-9);
+    expect(crowdAlpha(crowd01(5000))).toBeCloseTo(CROWD_ALPHA);
+    expect(effectLife(crowd01(CROWD_N))).toBeLessThan(0.6);
+  });
+
+  it('chain lightning and blasts many times a second are drawn smaller and shorter', () => {
+    expect(rateScale(1)).toBe(1);
+    expect(rateScale(RATE_FROM)).toBe(1);
+    expect(rateScale(10)).toBeLessThan(1);
+    expect(rateScale(100)).toBeCloseTo(RATE_MIN_SCALE);
+    // A split gun bursting 20 times a second settles near that rate on the meter.
+    const m = new RateMeter();
+    for (let i = 0; i < 120; i++) { if (i % 3 === 0) m.hit(); m.decay(1 / 60); }
+    expect(m.perS).toBeGreaterThan(12);
+    expect(rateScale(m.perS)).toBeLessThan(0.7);
   });
 });

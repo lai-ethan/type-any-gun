@@ -22,7 +22,7 @@ import { isBossRoom, type Layout } from '../rooms';
 import type { World } from '../../sim/world';
 import { MarksLayer } from './marks';
 import { sharedFx, type SharedFx } from './particles';
-import { effectLife } from './feel';
+import { crowd01, crowdAlpha, effectLife } from './feel';
 import { RobotLayer } from './robots';
 import { enemyOutline, layoutSeed, roomTheme, themeFor, type RoomTheme } from './theme';
 import { animateDress, buildDress, type DressBuild } from './arenadress';
@@ -641,10 +641,15 @@ export class GameScene {
 
   /** How busy the screen is (feel.ts clutter01): enemies wear their outlines, sparks and smoke live shorter. */
   setClutter(c: number): void {
-    this.targets.robots.busy01 = c;
     const fx = sharedFx(this.scene);
-    fx.sparks.lifeMul = effectLife(c);
-    fx.smoke.lifeMul = effectLife(c);
+    // A screen crowded with effect particles counts as busy too: the new ones are faint and short, every enemy outlined.
+    const crowd = crowd01(fx.sparks.count + fx.smoke.count);
+    const busy = Math.max(c, crowd);
+    this.targets.robots.busy01 = busy;
+    fx.sparks.lifeMul = effectLife(busy);
+    fx.smoke.lifeMul = effectLife(busy);
+    fx.sparks.alphaMul = crowdAlpha(crowd);
+    fx.smoke.alphaMul = crowdAlpha(crowd);
   }
 
   render(eye: [number, number, number], yaw: number, pitch: number, targets: Target[], dt: number, orbs: Orb[] = [], roll = 0,

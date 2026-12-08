@@ -35,7 +35,7 @@ import type { EffectKind, Emitter, Look, Recipe } from '../../recipe/schema';
 import type { AABB, SimEvent, Vec3, Zone } from '../../sim/types';
 import { MAX_ZONES } from '../../sim/effect-handlers';
 import {
-  blastBudget, blastDrawScale, puffCentreFade, PUFF_CENTRE_RAD, SMOKE_CENTRE_SCALE, BLAST_FLASH_S, canMergeNumber, puffCrowdFade, PUFF_PEAK, decayTrauma, fireTrauma, HIT_STOP_S, hitStopScale, bossSlowScale, BOSS_SLOW_S, NUMBER_LIFE_S, numberOpacity, puffNearFade, zoneOpacity,
+  RateMeter, rateScale, blastBudget, blastDrawScale, puffCentreFade, PUFF_CENTRE_RAD, SMOKE_CENTRE_SCALE, BLAST_FLASH_S, canMergeNumber, puffCrowdFade, PUFF_PEAK, decayTrauma, fireTrauma, HIT_STOP_S, hitStopScale, bossSlowScale, BOSS_SLOW_S, NUMBER_LIFE_S, numberOpacity, puffNearFade, zoneOpacity,
 } from './feel';
 import { sharedFx, updateSharedFx, type Particles, type SharedFx } from './particles';
 import { colorOf } from './scene';
@@ -190,6 +190,9 @@ export class Fx {
 
   private readonly bolts: Bolt[] = [];
   private nextBolt = 0;
+  /** How many shock bursts and blasts a second are being drawn: past a few each is drawn smaller and shorter (feel.rateScale). */
+  private readonly shockRate = new RateMeter();
+  private readonly blastRate = new RateMeter();
 
   private readonly xlights: { light: THREE.PointLight; t: number; peak: number }[] = [];
   private nextXLight = 0;
@@ -676,6 +679,8 @@ export class Fx {
     this.updatePuffs(dt);
     this.updateDecals(dt);
     this.updateBolts(dt);
+    this.shockRate.decay(dt);
+    this.blastRate.decay(dt);
 
     for (const x of this.xlights) {
       if (x.t >= 1) continue;
@@ -866,12 +871,15 @@ export class Fx {
       this.c2.setRGB(0.2, 0.18, 0.18);
       for (let i = 0; i < 4; i++) this.smoke.spawn(pos[0], pos[1] + 0.3, pos[2], rand(-0.5, 0.5), rand(1, 2), rand(-0.5, 0.5), this.c2, 1, 0.4, -0.3, 1, 2.5);
     } else if (kind === 'shock') {
-      const n = 3 + Math.min(3, Math.round(radius));
+      // Chain lightning many times a second: fewer, shorter, shorter-lived bolts each (feel.rateScale).
+      this.shockRate.hit();
+      const k = rateScale(this.shockRate.perS);
+      const n = Math.max(1, Math.round((3 + Math.min(3, Math.round(radius))) * k));
       for (let i = 0; i < n; i++) {
         const a = rand(0, Math.PI * 2);
-        const d = Math.max(0.8, radius) * rand(0.6, 1.1);
-        this.w.set(pos[0] + Math.cos(a) * d, pos[1] + rand(-0.8, 0.8), pos[2] + Math.sin(a) * d);
-        this.bolt(this.v.set(pos[0], pos[1], pos[2]), this.w, col);
+        const d = Math.max(0.8, radius) * rand(0.6, 1.1) * (0.5 + 0.5 * k);
+        this.w.set(pos[0] + Math.cos(a) * d, pos[1] + rand(-0.8, 0.8) * k, pos[2] + Math.sin(a) * d);
+        this.bolt(this.v.set(pos[0], pos[1], pos[2]), this.w, col, k);
       }
     }
   }
@@ -884,6 +892,9 @@ export class Fx {
     // Up close it is drawn smaller (feel.blastDrawScale): a point-blank blast never fills the screen.
     const dist = this.w.distanceTo(this.v.set(pos[0], pos[1], pos[2]));
     let R = Math.min(radius * blastDrawScale(radius * 0.5, dist), Math.max(0.15, BLAST_R_PER_M * dist));
+    // Blasts many times a second (a split gun's rounds all bursting): each is drawn smaller (feel.rateScale).
+    this.blastRate.hit();
+    R *= rateScale(this.blastRate.perS);
     // Blasts alive together share one screen budget: a pellet spread of blasts draws each one smaller.
     const claim = this.blastShare(R, dist);
     const used = this.blastClaimed();
@@ -1155,12 +1166,12 @@ export class Fx {
   }
 
   /** A forked, jagged bolt from `a` to `b` that flickers for 0.18 s. */
-  private bolt(a: THREE.Vector3, b: THREE.Vector3, col: THREE.Color): void {
+  private bolt(a: THREE.Vector3, b: THREE.Vector3, col: THREE.Color, k = 1): void {
     const bl = this.bolts[this.nextBolt]!;
     this.nextBolt = (this.nextBolt + 1) % BOLTS;
     bl.from.copy(a);
     bl.to.copy(b);
-    bl.t = 0.18;
+    bl.t = 0.18 * k;
     bl.mat.color.copy(col).lerp(this.c2.setRGB(1, 1, 1), 0.5);
     bl.line.visible = true;
     this.jag(bl);

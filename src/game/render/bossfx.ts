@@ -19,6 +19,7 @@
 
 import * as THREE from 'three';
 import type { SimEvent } from '../../sim/types';
+import { WARN_COLOR } from './marks';
 import { latticeAngle, spiralAngle, sweepAngle, beamAngle } from '../../sim/bosses';
 import { sharedFx, type SharedFx } from './particles';
 import { BOSS_PATTERNS, PHASE_BURST_ID, actSeconds } from './bossrigs';
@@ -721,9 +722,12 @@ export class BossFx {
         for (let i = 0; i < n; i++) {
           const ang = latticeAngle(a.aim, q, i, s);
           const x0 = a.ox - Math.sin(ang) * 30, z0 = a.oz - Math.cos(ang) * 30;
-          this.beam(x0, y0 + 0.6, z0, ang, 60, 0.06 + 0.12 * grow, 0.06 + 0.12 * grow, 0xfff0f0, 0.95 * fade);
-          this.beam(x0, y0 + 0.6, z0, ang, 60, 0.2 + 0.7 * grow, 0.2 + 0.9 * grow, 0xff2a1a, 0.35 * fade);
-          this.beam(x0, y0 + 0.05, z0, ang, 60, 1.4 * grow, 0.03, 0xff2a1a, 0.25 * fade);
+          // A thin hot beam and a bright floor line in the warning colour; the glow is faint and fades as the beam
+          // nears the eye, so a beam sweeping past the player is a line to step over, never a red screen.
+          const near = latticeNearFade(this.eye.x - a.ox, this.eye.z - a.oz, ang);
+          this.beam(x0, y0 + 0.6, z0, ang, 60, 0.05 + 0.07 * grow, 0.05 + 0.07 * grow, 0xfff0f6, 0.85 * fade * near);
+          this.beam(x0, y0 + 0.6, z0, ang, 60, 0.18 + 0.12 * grow, 0.18 + 0.12 * grow, WARN_COLOR, 0.12 * fade * near);
+          this.beam(x0, y0 + 0.04, z0, ang, 60, 0.3 + 0.4 * grow, 0.03, WARN_COLOR, 0.65 * fade);
         }
         if (anchor('core', this.v)) this.flashAt(this.v, 1.2, 0xff6a5a, 0.45 * fade);
         break;
@@ -859,4 +863,15 @@ export class BossFx {
       tr.mat.opacity = 1 - u;
     }
   }
+}
+
+/**
+ * A lattice beam's glow near the eye: 1 when the beam's line passes LATTICE_NEAR_M or farther from the eye (dx, dz from
+ * the beam's origin, yaw `ang`), down to LATTICE_NEAR_MIN when it passes through it.
+ */
+export const LATTICE_NEAR_M = 2;
+export const LATTICE_NEAR_MIN = 0.15;
+export function latticeNearFade(dx: number, dz: number, ang: number): number {
+  const d = Math.abs(dx * Math.cos(ang) - dz * Math.sin(ang));
+  return LATTICE_NEAR_MIN + (1 - LATTICE_NEAR_MIN) * Math.min(1, Math.max(0, (d - 0.3) / (LATTICE_NEAR_M - 0.3)));
 }

@@ -223,6 +223,44 @@ export function trailScale(c: number): number {
 export function trailWidth(c: number): number {
   return 1 - 0.5 * Math.max(0, Math.min(1, c));
 }
+/**
+ * The screen's own effect particles (sparks and smoke) alive at once: from CROWD_FROM the screen counts as busy, and from
+ * CROWD_N new ones are drawn at CROWD_ALPHA opacity at most (and live shorter, effectLife), so the gun's own sparks
+ * never bury an enemy or a warning.
+ */
+export const CROWD_FROM = 160;
+export const CROWD_N = 360;
+export const CROWD_ALPHA = 0.4;
+/** How crowded the screen is with effect particles, 0..1 (1 from CROWD_N alive). */
+export function crowd01(liveParticles: number): number {
+  const n = Number.isFinite(liveParticles) ? liveParticles : 0;
+  if (n <= CROWD_FROM) return 0;
+  return Math.min(1, (n - CROWD_FROM) / (CROWD_N - CROWD_FROM));
+}
+/** A new particle's opacity at crowd `c` (crowd01): 1 on a quiet screen, CROWD_ALPHA once crowded. */
+export function crowdAlpha(c: number): number {
+  return 1 - (1 - CROWD_ALPHA) * Math.max(0, Math.min(1, c));
+}
+/**
+ * Chain lightning, beams and blasts drawn this many times a second or fewer keep their full size and time; past it each
+ * is drawn smaller and shorter (rateScale), down to RATE_MIN_SCALE from RATE_FULL a second.
+ */
+export const RATE_FROM = 3;
+export const RATE_FULL = 18;
+export const RATE_MIN_SCALE = 0.35;
+/** Size and duration × this for an effect drawn `perS` times a second (an exponential average). */
+export function rateScale(perS: number): number {
+  const r = Number.isFinite(perS) ? perS : 0;
+  if (r <= RATE_FROM) return 1;
+  return Math.max(RATE_MIN_SCALE, 1 - (1 - RATE_MIN_SCALE) * Math.min(1, (r - RATE_FROM) / (RATE_FULL - RATE_FROM)));
+}
+/** A per-second rate meter: `hit` adds one, `decay` (each frame) lets it fall off over RATE_TAU_S. */
+export const RATE_TAU_S = 0.6;
+export class RateMeter {
+  perS = 0;
+  hit(n = 1): void { this.perS += n / RATE_TAU_S; }
+  decay(dt: number): void { this.perS *= Math.exp(-Math.max(0, dt) / RATE_TAU_S); }
+}
 /** Sparks and smoke live this share of their life at clutter `c` (fewer on screen at once). */
 export function effectLife(c: number): number {
   return 1 - 0.5 * Math.max(0, Math.min(1, c));
