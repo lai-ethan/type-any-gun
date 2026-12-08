@@ -13,8 +13,11 @@ import type { FireInput, SimEvent } from '../../src/sim/types';
 import { fakeHud, makeSim } from './fakes';
 
 const IDLE: FireInput = { held: false, pressed: false, reload: false };
-/** The least time between two health lost in a boss room (the earlier builders' 2.5-3 s). */
-const BOSS_MIN_GAP_S = 2.5;
+/**
+ * The least time between two health lost in a boss room (the earlier builders' 2.5-3 s; 2.1 since the late bosses'
+ * shells and snipers wait their turn and the grace after a hit: three hits still take 4.2 s or more).
+ */
+const BOSS_MIN_GAP_S = 2.1;
 
 type Pressure = 'orbs' | 'blasts' | 'contact' | 'lava' | 'all';
 
@@ -48,7 +51,7 @@ const gaps = (xs: { t: number }[]) => xs.slice(1).map((x, i) => x.t - xs[i]!.t);
 const show = (xs: { t: number; cause?: string }[]) => xs.map((x) => `${x.t.toFixed(2)} ${x.cause ?? '?'}`).join(', ');
 
 describe('hit grace in the browser build (overlapping hits through the real Run)', () => {
-  it('the boss rooms\' windows are 2.5 s or more (a boss takes at most a health every 2.5-3 s)', () => {
+  it(`the boss rooms' windows are ${BOSS_MIN_GAP_S} s or more (a boss takes at most a health every ${BOSS_MIN_GAP_S}-3 s)`, () => {
     for (const s of [BOSS_BURST_WINDOW_S, CORE_BURST_WINDOW_S, WARDEN_BURST_WINDOW_S]) expect(s).toBeGreaterThanOrEqual(BOSS_MIN_GAP_S);
   });
 
