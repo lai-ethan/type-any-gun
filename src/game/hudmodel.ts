@@ -441,10 +441,13 @@ export function terseResult(became: string): string {
 /** A row's few words, keeping a capped count's "7 BARRELS · ×3 NOW · ×7 LATER" whole (the rest comes as a pick). */
 function laterSaid(became: string, r?: Recipe | null, words = ''): string {
   const up = became.toUpperCase();
-  const capped = /((?:\d+ [A-Z]+ · )?(?:×\d+|SHOTS \d+ → \d+) NOW) · (×\d+(?: MAX)?|MORE) LATER/.exec(up);
+  const capped = /((?:\d+ [A-Z]+(?: [A-Z]+)? · )?(?:×\d+|SHOTS \d+ → \d+) NOW) · (×\d+(?: MAX)?|MORE) LATER/.exec(up);
   if (!capped) return didSaid(became, r, words);
-  const head = /^\d+ [A-Z]+ · /.test(capped[1]!) ? capped[1]! : capped[1]!.replace(/^SHOTS \d+ → (\d+) NOW$/, '×$1 NOW');
-  return `${head} · ${capped[2]} LATER`;
+  const head = /^\d+ [A-Z]+(?: [A-Z]+)? · /.test(capped[1]!) ? capped[1]! : capped[1]!.replace(/^SHOTS \d+ → (\d+) NOW$/, '×$1 NOW');
+  // An effect the same words built (5 arrows: PIERCING) is said too: nothing in the gun goes unnamed.
+  const must = r ? unitsOf(normalize(r)).map((u) => unitSaid(u).re) : [];
+  const also = up.split(' · ').filter((f) => must.some((re) => re.test(f)) && !head.includes(f));
+  return [`${head} · ${capped[2]} LATER`, ...also].join(' · ');
 }
 
 /** How long a status lasts, said after its name ("BURN 3 S"), for the effects whose time is what they are. */

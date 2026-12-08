@@ -192,6 +192,12 @@ const EFFECT_WORDS = 'burn|burns|fire|flames?|bleed|freeze|ice|frost|chill|poiso
 
 /** "comparative then noun", "noun then comparative", multipliers, verbs; longest first where they overlap. */
 const PATTERNS: Pat[] = [
+  // A fire rate said as a number: "10 per second", "8 shots a second", "fires 5 times a second", "fire rate of 10", "600 rpm".
+  { re: re(`${NUM}\\s+(?:(?:shots?|bullets?|rounds?|times|pellets?)\\s+)?(?:per|a|an|each|every)\\s+(?:second|sec|s)`), make: (m) => ({ stat: 'rate', factor: 1, set: numOf(m[1]!) }) },
+  { re: re(`(?:fire\\s*rate|rate\\s+of\\s+fire|firing\\s+rate)\\s+(?:of\\s+|is\\s+|at\\s+)?${NUM}(?:\\s*(?:/\\s*s|per\\s+second|a\\s+second|shots?\\s+(?:per|a)\\s+second))?`), make: (m) => ({ stat: 'rate', factor: 1, set: numOf(m[1]!) }) },
+  { re: re(`${NUM}\\s*(?:rpm|(?:shots?|rounds?|bullets?)\\s+(?:per|a)\\s+minute)`), make: (m) => ({ stat: 'rate', factor: 1, set: numOf(m[1]!) / 60 }) },
+  // "3 magazines", "two extra mags": that much more magazine (a magazine is never a thing fired).
+  { re: re(`${NUM}\\s+(?:extra\\s+|more\\s+)?(?:magazines|mags|clips|drums)`), make: (m) => (numOf(m[1]!) >= 2 ? { stat: 'magazine', factor: numOf(m[1]!) } : undefined) },
   // A magazine said as a number: "6 round magazine", "30 bullet clip", "magazine of 30", "mag holds 8", "6 shot revolver".
   { re: re(`${NUM}\\s*(?:round|shot|bullet|shell)s?\\s+(?:magazine|mag|clip|cylinder|drum)s?`), make: (m) => ({ stat: 'magazine', factor: 1, set: numOf(m[1]!) }) },
   { re: re(`(?:magazine|mag|clip|cylinder|drum)\\s+(?:of|holds|with|that\\s+holds|size)\\s+${NUM}(?:\\s+(?:rounds?|shots?|bullets?|shells?))?`), make: (m) => ({ stat: 'magazine', factor: 1, set: numOf(m[1]!) }) },
@@ -418,7 +424,7 @@ export function applyStat(r: Recipe, op: StatOp): { recipe: Recipe; change: Stat
       break;
     }
     case 'rate': {
-      const to = clamp(e.rate * f, LIMITS.rate);
+      const to = clamp(op.set ?? e.rate * f, LIMITS.rate);
       out = withE({ rate: to });
       text = `fire rate ${fmt(e.rate)}/s → ${fmt(to)}/s`;
       break;

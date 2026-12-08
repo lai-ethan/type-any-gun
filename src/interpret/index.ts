@@ -10,11 +10,12 @@ import { creatureSaid } from './creatures';
 import type { Budget } from '../balance/ledger';
 import { LASER_SHOTS, correctSpelling, genericName, withoutRename, knowsWord, isThingWord, matchDetailed, type Embedder, type MatchDetail, type SpellFix } from './matcher';
 import { readBack, type ReadSpan } from './readback';
-import { EFFECT_FLIGHTS, unitSaid, unitsOf, wordsOf } from './trace';
+import { EFFECT_FLIGHTS, unitOf, unitSaid, unitsOf, wordsOf } from './trace';
 import type { StatKey } from './stats';
 import type { GunModel } from './model';
 import { canonCounts, composeFixes, type CountFix } from './numbers';
 import { blankLooks, canonSpeed, type Blanked } from './adjectives';
+import { canonAmmo } from './ammo';
 import { mergeTags, parseTags, withDescriptions, type TagRead } from './tags';
 import { typedName } from './typedname';
 import { chatterRows, isChatter } from './chatter';
@@ -559,6 +560,42 @@ function sayShotSpeed(o: Outcome, text: string): Outcome {
   return { ...o, readback, recipe: { ...recipe, description: describe(recipe) } };
 }
 
+/** A row "HOMING LOOK" of an effect word whose effect the gun has (a missile launcher's own homing) says the effect. */
+function sayOwnUnits(o: Outcome): Outcome {
+  if (!o.readback) return o;
+  const r = finish(o.recipe);
+  // A weapon's own effects too (a rocket launcher's blast): "explosive rockets" says EXPLODE, not a look.
+  const units = [...new Set([...toName(r), ...r.rules.map((x) => unitOf(x))])];
+  let changed = false;
+  const readback = o.readback.map((x) => {
+    const m = /^([A-Z' -]+) LOOK$/.exec(x.became);
+    if (!m || x.status !== 'applied') return x;
+    const u = units.find((u0) => { const w = wordsOf(u0); return w !== undefined && new RegExp(w.source, 'i').test(x.text); });
+    if (!u) return x;
+    changed = true;
+    return { ...x, became: unitSaid(u).say };
+  });
+  return changed ? { ...o, readback } : o;
+}
+
+/** Ammo and count words never name a gun ("Bullets Shot Gun", "Twenty Gun", "Per Pistol"): they are said on their rows. */
+const NAME_AMMO = /^(?:shot|shots|bullet|bullets|round|rounds|shell|shells|per|ammo|magazines?|mags?|clips?|pellets?|projectiles?|dozen|couple|once|time|times|\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|hundred|thousand|million)$/i;
+function nameWithoutAmmo(o: Outcome, typed: string): Outcome {
+  // A count the reader named the gun for ("Quad Gun" for "4 pellets each pull") that was not typed as that word.
+  const multi = /^(?:double|triple|quad|quadruple|quintuple|multi)$/i;
+  const ws = o.recipe.look.name.split(' ').filter((w) => !multi.test(w) || new RegExp(`\\b${w}`, 'i').test(typed));
+  // The gun's thing ("Shell Launcher" firing shells) keeps its name.
+  const thing = (o.recipe.projectile.thing ?? '').toLowerCase();
+  const kept = ws.filter((w, i) => !NAME_AMMO.test(w) || (thing !== '' && thing.includes(w.toLowerCase().replace(/s$/, '')))
+    // "7 Shotguns": a count of guns held is the name's own.
+    || (/^(?:\d+|two|three|four|five|six|seven|eight)$/i.test(w) && /s$/i.test(ws[i + 1] ?? '') && !NAME_AMMO.test(ws[i + 1] ?? '')));
+  if (kept.length === ws.length && ws.length === o.recipe.look.name.split(' ').length) return o;
+  const name = kept.length === 0 || NAME_GENERIC.test(kept.join(' ')) ? (kept.length === 1 ? kept[0]! : 'Gun') : kept.join(' ');
+  // The base row keeps the words typed ("ten gun"): a count the cap holds is priced there.
+  const recipe = { ...o.recipe, look: { ...o.recipe.look, name } };
+  return { ...o, recipe: { ...recipe, description: describe(recipe) } };
+}
+
 /** A word read as another ("heavy" as "powerful") names the gun as typed ("Heavy Pistol"). */
 function namedAsTyped(o: Outcome, fixes: readonly CountFix[]): Outcome {
   let name = o.recipe.look.name;
@@ -642,7 +679,11 @@ export async function interpret(text: string, previous: Recipe | undefined, deps
     const sped = isObj(previous) ? { text: counted0.text, fixes: [] } : canonSpeed(counted0.text);
     const counted = { text: sped.text, fixes: composeFixes(counted0.fixes, sped.fixes) as CountFix[] };
     const spelt0 = counted.text !== '' ? await correctSpelling(counted.text) : { text: counted.text, fixes: [] };
-    const spelt = { text: spelt0.text, fixes: composeFixes(counted.fixes, spelt0.fixes) };
+    const spelt1 = { text: spelt0.text, fixes: composeFixes(counted.fixes, spelt0.fixes) };
+    // A lone ammo noun is fired from its launcher ("homing missiles": a missile launcher) (ammo.ts), read on the words
+    // spelt right ("homeing misiles").
+    const ammo = isObj(previous) ? { text: spelt1.text, fixes: [] } : canonAmmo(spelt1.text);
+    const spelt = { text: ammo.text, fixes: composeFixes(spelt1.fixes as CountFix[], ammo.fixes) };
     // A question or a greeting that names nothing a gun is made of: the plain default gun, every word NOT BUILT.
     if (!isObj(previous) && isChatter(spelt.text)) {
       const plain = await withReadback(await run('gun', undefined, d), 'gun', undefined, d);
@@ -697,7 +738,8 @@ export async function interpret(text: string, previous: Recipe | undefined, deps
     }
     if (neg.negs.length > 0) result = sayNegated(result, neg.negs, spelt.text);
     if (looks.blanked.length > 0) result = sayBlanked(result, looks.blanked, spelt.text);
-    result = namedAsTyped(sayShotSpeed(oneWay(result, spelt.text), spelt.text), sped.fixes);
+    result = sayOwnUnits(namedAsTyped(sayShotSpeed(oneWay(result, spelt.text), spelt.text), sped.fixes));
+    if (!isObj(previous)) result = nameWithoutAmmo(result, typed);
     if (spelt.fixes.length > 0) result = sayRepeats(asTyped(result, typed, spelt.fixes), counted.fixes, typed);
     // A word no one knows never reads as built ("PISTLE LOOK"): it tints the gun, said so.
     if (result.readback) {

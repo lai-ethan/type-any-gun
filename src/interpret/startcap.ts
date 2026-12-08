@@ -138,7 +138,7 @@ export function typedCounts(text: string, r: Recipe): { n: number; start: number
     const start = back(m.index!, false);
     const end = back(m.index! + m[0].length, true);
     const numEnd = Math.max(start + 1, back(m.index! + m[1]!.length, true));
-    out.push({ n, start, end, numEnd, noun: /^barrel/i.test(m[2]!) ? 'BARRELS' : m[2]!.toUpperCase() });
+    out.push({ n, start, end, numEnd, noun: /^barrel/i.test(m[2]!) ? 'BARRELS' : /^shots?$/i.test(m[2]!) ? 'PER SHOT' : m[2]!.toUpperCase() });
   }
   return out;
 }
@@ -335,14 +335,30 @@ async function capIdeas(text: string, result: InterpretResult, reread: (t: strin
     // A count typed as a number and a noun ("7 barrels") is one row that says it whole: "7 BARRELS · ×3 NOW · ×7 LATER".
     const typedCount = typedCounts(text, recipe).find((c) => kept!.rows.some((r) => r.start < c.end && c.start < r.end));
     if (typedCount) {
-      let first = true;
-      readback = readback.map((s) => {
-        if (!(s.start < typedCount.end && typedCount.start < s.end) || s.text.trim() === '') return s;
-        const row = first ? { ...s, status: 'applied' as const, became: `${typedCount.n} ${typedCount.noun} · ${overCap.from <= 1 ? `×${cap}` : `SHOTS ${overCap.from} → ${cap}`} NOW · ${most}` }
-          : { ...s, status: 'merged' as const, became: `PART OF "${typedCount.n} ${typedCount.noun}"` };
-        first = false;
-        return row;
-      });
+      // The count's words are one row and one priced item ("12-barrel": not "12" and "barrel" apart).
+      const parts = readback.filter((s) => s.start < typedCount.end && typedCount.start < s.end && s.text.trim() !== '');
+      const whole = text.slice(Math.min(typedCount.start, ...parts.map((s) => s.start)), Math.max(typedCount.end, ...parts.map((s) => s.end)));
+      const wholeStart = Math.min(typedCount.start, ...parts.map((s) => s.start));
+      const said = `${typedCount.n} ${typedCount.noun} · ${overCap.from <= 1 ? `×${cap}` : `SHOTS ${overCap.from} → ${cap}`} NOW · ${most}`;
+      // What the count's other words built (an arrow's piercing) stays said on the one row.
+      const must = [...unitsOf(normalize(recipe)), ...recipe.projectile.flight.filter((f) => f !== 'straight').map((f) => `flight:${f}`)].map((u) => unitSaid(u).re);
+      const also = [...new Set(parts.slice(1).flatMap((s) => s.became.split(' · ')).filter((f) => must.some((re) => re.test(f))))];
+      if (parts.length > 1) {
+        readback = [...readback.filter((s) => !parts.includes(s)), { ...parts[0]!, text: whole, start: wholeStart, end: wholeStart + whole.length, status: 'applied' as const, became: [said, ...also].join(' · ') }]
+          .sort((a, b) => a.start - b.start);
+      } else if (parts.length === 1) {
+        readback = readback.map((s) => (s === parts[0] ? { ...s, status: 'applied' as const, became: said } : s));
+      }
+      if (next.budget && parts.length > 1) {
+        const texts = new Set(parts.map((s) => s.text.toLowerCase().trim()));
+        const mine = next.budget.items.filter((it) => !it.base && texts.has(it.words.toLowerCase()));
+        if (mine.length > 1) {
+          const one = { ...mine[0]!, words: whole, became: [...new Set(mine.flatMap((it) => it.became.split(' · ')))].join(' · '), cost: mine.reduce((a, it) => a + it.cost, 0), share: mine.reduce((a, it) => a + it.share, 0) };
+          next = { ...next, budget: { ...next.budget, items: next.budget.items.flatMap((it) => (it === mine[0] ? [one] : mine.includes(it) ? [] : [it])) } };
+        } else if (mine.length === 1) {
+          next = { ...next, budget: { ...next.budget, items: next.budget.items.map((it) => (it === mine[0] ? { ...it, words: whole } : it)) } };
+        }
+      }
     }
     // Rows that cover the very same words are one.
     readback = readback.filter((s, i) => !(/^PART OF\b/.test(s.became) && readback.some((o, j) => j !== i && o.start === s.start && o.end === s.end && !/^PART OF\b/.test(o.became))));

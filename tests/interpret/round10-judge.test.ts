@@ -108,7 +108,7 @@ describe('4. numbers say what they are', () => {
     expect(r.look.barrels).toBe(7);
     expect(r.projectile.thing).toBeUndefined();
     expect(r.look.name).not.toMatch(/barrel launcher/i);
-    expect(row('7')!.became).toBe('7 BARRELS · ×3 NOW · ×7 LATER');
+    expect(row('7 barrels')!.became).toBe('7 BARRELS · ×3 NOW · ×7 LATER');
     expect(shown.some((s) => /7 BARRELS · ×3 NOW · ×7 LATER/.test(s))).toBe(true);
     expect(held.map((h) => h.say)).toEqual(['×7 SHOTS']);
   });
