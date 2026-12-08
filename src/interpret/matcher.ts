@@ -175,6 +175,8 @@ const RENAME_RE = new RegExp(String.raw`\b(?:(?:call|name|rename)\s+(?:it|this|t
 const ELEMENT_KIND: Partial<Record<string, string>> = { burn: 'fire', freeze: 'ice', shatter: 'ice', shock: 'shock', poison: 'poison' };
 
 export const REWRITES: readonly [RegExp, string][] = [
+  // "never stops", "nonstop", "doesn't stop firing": it never has to reload.
+  [/\b(?:(?:never|doesn'?t|does\s+not|won'?t|will\s+not|can'?t)\s+(?:ever\s+)?stops?(?:\s+(?:firing|shooting))?|non[\s-]?stop)\b/gi, 'never reloads'],
   [/\b(?:(?:the\s+)?(?:enemies|they|targets|bodies|foes|monsters)\s+)?(?:explode|blow\s+up|burst|pop)\s+(?:when|after|once|as|if)\s+(?:they|enemies|it|targets)\s+(?:die|dies|are\s+killed|get\s+killed|is\s+killed)\b/gi,
     'corpse explosion'],
   [/\b(?:enemies|they|targets)\s+(?:explode|blow\s+up)\s+on\s+death\b/gi, 'corpse explosion'],
@@ -797,6 +799,11 @@ export async function correctSpelling(text: string): Promise<{ text: string; fix
     const typed = m[0];
     const w = typed.toLowerCase();
     let to = shortTypo(w, (x) => knownWord(x) || realWord(x));
+    // A weapon or effect word one slip off ("pistle", "frezes", "bonces", "canon", "riffle"): the word it stands for,
+    // even when the slip is itself some rare word; after a shooting verb a word one letter off an effect is the
+    // effect ("shoots fir" is fire).
+    const core = coreTypo(w, words[k - 1]?.[0].toLowerCase());
+    if (core !== undefined) to = core;
     if (to === undefined && w.length >= 5 && !knownWord(w) && !realWord(w)) {
       const prev = words[k - 1]?.[0].toLowerCase();
       const next = words[k + 1]?.[0].toLowerCase();
@@ -818,12 +825,53 @@ export async function correctSpelling(text: string): Promise<{ text: string; fix
       && (swappedPair(w, to) || (w.length >= 6 && (w.length !== to.length || w.length >= 7))))) to = undefined;
     // "an d": the split "and".
     if (to === undefined && w === 'd' && words[k - 1]?.[0].toLowerCase() === 'an') to = 'and';
+    if (core !== undefined) to = core;
     if (to === undefined || to === w) continue;
     out += text.slice(at, m.index!) + to;
     at = m.index! + typed.length;
     fixes.push({ start: m.index!, end: m.index! + typed.length, from: w, to });
   }
   return fixes.length === 0 ? { text, fixes } : { text: out + text.slice(at), fixes };
+}
+
+/** Weapon nouns and effect words a player misspells most, each form as the reader reads it. */
+const CORE_WORDS = ('pistol pistols shotgun shotguns rifle rifles sniper snipers revolver revolvers crossbow crossbows cannon cannons '
+  + 'grenade grenades missile missiles laser lasers plasma rocket rockets launcher launchers minigun miniguns flamethrower '
+  + 'flamethrowers bazooka railgun bullet bullets blaster harpoon katana sword dagger '
+  + 'bounce bounces bouncing bouncy freeze freezes freezing frozen explode explodes exploding explosive poison poisons poisonous '
+  + 'lightning homing piercing pierces ricochet ricochets burning burns flaming electric shock shocks teleport teleports '
+  + 'shoots shoot fires').split(' ');
+const CORE_SET = new Set(CORE_WORDS);
+/** Effect words a shooting verb may be followed by ("shoots fir" → fire). */
+const AFTER_SHOOT = ['fire', 'ice', 'acid', 'lava', 'bees', 'lasers', 'lightning', 'poison', 'rockets', 'bullets'];
+const SHOOT_VERB = /^(?:shoots?|shots|fires?|spits?|throws?|sprays?|launch(?:es)?)$/;
+/** Words that are no slip of a core word though one letter off ("rifles"/"riffles" aside): left as typed. */
+const NOT_CORE_SLIP = new Set(['pistil', 'pistils', 'canons', 'boned', 'bones', 'bounced', 'shooter', 'shot', 'shots', 'fire', 'fired', 'rifled',
+  'freezer', 'freezers', 'frozen', 'rocked', 'lasers', 'lasered', 'missed', 'cannon', 'canoe', 'riffled', 'snipe', 'sniped', 'harp', 'pistols']);
+
+/** Rare real words players type for a weapon or effect word ("canon", "riffle", "bonces"). */
+const RARE_SLIPS = new Set(['canon', 'canons', 'riffle', 'riffles', 'bonces', 'pistle', 'pistles', 'frezes', 'lightnin', 'plazma', 'misile',
+  'granade', 'rokcet', 'peircing', 'homeing', 'explods', 'poisen', 'bazoka', 'snipr', 'revolvr', 'crosbow', 'flamethrwer', 'richochet']);
+
+/** The core word `w` is a slip of (one edit, two for a long word), or undefined. */
+function coreTypo(w: string, prev: string | undefined): string | undefined {
+  if (w.length < 3 || CORE_SET.has(w) || NOT_CORE_SLIP.has(w)) return undefined;
+  if (prev && SHOOT_VERB.test(prev)) {
+    const near = AFTER_SHOOT.filter((c) => c !== w && editDistance(w, c, 1) === 1 && c.length >= w.length);
+    if (near.length === 1) return near[0];
+  }
+  if (w.length < 4 || KNOWN_WORDS.has(w) || KNOWN_WORDS.has(w.replace(/e?s$/, ''))) return undefined;
+  // A real word ("boring", "bony", "stocky") is that word, unless it is a rare one players type for a gun word.
+  if ((realWord(w) || inWordList(w)) && !RARE_SLIPS.has(w)) return undefined;
+  const best = CORE_WORDS.map((c) => ({ c, d: editDistance(w, c, 2) })).filter((x) => x.d <= (x.c.length >= 6 ? 2 : 1) && x.c[0] === w[0]);
+  if (best.length === 0) return undefined;
+  const min = Math.min(...best.map((x) => x.d));
+  let at = best.filter((x) => x.d === min);
+  // A word and its plural are one choice: the one of the typed length, else the singular.
+  if (at.length > 1 && at.every((x) => x.c.replace(/e?s$/, '') === at[0]!.c.replace(/e?s$/, ''))) {
+    at = [at.find((x) => x.c.length === w.length) ?? at.slice().sort((a, b) => a.c.length - b.c.length)[0]!];
+  }
+  return at.length === 1 ? at[0]!.c : undefined;
 }
 
 /** The text without a name it gives ("call it the Icebox"), so nothing else reads the name's words. */

@@ -17,6 +17,7 @@ import { canonCounts, composeFixes, type CountFix } from './numbers';
 import { mergeTags, parseTags, withDescriptions, type TagRead } from './tags';
 import { typedName } from './typedname';
 import { chatterRows, isChatter } from './chatter';
+import { inWordList } from './words';
 import { negatedRows, readNegations, withoutNegated, type Negated } from './negation';
 
 /**
@@ -588,6 +589,16 @@ export async function interpret(text: string, previous: Recipe | undefined, deps
     if (neg.negs.length > 0) result = sayNegated(result, neg.negs, spelt.text);
     result = oneWay(result, spelt.text);
     if (spelt.fixes.length > 0) result = sayRepeats(asTyped(result, typed, spelt.fixes), counted.fixes, typed);
+    // A word no one knows never reads as built ("PISTLE LOOK"): it tints the gun, said so.
+    if (result.readback) {
+      const rb = result.readback.map((x) => {
+        const w = x.text.trim().toLowerCase();
+        if (x.status !== 'applied' && x.status !== 'guess') return x;
+        if (!new RegExp(`^${w.toUpperCase().replace(/[^A-Z0-9 -]/g, '')} LOOK(?: \\(guess\\))?$`).test(x.became) || !/^[a-z]+$/.test(w)) return x;
+        return knowsWord(w) || inWordList(w) ? x : { ...x, became: 'MADE-UP · COLOUR ONLY' };
+      });
+      if (rb.some((x, i) => x !== result.readback![i])) result = { ...result, readback: rb };
+    }
     delete result.detail;
   } catch {
     result = { recipe: finish(isObj(previous) ? previous : STARTER), via: 'matcher', coverage: 0, modelMs: null, unreadWords: [], readNotes: [] };
