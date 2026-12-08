@@ -233,6 +233,23 @@ export const SNIPER_LOCK_S = 0.35;
 export const SNIPER_SPEED = 40;
 export const SNIPER_RADIUS = 0.22;
 export const SNIPER_COOLDOWN_S = 2.8;
+/**
+ * In a boss room (the judge's round: the Foundry Mind's escorts landed the same SNIPER hit ten times in forty seconds)
+ * snipers take turns: one aims at a time, its aim line shows BOSS_SNIPER_TELL_MUL times as long, and after a sniper's
+ * round hits the player no sniper starts to aim for BOSS_SNIPER_REST_S.
+ */
+export const BOSS_SNIPER_TELL_MUL = 1.5;
+export const BOSS_SNIPER_REST_S = 7;
+/** A boss room's sniper round flies at this share of SNIPER_SPEED: seen leaving the muzzle, stepped out of. */
+export const BOSS_SNIPER_SPEED_MUL = 0.6;
+/**
+ * In a boss room bomber shells are spaced (the judge's round: half the runs that reached the Lamplighter died to its
+ * bombers' shells): at most one every BOSS_LOB_GAP_S across the room, none in the BOSS_SHELL_GRACE_S after the player
+ * was hit, and only in the boss's lull between attacks, landing before its next tell (a mortar's rings, a sweep's line
+ * are the floor to read, and the way out of them stays clear).
+ */
+export const BOSS_LOB_GAP_S = 3;
+export const BOSS_SHELL_GRACE_S = 3;
 /** Bombers: keep BOMBER_MIN–BOMBER_MAX away and lob a shell over cover every BOMBER_FIRE_S, landing where the player is heading. */
 export const BOMBER_MIN = 9;
 export const BOMBER_MAX = 20;
@@ -477,7 +494,7 @@ export const SPIKES_UP_S = 1;
 const EPS = 1e-9;
 const TAU = Math.PI * 2;
 const ACT_IDLE = 0;
-const ACT_TELL = 1;
+export const ACT_TELL = 1;
 const ACT_GO = 2;
 const ACT_DAZED = 3;
 
@@ -1071,13 +1088,18 @@ function stepEnemy(sim: Sim, w: World, t: Target, edt: number, events: SimEvent[
         else band(BOMBER_MIN, BOMBER_MAX, d <= BOMBER_MAX + 2);
         ai.fireS -= dt;
         if (ai.fireS <= EPS) {
-          if (d <= BOMBER_MAX + 4 && !blinded(sim) && volleyOpen(sim, w)) { w.volleyAt = sim.time; ai.fireS += BOMBER_FIRE_S / fireMul; lob(sim, t, events); }
-          else ai.fireS = 0.5;
+          if (d <= BOMBER_MAX + 4 && !blinded(sim) && volleyOpen(sim, w) && bossLobOpen(sim, w)) {
+            w.volleyAt = sim.time; w.bossLobAt = sim.time; ai.fireS += BOMBER_FIRE_S / fireMul; lob(sim, t, events);
+          } else ai.fireS = 0.5;
         }
         break;
       }
       case 'sniper': {
-        if (ai.act === ACT_TELL) {
+        if (ai.act === ACT_TELL && w.bossProgram && sim.time - w.sniperHitAt < BOSS_SNIPER_REST_S - EPS) {
+          // A boss room's sniper round just landed: every other aim is called off (BOSS_SNIPER_REST_S).
+          ai.act = ACT_IDLE;
+          ai.fireS = SNIPER_COOLDOWN_S / fireMul;
+        } else if (ai.act === ACT_TELL) {
           ai.actS! -= dt;
           if (ai.actS! > SNIPER_LOCK_S) { ai.actX = pl[0]; ai.actY = pl[1] + AIM_HEIGHT; ai.actZ = pl[2]; }
           wx = 0; wz = 0;
@@ -1087,15 +1109,15 @@ function stepEnemy(sim: Sim, w: World, t: Target, edt: number, events: SimEvent[
           if (ai.actS! <= 0) {
             ai.act = ACT_IDLE;
             ai.fireS = SNIPER_COOLDOWN_S / fireMul;
-            fireAt(sim, t, ai.actX!, ai.actY!, ai.actZ!, SNIPER_SPEED, SNIPER_RADIUS, events);
+            fireAt(sim, t, ai.actX!, ai.actY!, ai.actZ!, SNIPER_SPEED * (w.bossProgram ? BOSS_SNIPER_SPEED_MUL : 1), SNIPER_RADIUS, events);
           }
         } else {
           const seen = canSee(sim, t);
           if (ai.rush) band(RUSH_MIN * 2, RUSH_MAX * 2, seen);
           else band(SNIPER_MIN, SNIPER_MAX, seen);
           ai.fireS -= dt;
-          if (ai.fireS <= 0 && seen && d <= SNIPER_MAX + 6) {
-            ai.act = ACT_TELL; ai.actS = tellOf(w.tune, SNIPER_TELL_S);
+          if (ai.fireS <= 0 && seen && d <= SNIPER_MAX + 6 && bossSniperOpen(sim, w, t)) {
+            ai.act = ACT_TELL; ai.actS = tellOf(w.tune, SNIPER_TELL_S) * (w.bossProgram ? BOSS_SNIPER_TELL_MUL : 1);
             events.push({ t: 'enemyWindup', target: t.id, kind, s: ai.actS });
             ai.actX = pl[0]; ai.actY = pl[1] + AIM_HEIGHT; ai.actZ = pl[2];
           }
@@ -1212,6 +1234,24 @@ function stepEnemy(sim: Sim, w: World, t: Target, edt: number, events: SimEvent[
       knockBack(sim, t, ai);
     }
   }
+}
+
+/** In a boss room: a bomber may lob now (BOSS_LOB_GAP_S, BOSS_SHELL_GRACE_S, no mortar or slam being told). Elsewhere always. */
+function bossLobOpen(sim: Sim, w: World): boolean {
+  if (!w.bossProgram) return true;
+  if (sim.time - w.bossLobAt < BOSS_LOB_GAP_S - EPS || sim.time - w.playerHitAt < BOSS_SHELL_GRACE_S - EPS) return false;
+  // Only in the boss's lull, and only when the shell lands before its next tell: the boss's attacks and the shells
+  // never ask for two dodges at once.
+  for (const b of w.bosses.values()) if (b.state !== 'rest' || b.leftS < BOMB_FLIGHT_S + 0.1) return false;
+  return true;
+}
+
+/** In a boss room: sniper `t` may start to aim now (no other sniper aiming, none landed a round in BOSS_SNIPER_REST_S). */
+function bossSniperOpen(sim: Sim, w: World, t: Target): boolean {
+  if (!w.bossProgram) return true;
+  if (sim.time - w.sniperHitAt < BOSS_SNIPER_REST_S - EPS) return false;
+  for (const o of sim.targets) if (o !== t && o.alive && kindOf(o) === 'sniper' && o.ai?.act === ACT_TELL) return false;
+  return true;
 }
 
 /** True when the room's ranged fire may shoot again (RunTune.volleyGapS since the last shot). */
@@ -1432,6 +1472,9 @@ export function hitPlayer(sim: Sim, events: SimEvent[], from?: Vec3, vel?: Vec3,
   }
   const n0 = events.length;
   sim.hurtPlayer(1, events);
+  const w = worldOf(sim);
+  w.playerHitAt = sim.time;
+  if (cause === 'SNIPER') w.sniperHitAt = sim.time;
   // The hit says what it was and where it came from (the HUD's "HIT · LASER" and its arrow).
   for (let i = n0; i < events.length; i++) {
     const e = events[i]!;

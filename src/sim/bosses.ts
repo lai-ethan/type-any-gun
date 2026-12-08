@@ -16,7 +16,7 @@
 import type { Sim } from './sim';
 import type { SimEvent, Target, Vec3 } from './types';
 import { tellOf, worldOf, type World } from './world';
-import { MAX_ENEMIES, ORB_RADIUS, PLAYER_RADIUS, hitPlayer, queueSpawn, setOrbSource, spawnOrb, unitsOf, type SpawnKind } from './enemies';
+import { BOSS_SHELL_GRACE_S, MAX_ENEMIES, ORB_RADIUS, PLAYER_RADIUS, hitPlayer, queueSpawn, setOrbSource, spawnOrb, unitsOf, type SpawnKind } from './enemies';
 
 export type BossShape = 'ring' | 'fan' | 'spiral' | 'sweep' | 'line' | 'beam' | 'circles' | 'slam' | 'charge' | 'summon' | 'zone' | 'blink';
 
@@ -188,10 +188,13 @@ export function stepBossProgram(sim: Sim, prog: BossProgram, t: Target, dt: numb
 
 function nextPattern(sim: Sim, prog: BossProgram, b: BossBrain): BossPatternDef | null {
   const ids = prog.phases[b.phase]!.patterns;
+  // Just after the player was hit no shell is told to land on them (enemies.ts BOSS_SHELL_GRACE_S): the volley waits.
+  const grace = sim.time - worldOf(sim).playerHitAt < BOSS_SHELL_GRACE_S - EPS;
   for (let k = 0; k < ids.length; k++) {
     const i = (b.cursor + k) % ids.length;
     const p = prog.patterns.find((x) => x.id === ids[i]);
     if (!p || (b.ready.get(p.id) ?? 0) > sim.time + EPS) continue;
+    if (grace && p.shape === 'circles' && (p.params.shells ?? 3) > 1) continue;
     b.cursor = (i + 1) % ids.length;
     return p;
   }
@@ -210,14 +213,7 @@ function startTell(sim: Sim, w: World, t: Target, b: BossBrain, p: BossPatternDe
   b.points = [];
   const q = p.params;
   if (p.shape === 'circles') {
-    // Shells round the player: one on them, the rest on a golden-angle spiral out to spreadM.
-    const n = Math.max(1, q.shells ?? 3);
-    const spread = q.spreadM ?? 8;
-    for (let i = 0; i < n; i++) {
-      const r = i === 0 ? 0 : spread * Math.sqrt(i / (n - 1));
-      const a = b.aim + i * 2.39996;
-      b.points.push(pl[0] + Math.sin(a) * r, pl[2] + Math.cos(a) * r);
-    }
+    b.points.push(...mortarPoints(sim, pl[0], pl[2], b.aim, Math.max(1, q.shells ?? 3), q.radius ?? 2.5));
   } else if (p.shape === 'slam') {
     b.points.push(pl[0], pl[2]);
   } else if (p.shape === 'zone') {
@@ -227,6 +223,37 @@ function startTell(sim: Sim, w: World, t: Target, b: BossBrain, p: BossPatternDe
     b.tz = b.oz + Math.cos(b.aim) * d;
   }
   events.push({ t: 'bossTell', target: t.id, pattern: p.id, shape: p.shape, leftS: b.leftS, pos: [b.ox, b.oy, b.oz], aim: b.aim, points: [...b.points] });
+}
+
+/** Metres of open floor between a mortar volley's rings (the judge's round: the Lamplighter's volleys walled players in). */
+export const MORTAR_GAP_M = 1.4;
+
+/**
+ * A mortar volley's landing points (x, z pairs) round the player at (px, pz), the boss's aim `aim`: one on the player,
+ * the rest MORTAR_GAP_M clear of it and of each other, in front, behind and to one side, so a clear way out (the other
+ * side, the one with more room inside the arena) always stays open: a sidestep of one ring's width is the dodge.
+ */
+export function mortarPoints(sim: Sim, px: number, pz: number, aim: number, n: number, radius: number): number[] {
+  const out = [px, pz];
+  if (n <= 1) return out;
+  // The open side: of the two sideways directions, the one with more room before the arena's wall.
+  const bd = sim.cfg.bounds;
+  const room = (a: number) => {
+    const dx = Math.sin(a), dz = Math.cos(a);
+    const tx = dx > 1e-6 ? (bd.max[0] - px) / dx : dx < -1e-6 ? (bd.min[0] - px) / dx : Infinity;
+    const tz = dz > 1e-6 ? (bd.max[2] - pz) / dz : dz < -1e-6 ? (bd.min[2] - pz) / dz : Infinity;
+    return Math.min(tx, tz);
+  };
+  const open = room(aim + Math.PI / 2) >= room(aim - Math.PI / 2) ? 1 : -1;
+  // The closed directions, in order: ahead (away from the boss), behind (toward it), the closed side.
+  const dirs = [aim, aim + Math.PI, aim - open * (Math.PI / 2)];
+  const step = 2 * radius + MORTAR_GAP_M;
+  for (let i = 1; i < n; i++) {
+    const a = dirs[(i - 1) % dirs.length]!;
+    const d = step * (1 + Math.floor((i - 1) / dirs.length));
+    out.push(px + Math.sin(a) * d, pz + Math.cos(a) * d);
+  }
+  return out;
 }
 
 /** The attack fires: instant shapes act now; the rest return how long they run. */

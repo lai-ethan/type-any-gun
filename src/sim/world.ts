@@ -167,6 +167,11 @@ export interface World {
   lavaBurnAt: number;
   /** sim.time of the last ranged enemy shot (shooter orb or bomber shell): RunTune.volleyGapS spaces them. */
   volleyAt: number;
+  /** sim.time the player last lost health (enemies.ts hitPlayer), and the last time a sniper's round did it. */
+  playerHitAt: number;
+  sniperHitAt: number;
+  /** sim.time of the last bomber shell lobbed in a boss room (enemies.ts BOSS_LOB_GAP_S spaces them). */
+  bossLobAt: number;
   mods: SimMods;
   /** The room's boss program (bosses.ts); null: the built-in Warden patterns (stepBoss). The run sets it. */
   bossProgram: BossProgram | null;
@@ -211,7 +216,7 @@ export function worldOf(sim: Sim): World {
   if (!w) {
     w = {
       tune: { ...NEUTRAL_TUNE },
-      hazards: [], drops: [], blasts: [], spawns: [], telegraphs: [], feed: [], hazardNoticeAt: {}, lavaStoodS: 0, lavaBurnAt: -Infinity, volleyAt: -Infinity,
+      hazards: [], drops: [], blasts: [], spawns: [], telegraphs: [], feed: [], hazardNoticeAt: {}, lavaStoodS: 0, lavaBurnAt: -Infinity, volleyAt: -Infinity, playerHitAt: -Infinity, sniperHitAt: -Infinity, bossLobAt: -Infinity,
       mods: { enemySpeed: 1, explosive: false, lift: 0, harmless: false, dropChance: 1 },
       spikesUp: false, spent: new Set(), handled: new Set(), due: [], tellPool: [], tellTo: [],
       // Its own stream, so enemy choices never shift the gun's spread draws.

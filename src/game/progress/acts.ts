@@ -202,14 +202,14 @@ export const ACT_SPECS: Readonly<Record<ActNumber, ActSpec>> = {
     // The pressure is ranged fire a player dodges (half a second between shots across the room, quick orbs): standing
     // still costs health, moving answers it.
     threat0: 33, threatPerStep: 8, eliteShare: 0.1, affixChance: 0.3, minibosses: ['bomber', 'shield', 'sniper'], waves: 4, waveGapS: 6, budget0: 240, boss: 'lamplighter', maxSwarm: 2,
-    enemyHpMul: 1.35, enemyFireMul: 1.25, enemySpeedMul: 1, orbSpeedMul: 1.4, burstPips: 2, burstWindowS: 5, attackTokens: 2, approachS: 1.5, approachMul: 0.8, volleyGapS: 0.5, bossRestS: 1.9, bossCalmS: 8,
+    enemyHpMul: 1.35, enemyFireMul: 1.25, enemySpeedMul: 1, orbSpeedMul: 1.4, burstPips: 2, burstWindowS: 5, attackTokens: 2, approachS: 1.5, approachMul: 0.8, volleyGapS: 0.5, bossRestS: 1.6, bossCalmS: 8,
   },
   3: {
     act: 3, name: 'Act III', roster: { chaser: 8, shooter: 6, shield: 14, swarm: 12, sniper: 14, bomber: 12, splitter: 10, healer: 10, charger: 14 },
     // 26 at step 0, 38 by step 4: hard because of who comes, under 64 bodies.
     // 22 at step 0 (act II's last rooms 24), +3.5 a step.
     threat0: 67, threatPerStep: 11, eliteShare: 0.18, affixChance: 0.5, minibosses: ['charger', 'healer', 'sniper'], waves: 5, waveGapS: 6, budget0: 400, boss: 'foundry-mind', maxSwarm: 2,
-    enemyHpMul: 1.75, enemyFireMul: 1.45, enemySpeedMul: 1, orbSpeedMul: 1.15, burstPips: 1, burstWindowS: 1.8, attackTokens: 4, approachS: 0.8, approachMul: 0.9, volleyGapS: 0.4, bossRestS: 1.8, bossCalmS: 12,
+    enemyHpMul: 1.75, enemyFireMul: 1.45, enemySpeedMul: 1, orbSpeedMul: 1.15, burstPips: 1, burstWindowS: 1.8, attackTokens: 4, approachS: 0.8, approachMul: 0.9, volleyGapS: 0.4, bossRestS: 2, bossCalmS: 12,
   },
 };
 
@@ -337,7 +337,7 @@ export const CHALLENGE_WAVES: Readonly<Partial<Record<ActNumber, number>>> = { 2
 /** The Warden's escorts are lighter still (act I's boss is the first one a player meets). */
 export const ACT1_ESCORT_MUL = 0.5;
 /** Acts II and III's boss escorts (× NODE_THREAT.boss): the boss and its own adds are the fight; a plain gun can win it by dodging. */
-export const LATE_ESCORT_MUL: Readonly<Partial<Record<ActNumber, number>>> = { 2: 0.65, 3: 0.45 };
+export const LATE_ESCORT_MUL: Readonly<Partial<Record<ActNumber, number>>> = { 2: 0.8, 3: 0.45 };
 
 /** The threat points for a room. */
 export function roomThreat(o: ComposeOptions): number {
@@ -636,13 +636,13 @@ export const BOSSES: readonly BossSpec[] = [
       + 'short-lived). In phase 3 the lights go down (rooms.ts darkness) and its lantern is the light source.',
     phases: [
       { fromHp: 1, patterns: ['lamp-mortar', 'lamp-trail'], onEnter: 'lights its lantern; four wall braziers ignite' },
-      { fromHp: 0.6, patterns: ['lamp-mortar', 'lamp-sweep', 'lamp-trail'], adds: { kind: 'bomber', count: 1, everyS: 18, maxAlive: 2 },
+      { fromHp: 0.6, patterns: ['lamp-mortar', 'lamp-sweep', 'lamp-trail'], adds: { kind: 'bomber', count: 1, everyS: 14, maxAlive: 2 },
         onEnter: 'slams the lantern down: a shockwave ring (1 damage) (1 s tell, jumpable)' },
       { fromHp: 0.3, patterns: ['lamp-toss', 'lamp-mortar', 'lamp-sweep'], onEnter: 'blows out the braziers: darkness; only lit trails and its lantern glow' },
     ],
     patterns: [
       { id: 'lamp-mortar', name: 'Mortar Volley', shape: 'circles', tellS: 1.1, tellVisual: 'orange landing circles on the floor, filling as they near impact',
-        tellAudio: 'hollow thunk per shell', damagePips: 1, cooldownS: 4, params: { shells: 4, radius: 2.5, spreadM: 9, burnS: 3 },
+        tellAudio: 'hollow thunk per shell', damagePips: 1, cooldownS: 3, params: { shells: 4, radius: 2.5, spreadM: 9, burnS: 3 },
         counterplay: 'leave the circles; the burn patch lingers, so do not retreat into the last volley' },
       { id: 'lamp-trail', name: 'Ember Trail', shape: 'zone', tellS: 0.6, tellVisual: 'its feet glow before it starts to stride', tellAudio: 'sizzle',
         damagePips: 1, cooldownS: 8, params: { strideS: 3, speed: 7, burnS: 5, width: 1.6 }, counterplay: 'do not cross the trail; jump it if you must' },
@@ -656,7 +656,8 @@ export const BOSSES: readonly BossSpec[] = [
   },
   {
     // hpMul 0.68: 1500 × 0.68 × 2.7 (room 18) × 2.6 (act III enemy hp) = 7160, ×1.7 the Lamplighter (it was 0.85: 8951,
-    // a 35 s fight at perfect aim with a pistol at the act's budget; now ~28 s).
+    // a 35 s fight at perfect aim with a pistol at the act's budget; now ~28 s). A stacked gun's fight is held longer
+    // instead (run.ts BOSS_FIGHT_MUL): a plain gun's is not.
     id: 'foundry-mind', name: 'The Foundry Mind', title: 'Heart of the Core', act: 3, hpMul: 1.42, speed: 0, radius: 2.2, arena: 'foundry-caldera',
     weakPoint: 'the core, exposed only while an arm is down or during Overload (crit ×1.5; armored otherwise: 50% less damage)',
     notes: 'A stationary core with two arm turrets (separate targets, 25% of boss hp each). Destroying an arm exposes the core '
@@ -671,10 +672,10 @@ export const BOSSES: readonly BossSpec[] = [
     ],
     patterns: [
       { id: 'mind-lattice', name: 'Lattice', shape: 'line', tellS: 1.2, tellVisual: 'thin red guide lines cross the floor, then thicken into beams',
-        tellAudio: 'charging whine, pitch rises to the fire', damagePips: 1, cooldownS: 5, params: { lines: 3, rotateDegPerS: 16, durationS: 2 },
+        tellAudio: 'charging whine, pitch rises to the fire', damagePips: 1, cooldownS: 5, params: { lines: 3, rotateDegPerS: 24, durationS: 2 },
         counterplay: 'stand in a gap between guide lines and walk with the rotation' },
       { id: 'mind-rivets', name: 'Rivet Burst', shape: 'fan', tellS: 0.7, tellVisual: 'the arm’s muzzle glows and recoils back',
-        tellAudio: 'pneumatic hiss', damagePips: 1, cooldownS: 3, params: { orbs: 7, spreadDeg: 50, speed: 14 }, counterplay: 'break line of sight or strafe' },
+        tellAudio: 'pneumatic hiss', damagePips: 1, cooldownS: 3, params: { orbs: 9, spreadDeg: 60, speed: 14 }, counterplay: 'break line of sight or sidestep out of the fan' },
       { id: 'mind-slam', name: 'Arm Slam', shape: 'slam', tellS: 1.0, tellVisual: 'an arm rises over the player’s position; its shadow marks the impact',
         tellAudio: 'hydraulic groan', damagePips: 1, cooldownS: 6, params: { radius: 3.5, shockRing: 1 }, counterplay: 'dash out of the shadow; jump the ring' },
       { id: 'mind-overload', name: 'Overload', shape: 'ring', tellS: 1.5, tellVisual: 'the core opens and pulses three times, brighter each time',

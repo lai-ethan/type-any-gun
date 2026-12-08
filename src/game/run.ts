@@ -305,8 +305,13 @@ export const PICKUP_POINTS = 50;
 /** Pickups a room places on its ledges: 1 to this many, hashed from the seed and room. */
 export const PLACED_PICKUPS_MAX = 3;
 /** An endless room's repeats are this light in act I (× its threat; 0.6 from act II): a first act's challenge never piles up. */
-/** Acts II and III's bosses hold out longer against a stacked gun (× BOSS_MIN_FIGHT_S): they must demand more of a run. */
-export const BOSS_FIGHT_MUL: Readonly<Record<number, number>> = { 1: 1, 2: 1.2, 3: 2 };
+/**
+ * Acts II and III's bosses hold out longer against a stacked gun (× BOSS_MIN_FIGHT_S): they must demand more of a run.
+ * Act II's was 1.2 and act III's 2: the bosses' shells and sniper escorts now wait their turn (sim/enemies.ts BOSS_*)
+ * and the Foundry Mind's rest is back to 2 s, so a stacked gun meets more of the bosses' own told attacks instead (a
+ * plain gun, under the cap, fights them as long as before).
+ */
+export const BOSS_FIGHT_MUL: Readonly<Record<number, number>> = { 1: 1, 2: 1.35, 3: 2.6 };
 export const ACT1_LOOP_THREAT = 0.3;
 /** An endless room's repeats by act, × its threat (act I's is ACT1_LOOP_THREAT). */
 export const LOOP_THREAT: Readonly<Record<number, number>> = { 1: ACT1_LOOP_THREAT, 2: 0.4, 3: 0.5 };
@@ -317,14 +322,15 @@ export const GUN_HITS: Readonly<Record<number, number>> = { 3: 1.2 };
 /** The most scaleToGun multiplies enemy hp by. */
 export const GUN_HP_MUL_MAX = 2;
 /**
- * In a boss room at most one pip goes in any this many seconds (the burst grace): three hits take 5 s or more. It was
- * 2.8: a boss is the skill check that ends a good player's run, while a struggling player keeps PITY_BURST_S there.
+ * In a boss room at most one pip goes in any this many seconds (the burst grace): three hits take 4.2 s or more. It was
+ * 2.8, then 2.5: a boss is the skill check that ends a good player's run (its shells and snipers now wait their turn,
+ * sim/enemies.ts BOSS_*), while a struggling player keeps PITY_BURST_S there.
  */
-export const BOSS_BURST_WINDOW_S = 2.5;
+export const BOSS_BURST_WINDOW_S = 2.1;
 /** A LAVA TIDE room's enemies fire this much as often as the act's (the act's later pressure is for open floors). */
 export const LAVA_FIRE_MUL = 0.85;
-/** Act III's boss room (its adds and burning floor pile on): one pip in any this many seconds. */
-export const CORE_BURST_WINDOW_S = 2.5;
+/** Act III's boss room: one pip in any this many seconds (was 2.5: its snipers now take turns, so the Mind's own attacks are the check). */
+export const CORE_BURST_WINDOW_S = 2.1;
 /**
  * An ordinary room that has taken this much health (the judge's round: four lost in one act III room) bites slower from
  * then on: at most one health in any MERCY_WINDOW_S seconds.
@@ -351,8 +357,13 @@ export const MERCY_WINDOW_S = 4;
 export const WARDEN_BURST_WINDOW_S = 2.5;
 /** An act I challenge drops one health pickup by the player when its clock is half run. */
 export const ACT1_CHALLENGE_HEAL_AT = 0.5;
-/** A boss's new phase drops one health pickup beside the player. */
+/**
+ * A boss's new phase drops one health pickup beside the player. In acts II and III only for a player at or under
+ * BOSS_PHASE_PIP_SHARE of their health (a lifeline for the hurt, not a top-up: a player who dodges the boss's told
+ * attacks does not need it, one who does not meets the check).
+ */
 export const BOSS_PHASE_PIP = true;
+export const BOSS_PHASE_PIP_SHARE = 0.5;
 /** A boss arena's free health pickup lies this far from the player's start. */
 export const BOSS_PIP_M = 5;
 /** Banked pickups come back this far from the player's start. */
@@ -1577,7 +1588,8 @@ export class Run {
         boss = { hp: t.hp, maxHp: t.maxHp, phase: (bossBrain(this.sim, t.id)?.phase ?? (t.ai?.phase ?? 1) - 1) + 1, name: spec.name, title: spec.title };
         // Each new phase drops one health by the player (BOSS_PHASE_PIP): a long fight with a plain gun can be won by dodging.
         if (boss.phase > this.bossPhaseSeen) {
-          if (this.bossPhaseSeen > 0 && BOSS_PHASE_PIP) {
+          const hurt = this.progress.act === 1 || this.sim.player.pips <= this.progress.health.maxPips * BOSS_PHASE_PIP_SHARE;
+          if (this.bossPhaseSeen > 0 && BOSS_PHASE_PIP && hurt) {
             const p = this.sim.player.pos;
             addDrop(worldOf(this.sim), 'pip', [p[0] + 1.5, 0.5, p[2]]);
           }
